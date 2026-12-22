@@ -1968,6 +1968,7 @@ dependencies = [
  "girsa-scan",
  "girsa-source",
  "lopdf",
+ "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.19",

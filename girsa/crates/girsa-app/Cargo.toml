@@ -43,6 +43,11 @@ thiserror.workspace = true
 # `rustls` build, so this adds a feature and not a second TLS stack.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
+# Ed25519 verification and SHA-256 for the offline installer (`update.rs`).
+# Already in the lock through `rustls`, so this adds no second crypto stack and
+# no new crate to fetch; the signature check is ring's, never ours.
+ring = "0.17"
+
 [features]
 # `girsa_app::pretend`: a sefer in memory to test a quote against. Off by
 # default so a reader's build never compiles it, and on in the
