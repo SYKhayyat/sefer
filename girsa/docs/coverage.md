@@ -71,7 +71,7 @@ runs.
 | girsa-export | fixed seforim out to text and word files | **2**<!--=integration-girsa-export--> integration files |
 | girsa-nearby | adjacency and what you have not seen | **1**<!--=integration-girsa-nearby--> integration file and unit tests |
 | girsa-desk | the desk: sessions, refreshing, citing, documents | unit tests in the crate, plus **1**<!--=integration-girsa-desk--> integration file |
-| girsa-mcp | the MCP server and its tool surface | **8**<!--=integration-girsa-mcp--> integration files and unit tests — one of them holds the page and the list of a concordance to each other, because this is the only crate with both |
+| girsa-mcp | the MCP server and its tool surface | **9**<!--=integration-girsa-mcp--> integration files and unit tests — one of them holds the page and the list of a concordance to each other, because this is the only crate with both |
 | girsa-fixture | the test shelf every other crate stands on | unit tests in the crate |
 | app/src-tauri | the Tauri shell: commands, refusal codes, post, clipboard | `adapter_tests.rs` drives 108 commands against the fixture shelf; held by shell clippy, shell fmt, the wire tests and the **27**<!--=rules--> checks that read this repository's own source |
 | app/src (the window) | **50**<!--=window-modules--> TypeScript modules | **41**<!--=window-tests--> window test files; how many checks they make is the last line `npm test` prints |

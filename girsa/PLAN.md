@@ -234,8 +234,8 @@ not as work to pick up.
   `triage.csv` were), so *versioned lookup with provenance* is this entry's
   reading of it, and the file's shape has met no real collection.
 
-- [~] #22 the grab-bag, item 5 of 7 only: a Hebrew `.txt` off DOS is read as
-  its letters. Windows-1255 was already written out; CP862 was not, and a DOS
+- [~] #22 the grab-bag, items 1, 2, 4 and 5 of 7: a Hebrew `.txt` off DOS is
+  read as its letters. Windows-1255 was already written out; CP862 was not, and a DOS
   file read as Windows came back as punctuation — `ספק` as `'"—` — with no
   `U+FFFD` in it. `import::mine::decode` chooses between the two by which
   alphabet the bytes are spelled in and records `cp862` on the work.
@@ -250,11 +250,27 @@ not as work to pick up.
   length is refused as a volume rather than silently divided. Held by
   `shiurim_are_told_with_their_source.rs` (5 tests) and
   `shiurim_are_told_with_whose_opinion.rs` (1 over the wire), with two
-  mutation-table rows. **Left**: items 1–3, 6 and 7 are untouched; the kezayit
-  is deliberately not in the table because its published values are not one
-  ratio of the anchors. **Not verified**: the turning met synthetic lines only;
-  mirrored brackets in a visual line are not handled, and it has not run on a
-  real shelf.
+  mutation-table rows. **Items 1 and 2's readers landed 22 December**
+  (`girsa_corpus::dictionary`, MCP `aramaic` / `rashei_tevot`): `aramaic.json`
+  and `acronyms.json` at the corpus root, each a versioned file whose every
+  entry says where it came from, joined by `girsa_hebrew::normalize` so the two
+  spellings of gershayim and a final letter against its medial form find one
+  entry. Every sense under a headword is kept in file order rather than one
+  chosen, and a file with no edition or a sourceless entry is refused whole.
+  The four answers are `told`, `silent`, `unread` and `no_file`. **No rows
+  ship**: no dictionary is in this tree and none is invented, so every shelf
+  answers `no_file` until a collection is chosen. Held by
+  `a_dictionary_says_where_its_words_came_from.rs` in `girsa-corpus` (6 tests)
+  and in `girsa-mcp` (1 over the wire), on fixtures whose words say they are
+  made up. **Left**: item 3 (Daf Yomi Yerushalmi — needs a published calendar,
+  which is a data decision), item 6 (deeper deep-link parameters — the grammar
+  and the shell half wait on the seam contract; the parser lives in
+  `girsa-post`), and item 7 (external catalogs — a network feature, spec §14);
+  the kezayit is deliberately not in the table because its published values are
+  not one ratio of the anchors. **Not verified**: the turning met synthetic
+  lines only; mirrored brackets in a visual line are not handled; no shelf has
+  run; and the dictionary tests were written on a branch that was not built
+  here.
 
 - [~] #47 two places somebody called parallel, side by side. **The relation
   was in the tree and nothing produces it**: `parallel-to` is an edge kind with
