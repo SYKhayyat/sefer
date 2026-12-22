@@ -67,10 +67,16 @@ export async function run() {
     [],
   );
   const filePins = workflows.flatMap((w) => [...w.matchAll(/node-version-file:\s*(\S+)/g)].map((m) => m[1]));
+  // Ksav pins Node in `.nvmrc`; Girsa has its own `.nvmrc` beside its tree and
+  // keeps its own version. Both are files in the tree, never a number in YAML.
   check(
-    "every workflow installs node from the same file",
-    new Set(filePins),
-    new Set([".nvmrc"]),
+    "every workflow installs node from a tracked .nvmrc",
+    [...new Set(filePins)].filter((f) => !new Set([".nvmrc", "girsa/.nvmrc"]).has(f)),
+    [],
+  );
+  ok(
+    "…and both applications state their node version in a file",
+    existsSync(path.join(ROOT, ".nvmrc")) && existsSync(path.join(ROOT, "girsa/.nvmrc")),
   );
 
   // The other three speakers must be saying the same major.

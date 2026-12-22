@@ -47,7 +47,7 @@ import path from "node:path";
 import { ROOT } from "../tools/paths.mjs";
 
 /** Directories that hold other people's code, or build output. */
-const SKIP = new Set(["target", "node_modules", ".git", "dist", ".tmp-test"]);
+const SKIP = new Set(["target", "node_modules", ".git", "dist", ".tmp-test", "girsa", "sefer-crates"]);
 
 /** Every Rust file in the repository. */
 function rustFiles() {

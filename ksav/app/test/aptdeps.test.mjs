@@ -114,10 +114,29 @@ function aptBlocks(text) {
   return blocks;
 }
 
+/**
+ * One job's block from a workflow, so a combined CI with other applications'
+ * apt lists is still measured at the Ksav job this file is about.
+ */
+function jobOf(text, id) {
+  const lines = text.split(/\r?\n/u);
+  const at = lines.findIndex((line) => new RegExp(`^  ${id}:\\s*$`, "u").test(line));
+  if (at < 0) return "";
+  let end = lines.length;
+  for (let i = at + 1; i < lines.length; i++) {
+    if (/^  [A-Za-z][\w-]*:\s*$/u.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(at, end).join("\n");
+}
+
 export async function run() {
   const seen = new Map();
   for (const [rel, key] of FILES) {
-    const text = readFileSync(path.join(REPO, rel), "utf8");
+    let text = readFileSync(path.join(REPO, rel), "utf8");
+    if (key === "ci") text = jobOf(text, "desktop");
     const blocks = aptBlocks(text).filter((b) => b.packages.includes("libwebkit2gtk-4.1-dev"));
     check(`the shell's build list is found in ${rel}`, blocks.length, 1);
     const only = blocks[0];

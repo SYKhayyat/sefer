@@ -44,8 +44,6 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-const SEFER_CRATES: &str = "https://github.com/SYKhayyat/sefer-crates";
-
 /// The six crates that come from the other repository.
 const SHARED: [&str; 6] = [
     "girsa-cite",
@@ -61,7 +59,28 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
-        .unwrap_or_else(|e| panic!("the repository root resolves: {e}"))
+        .unwrap_or_else(|e| panic!("Girsa's workspace root resolves: {e}"))
+}
+
+/// The root of the one git repository: Girsa is `girsa/` inside it, so the
+/// workspace root above is no longer the repository root. Ask git, and fall
+/// back to the parent for a checkout without a `.git` directory.
+fn repository_root() -> PathBuf {
+    let here = repo();
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&here)
+        .output();
+    if let Ok(out) = out {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let path = PathBuf::from(text.trim());
+            if !path.as_os_str().is_empty() {
+                return path.canonicalize().unwrap_or(path);
+            }
+        }
+    }
+    here.join("..").canonicalize().unwrap_or(here)
 }
 
 /// Resolve `.` and `..` textually.
@@ -264,6 +283,7 @@ fn workspace_table(root: &Path) -> Vec<(String, String)> {
 #[test]
 fn no_path_dependency_escapes_the_repository() {
     let root = repo();
+    let repository = repository_root();
     for manifest in files(&root, "Cargo.toml") {
         let dir = manifest.parent().expect("a manifest has a directory");
         for line in uncommented(&manifest).lines() {
@@ -276,15 +296,14 @@ fn no_path_dependency_escapes_the_repository() {
             let value = field(line, "path").expect("the path field parses");
             let resolved = normalise(&dir.join(&value));
             assert!(
-                resolved.starts_with(&root),
-                "{}: `path = \"{value}\"` resolves to {}, outside the repository.\n\
+                resolved.starts_with(&repository),
+                "{}: `path = \"{value}\"` resolves to {}, outside the repository {}.\n\
                  A clone would fail in `cargo metadata`, before a compiler runs, naming\n\
-                 a directory the reader has never heard of — which is exactly how this\n\
-                 repository could not build itself. Depend on it by git and rev instead;\n\
-                 see the note above the girsa dependencies in Cargo.toml, and\n\
-                 .cargo/config.toml for editing both halves at once.",
+                 a directory the reader has never heard of. Depend on a crate inside this\n\
+                 repository by path; see the note above the girsa dependencies in Cargo.toml.",
                 manifest.strip_prefix(&root).unwrap_or(&manifest).display(),
                 resolved.display(),
+                repository.display(),
             );
         }
     }
@@ -295,7 +314,7 @@ fn one_product_compiles_one_sefer_crates() {
     let root = repo();
     let found = shared_lines(&root);
     // Every shared crate has an entry in the root table, which is the one place
-    // a pin can live now that every member inherits.
+    // the dependency can live now that every member inherits.
     let table = workspace_table(&root);
     let named: BTreeSet<&str> = table.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(
@@ -310,37 +329,41 @@ fn one_product_compiles_one_sefer_crates() {
     // including the root's own.
     assert!(
         found.len() >= SHARED.len(),
-        "the root table is the only place these are pinned, and {} of {} lines \
+        "the root table is the only place these are declared, and {} of {} lines \
          carry a source",
         found.len(),
         SHARED.len(),
     );
 
-    let mut revs = BTreeSet::new();
+    let expected_root = repository_root().join("sefer-crates").join("crates");
     let mut versions = BTreeSet::new();
     for (manifest, name, rest) in &found {
         let shown = manifest.strip_prefix(&root).unwrap_or(manifest).display();
-        let git = field(rest, "git").unwrap_or_else(|| {
-            panic!("{shown}: {name} is not a git dependency — see the note in Cargo.toml")
+        assert!(
+            field(rest, "git").is_none() && field(rest, "rev").is_none(),
+            "{shown}: {name} is still a git/rev dependency — see the note in Cargo.toml.\n\
+             The shared crates live at sefer-crates/ in this repository and are\n\
+             reached by path."
+        );
+        let path = field(rest, "path").unwrap_or_else(|| {
+            panic!("{shown}: {name} has no path — it must point inside this repository")
         });
+        let manifest_dir = manifest.parent().expect("a manifest has a directory");
+        let resolved = normalise(&manifest_dir.join(&path));
+        let expected = expected_root.join(name);
         assert_eq!(
-            git, SEFER_CRATES,
-            "{shown}: {name} points at {git}, not the shared repository",
+            resolved,
+            expected,
+            "{shown}: {name} points at {}, not {} — every manifest must reach \
+             the one sefer-crates tree in this repository",
+            resolved.display(),
+            expected.display(),
         );
-        let rev = field(rest, "rev")
-            .unwrap_or_else(|| panic!("{shown}: {name} names no rev, so it is not pinned"));
-        assert_eq!(
-            rev.len(),
-            40,
-            "{shown}: {name} is pinned to `{rev}`, which is not a full commit SHA.\n\
-             A branch or a short rev is not a pin.",
+        assert!(
+            resolved.join("Cargo.toml").is_file(),
+            "{shown}: {name} points at {}, which is not a crate directory",
+            resolved.display()
         );
-        assert!(rev.chars().all(|c| c.is_ascii_hexdigit()));
-        revs.insert(rev);
-
-        // The exact-version requirement is kept beside the rev on purpose: a
-        // commit whose manifests say a different version should be a resolution
-        // error, not a surprise at the first behaviour difference.
         let version = field(rest, "version")
             .unwrap_or_else(|| panic!("{shown}: {name} has no version requirement"));
         assert!(
@@ -349,24 +372,12 @@ fn one_product_compiles_one_sefer_crates() {
         );
         versions.insert(version);
     }
-    assert_eq!(
-        revs.len(),
-        1,
-        "the shared crates are pinned to {} different commits: {revs:?}",
-        revs.len()
-    );
     assert_eq!(versions.len(), 1, "one version, not {versions:?}");
 }
 
 #[test]
-fn the_lock_files_record_the_pin() {
+fn the_lock_files_record_the_path_dependencies() {
     let root = repo();
-    let (_, _, rest) = shared_lines(&root)
-        .into_iter()
-        .find(|(_, n, _)| n == "girsa-source")
-        .expect("the workspace declares girsa-source");
-    let rev = field(&rest, "rev").expect("girsa-source is pinned by rev");
-
     let locks = files(&root, "Cargo.lock");
     assert!(!locks.is_empty(), "the lock files are committed");
     let mut seen = 0;
@@ -374,24 +385,28 @@ fn the_lock_files_record_the_pin() {
         let text = std::fs::read_to_string(&lock).expect("a lock file is readable");
         for line in text.lines() {
             let line = line.trim();
-            if !line.starts_with("source = \"git+") || !line.contains("sefer-crates") {
-                continue;
-            }
-            seen += 1;
             assert!(
-                line.contains(&rev),
-                "{}: a shared crate is locked to a commit the manifests do not name.\n\
+                !line.contains("sefer-crates"),
+                "{}: a lock file still records a git source for the shared crates.\n\
                  Locked: {line}\n\
-                 Pinned: {rev}\n\
-                 Run `cargo update` after bumping the rev.",
+                 The manifests reach them by path now, so run `cargo metadata` (or\n\
+                 any build) here to refresh the lock.",
                 lock.strip_prefix(&root).unwrap_or(&lock).display(),
             );
+            if let Some(name) = line
+                .strip_prefix("name = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+            {
+                if SHARED.contains(&name) {
+                    seen += 1;
+                }
+            }
         }
     }
     assert!(
-        seen > 0,
-        "no lock file records a sefer-crates git source — the pin is not reaching \
-         resolution, so this test would pass by finding nothing"
+        seen >= SHARED.len(),
+        "only {seen} locked shared-crate entries in the Girsa lock file — expected\n\
+         all six crates to be recorded"
     );
 }
 
@@ -405,7 +420,7 @@ fn the_lock_files_record_the_pin() {
 /// between them is the shape this whole sweep is named after.
 #[test]
 fn ci_does_not_fake_a_desk_layout_any_more() {
-    let root = repo();
+    let root = repository_root();
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .unwrap_or_else(|e| panic!("ci.yml reads: {e}"));
     let code: String = ci
@@ -415,13 +430,14 @@ fn ci_does_not_fake_a_desk_layout_any_more() {
         .join("\n");
     assert!(
         !code.contains("SEFER_CRATES_REF"),
-        "ci.yml still pins sefer-crates itself. The rev is in Cargo.toml; a \
-         second pin in a workflow is one more thing to keep in step."
+        "ci.yml still pins sefer-crates itself. The shared crates are path \
+         dependencies in this repository; a second version in a workflow is one \
+         more thing to keep in step."
     );
     assert!(
         !code.contains("repository: SYKhayyat/sefer-crates"),
-        "ci.yml still checks out sefer-crates. Cargo fetches the pinned commit \
-         itself now — the checkout existed only to fake a sibling directory."
+        "ci.yml still checks out sefer-crates. It is a directory in this \
+         repository now — the checkout existed only to fake a sibling directory."
     );
 }
 
@@ -452,7 +468,7 @@ fn ci_does_not_fake_a_desk_layout_any_more() {
 /// many there are.
 #[test]
 fn no_workflow_step_opens_a_quote_and_finishes_it_on_another_line() {
-    let root = repo();
+    let root = repository_root();
     let ci = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
         .unwrap_or_else(|e| panic!("ci.yml reads: {e}"));
     let hanging: Vec<String> = ci

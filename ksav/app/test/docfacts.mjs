@@ -523,7 +523,11 @@ export function trackedMarkdown() {
   })
     .split("\n")
     .filter(Boolean)
-    .map((p) => p.replace(/\\/g, "/"));
+    .map((p) => p.replace(/\\/g, "/"))
+    // The other two trees have their own documentation and their own fences
+    // (Girsa's `node tools/verify.mjs`, sefer-crates' own suite). This
+    // file's facts are Ksav's, so its living pages are Ksav's alone.
+    .filter((p) => !p.startsWith("girsa/") && !p.startsWith("sefer-crates/"));
   return trackedCache;
 }
 

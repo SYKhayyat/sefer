@@ -45,7 +45,27 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
-        .unwrap_or_else(|e| panic!("the repository root resolves: {e}"))
+        .unwrap_or_else(|e| panic!("Girsa's workspace root resolves: {e}"))
+}
+
+/// The root of the one git repository, which is what a relative link has to
+/// stay inside now that Girsa is a subdirectory of it.
+fn repository_root() -> PathBuf {
+    let here = repo();
+    let out = std::process::Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&here)
+        .output();
+    if let Ok(out) = out {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let path = PathBuf::from(text.trim());
+            if !path.as_os_str().is_empty() {
+                return path.canonicalize().unwrap_or(path);
+            }
+        }
+    }
+    here.join("..").canonicalize().unwrap_or(here)
 }
 
 /// Every markdown file a reader or a builder is pointed at.
@@ -246,12 +266,13 @@ fn every_package_the_documentation_names_is_in_the_workspace() {
 #[test]
 fn every_relative_link_points_inside_this_repository() {
     let root = repo();
+    let repository = repository_root();
     let mut wrong = Vec::new();
     for page in documents(&root) {
         let here = page.parent().unwrap_or(&root).to_path_buf();
         for target in links(&read(&page)) {
             let joined = normalise(&here.join(&target));
-            if !joined.starts_with(&root) {
+            if !joined.starts_with(&repository) {
                 wrong.push(format!(
                     "{}: [{target}] leaves the repository",
                     page.display()

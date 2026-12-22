@@ -1,34 +1,25 @@
 //! The manifests, checked the way the code is.
 //!
-//! Two facts about this repository were true, load-bearing, and asserted by
-//! nothing:
+//! Two facts about this repository are true, load-bearing, and asserted by
+//! nothing unless this file does:
 //!
-//! 1. **A clone of it builds.** It did not. `girsa-source`, `girsa-ksav` and
-//!    `girsa-post` were `path = "../../../sefer-crates/crates/…"` — resolved
-//!    from `ksav/engine/`, that is a *sibling of the checkout root*. There is no
-//!    submodule, no `[patch]`, no vendor directory and no `.cargo/config.toml`
-//!    in the repository, so `git clone ksav && cargo build` failed inside
-//!    `cargo metadata`, before a compiler ran, naming a directory the reader had
-//!    never heard of. Both workflows carried an extra `actions/checkout` to fake
-//!    the desk layout; `ci.yml`'s very first run is the record of what happens
-//!    without it. Not one `.md` file in the repository contained the string
-//!    "sefer-crates".
+//! 1. **A clone of it builds.** The shared crates used to be reached by a
+//!    sibling path or, later, a git pin. In the one source tree they live at
+//!    `sefer-crates/`, inside this repository, and every `girsa-*` dependency is
+//!    a path dependency that resolves there. A path that leaves the repository
+//!    is a clone that fails in `cargo metadata`, before a compiler runs.
 //!
-//! 2. **One product compiles one sefer-crates.** With path dependencies that was
-//!    free — one directory, one copy, nothing to keep in step. Pinning by commit
-//!    buys the clone, and the bill is that the SHA is now written out in two
-//!    manifests, `engine/Cargo.toml` and `app/src-tauri/Cargo.toml`. The desktop
-//!    binary links both of them. Two revs would give it two `girsa-post`s — the
-//!    engine's loopback desk and the shell's deep-link parser disagreeing about
-//!    the wire between them, which is the exact failure the shared crate exists
-//!    to prevent, arriving through the fix for something else.
+//! 2. **One product compiles one sefer-crates.** The desktop binary links the
+//!    engine and the Tauri shell together, so both manifests must point at the
+//!    same `sefer-crates/crates/…` paths. Two copies would give it two
+//!    `girsa-post`s — the engine's loopback desk and the shell's deep-link
+//!    parser disagreeing about the wire between them.
 //!
-//! So: every `girsa-*` dependency anywhere in the tree is a git dependency on
-//! sefer-crates, every one names the same commit, every lock file records that
-//! commit, no path dependency escapes the repository, and the documentation says
-//! so. A `path = "../../../…"` restored by a helpful hand, a bumped rev in one
-//! manifest and not the other, or a stale lock file each turn this file red by
-//! name.
+//! So: every `girsa-*` dependency in Ksav's tree is a path dependency inside
+//! this repository, every path exists, the lock files record no git pin for
+//! sefer-crates, and the documentation says so. A path restored to a sibling
+//! checkout, a git `rev` left behind, or a stale lock file each turn this file
+//! red by name.
 //!
 //! # What this reads and what it does not
 //!
@@ -36,8 +27,8 @@
 //! toml dependency and adding one to assert five lines would be a worse trade
 //! than the parse is worth. The cost is that a dependency written as a
 //! multi-line `[dependencies.girsa-post]` table would be invisible here. That is
-//! why `every_girsa_dependency_is_accounted_for` counts them: four is the number
-//! this repository has, and a fifth written in a shape this file cannot read
+//! why `every_girsa_dependency_is_accounted_for` counts them: six is the number
+//! this tree has, and a fifth own line written in a shape this file cannot read
 //! fails the count rather than passing silently.
 
 mod common;
@@ -47,16 +38,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Every `Cargo.toml` and `Cargo.lock` in the tree.
+/// Every `Cargo.toml` and `Cargo.lock` under `root`.
 ///
 /// The floor is here rather than in each caller because the callers are loops:
-/// `no_path_dependency_escapes_the_repository` walked every manifest looking for
-/// a `path = "…"` that leaves the repository, and an empty list meant it found
-/// none and passed. That is the test guarding the exact defect that made every
-/// Rust job in `ci.yml` fail at `cargo metadata` — so a version of it that goes
-/// quiet when the walk stops working is worse than not having it. `named` is
+/// an empty list meant a check passed by examining no files at all. `named` is
 /// deliberately tolerant of a directory it cannot read; the caller who knows
-/// what "none" would mean is the one that gets to say so.
+/// what "none" would mean is the one who gets to say so.
 fn manifests(root: &Path, name: &str) -> Vec<PathBuf> {
     let found = named(root, name);
     assert!(
@@ -69,10 +56,10 @@ fn manifests(root: &Path, name: &str) -> Vec<PathBuf> {
 }
 
 /// `girsa-source = { … }` — the dependency lines this file is about, as
-/// (manifest, crate name, the rest of the line).
+/// (manifest, crate name, the rest of the line), restricted to Ksav's tree.
 fn girsa_lines(root: &Path) -> Vec<(PathBuf, String, String)> {
     let mut out = Vec::new();
-    for manifest in manifests(root, "Cargo.toml") {
+    for manifest in manifests(&root.join("ksav"), "Cargo.toml") {
         for line in uncommented(&manifest).lines() {
             let line = line.trim();
             let Some((name, rest)) = line.split_once('=') else {
@@ -87,19 +74,15 @@ fn girsa_lines(root: &Path) -> Vec<(PathBuf, String, String)> {
     out
 }
 
-/// The commit every shared crate is pinned to, read from `engine/Cargo.toml` —
-/// the manifest that owns the decision.
-fn pinned_rev(root: &Path) -> String {
-    let engine = root.join("ksav").join("engine").join("Cargo.toml");
-    let text = uncommented(&engine);
-    let line = text
-        .lines()
-        .find(|l| l.trim_start().starts_with("girsa-source"))
-        .expect("engine/Cargo.toml declares girsa-source");
-    field(line, "rev").expect("girsa-source is pinned by rev")
-}
-
-const SEFER_CRATES: &str = "https://github.com/SYKhayyat/sefer-crates";
+/// The six shared-crate dependency lines Ksav owns, and the five crates they
+/// name (girsa-post is named by both the engine and the Tauri shell).
+const SHARED: [&str; 5] = [
+    "girsa-hebrew",
+    "girsa-ksav",
+    "girsa-post",
+    "girsa-ref",
+    "girsa-source",
+];
 
 #[test]
 fn no_path_dependency_escapes_the_repository() {
@@ -118,11 +101,10 @@ fn no_path_dependency_escapes_the_repository() {
             assert!(
                 resolved.starts_with(&root),
                 "{}: `path = \"{value}\"` resolves to {}, outside the repository.\n\
-                 A clone would fail in `cargo metadata`, before a compiler runs, naming a \n\
-                 directory the reader has never heard of — which is exactly how this \n\
-                 repository could not build itself. Depend on it by git and rev instead; \n\
-                 see the note above the girsa dependencies in ksav/engine/Cargo.toml, and \n\
-                 .cargo/config.toml.example for editing both halves at once.",
+                 A clone would fail in `cargo metadata`, before a compiler runs, naming a\n\
+                 directory the reader has never heard of. Depend on a crate inside this\n\
+                 repository by path; see the note above the girsa dependencies in\n\
+                 ksav/engine/Cargo.toml.",
                 manifest.strip_prefix(&root).unwrap_or(&manifest).display(),
                 resolved.display(),
             );
@@ -144,16 +126,7 @@ fn every_girsa_dependency_is_accounted_for() {
     // stored in Ksav documents, so when upstream re-segments a text the pen is
     // the one holding the old name. Like `girsa-hebrew` before it, it was
     // already in the binary through `girsa-source` and reachable from nothing
-    // here — and unlike it, the type nobody could reach (`RedirectTable`) had
-    // no consumer in *either* application. See `post::Refreshing`.
-    //
-    // `girsa-hebrew` is the newest and the only one in the **unconditional**
-    // block: the other three are the loopback to Girsa and are gated to native
-    // builds, while this one is character tables the speller needs in a browser
-    // tab as much as on a desktop. It was already resolved in `Cargo.lock`
-    // through `girsa-source` → `girsa-ref` before it was ever named here, which
-    // is how `spell/hebrew.rs` came to hand-write a rule that was compiled into
-    // the same binary and wrong.
+    // here.
     assert_eq!(
         found.len(),
         6,
@@ -170,50 +143,46 @@ fn every_girsa_dependency_is_accounted_for() {
     );
     assert_eq!(
         names,
-        [
-            "girsa-hebrew",
-            "girsa-ksav",
-            "girsa-post",
-            "girsa-ref",
-            "girsa-source",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect::<BTreeSet<_>>(),
+        SHARED
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<BTreeSet<_>>(),
     );
 }
 
 #[test]
 fn one_product_compiles_one_sefer_crates() {
     let root = root();
-    let mut revs = BTreeSet::new();
+    let expected_root = root.join("sefer-crates").join("crates");
     let mut versions = BTreeSet::new();
 
     for (manifest, name, rest) in girsa_lines(&root) {
         let shown = manifest.strip_prefix(&root).unwrap_or(&manifest).display();
-        let git = field(&rest, "git").unwrap_or_else(|| {
-            panic!(
-                "{shown}: {name} is not a git dependency — see the note in ksav/engine/Cargo.toml"
-            )
+        assert!(
+            field(&rest, "git").is_none() && field(&rest, "rev").is_none(),
+            "{shown}: {name} is still a git/rev dependency — see the note in \
+             ksav/engine/Cargo.toml. The shared crates live at sefer-crates/ \
+             in this repository and are reached by path."
+        );
+        let path = field(&rest, "path").unwrap_or_else(|| {
+            panic!("{shown}: {name} has no path — it must point inside this repository")
         });
+        let manifest_dir = manifest.parent().expect("a manifest has a directory");
+        let resolved = normalise(&manifest_dir.join(&path));
+        let expected = expected_root.join(&name);
         assert_eq!(
-            git, SEFER_CRATES,
-            "{shown}: {name} points at {git}, not the shared repository",
+            resolved,
+            expected,
+            "{shown}: {name} points at {}, not {} — both manifests must reach \
+             the one sefer-crates tree in this repository",
+            resolved.display(),
+            expected.display(),
         );
-        let rev = field(&rest, "rev")
-            .unwrap_or_else(|| panic!("{shown}: {name} names no rev, so it is not pinned"));
-        assert_eq!(
-            rev.len(),
-            40,
-            "{shown}: {name} is pinned to `{rev}`, which is not a full commit SHA. \n\
-             A branch or a short rev is not a pin.",
+        assert!(
+            resolved.join("Cargo.toml").is_file(),
+            "{shown}: {name} points at {}, which is not a crate directory",
+            resolved.display()
         );
-        assert!(rev.chars().all(|c| c.is_ascii_hexdigit()));
-        revs.insert(rev);
-
-        // The exact-version requirement is kept beside the rev on purpose: a
-        // commit whose manifests say a different version should be a resolution
-        // error, not a surprise at the first behaviour difference.
         let version = field(&rest, "version")
             .unwrap_or_else(|| panic!("{shown}: {name} has no version requirement"));
         assert!(
@@ -222,92 +191,72 @@ fn one_product_compiles_one_sefer_crates() {
         );
         versions.insert(version);
     }
-
-    assert_eq!(
-        revs.len(),
-        1,
-        "the shared crates are pinned to {} different commits: {revs:?}.\n\
-         The desktop binary links the engine and the Tauri shell together, so two \n\
-         revs put two girsa-posts in one process — the loopback desk and the \n\
-         deep-link parser disagreeing about the wire between them, which is the \n\
-         failure the shared crate exists to prevent.",
-        revs.len(),
-    );
     assert_eq!(versions.len(), 1, "one version, not {versions:?}");
 }
 
 #[test]
-fn the_lock_files_record_the_pin() {
+fn the_lock_files_record_the_path_dependencies() {
     let root = root();
-    let rev = pinned_rev(&root);
-    let locks = manifests(&root, "Cargo.lock");
+    let locks = manifests(&root.join("ksav"), "Cargo.lock");
     assert!(!locks.is_empty(), "the lock files are committed");
-
     let mut seen = 0;
     for lock in locks {
-        let text = fs::read_to_string(&lock).expect("a lock file is readable");
-        for line in text.lines() {
+        let body = fs::read_to_string(&lock).expect("a lock file is readable");
+        for line in body.lines() {
             let line = line.trim();
-            if !line.starts_with("source = \"git+") || !line.contains("sefer-crates") {
-                continue;
-            }
-            seen += 1;
             assert!(
-                line.contains(&rev),
-                "{}: a shared crate is locked to a commit the manifests do not name.\n\
-                 Locked: {line}\n\
-                 Pinned: {rev}\n\
-                 Run `cargo update` in each Rust tree after bumping the rev.",
+                !line.contains("sefer-crates"),
+                "{}: a lock file still records a git source for the shared \
+                 crates.\nLocked: {line}\nThe manifests reach them by path now, \
+                 so run `cargo metadata` (or any build) here to refresh the lock.",
                 lock.strip_prefix(&root).unwrap_or(&lock).display(),
             );
+            if let Some(name) = line
+                .strip_prefix("name = \"")
+                .and_then(|rest| rest.strip_suffix('"'))
+            {
+                if SHARED.contains(&name) {
+                    seen += 1;
+                }
+            }
         }
     }
     // Cargo.lock is target-independent, so the wasm tree records the shared
     // crates too even though `cfg(not(target_arch = "wasm32"))` keeps them out
-    // of the build. Three trees, five crates each (the two transitive ones
-    // included): a lock file that recorded none would mean a stale checkout.
+    // of the build. Three trees, and each records at least one: a lock file
+    // that recorded none would mean a stale checkout.
     assert!(
-        seen >= 5,
-        "only {seen} locked shared-crate entries across the lock files — expected \n\
-         every tree to record the pin",
+        seen >= SHARED.len(),
+        "only {seen} locked shared-crate entries across the Ksav lock files — \
+         expected every Ksav tree to record the path dependencies"
     );
 }
 
 #[test]
 fn the_dependency_is_documented() {
     let root = root();
-    // The finding this file exists for was not that the layout was wrong. It was
-    // that the layout was wrong *and nothing said so*: the Develop section handed
-    // the reader `cargo run --manifest-path engine/Cargo.toml -- serve`, which
-    // could not work, and no page anywhere named the reason.
     let readme = root.join("ksav").join("README.md");
     let text = fs::read_to_string(&readme).expect("ksav/README.md exists");
     let design_text =
         fs::read_to_string(root.join("ksav").join("DESIGN.md")).expect("ksav/DESIGN.md exists");
 
-    // The README must say there is a second repository, and say where the rest of
-    // the story is. The detail moved to `DESIGN.md` when the README was split
-    // (903 lines, two to one against the reader who came to use the thing), and
-    // this assertion followed it rather than being relaxed: the finding was never
-    // "these four strings are in this file", it was that the build depends on a
-    // second repository *and nothing said so*.
-    //
-    // `## The shared crates` and not the bare phrase: that also appears in
-    // cross-references, so the loose form passed with the section renamed out
-    // from under it — caught by mutation.
+    // The README must say there is a shared crate tree, and say where the rest
+    // of the story is. The detail moved to `DESIGN.md` when the README was
+    // split (903 lines, two to one against the reader who came to use the
+    // thing), and this assertion followed it rather than being relaxed.
     for claim in ["## The shared crates", "sefer-crates", "DESIGN.md"] {
         assert!(
             text.contains(claim),
-            "ksav/README.md no longer mentions `{claim}`. The build depends on a \n\
-             second repository; a reader who does not know that finds out from a \n\
-             cargo error message.",
+            "ksav/README.md no longer mentions `{claim}`. The shared crates are \
+             part of this source tree; a reader who does not know that finds out \
+             from a cargo error message.",
         );
     }
     // And the page it sends them to carries what they have to do about it.
     for claim in [
         "## The shared crates",
         ".cargo/config.toml.example",
-        "git = \"https://github.com/SYKhayyat/sefer-crates\"",
+        "path = \"../../sefer-crates/crates/",
     ] {
         assert!(
             design_text.contains(claim),
@@ -319,14 +268,14 @@ fn the_dependency_is_documented() {
     let example = root.join(".cargo").join("config.toml.example");
     assert!(
         example.exists(),
-        ".cargo/config.toml.example is what the README tells the reader to copy",
+        ".cargo/config.toml.example is the note the README/DESIGN point at",
     );
-    // And it must not have been committed as the live file, which would put the
-    // fresh-clone build straight back where it started.
+    // And it must not have been committed as the live file, which would put a
+    // machine-local path override back in front of the path dependencies.
     assert!(
         !root.join(".cargo").join("config.toml").exists() || is_ignored(&root),
-        ".cargo/config.toml exists and is not ignored — it names a directory layout \n\
-         that exists on one machine",
+        ".cargo/config.toml exists and is not ignored — it could change the \
+         dependency graph for a checkout that only meant to restore the shared crates",
     );
 }
 

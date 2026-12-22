@@ -53,6 +53,11 @@ const SKIP = new Set([
   // would forbid recording it.
   "decisions",
   "lamdan",
+  // The other trees in the one repository carry their own prohibitions (Girsa
+  // and sefer-crates each have their own file). Their paths are relative to
+  // their own roots, not this one.
+  "girsa",
+  "sefer-crates",
 ]);
 
 /** Every source file in the repository, with comments stripped. */

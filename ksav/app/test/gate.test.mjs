@@ -289,6 +289,55 @@ function commentsOf(file) {
 }
 
 /**
+ * The Ksav-owned jobs of the root CI workflow.
+ *
+ * The one repository runs Girsa's and sefer-crates' jobs beside Ksav's, and
+ * their commands belong to their own gates (`girsa/tools/verify.mjs`, the
+ * sefer-crates suite), not to `ksav/tools/gate.mjs`. The backward sweep below
+ * is about Ksav's gate being the only place a Ksav check command is written
+ * down, so it reads Ksav's jobs and leaves the other trees' jobs alone.
+ */
+const KSAV_CI_JOBS = new Set([
+  "app",
+  "engine",
+  "latex",
+  "fmt",
+  "macos",
+  "windows",
+  "wasm",
+  "acceptance",
+  "emacs",
+  "emacs-current",
+  "desktop",
+]);
+
+function ksavOnly(file, text) {
+  if (file !== ".github/workflows/ci.yml") return text;
+  const out = [];
+  let inJobs = false;
+  let keep = true;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^jobs:\s*$/.test(line)) {
+      inJobs = true;
+      keep = true;
+      out.push(line);
+      continue;
+    }
+    if (inJobs) {
+      if (/^\S/.test(line)) {
+        inJobs = false;
+        keep = true;
+      } else {
+        const job = /^ {2}([A-Za-z][\w-]*):\s*$/.exec(line);
+        if (job) keep = KSAV_CI_JOBS.has(job[1]);
+      }
+    }
+    if (keep) out.push(line);
+  }
+  return out.join("\n");
+}
+
+/**
  * Every swept line, with the file it came from.
  *
  * Markdown contributes only its fenced blocks and YAML only its non-comment
@@ -298,7 +347,7 @@ function commentsOf(file) {
 function sweptLines() {
   const out = [];
   for (const file of sweptFiles()) {
-    const text = readFileSync(path.join(ROOT, file), "utf8");
+    const text = ksavOnly(file, readFileSync(path.join(ROOT, file), "utf8"));
     const lines = file.endsWith(".md")
       ? fencedLines(text)
       : codeLines(text, commentsOf(file));

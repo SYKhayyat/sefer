@@ -26,7 +26,27 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
-        .expect("the repository root resolves")
+        .expect("Girsa's workspace root resolves")
+}
+
+/// The root of the one git repository, which is where `.github/workflows`
+/// lives now that Girsa is a subdirectory of it.
+fn repository_root() -> PathBuf {
+    let here = repo();
+    let out = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(&here)
+        .output();
+    if let Ok(out) = out {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            let path = PathBuf::from(text.trim());
+            if !path.as_os_str().is_empty() {
+                return path.canonicalize().unwrap_or(path);
+            }
+        }
+    }
+    here.join("..").canonicalize().unwrap_or(here)
 }
 
 fn read(root: &Path, name: &str) -> String {
@@ -230,7 +250,7 @@ fn a_list_that_reaches_the_caches_reaches_companions() {
 #[test]
 fn the_release_tools_archive_packs_every_step_of_the_shelf_build() {
     let root = repo();
-    let ci = read(&root, ".github/workflows/ci.yml");
+    let ci = read(&repository_root(), ".github/workflows/ci.yml");
     let start = ci
         .find("- name: The corpus tools")
         .expect("ci.yml has the corpus tools step");
