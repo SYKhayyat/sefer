@@ -169,8 +169,7 @@ impl Places {
             let coordinates = match (entry.latitude, entry.longitude) {
                 (None, None) => None,
                 (Some(latitude), Some(longitude)) => {
-                    if !(-90.0..=90.0).contains(&latitude)
-                        || !(-180.0..=180.0).contains(&longitude)
+                    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude)
                     {
                         return Err(Refused::OffTheMap {
                             at,
