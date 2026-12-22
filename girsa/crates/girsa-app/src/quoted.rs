@@ -36,8 +36,17 @@
 //! A line that cites a whole siman, or a daf, can have links into several
 //! places inside it. All of them are listed under the one citation, in the
 //! order the panel lists them, and none is chosen (BUILDER.md rule 6).
+//!
+//! # The other direction
+//!
+//! [`cited_by`] is the same relation read backwards: given a place, the works
+//! whose units carry a link to it that claims a citation. The words of a line
+//! tell where a citation sits; this half needs no words and reads the incoming
+//! half of the graph, so the reader who asks *who quotes this* gets the
+//! structured answer beside the phrase search.
 
 use girsa_corpus::segment::SegmentId;
+use girsa_corpus::standing::Standing;
 use girsa_link::{Anchor, EdgeType};
 use girsa_ref::{Lexicon, Ref};
 
@@ -84,6 +93,76 @@ impl Place {
     }
 }
 
+/// One work that cites a place, and the links that say so.
+#[derive(Debug, Clone)]
+pub struct Citing {
+    /// The work slug of the citing place.
+    pub work: String,
+    pub he_title: String,
+    pub en_title: String,
+    /// The citing links from this work, in the panel's own order.
+    pub links: Vec<Link>,
+}
+
+/// Who cites a place, from the graph's incoming half (#45).
+#[derive(Debug, Clone)]
+pub struct Citations {
+    /// One row per citing work, ordered by title and then slug.
+    pub works: Vec<Citing>,
+    /// The incoming half could not be read, as [`crate::links::Touching`] says
+    /// it: a work that cites this place may be missing.
+    pub incoming_unknown: bool,
+    pub incoming_damaged: bool,
+}
+
+/// The works that carry a citation of this place.
+///
+/// The reverse of [`in_the_words`]: there the words name a place and the
+/// graph holds a link to it; here the place is given and the graph answers
+/// who has a unit pointing at it. A commentary's **anchor** — the
+/// `comments-on` relation, what the unit is *on* — is not a citation and is
+/// left out, as is a claimed `parallel-to`; every other kind says one text
+/// uses this one as a source, including `references`, the untyped catch-all,
+/// which is kept and shown as the weak claim it is.
+///
+/// `at` is a [`Standing`], so a place that upstream pushed down, folded or
+/// deleted is asked about under every name its words have carried, and the
+/// far end of each row is named where it stands today by [`crate::links`].
+#[must_use]
+pub fn cited_by(shelf: &Shelf, at: &Standing) -> Citations {
+    let found = crate::links::touching(shelf, shelf.repairs(), at);
+    let mut works: Vec<Citing> = Vec::new();
+    for link in found.links {
+        // Incoming half only: this place is the `to` end of the row. A link
+        // the reader rejected is not a statement any more, and the anchor and
+        // the parallel relation are not citations.
+        if link.outgoing || link.repaired.rejected || !cites(link.repaired.edge.edge_type) {
+            continue;
+        }
+        if let Some(row) = works.iter().position(|one| one.work == link.work) {
+            works[row].links.push(link);
+        } else {
+            works.push(Citing {
+                work: link.work.clone(),
+                he_title: link.he_title.clone(),
+                en_title: link.en_title.clone(),
+                links: vec![link],
+            });
+        }
+    }
+    works.sort_by(|a, b| a.he_title.cmp(&b.he_title).then_with(|| a.work.cmp(&b.work)));
+    Citations {
+        works,
+        incoming_unknown: found.incoming_unknown,
+        incoming_damaged: found.incoming_damaged,
+    }
+}
+
+/// Whether a link of this kind is a citation of the place it names.
+fn cites(kind: EdgeType) -> bool {
+    !matches!(kind, EdgeType::CommentsOn | EdgeType::ParallelTo)
+}
+
 /// The citations in `drawn` that a link of this line stands behind.
 ///
 /// `drawn` is the line with its markup out, which is the text a reader sees
@@ -96,52 +175,35 @@ pub fn in_the_words(shelf: &Shelf, lexicon: &Lexicon, drawn: &str, links: &[Link
         return Vec::new();
     }
     let mut out = Vec::new();
-    for cited in crate::linkify(lexicon, &unbracketed(drawn)) {
-        let Ok(reference) = cited.reference.parse::<Ref>() else {
+    for cited in crate::citing::offered(lexicon, &unbracketed(drawn)) {
+        // A title two seforim share is settled only when exactly one of its
+        // readings has a link of this line behind it. Two readings with links
+        // are still an ambiguity and stay ink (BUILDER.md rule 6).
+        let mut chosen: Option<(Ref, Vec<Place>)> = None;
+        let mut ambiguous = false;
+        for says in cited.references {
+            let Ok(reference) = says.parse::<Ref>() else {
+                continue;
+            };
+            let places = places_for(shelf, links, &reference);
+            if places.is_empty() {
+                continue;
+            }
+            if let Some((chosen_ref, _)) = &chosen {
+                if chosen_ref == &reference {
+                    continue;
+                }
+                ambiguous = true;
+                break;
+            }
+            chosen = Some((reference, places));
+        }
+        if ambiguous {
+            continue;
+        }
+        let Some((reference, places)) = chosen else {
             continue;
         };
-        let slug = reference.work_slug();
-        // A chelek named in words is the slug the ids carry, as `Open::at`
-        // reads it.
-        let address = shelf.sections(&slug).slugged(reference.from());
-        let spelled: Vec<&str> = address
-            .levels()
-            .iter()
-            .map(|level| level.as_str())
-            .collect();
-
-        let mut places: Vec<Place> = Vec::new();
-        for link in links {
-            // A link the reader rejected is not a statement any more.
-            if link.repaired.rejected {
-                continue;
-            }
-            let stored = stored_far_end(link);
-            if stored.from.work() != slug || !inside(stored.from.path(), &spelled) {
-                continue;
-            }
-            // Two rows of the export for one pair of places are one place.
-            let at = link.other.from.to_string();
-            if places.iter().any(|place| place.at.to_string() == at) {
-                continue;
-            }
-            places.push(Place {
-                edge: girsa_link::repair::name_of(
-                    link.repaired
-                        .shipped
-                        .as_ref()
-                        .unwrap_or(&link.repaired.edge),
-                ),
-                kind: link.repaired.edge.edge_type,
-                at: link.other.from.clone(),
-                said: link.said(),
-                gone: link.gone,
-                moved: !link.gone && !inside(link.other.from.path(), &spelled),
-            });
-        }
-        if places.is_empty() {
-            continue;
-        }
         // The comma after a mekor is the sentence's. The resolver reads past
         // it, so it comes back inside the range.
         let mut words: String = drawn
@@ -156,11 +218,56 @@ pub fn in_the_words(shelf: &Shelf, lexicon: &Lexicon, drawn: &str, links: &[Link
             from: cited.from,
             to: cited.from + words.chars().count(),
             words,
-            says: cited.reference,
+            says: reference.to_string(),
             places,
         });
     }
     out
+}
+
+/// The places on this line that a link holds inside the address `reference`
+/// spells.
+fn places_for(shelf: &Shelf, links: &[Link], reference: &Ref) -> Vec<Place> {
+    let slug = reference.work_slug();
+    // A chelek named in words is the slug the ids carry, as `Open::at`
+    // reads it.
+    let address = shelf.sections(&slug).slugged(reference.from());
+    let spelled: Vec<&str> = address
+        .levels()
+        .iter()
+        .map(|level| level.as_str())
+        .collect();
+
+    let mut places: Vec<Place> = Vec::new();
+    for link in links {
+        // A link the reader rejected is not a statement any more.
+        if link.repaired.rejected {
+            continue;
+        }
+        let stored = stored_far_end(link);
+        if stored.from.work() != slug || !inside(stored.from.path(), &spelled) {
+            continue;
+        }
+        // Two rows of the export for one pair of places are one place.
+        let at = link.other.from.to_string();
+        if places.iter().any(|place| place.at.to_string() == at) {
+            continue;
+        }
+        places.push(Place {
+            edge: girsa_link::repair::name_of(
+                link.repaired
+                    .shipped
+                    .as_ref()
+                    .unwrap_or(&link.repaired.edge),
+            ),
+            kind: link.repaired.edge.edge_type,
+            at: link.other.from.clone(),
+            said: link.said(),
+            gone: link.gone,
+            moved: !link.gone && !inside(link.other.from.path(), &spelled),
+        });
+    }
+    places
 }
 
 /// The far end of a link under the name its row was written with.

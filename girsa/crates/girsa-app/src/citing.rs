@@ -31,7 +31,7 @@
 //! read, so a citation typed into a note stayed dead text on the one surface
 //! that shows it. `girsa_desk::linkify` is still that path — it re-exports this.
 
-use girsa_ref::{resolve, Lexicon, Resolution};
+use girsa_ref::{resolve, Lexicon, Ref, Resolution};
 
 /// A citation found in prose, and where it is.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -52,16 +52,86 @@ pub struct Linked {
 /// linkify linear in the length of the prose rather than quadratic.
 const ADDRESS_WORDS: usize = 6;
 
+/// How much of a resolvable citation the scanner keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Breadth {
+    /// One work only — what [`linkify`] has always meant.
+    Certain,
+    /// Every work the words can mean, kept apart so a caller with evidence
+    /// can settle the choice. Nothing here chooses.
+    Any,
+}
+
+/// A citation the words can be read as, with every reading they allow.
+///
+/// Not a link. This is what a caller that holds something stronger than the
+/// words — the graph, for `girsa_app::quoted` — may narrow by, and it is never
+/// shown to a reader as a citation on its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Offered {
+    /// Where it sits in the text, in **characters**.
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    /// The citation as it was written.
+    pub(crate) text: String,
+    /// Every ref the words can name, one per work when the title is shared.
+    pub(crate) references: Vec<String>,
+}
+
+/// One citation the scanner found.
+struct Scanned {
+    take: usize,
+    from: usize,
+    to: usize,
+    text: String,
+    references: Vec<String>,
+}
+
 /// Find the citations in a piece of prose — **the ones that are certain**.
 ///
 /// See the module note for the three rules. What this returns is safe to turn
 /// into links; everything else is left as somebody's words.
 #[must_use]
 pub fn linkify(lexicon: &Lexicon, prose: &str) -> Vec<Linked> {
+    scanned(lexicon, prose, Breadth::Certain)
+        .into_iter()
+        .filter_map(|found| {
+            let reference = found.references.into_iter().next()?;
+            Some(Linked {
+                from: found.from,
+                to: found.to,
+                text: found.text,
+                reference,
+            })
+        })
+        .collect()
+}
+
+/// The same scanner, keeping every reading of a title two seforim share.
+///
+/// `linkify` drops those on purpose: in prose, with nothing else in hand,
+/// ambiguity is a reason to leave ink alone. A caller that already has the
+/// line's links can see which sefer the linker meant, and this is the list it
+/// narrows. Every rule of [`linkify`] still applies — an address, all
+/// numbered, a prefix peeled only when what is left resolves.
+#[must_use]
+pub(crate) fn offered(lexicon: &Lexicon, prose: &str) -> Vec<Offered> {
+    scanned(lexicon, prose, Breadth::Any)
+        .into_iter()
+        .map(|found| Offered {
+            from: found.from,
+            to: found.to,
+            text: found.text,
+            references: found.references,
+        })
+        .collect()
+}
+
+fn scanned(lexicon: &Lexicon, prose: &str, breadth: Breadth) -> Vec<Scanned> {
     let words: Vec<(usize, &str)> = word_positions(prose);
     let longest = lexicon.longest_variant_words() + ADDRESS_WORDS;
 
-    let mut out: Vec<Linked> = Vec::new();
+    let mut out: Vec<Scanned> = Vec::new();
     let mut at = 0;
     while at < words.len() {
         let mut taken = None;
@@ -105,62 +175,97 @@ pub fn linkify(lexicon: &Lexicon, prose: &str) -> Vec<Linked> {
 
             // A leading prefix letter is how citations are written in prose:
             // *וכתב בשו"ע* is the commonest shape there is. Peeled only from
-            // the first word, and only when what is left resolves exactly —
-            // the rules below still have to hold, so this widens where a
-            // citation is found and never what it is found to be.
+            // the first word, and only when what is left resolves — the rules
+            // below still have to hold, so this widens where a citation is
+            // found and never what it is found to be.
             let mut found = None;
             for (candidate, removed) in readings {
-                let (offset, reading) = match resolve(lexicon, candidate.trim()) {
-                    Resolution::Exact(_) => (0, candidate.clone()),
-                    _ => match peel(candidate.trim()) {
-                        Some(peeled) => (1, peeled),
-                        None => continue,
-                    },
-                };
-                let Resolution::Exact(reference) = resolve(lexicon, &reading) else {
+                let Some((offset, reading, references)) = reading(lexicon, &candidate, breadth)
+                else {
                     continue;
                 };
-                // Rule 2: a bare title in prose is a subject, not a mekor.
-                if reference.from().is_empty() {
-                    continue;
-                }
-                // Rule 3: in prose, a mekor is a title and numbers. Anything
-                // else is the resolver reading the rest of the sentence as a
-                // section name. Checked before taking the candidate: a full
-                // stop is read as an amud by the resolver and leaves a named
-                // level, and stopping there would never try the trimmed reading.
-                let numbered = |address: &girsa_ref::Address| {
-                    address.levels().iter().all(girsa_ref::Level::is_numbered)
-                };
-                if !numbered(reference.from()) || reference.to().is_some_and(|to| !numbered(to)) {
-                    continue;
-                }
-                found = Some((offset, reading, reference, removed));
+                found = Some((offset, reading, references, removed));
                 break;
             }
-            let Some((offset, reading, reference, removed)) = found else {
+            let Some((offset, reading, references, removed)) = found else {
                 continue;
             };
-            taken = Some((
+            taken = Some(Scanned {
                 take,
-                Linked {
-                    from: start + offset,
-                    to: end - removed,
-                    text: reading,
-                    reference: reference.to_string(),
-                },
-            ));
+                from: start + offset,
+                to: end - removed,
+                text: reading,
+                references,
+            });
             break;
         }
         match taken {
-            Some((take, linked)) => {
-                out.push(linked);
-                at += take;
+            Some(found) => {
+                at += found.take;
+                out.push(found);
             }
             None => at += 1,
         }
     }
     out
+}
+
+/// One reading of a candidate phrase: the refs it names and where the citation
+/// starts in the candidate.
+fn reading(
+    lexicon: &Lexicon,
+    candidate: &str,
+    breadth: Breadth,
+) -> Option<(usize, String, Vec<String>)> {
+    let trimmed = candidate.trim();
+    let initial = resolve(lexicon, trimmed);
+    let (offset, reading, second) = match &initial {
+        Resolution::Exact(_) => (0usize, trimmed.to_string(), None),
+        Resolution::Ambiguous(_) if breadth == Breadth::Any => (0usize, trimmed.to_string(), None),
+        _ => {
+            let peeled = peel(trimmed)?;
+            let second = resolve(lexicon, &peeled);
+            if matches!(second, Resolution::Unresolved) {
+                return None;
+            }
+            (1usize, peeled, Some(second))
+        }
+    };
+    let resolution = second.unwrap_or(initial);
+    let resolution = match (breadth, resolution) {
+        (Breadth::Certain, Resolution::Ambiguous(_)) => return None,
+        (_, resolution) => resolution,
+    };
+    let refs = match resolution {
+        Resolution::Exact(reference) => vec![reference],
+        Resolution::Ambiguous(references) => references,
+        Resolution::Unresolved => return None,
+    };
+    // Rule 2: a bare title in prose is a subject, not a mekor. Rule 3: in
+    // prose, a mekor is a title and numbers. Anything else is the resolver
+    // reading the rest of the sentence as a section name, which is right when
+    // somebody typed a citation and wrong for a commentary's prose.
+    let numbered = |reference: &Ref| {
+        let from_ok = !reference.from().is_empty()
+            && reference
+                .from()
+                .levels()
+                .iter()
+                .all(girsa_ref::Level::is_numbered);
+        let to_ok = reference
+            .to()
+            .is_none_or(|to| to.levels().iter().all(girsa_ref::Level::is_numbered));
+        from_ok && to_ok
+    };
+    let references: Vec<String> = refs
+        .into_iter()
+        .filter(numbered)
+        .map(|reference| reference.to_string())
+        .collect();
+    if references.is_empty() {
+        return None;
+    }
+    Some((offset, reading, references))
 }
 
 /// The same citation with a leading prefix letter taken off its first word.
@@ -261,6 +366,28 @@ mod tests {
         // the Tur, and a linkify that picked one would be wrong half the time
         // in a way nobody could see on the printed page.
         assert!(linkify(&lexicon(), "עיין או\"ח סימן א'").is_empty());
+    }
+
+    #[test]
+    fn an_ambiguous_citation_keeps_both_readings_for_a_caller_with_evidence() {
+        let found = offered(&lexicon(), "עיין או\"ח סימן א' סעיף ג'");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].references.len(), 2, "{found:?}");
+        assert!(
+            found[0]
+                .references
+                .contains(&"girsa:shulchan-arukh/orach-chayim/1:3".to_string()),
+            "{:?}",
+            found[0].references
+        );
+        assert!(
+            found[0]
+                .references
+                .contains(&"girsa:tur/orach-chayim/1:3".to_string()),
+            "{:?}",
+            found[0].references
+        );
+        assert_eq!(found[0].text, "או\"ח סימן א' סעיף ג'");
     }
 
     #[test]

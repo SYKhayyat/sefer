@@ -402,6 +402,27 @@ pub fn catalogue(writable: bool) -> Value {
             }
         },
         {
+            "name": "cited_by",
+            "title": "Who quotes this place",
+            "description": "\
+    The works whose units carry a citation of this place — the incoming half of the \
+    link graph, grouped by the work that cites it. A commentary's anchor on the \
+    place (`comments-on`) and a claimed parallel (`parallel-to`) are other relations \
+    and are not listed here; a row the reader rejected is not a statement any more. \
+    `kinds` names the strongest claim each work made, and `links` carries its citing \
+    rows in the panel's shape. `incoming_half_unknown` says the cache that answers \
+    the reverse direction has not been built, so an empty list is not *nobody cites \
+    this*; `incoming_half_damaged` says it exists and could not be used.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": max_limit()}
+                },
+                "required": ["id"]
+            }
+        },
+        {
             "name": "parallels",
             "title": "What somebody said is parallel to this line",
             "description": "\
@@ -868,6 +889,7 @@ pub fn call(server: &mut Server, params: &Value) -> Response {
         "shiurim" => shiurim(&args),
         "on_line" => on_line(server, &args),
         "links" => links(server, &args),
+        "cited_by" => cited_by(server, &args),
         "parallels" => parallels(server, &args),
         "compare" => compare(server, &args),
         "trace" => trace(server, &args),
@@ -1544,6 +1566,24 @@ fn on_line(server: &Server, args: &Value) -> Result<Value, String> {
     }))
 }
 
+/// One link row, in the shape both `links` and `cited_by` hand a caller.
+fn link_row(server: &Server, link: &girsa_app::links::Link) -> Value {
+    let mut row = named(server, &link.other.from);
+    // A place upstream deleted. The address its id still spells may be
+    // the address of the se'if that moved up into its place.
+    row["gone"] = json!(link.gone);
+    if link.gone {
+        row["address"] = json!("");
+    }
+    row["type"] = json!(link.repaired.edge.edge_type.as_str());
+    row["the_corpus_said"] = json!(link.repaired.edge.source_label);
+    row["asserts_something"] = json!(link.repaired.edge.edge_type.is_asserted());
+    row["outgoing"] = json!(link.outgoing);
+    row["confidence"] = json!(link.repaired.confidence());
+    row["direction"] = json!(link.repaired.edge.direction.as_str());
+    row
+}
+
 fn links(server: &Server, args: &Value) -> Result<Value, String> {
     let id = id_arg(args, "id")?;
     let limit = limit_of(args);
@@ -1559,22 +1599,7 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         .links
         .iter()
         .take(limit)
-        .map(|link| {
-            let mut row = named(server, &link.other.from);
-            // A place upstream deleted. The address its id still spells may be
-            // the address of the se'if that moved up into its place.
-            row["gone"] = json!(link.gone);
-            if link.gone {
-                row["address"] = json!("");
-            }
-            row["type"] = json!(link.repaired.edge.edge_type.as_str());
-            row["the_corpus_said"] = json!(link.repaired.edge.source_label);
-            row["asserts_something"] = json!(link.repaired.edge.edge_type.is_asserted());
-            row["outgoing"] = json!(link.outgoing);
-            row["confidence"] = json!(link.repaired.confidence());
-            row["direction"] = json!(link.repaired.edge.direction.as_str());
-            row
-        })
+        .map(|link| link_row(server, link))
         .collect();
     // The mekoros the line names in its own words, against every link on it
     // and not only the ones `limit` let through: a citation is held or it is
@@ -1623,6 +1648,53 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         "quoted": quoted,
         // No lexicon is not *this line names no mekor*.
         "quoted_read": lexicon.is_some(),
+    }))
+}
+
+/// The reverse direction of `links` (#45): which works cite this place.
+fn cited_by(server: &Server, args: &Value) -> Result<Value, String> {
+    let id = id_arg(args, "id")?;
+    let limit = limit_of(args);
+    let sefer = server
+        .sefer(id.work())
+        .map_err(|e| format!("{} will not open: {e}", id.work()))?;
+    let found = girsa_app::quoted::cited_by(&server.shelf, &sefer.standing(&id));
+    let total = found.works.len();
+    let shown: Vec<Value> = found
+        .works
+        .iter()
+        .take(limit)
+        .map(|work| {
+            let mut kinds: Vec<&str> = Vec::new();
+            for link in &work.links {
+                let name = link.repaired.edge.edge_type.as_str();
+                if !kinds.contains(&name) {
+                    kinds.push(name);
+                }
+            }
+            json!({
+                "sefer": work.work,
+                "he_title": work.he_title,
+                "en_title": work.en_title,
+                "kinds": kinds,
+                "links": work.links.iter().map(|link| {
+                    let mut row = link_row(server, link);
+                    row["yours"] = json!(link.repaired.mine);
+                    row
+                }).collect::<Vec<Value>>(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "at": named(server, &id),
+        "total": total,
+        "showing": shown.len(),
+        "not_shown": total.saturating_sub(shown.len()),
+        // The same distinction `links` makes: a missing cache is not an empty
+        // list, and a damaged one is a different problem again.
+        "incoming_half_unknown": found.incoming_unknown,
+        "incoming_half_damaged": found.incoming_damaged,
+        "cited_by": shown,
     }))
 }
 
