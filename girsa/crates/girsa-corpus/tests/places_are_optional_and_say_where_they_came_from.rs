@@ -1,0 +1,151 @@
+//! #46 — a commentator's place is optional data, with provenance when it is
+//! there and an honest absence when it is not.
+//!
+//! The corpus carries no geography. So this is a schema and a loader over a
+//! file, exercised here with clearly fake names and places: the test is what
+//! the loader refuses and what it carries, not real biography.
+
+// A panic in a test is a failure report.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::PathBuf;
+
+use girsa_corpus::places::{self, Answer, Coordinates, Places, Refused};
+
+const TWO_PEOPLE: &str = r#"{
+    "version": "2026-12-22",
+    "source": "a fake registry for this test",
+    "people": [
+        {"name": "Test Person", "place": "Exampleville", "latitude": 12.5, "longitude": -34.25},
+        {"name": "Another Person", "place": "Nowhere", "source": "another fake registry"}
+    ]
+}"#;
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("places-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory for the shelf");
+    dir
+}
+
+#[test]
+fn a_place_carries_its_source_and_edition_and_coordinates_are_optional() {
+    let file = Places::read(TWO_PEOPLE).expect("the file reads");
+    assert_eq!(file.len(), 2);
+
+    let first = file.of("Test Person").expect("in the file");
+    assert_eq!(first.place, "Exampleville");
+    assert_eq!(
+        first.coordinates,
+        Some(Coordinates {
+            latitude: 12.5,
+            longitude: -34.25,
+        })
+    );
+    assert_eq!(first.source, "a fake registry for this test");
+    assert_eq!(first.version, "2026-12-22");
+
+    let second = file.of("Another Person").expect("in the file");
+    assert_eq!(second.place, "Nowhere");
+    assert_eq!(second.coordinates, None, "no coordinates is a state");
+    assert_eq!(second.source, "another fake registry");
+    assert_eq!(second.version, "2026-12-22");
+}
+
+#[test]
+fn the_join_is_the_registers_key_and_no_nearer_name() {
+    // The fake name carries a gershayim in one spelling and an ASCII quote in
+    // the other, the way the register's own names do.
+    let file = Places::read(
+        r#"{"version":"1","source":"a fake registry","people":[
+            {"name":"אב״ג","place":"Nowhere"}
+        ]}"#,
+    )
+    .expect("reads");
+    assert!(file.of("אב\"ג").is_some(), "one man, two spellings");
+    assert!(file.of("אב").is_none(), "no fuzzy match");
+    assert!(file.of("Nobody").is_none());
+}
+
+#[test]
+fn a_file_that_cannot_say_where_it_came_from_is_refused() {
+    let no_version = r#"{"source": "x", "people": [{"name": "A", "place": "B"}]}"#;
+    assert_eq!(Places::read(no_version).unwrap_err(), Refused::NoVersion);
+
+    let no_source = r#"{"version": "1", "people": [{"name": "A", "place": "B"}]}"#;
+    assert_eq!(
+        Places::read(no_source).unwrap_err(),
+        Refused::NoSource { at: 1 }
+    );
+
+    let placeless = r#"{"version": "1", "source": "x", "people": [{"name": "A"}]}"#;
+    assert_eq!(
+        Places::read(placeless).unwrap_err(),
+        Refused::Placeless { at: 1 }
+    );
+
+    let nameless = r#"{"version": "1", "source": "x", "people": [{"name": " ", "place": "B"}]}"#;
+    assert_eq!(
+        Places::read(nameless).unwrap_err(),
+        Refused::Nameless { at: 1 }
+    );
+}
+
+#[test]
+fn half_a_coordinate_is_refused_and_two_places_under_one_name_are_both_named() {
+    let half = r#"{"version":"1","source":"x","people":[
+        {"name":"A","place":"B","latitude":10.0}
+    ]}"#;
+    assert_eq!(
+        Places::read(half).unwrap_err(),
+        Refused::HalfCoordinates { at: 1 }
+    );
+
+    let off = r#"{"version":"1","source":"x","people":[
+        {"name":"A","place":"B","latitude":91.0,"longitude":0.0}
+    ]}"#;
+    assert_eq!(
+        Places::read(off).unwrap_err(),
+        Refused::OffTheMap {
+            at: 1,
+            latitude: 91.0,
+            longitude: 0.0
+        }
+    );
+
+    let twice = r#"{"version":"1","source":"x","people":[
+        {"name":"אב״ג","place":"One"},
+        {"name":"אב\"ג","place":"Two"}
+    ]}"#;
+    let refused = Places::read(twice).unwrap_err();
+    assert!(matches!(refused, Refused::Twice { .. }), "{refused:?}");
+    assert!(refused.to_string().contains("Two"));
+}
+
+#[test]
+fn a_shelf_without_the_file_is_no_file_and_a_silent_file_is_not_that() {
+    let root = scratch("answers");
+    assert_eq!(places::answer(&root, "Test Person"), Answer::NoFile);
+
+    std::fs::write(root.join(places::FILE), TWO_PEOPLE).expect("the fake file writes");
+    assert!(matches!(
+        places::answer(&root, "Test Person"),
+        Answer::Told(_)
+    ));
+    assert_eq!(
+        places::answer(&root, "Nobody"),
+        Answer::Silent {
+            version: "2026-12-22".to_string(),
+            people: 2
+        }
+    );
+
+    // A refused file is its own state, not an empty answer.
+    std::fs::write(root.join(places::FILE), r#"{"people": []}"#).expect("the bad file writes");
+    assert!(matches!(
+        places::answer(&root, "Test Person"),
+        Answer::Unread { .. }
+    ));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

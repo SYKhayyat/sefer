@@ -173,16 +173,22 @@ fn a_shelf(built: &Built, with_lexicon: bool) -> (SegmentId, SegmentId) {
     girsa_corpus::import::write(&root, &mefaresh).expect("the mefaresh writes");
     let quoting = mefaresh.segments[0].id.clone();
 
-    let mut shard = girsa_link::store::Writer::default();
-    shard.push(&Edge {
+    let quote = Edge {
         from: Anchor::point(quoting.clone()),
         to: Anchor::point(third.clone()),
         edge_type: EdgeType::Quotes,
         method: Method::SefariaSeed,
         direction: girsa_link::Direction::NotRecorded,
         source_label: "quotation".into(),
-    });
+    };
+    let mut shard = girsa_link::store::Writer::default();
+    shard.push(&quote);
     shard.flush(&root).expect("the shard writes");
+    // The same row in the landing file, so the reverse direction can be asked
+    // of the place it lands on.
+    let mut landing = girsa_link::inbound::Writer::default();
+    landing.push(&quote);
+    landing.flush(&root).expect("the landing file writes");
     (quoting, third)
 }
 
@@ -351,4 +357,35 @@ fn a_corpus_with_no_lexicon_says_the_words_were_not_read() {
         json!(false),
         "an empty list here is not a line that names no mekor"
     );
+}
+
+#[test]
+fn a_place_is_told_which_works_cite_it() {
+    // #45's reverse index: the incoming half of the graph, grouped by work,
+    // and the anchor is not a citation.
+    let built = Built::new("cited-by");
+    let (_quoting, third) = a_shelf(&built, true);
+    let mut server = built.server();
+
+    let answer = tool(&mut server, "cited_by", json!({"id": third.to_string()}));
+    assert_eq!(answer["total"], json!(1), "{answer}");
+    assert_eq!(answer["showing"], json!(1), "{answer}");
+    assert_eq!(answer["not_shown"], json!(0), "{answer}");
+    assert_eq!(
+        answer["incoming_half_unknown"],
+        json!(false),
+        "the landing file was written, so an empty list would have meant something"
+    );
+    let works = answer["cited_by"].as_array().expect("a list of works");
+    assert_eq!(works.len(), 1, "{answer}");
+    assert_eq!(works[0]["sefer"], json!(MEFARESH));
+    assert_eq!(works[0]["kinds"], json!(["quotes"]));
+    let rows = works[0]["links"].as_array().expect("its citing rows");
+    assert_eq!(rows.len(), 1, "{answer}");
+    assert_eq!(rows[0]["sefer"], json!(MEFARESH));
+    assert_eq!(rows[0]["type"], json!("quotes"));
+    assert_eq!(rows[0]["outgoing"], json!(false));
+    assert_eq!(rows[0]["gone"], json!(false));
+    assert_eq!(rows[0]["yours"], json!(false));
+    assert_ne!(rows[0]["address"], json!(""));
 }

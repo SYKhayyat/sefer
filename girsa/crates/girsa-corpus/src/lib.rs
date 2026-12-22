@@ -121,6 +121,9 @@ pub mod mitzvot;
 // Counting them, and cutting them into places that anchors on the parent still
 // cover.
 pub mod oversized;
+// Where the people the register names were, where a file says so (#46). The
+// corpus carries no geography; coordinates are optional beside the place.
+pub mod places;
 // Three modules compose "what this answer could not see", each documented as
 // the only one, and what drifted was the separator and the number format
 // between them.

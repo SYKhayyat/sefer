@@ -23,7 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
-use girsa_app::quoted::{in_the_words, Quoted};
+use girsa_app::quoted::{cited_by, in_the_words, Quoted};
 use girsa_app::shelf::Shelf;
 use girsa_corpus::import::{ImportedWork, Previous, RawSegment, SegmentKind, Why};
 use girsa_corpus::segment::SegmentId;
@@ -1007,6 +1007,174 @@ fn a_fork_side_or_witness_that_moved_or_was_deleted_is_named_where_it_is() {
     assert!(seen.side.gone, "a deleted witness says it is gone");
     assert_eq!(seen.side.address, "");
     assert_eq!(seen.side.at, witness_at.to_string());
+
+    cleared(&root, &personal);
+}
+
+// The reverse direction (#45): given a place, the works whose units cite it.
+// The anchor is a different relation and is not listed, nor is a claim of
+// parallel; a row the reader rejected is not a statement any more.
+
+#[test]
+fn the_works_that_cite_a_place_are_its_citations_and_not_its_anchors() {
+    let root = scratch("cited-by");
+    let personal = scratch("cited-by-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let quoting = the_mefaresh(&root, LINE);
+
+    let edges = [
+        quotation(&quoting, &third),
+        Edge {
+            from: Anchor::point(quoting.clone()),
+            to: Anchor::point(third.clone()),
+            edge_type: EdgeType::CommentsOn,
+            method: Method::SefariaSeed,
+            direction: girsa_link::Direction::NotRecorded,
+            source_label: "commentary".into(),
+        },
+        Edge {
+            from: Anchor::point(quoting.clone()),
+            to: Anchor::point(third.clone()),
+            edge_type: EdgeType::ParallelTo,
+            method: Method::SefariaSeed,
+            direction: girsa_link::Direction::NotRecorded,
+            source_label: "parallel".into(),
+        },
+    ];
+    let mut writer = girsa_link::store::Writer::default();
+    let mut incoming = girsa_link::inbound::Writer::default();
+    for edge in &edges {
+        writer.push(edge);
+        incoming.push(edge);
+    }
+    writer.flush(&root).expect("the shard writes");
+    incoming.flush(&root).expect("the landing file writes");
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    let sefer = shelf.read(SEFER).expect("the sefer opens");
+    let found = cited_by(&shelf, &sefer.standing(&third));
+    assert!(
+        !found.incoming_unknown,
+        "the premise: the incoming half is an answer, not an unknown"
+    );
+    assert_eq!(found.works.len(), 1, "{:?}", found.works);
+    assert_eq!(found.works[0].work, MEFARESH);
+    assert_eq!(
+        found.works[0].links.len(),
+        1,
+        "only the citation, and not the anchor or the claimed parallel"
+    );
+    assert_eq!(
+        found.works[0].links[0].repaired.edge.edge_type,
+        EdgeType::Quotes
+    );
+    assert_eq!(found.works[0].links[0].other.from, quoting);
+
+    cleared(&root, &personal);
+}
+
+#[test]
+fn the_citation_index_follows_a_place_pushed_down() {
+    let root = scratch("cited-by-pushed");
+    let personal = scratch("cited-by-pushed-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let quoting = the_mefaresh(&root, LINE);
+    quote(&root, &quoting, &[&third]);
+
+    let after = import(
+        &root,
+        vec![
+            seif(1, FIRST),
+            seif(2, SECOND),
+            seif(
+                3,
+                "a se'if that upstream found missing and put back in its place",
+            ),
+            seif(4, THIRD),
+            seif(5, FOURTH),
+        ],
+    );
+    let now = id_saying(&after, THIRD);
+    assert_eq!(now.path(), ["1", "4"], "the premise: it is one place down");
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    let sefer = shelf.read(SEFER).expect("the sefer opens");
+    for asked in [&third, &now] {
+        let found = cited_by(&shelf, &sefer.standing(asked));
+        assert_eq!(
+            found.works.len(),
+            1,
+            "asked by {asked}: the citing work is still found: {:?}",
+            found.works
+        );
+        assert_eq!(found.works[0].links.len(), 1);
+        assert_eq!(
+            found.works[0].links[0].repaired.edge.edge_type,
+            EdgeType::Quotes
+        );
+        assert_eq!(found.works[0].links[0].other.from, quoting);
+    }
+
+    cleared(&root, &personal);
+}
+
+#[test]
+fn an_ambiguous_mekor_is_settled_when_only_one_sefer_has_the_link() {
+    // Two seforim share `או"ח`. In prose with nothing else in hand that is ink
+    // (linkify's own test); here the line has a link into one of them and none
+    // into the other, so the graph settles which the commentary meant.
+    const LINE_AMB: &str = "and so it is ruled (\u{05D0}\u{05D5}\"\u{05D7} \u{05E1}\u{05D9}\u{05DE}\u{05DF} \u{05D0}' \u{05E1}\u{05E2}\u{05D9}\u{05E3} \u{05D2}') for every man";
+    const VARIANT: &str = "\u{05D0}\u{05D5}\"\u{05D7}";
+    const WORDS: &str = "\u{05D0}\u{05D5}\"\u{05D7} \u{05E1}\u{05D9}\u{05DE}\u{05DF} \u{05D0}' \u{05E1}\u{05E2}\u{05D9}\u{05E3} \u{05D2}'";
+
+    let root = scratch("ambiguous");
+    let personal = scratch("ambiguous-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let quoting = the_mefaresh(&root, LINE_AMB);
+    quote(&root, &quoting, &[&third]);
+
+    let mut lexicon = girsa_ref::Lexicon::default();
+    lexicon.add(
+        girsa_ref::Work {
+            slug: SEFER.into(),
+            he_title: "Orach Chayim".into(),
+            en_title: "Orach Chayim".into(),
+        },
+        &[VARIANT],
+    );
+    lexicon.add(
+        girsa_ref::Work {
+            slug: "tur/orach-chayim".into(),
+            he_title: "Tur".into(),
+            en_title: "Tur".into(),
+        },
+        &[VARIANT],
+    );
+    assert!(
+        girsa_app::linkify(&lexicon, WORDS).is_empty(),
+        "the premise: with the words alone the citation names two seforim"
+    );
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    let mefaresh = shelf.read(MEFARESH).expect("the mefaresh opens");
+    let standing = mefaresh.standing(&quoting);
+    let links = girsa_app::touching(&shelf, shelf.repairs(), &standing).links;
+    let nth = mefaresh
+        .position_of(&quoting)
+        .expect("the paragraph is here");
+    let text = &mefaresh.segments.get(nth).expect("a segment").text;
+    let drawn = girsa_app::display::Shown::of(text, girsa_app::session::Pointing::Full);
+    let found = in_the_words(&shelf, &lexicon, drawn.text(), &links);
+    let (cited, place) = the_one(&found);
+    assert_eq!(cited.words, WORDS);
+    assert_eq!(cited.says, format!("girsa:{SEFER}/1:3"));
+    assert_eq!(place.opens(), Some(&third));
 
     cleared(&root, &personal);
 }
