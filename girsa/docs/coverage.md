@@ -60,7 +60,7 @@ runs.
 |---|---|---|
 | girsa-plain | plaintext reading and normalization | unit tests in the crate |
 | girsa-personal | the personal layer: append-only logs, tombstones, compaction, six stores | unit tests in the crate, including M2/M3 |
-| girsa-corpus | import, continuity, sections, taxonomy, work, redirects | **10**<!--=integration-girsa-corpus--> integration files, including the re-import invariants |
+| girsa-corpus | import, continuity, sections, taxonomy, work, redirects | **11**<!--=integration-girsa-corpus--> integration files, including the re-import invariants |
 | girsa-search | the index, citation, facets, the widening ladder, proximity, the concordance | **23**<!--=integration-girsa-search--> integration files |
 | girsa-link | the link graph, inbound caches, repair | **6**<!--=integration-girsa-link--> integration files |
 | girsa-fix | corrections and their application | unit tests and **3**<!--=integration-girsa-fix--> integration files |
