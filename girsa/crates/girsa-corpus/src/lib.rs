@@ -96,6 +96,10 @@ pub mod beside;
 // Prose about an author is the one thing here the corpus cannot check against
 // itself, so it is never answered without its source and its edition (#52).
 pub mod biography;
+// The Aramaic–Hebrew and rashei-tevot dictionaries: versioned files at the
+// corpus root whose every row says where it came from (#22 items 1–2). No rows
+// ship; the reader and its four answers do.
+pub mod dictionary;
 // Sixteen binaries, five conventions for reading a command line, and three
 // parsers that could not tell a switch from a value flag.
 pub mod commentator;

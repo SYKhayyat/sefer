@@ -332,6 +332,47 @@ pub fn catalogue(writable: bool) -> Value {
             }
         },
         {
+            "name": "aramaic",
+            "title": "Aramaic–Hebrew dictionary — מלון ארמי",
+            "description": "\
+    What the shelf's `aramaic.json` says of one Aramaic word. The lookup is by \
+    `girsa_hebrew::normalize`, the same key the register uses, so a final letter \
+    against its medial form or the two spellings of gershayim find the same \
+    entry, and no nearer spelling is tried. `aramaic` is one of four answers: \
+    `told`, with every entry the file holds under that headword in file order (a \
+    dictionary legitimately lists more than one sense), each carrying the `source` \
+    it came from and the file's `version`; `silent`, the file was read and says \
+    nothing under this word; `unread`, there is a file and it was refused, with \
+    `why`; or `no_file`. No dictionary ships in this tree, so a shelf says what it \
+    has rather than inventing a gloss, and an absence is never an empty meaning.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "word": {"type": "string", "description": "An Aramaic word, in any spelling."}
+                },
+                "required": ["word"]
+            }
+        },
+        {
+            "name": "rashei_tevot",
+            "title": "Rashei tevot — what an acronym stands for",
+            "description": "\
+    What the shelf's `acronyms.json` says of one acronym. The acronym is folded \
+    with `girsa_hebrew::normalize` — the two spellings of gershayim and the final \
+    forms are one key — and every expansion the file holds under it is returned \
+    in file order, each with its `source` and the file's `version`; nothing \
+    chooses between two expansions. The answer is `told`, `silent`, `unread` or \
+    `no_file` exactly as `aramaic` answers. No acronym list ships in this tree, so \
+    a shelf says what it has rather than inventing an expansion.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "acronym": {"type": "string", "description": "An acronym, with or without gershayim."}
+                },
+                "required": ["acronym"]
+            }
+        },
+        {
             "name": "shiurim",
             "title": "Convert a measure — שיעורים",
             "description": "\
@@ -865,6 +906,8 @@ pub fn call(server: &mut Server, params: &Value) -> Response {
         "biography" => biography(server, &args),
         "commentators" => commentators(server, &args),
         "mitzvot" => mitzvot(server, &args),
+        "aramaic" => aramaic(server, &args),
+        "rashei_tevot" => rashei_tevot(server, &args),
         "shiurim" => shiurim(&args),
         "on_line" => on_line(server, &args),
         "links" => links(server, &args),
@@ -1489,6 +1532,26 @@ fn mitzvot(server: &Server, args: &Value) -> Result<Value, String> {
         serde_json::to_value(girsa_corpus::mitzvot::registry_answer(server.root()))
             .unwrap_or_else(|_| json!({"refused": "cannot write the answer"})),
     )
+}
+
+/// What the shelf's Aramaic dictionary says of one word (#22 item 1).
+fn aramaic(server: &Server, args: &Value) -> Result<Value, String> {
+    let word = text_arg(args, "word")?;
+    Ok(json!({
+        "word": word,
+        "key": girsa_hebrew::normalize(&word),
+        "aramaic": girsa_corpus::dictionary::aramaic::answer(server.root(), &word),
+    }))
+}
+
+/// What the shelf's rashei-tevot dictionary says of one acronym (#22 item 2).
+fn rashei_tevot(server: &Server, args: &Value) -> Result<Value, String> {
+    let acronym = text_arg(args, "acronym")?;
+    Ok(json!({
+        "acronym": acronym,
+        "key": girsa_hebrew::normalize(&acronym),
+        "rashei_tevot": girsa_corpus::dictionary::acronyms::answer(server.root(), &acronym),
+    }))
 }
 
 fn shiurim(args: &Value) -> Result<Value, String> {
