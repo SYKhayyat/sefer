@@ -1,0 +1,6459 @@
+/* Hebrew first, and dark by default — this is an app for eleven at night.
+ *
+ * Two things here are not decoration:
+ *
+ * 1. `direction: rtl` is on the document, not on a container. Every list, every
+ *    scrollbar and every split is right to left because that is the language
+ *    the app is in, and an app that reverses things back for its own layout has
+ *    an RTL bug waiting in every new component.
+ * 2. The line height is generous. Hebrew with nikud is two storeys tall — the
+ *    points hang under the letters and the te'amim sit above — and the tight
+ *    leading that looks smart in Latin type makes a menukad Gemara unreadable.
+ *    This is the same trap BUILDER.md W9 flags for the two webview engines:
+ *    what looks right on one is not automatically right on the other.
+ */
+
+:root {
+  /* A **number**, not a percentage. Every rule below scales with
+   * `calc(19px * var(--reading-size) / 100)`, and `calc` cannot multiply a
+   * length by a percentage — with `100%` in here the whole declaration was
+   * invalid at computed-value time and thrown away, so the two font-size
+   * buttons, both keyboard shortcuts and the size row in the settings panel all
+   * did nothing visible. `main.ts` writes the number; `girsa_app::session`
+   * clamps it to 60-250. */
+  --reading-size: 100;
+
+  /* And the mefarshim, on their own. Same units, same clamp, same reason for
+   * being a number — see `.said-line`. */
+  --mefarshim-size: 100;
+
+  --ink: #e8e2d6;
+  --ink-quiet: #9a9284;
+  --page: #14130f;
+  --page-raised: #1c1a15;
+  --rule: #2e2a22;
+  --mark: #c9a24a;
+  --mark-quiet: #4a3d1d;
+
+  /* B13. The reader's chosen family, then the stack. Empty by default, and an
+   * empty custom property in a font list is skipped — so a reader who has never
+   * opened the settings panel gets exactly what shipped. */
+  --hebrew-chosen: ;
+  --plain-chosen: ;
+  --hebrew: var(--hebrew-chosen), "Frank Ruehl CLM", "David CLM",
+    "Taamey Frank CLM", "SBL Hebrew", "Times New Roman", "Segoe UI", serif;
+  --plain: var(--plain-chosen), "Segoe UI", system-ui, sans-serif;
+  /* Line height and column width, both settable (B13). Hebrew with nikud is two
+   * storeys tall, so the default is generous — and a pane maximised on a 27-inch
+   * monitor is a line of ninety words, which is why a measure exists at all. */
+  --leading: 1.95;
+  --measure: none;
+
+  color-scheme: dark;
+}
+
+/* B13. Three themes, said out loud. This block used to be the *only* way to get
+ * the light one — `color-scheme: dark` above with a `prefers-color-scheme`
+ * override, so the operating system decided and a reader who wanted the other one
+ * could not have it. It still holds, for `theme: system`, which is now one answer
+ * of three rather than the only one. */
+:root[data-theme="light"] {
+  --ink: #1d1a14;
+  --ink-quiet: #6b6455;
+  --page: #f6f2e8;
+  --page-raised: #fffdf7;
+  --rule: #ddd5c4;
+  --mark: #8a6a1c;
+  --mark-quiet: #e8dcbd;
+  color-scheme: light;
+}
+
+/* Dark, asked for rather than defaulted into: the values at the top of the file,
+ * restated so that `data-theme="dark"` beats a light system preference. */
+:root[data-theme="dark"] {
+  --ink: #e8e2d6;
+  --ink-quiet: #9a9284;
+  --page: #14130f;
+  --page-raised: #1c1a15;
+  --rule: #2e2a22;
+  --mark: #c9a24a;
+  --mark-quiet: #4a3d1d;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-theme="system"],
+  :root:not([data-theme]) {
+    --ink: #1d1a14;
+    --ink-quiet: #6b6455;
+    --page: #f6f2e8;
+    --page-raised: #fffdf7;
+    --rule: #ddd5c4;
+    --mark: #8a6a1c;
+    --mark-quiet: #e8dcbd;
+    color-scheme: light;
+  }
+}
+
+/* The paper tint (C3). `paper: theme` leaves `data-paper` off entirely, so
+ * these blocks only apply when the reader chose a tint on purpose. They come
+ * after the theme blocks so an explicit tint wins and the theme is still what
+ * the reader's `theme` setting says when they leave it alone. */
+:root[data-paper="light"],
+.slot[data-paper="light"] {
+  --ink: #1d1a14;
+  --ink-quiet: #6b6455;
+  --page: #f8f4ea;
+  --page-raised: #fffdf7;
+  --rule: #ddd5c4;
+  --mark: #8a6a1c;
+  --mark-quiet: #e8dcbd;
+  --scan-tint: transparent;
+  color-scheme: light;
+}
+
+:root[data-paper="sepia"],
+.slot[data-paper="sepia"] {
+  --ink: #2b2416;
+  --ink-quiet: #75664b;
+  --page: #f2e6cc;
+  --page-raised: #f9f0dc;
+  --rule: #d9c7a3;
+  --mark: #8a5a16;
+  --mark-quiet: #e7d3a4;
+  --scan-tint: #f0dfbd;
+  color-scheme: light;
+}
+
+:root[data-paper="night"],
+.slot[data-paper="night"] {
+  --ink: #e4e0d8;
+  --ink-quiet: #8f98a3;
+  --page: #0e1116;
+  --page-raised: #161b22;
+  --rule: #26303b;
+  --mark: #c9a24a;
+  --mark-quiet: #3a3221;
+  --scan-tint: #9b978f;
+  color-scheme: dark;
+}
+
+/* K1: high contrast is a palette, not a filter. The same variables the theme
+ * and paper blocks set, at stronger values, so every component inherits it. */
+:root[data-contrast="high"] {
+  --ink: #ffffff;
+  --ink-quiet: #dedede;
+  --page: #000000;
+  --page-raised: #0b0b0b;
+  --rule: #8a8a8a;
+  --mark: #ffd84d;
+  --mark-quiet: #5a4a10;
+}
+
+:root[data-contrast="high"][data-theme="light"],
+:root[data-contrast="high"][data-paper="light"],
+:root[data-contrast="high"][data-paper="sepia"] {
+  --ink: #000000;
+  --ink-quiet: #333333;
+  --page: #ffffff;
+  --page-raised: #ffffff;
+  --rule: #555555;
+  --mark: #7a5200;
+  --mark-quiet: #f1e2b5;
+}
+
+@media (prefers-color-scheme: light) {
+  :root[data-contrast="high"][data-theme="system"],
+  :root[data-contrast="high"]:not([data-theme]) {
+    --ink: #000000;
+    --ink-quiet: #333333;
+    --page: #ffffff;
+    --page-raised: #ffffff;
+    --rule: #555555;
+    --mark: #7a5200;
+    --mark-quiet: #f1e2b5;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--plain);
+  overflow: hidden;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* --- docking (W47, W48) -------------------------------------------------
+ *
+ * > *"there should be a way to open while keeping madaf open. same for search -
+ * > be able to go there while keeping search open."*
+ *
+ * A panel that fills the window is a panel you have to close to use what it
+ * gave you. Docked, it is a column on the leading edge and the reading is made
+ * **narrower** rather than covered — which is the same complaint as *"i opened
+ * halashon smucha and it is weirdly over the text"*, and the same answer.
+ *
+ * One width, one variable, both panels, because a shelf 380px wide and a search
+ * 420px wide would make the text jump as you moved between them.
+ */
+:root {
+  --dock: 380px;
+  /* What each drawer takes when it is open. Named here because `dock.ts` has to
+   * know the same numbers to make the reading room for them, and two places
+   * holding one width is how a panel ends up half over the text. `dock.ts` reads
+   * these off the document rather than restating them. */
+  --links-wide: min(620px, 50vw);
+  /* The chain (W28). Wider than the links panel would need to be, because a hop
+   * carries a sefer, a place, a date and what the link claims on one line, and
+   * the tree indents them. */
+  --chain-wide: min(680px, 52vw);
+  /* Narrower than the chain and the links: a row of contents is an address
+   * and a short title, not a paragraph of evidence. */
+  --toc-wide: min(420px, 38vw);
+  --suspects-wide: min(560px, 46vw);
+  /* A word and its places (#48). A column of short rows — an address and the
+   * few words either side of one word — so it is the narrowest of the lists:
+   * the page beside it is the other half of the answer and wants the room. */
+  --concordance-wide: min(460px, 40vw);
+  --yours-wide: min(680px, 55vw);
+  --lane-wide: min(560px, 46vw);
+  --timeline-wide: min(500px, 44vw);
+  /* A sefer's own page (A4): a column of facts and a note box. */
+  --book-wide: min(560px, 46vw);
+  /* What is left of a docked panel when it is minimised: a strip wide enough to
+   * carry its name, and to be clicked. */
+  --dock-small: 34px;
+}
+
+:root.is-docked .app {
+  /* How wide is `dock.ts`'s answer, because it depends on which panels are
+   * standing and they are not one width — the bookcase is a column, your own
+   * layer is 680. The fallback is for the frame before any panel has said. */
+  margin-inline-start: var(--dock-now, var(--dock));
+}
+
+:root.is-docked-small .app {
+  margin-inline-start: var(--dock-small);
+}
+
+/* # The panel and the gap were on opposite sides
+ *
+ * > *"Big Bug - It leaves a gap on the left side and puts the madaf over the
+ * > sefer on the right side. It should leave the gap where the madaf goes
+ * > (right makes sense)."*
+ *
+ * Two properties, two coordinate systems. The reading's gap is
+ * `margin-inline-start`, which is **logical** — the right-hand edge in an RTL
+ * document. The panel was `inset: 0 auto 0 0`, which is **physical** — the
+ * left-hand edge, always. So the space was made on one side of the window and
+ * the panel stood on the other, over the text, which is the exact complaint the
+ * docking was built to answer in the first place (*"it is weirdly over the text,
+ * so i cant see it or the text"*).
+ *
+ * Logical on both sides now, so they cannot disagree — and the edge they agree
+ * on is the reading's leading one, which in a Hebrew window is the right, which
+ * is where a bookcase goes.
+ *
+ * No scrim: there is nothing modal about a docked panel, and a dimmed sefer is
+ * a sefer you are not reading. */
+.find.is-docked,
+.shelf.is-docked {
+  inset-block: 0;
+  inset-inline-start: 0;
+  inset-inline-end: auto;
+  width: var(--dock);
+  background: none;
+  display: block;
+  z-index: 11;
+}
+
+.find.is-docked .find-sheet,
+.shelf.is-docked .shelf-sheet {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  border-radius: 0;
+  border-block: none;
+  border-inline-start: none;
+  box-shadow: 2px 0 12px rgb(0 0 0 / 25%);
+}
+
+/* Minimised: the panel is still open, still holding its query and its place in
+ * the list, and takes a strip instead of a column.
+ *
+ * > *"it should be minimizable in a way that you can easily reopen it."*
+ *
+ * The strip is the reopen: it is the panel, `writing-mode` on its side, and
+ * clicking it puts the column back. A minimise that hid the panel entirely would
+ * be a close with another name — the reader would have to remember it was ever
+ * there. */
+.find.is-small,
+.shelf.is-small {
+  width: var(--dock-small);
+}
+
+.find.is-small .find-sheet > *,
+.shelf.is-small .shelf-sheet > * {
+  display: none;
+}
+
+.find.is-small .find-sheet::after,
+.shelf.is-small .shelf-sheet::after {
+  content: attr(data-name);
+  display: block;
+  writing-mode: vertical-rl;
+  padding: 12px 0;
+  font-family: var(--hebrew);
+  font-size: 13px;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* The facets sit beside the results at full width and under them in a column
+ * 380px wide, or neither would be readable. That used to be keyed off
+ * `.find.is-docked` — the class that *happened to* make it narrow — and lives
+ * at the end of the search's own section now, as a question about the width.
+ * The shelf had the identical two-column body and no such rule at all, which is
+ * how its seforim ended up in a 70px strip. */
+
+/* --- tabs and tools ---------------------------------------------------- */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 8px 0;
+  background: var(--page);
+  border-bottom: 1px solid var(--rule);
+  overflow-x: auto;
+}
+
+.tab {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  padding: 6px 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--ink);
+}
+
+/* W40. The tab and its close button are one thing on the strip, so the button
+ * sits inside the active tab's box rather than beside it. */
+.tab-holder {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+}
+
+.tab-holder.is-active {
+  background: var(--page-raised);
+  border-color: var(--rule);
+}
+
+/* Dragged along the strip (finding 9). The tab being carried fades; the one it
+ * would land on shows the edge it would land against, so the drop is legible
+ * before it happens rather than explained afterwards by the strip moving. */
+.tab-holder.is-dragging {
+  opacity: 0.4;
+}
+
+.tab-holder.is-target {
+  border-color: var(--mark);
+  box-shadow: inset 0 -2px 0 var(--mark);
+}
+
+.tab-holder.is-active .tab {
+  color: var(--ink);
+}
+
+.tab-shut {
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 3px 6px;
+  margin-inline-end: 5px;
+  cursor: pointer;
+  /* Quiet until wanted: a row of × next to every sefer name is a row of things
+   * to click by accident. */
+  opacity: 0;
+}
+
+.tab-holder:hover .tab-shut,
+.tab-holder.is-active .tab-shut,
+.tab-shut:focus-visible {
+  opacity: 1;
+}
+
+.tab-shut:hover {
+  color: var(--mark);
+}
+
+/* C11. The overflow menu and "close others" sit at the end of the strip but
+ * stay compact: they are ways around the strip, not more tabs on it. */
+.tab-overflow,
+.tab-others {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 3px 7px;
+  margin-inline-start: 4px;
+  align-self: center;
+  cursor: pointer;
+  max-width: 16ch;
+}
+
+.tab-others {
+  white-space: nowrap;
+}
+
+.tab-overflow:hover,
+.tab-others:hover {
+  color: var(--ink);
+}
+
+/* The `×` on a panel — see `shut()` in controls.ts for why it is a glyph and not
+ * the word it used to be.
+ *
+ * Unlike `.tab-shut` this one never hides. A tab's × can rest at `opacity: 0`
+ * because the tab itself is the visible thing and the active tab shows its ×
+ * anyway; a panel's × is the only exit on the panel, and an exit that appears
+ * on hover is an exit you have to already know about. */
+.panel-shut {
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 8px;
+  margin-inline-start: auto;
+  cursor: pointer;
+}
+
+.panel-shut:hover,
+.panel-shut:focus-visible {
+  color: var(--mark);
+  background: var(--sheet-quiet, transparent);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+}
+
+.tool {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 3px 8px;
+  cursor: pointer;
+}
+
+.tool:hover {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+.tool-wide {
+  min-width: 84px;
+}
+
+.tools-note {
+  margin-inline-start: auto;
+  color: var(--ink-quiet);
+}
+
+.tools-note.is-trouble {
+  color: var(--mark);
+}
+
+/* --- the mefarshim beside the sefer, and the shelf they are kept for ---- *
+ *
+ * One line over the columns (#44). It wraps rather than scrolls: six
+ * commentators and a box of shelves do not fit a narrow window on one line,
+ * and a strip that hid the *forget* button off its edge would be a setting
+ * with no way back. */
+.gedolah {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.gedolah-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.gedolah-chip {
+  font: inherit;
+  font-family: var(--hebrew);
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+
+/* Opened since, and not one of those kept: the same chip with a broken
+ * edge, so *keep* visibly has something to add. */
+.gedolah-chip.is-new {
+  border-style: dashed;
+}
+
+/* He has a sefer here and its column is shut. A button — the one chip that
+ * does something — and quieter than an open one. */
+.gedolah-chip.is-shut {
+  color: var(--ink-quiet);
+  cursor: pointer;
+}
+
+.gedolah-chip.is-shut:hover {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+/* Nothing of his on this sefer. Greyed and struck rather than left out: he
+ * was asked for, and the strip is where that is said. */
+.gedolah-chip.is-absent {
+  color: var(--ink-quiet);
+  text-decoration: line-through;
+  opacity: 0.6;
+  cursor: help;
+}
+
+.gedolah-unnamed {
+  font-style: italic;
+  cursor: help;
+}
+
+.gedolah-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.gedolah-shelf {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 2px 4px;
+  max-width: 220px;
+}
+
+.gedolah-tools .tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* A column whose sefer has nothing on the line being read (#44). It stays
+ * where it was — see `PaneView.goTo` — and what it is showing is a comment on
+ * some other line, so it steps back. The header keeps its strength: `אין כאן`
+ * is the one thing on this column that is about the line. */
+.pane.is-nothing-here .pane-body {
+  opacity: 0.4;
+}
+
+/* --- the splits -------------------------------------------------------- */
+
+.panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.split-vertical {
+  flex-direction: row;
+}
+
+.split-horizontal {
+  flex-direction: column;
+}
+
+.slot {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.divider {
+  flex: 0 0 5px;
+  background: var(--rule);
+  cursor: col-resize;
+  /* The two buttons hang off the line without widening it: a divider that grew
+   * to 26px to hold a control would move both panes every time. */
+  position: relative;
+}
+
+.split-horizontal > .divider {
+  cursor: row-resize;
+}
+
+.divider:hover,
+.divider.is-dragging {
+  background: var(--mark);
+}
+
+/* --- what a divider can do (finding 9) ---------------------------------
+ *
+ * > *"Tabs should be splittable in any way and movable, like we want in ksav."*
+ *
+ * Turning the split and changing the sides over are facts about the **split**,
+ * so they live on the line between the panes rather than in either pane's
+ * header — which in a small window could not show the controls it had already
+ * (finding 8, `.pane-tools`).
+ *
+ * Quiet until the pointer is on the line, the rule `.tab-shut` follows: two
+ * glyphs on every divider of a three-way split is a row of things to click by
+ * accident. The line's own `title` says what is there for whoever hovers it
+ * before they fade in.
+ */
+.divider-controls {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease-in;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* `left`, not `inset-inline-start`, and deliberately: this centres the box on a
+ * 5px line, and centring has no direction. `inset-inline-start: 50%` is `right:
+ * 50%` in a right-to-left window while `translateX(-50%)` stays physical, so
+ * the pair pulls the box the same way twice and it lands beside the line. */
+.split-vertical > .divider > .divider-controls {
+  flex-direction: column;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.split-horizontal > .divider > .divider-controls {
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.divider:hover > .divider-controls,
+.divider:focus-within > .divider-controls,
+.divider.is-dragging > .divider-controls {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.divider-control {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--ink-quiet);
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.divider-control:hover,
+.divider-control:focus-visible {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+/* --- a column of reading ----------------------------------------------- */
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--page-raised);
+  border: 1px solid transparent;
+  /* So the find bar can sit over the text without pushing the line the reader
+   * is looking at. See `.find-here`. */
+  position: relative;
+}
+
+.pane.is-focused {
+  border-color: var(--mark-quiet);
+}
+
+.pane-head {
+  display: flex;
+  align-items: baseline;
+  /* Wraps, so that a header with no room left gives up a **row** rather than
+   * giving up the name of the sefer. See `.pane-tools` below and finding 5. */
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.pane-title {
+  font-family: var(--hebrew);
+  font-size: 15px;
+  color: var(--ink);
+}
+
+/* The two short facts beside the name: where you are, and whether there is
+ * anything here. Neither shrinks — `אין כאן` clipped to 14px is a smudge, and
+ * the address is the one thing on the header a reader looks up. */
+.pane-where,
+.pane-note {
+  flex: 0 0 auto;
+}
+
+.pane-where {
+  font-variant-numeric: tabular-nums;
+}
+
+.pane-note.is-empty {
+  color: var(--mark);
+}
+
+/* *Roughly* — the two columns keep the same place in each sefer because the
+ * reader put them side by side, and not because anything joins them. Quieter
+ * than `is-empty`, which reports a fact about the corpus; this reports a fact
+ * about the window. */
+.pane-note.is-rough {
+  color: var(--ink-quiet);
+  font-style: italic;
+  cursor: help;
+}
+
+/* *"scrolling with ברכות"* is longer than *"גלילה עם ברכות"*, and in a narrow
+ * column the header ran out of room and clipped it at the edge — the one label
+ * on the header whose whole job is to name the pane this one follows. It
+ * shrinks and ellipsises instead, and keeps its full text on hover. */
+/* ── The find bar (Ctrl+F) ───────────────────────────────────────────────────
+ *
+ * Read off a screenshot of the running window, where the first version of it
+ * was, in the reader's words, *"ugly and unwieldy"*. Four things were wrong and
+ * all four were in this block:
+ *
+ * - **it was as wide as a paragraph.** A `min-width` on the box and a flex row
+ *   with nothing holding it back, so an empty input took four hundred pixels
+ *   over the text. It is sized to what a person types now, and grows only to
+ *   what the pane can spare.
+ * - **the count read backwards.** `1 / 33` in a right-to-left window is laid
+ *   out `33 / 1`. `dir="ltr"` in `findhere.ts`, and tabular figures here so it
+ *   does not shiver as the number widens.
+ * - **the buttons were browser buttons.** `glyph()` sets no class of its own,
+ *   so ↑ ↓ ✕ arrived as three grey slabs in a panel where every other control
+ *   is flat. They are the toolbar's glyphs now.
+ * - **it sat over the words.** It still floats — a bar that pushed the text
+ *   down would move the line the reader is looking at, every time it opened,
+ *   which is the one thing a find must not do — but it is against the head of
+ *   the pane and out of the measure of the text.
+ */
+.find-here-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-here-box {
+  /* Wide enough for a phrase and no wider. The bar is over a daf. */
+  width: 11rem;
+  max-width: 40vw;
+  /* And it gives way before the bar does. A flex item will not shrink past its
+   * intrinsic width without this, which is what left the bar 324px wide in a
+   * 260px column — see the `max-width` on `.find-here` below. */
+  min-width: 0;
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 4px 7px;
+  /* The Hebrew face, because what goes in it is Hebrew — the box took the
+   * browser's default and a phrase typed into it did not look like the phrase
+   * on the page it was going to be found in. */
+  font-family: var(--hebrew);
+  font-size: 15px;
+}
+
+.find-here-box:focus {
+  outline: 2px solid var(--mark-quiet);
+}
+
+.find-here-scope {
+  max-width: 7.5rem;
+  min-width: 0;
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 3px 4px;
+  font: inherit;
+  font-size: 11px;
+}
+
+.find-here-where {
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.find-here-where:empty {
+  display: none;
+}
+
+.find-here-count {
+  font-size: 11px;
+  opacity: 0.75;
+  min-width: 4rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-here-walk {
+  display: flex;
+  gap: 2px;
+}
+
+/* `glyph()` sets no class of its own — every caller styles it from where it
+ * sits, which is how ↑ ↓ ✕ arrived here as three grey browser slabs in a window
+ * where nothing else has a raised edge. */
+.find-here button,
+.desk > button:not(.desk-open) {
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 0;
+  border-radius: 3px;
+  padding: 3px 5px;
+  cursor: pointer;
+}
+
+.find-here button:hover,
+.desk > button:not(.desk-open):hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+/* Except the chips, which have a face of their own and must not lose it to the
+ * rule above. */
+.find-here .find-chip-face,
+.find-here .find-chip-item {
+  border: 1px solid var(--rule);
+}
+
+.find-here .find-chip-item {
+  border: 0;
+}
+
+.find-here .find-chips {
+  padding: 4px 0 0;
+  border-bottom: 0;
+  gap: 4px;
+}
+
+.find-here .find-chip-face {
+  font-size: 11px;
+  padding: 1px 6px;
+}
+
+.find-here-note {
+  margin: 4px 0 0;
+  font-size: 11px;
+  max-width: 22rem;
+}
+
+.find-here-note:empty {
+  display: none;
+}
+
+/* The find bar (Ctrl+F), over the pane it belongs to.
+ *
+ * `position: absolute` inside the pane rather than a row in its header: a bar
+ * that pushed the text down would move the very line the reader is looking at,
+ * every time it opened, which is the one thing a find must not do. The pane is
+ * already a positioned ancestor by way of `.pane { position: relative }` below.
+ *
+ * `inset-inline-end` and not `right`: this window is right-to-left and the bar
+ * belongs in the corner the scrollbar is not in, whichever side that is. */
+.find-here {
+  position: absolute;
+  /* **It stays inside the pane it belongs to**, which it did not.
+   *
+   * The bar's width is the sum of its parts — an 11rem box, a 4rem count, three
+   * glyphs — and none of them had heard of the column it floats in, so at 260px
+   * it measured 324px: pinned at `inset-inline-end` and overflowing the *other*
+   * way, out of the pane and over the neighbouring one. A find bar reporting on
+   * a sefer while sitting on top of the sefer beside it is worse than a wide
+   * bar, and `.pane` clips nothing.
+   *
+   * Found by `tools/eyes.mjs`, which is the first thing that ever looked at
+   * this surface, on the first run in which it did. */
+  max-width: calc(100% - 1rem);
+  /* Replaced at open time with the pane header's measured height — see
+   * `FindHere.openOn`. The value here is what it looks like before anything
+   * has been measured, which is one frame. */
+  top: var(--under-head, 2.4rem);
+  inset-inline-end: 0.5rem;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  padding: 5px 7px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+}
+
+/* **The fifth thing wrong with this bar, and the first one NixOS found.**
+ *
+ * `display: flex` above beats the browser's own `[hidden] { display: none }`,
+ * because an author's rule wins over the user-agent's. So `element.hidden =
+ * true` — which `FindHere` sets in its constructor and again in `close()` —
+ * changed nothing, and the bar was drawn over the toolbar of a window with no
+ * sefer open. That is the first picture ever taken of Girsa on NixOS, and it is
+ * the artifact of the `nixos` CI job.
+ *
+ * Eight other panels here already carry this line — `.picker`, `.shelf`,
+ * `.find`, `.lane`, `.lane-panel`, `.lane-progress`, `.settings`,
+ * `.picker-usual`. Of everything in the window toggled by `hidden`, this bar
+ * was the only one missing it, which is why nothing else showed the fault.
+ *
+ * `tools/eyes.mjs` asserts both halves: that hidden means gone, and that
+ * without the attribute it is still `flex` — a rule that hid the bar for good
+ * would satisfy the first on its own. */
+.find-here[hidden] {
+  display: none;
+}
+
+/* The one box (#63, Ctrl+G) — `navbox.ts`.
+ *
+ * The same overlay the find bar is, and for the same reason: it is a question
+ * about the sefer in front of the reader, not a drawer that replaces it. Copying
+ * `.find-here`'s positioning rather than inventing one is deliberate — a second
+ * overlay with its own offset is a second thing to keep inside the pane, and the
+ * first one took five findings to get right (see the `max-width` and `[hidden]`
+ * comments above).
+ *
+ * It has no chips and no count, so it is narrower: one box, and one line under it
+ * for what happened. */
+.nav-box {
+  position: absolute;
+  max-width: calc(100% - 1rem);
+  /* Replaced at open time with the pane header's measured height, as the find
+   * bar's is — see `NavBox.show`. */
+  top: var(--under-head, 2.4rem);
+  inset-inline-end: 0.5rem;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 7px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+}
+
+/* `display: flex` above beats the browser's `[hidden] { display: none }`, which
+ * is the fifth thing wrong with the find bar and the one the first NixOS picture
+ * found. Every panel that is toggled with `hidden` carries this line. */
+.nav-box[hidden] {
+  display: none;
+}
+
+.nav-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-where {
+  /* Wide enough for `shulchan aruch orech chaim 1:1`, and it gives way before
+   * the box does. */
+  width: 16rem;
+  max-width: 50vw;
+  min-width: 0;
+}
+
+/* What happened, under the box. Wraps rather than scrolling sideways: the
+ * sentence that matters is the one naming what could not be read. */
+/* The question's choices (#63): the reader's own line with the name corrected, so
+ * accepting one is a click and not a retype. Under the note, which is where the
+ * question is, and wrapping rather than scrolling — two or three lines at most. */
+.nav-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 8px;
+}
+
+.nav-choice {
+  font-family: var(--hebrew);
+  font-size: 14px;
+  text-align: start;
+  padding: 4px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: inherit;
+  cursor: pointer;
+}
+
+.nav-choice:hover,
+.nav-choice:focus-visible {
+  background: var(--page-raised);
+  border-color: var(--accent, var(--rule));
+}
+
+.nav-note {
+  max-width: 22rem;
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0.75;
+  overflow-wrap: anywhere;
+}
+
+.nav-note:empty {
+  display: none;
+}
+
+.pane-follows {
+  font-size: 11px;
+  opacity: 0.65;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* **The title is the last thing to give way, not the first.**
+ *
+ * This was `min-width: 0` with an ellipsis, beside five buttons that never
+ * shrank — so at 1360px with a Gemara and two mefarshim the sefer's names
+ * computed to 42px, **0px** and 6px, and an ellipsis on a zero-width box draws
+ * nothing. Three columns you cannot tell apart, in the arrangement the whole
+ * application is for.
+ *
+ * It still ellipsises, because a header is not a place for a wrapped title, but
+ * it has a floor now and the buttons wrap before it reaches it. `1 1 auto` so
+ * it takes the slack when there is some. */
+.pane-title {
+  flex: 1 1 auto;
+  min-width: 7ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The buttons, as one box. Fixed: they do not shrink and they do not clip — in
+ * English the leftmost one used to be cut to `se` — and when the row cannot
+ * hold both the name and them, this is what moves to the next line.
+ *
+ * **And the box wraps inside itself**, which is finding 8:
+ *
+ * > *"a small window truncates its controls and is uncloseable."*
+ *
+ * `0 0 auto` said *never squeeze me*, and answered a real defect. What it did
+ * not say is what happens when the row is wider than the pane at any squeeze:
+ * eight controls measure 478px, a pane in a 720px window is about 310px, and
+ * the block simply hung off the inline edge — at x = -168 in a right-to-left
+ * window, under `body { overflow: hidden }`. What hangs off first is the
+ * furthest one, and the furthest one is **סגור**. The controls did not clip;
+ * they left, and the exit left with them.
+ *
+ * So: it may shrink (`0 1 auto`, `min-width: 0`) and it wraps, while the
+ * buttons keep `flex: 0 0 auto` and stay whole. Nothing is squeezed and nothing
+ * leaves — the row gets taller instead, which is the same answer `.pane-head`
+ * already gives one level up. `justify-content: flex-end` keeps each wrapped
+ * line against the inline end, where the block sat when it was one line. */
+.pane-tools {
+  display: flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 2px;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+
+.pane-head .tool {
+  margin-inline-start: 4px;
+  padding: 1px 6px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.pane-tools .tool:first-child {
+  margin-inline-start: 0;
+}
+
+.pane-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 18px 60vh;
+  outline: none;
+  /* This pane adds and removes lines above the fold and puts the reader back
+   * itself (`pane.ts:holdingPlace`). Scroll anchoring is the browser doing the
+   * same job by guessing which element to hold, and two corrections of one
+   * shift move the page twice. Whoever is right about where the reader was, it
+   * has to be one of them.
+   *
+   * Measured, not assumed: this computed to `auto` in the engine the window
+   * runs on, so the scroll-up path had been competing with the browser since it
+   * was written. `eyes.mjs` asks the computed value. */
+  overflow-anchor: none;
+}
+
+/* The measure (B13). `none` by default, so nothing changes for a reader who has
+ * not asked; centred when set, because a column pinned to one edge of a wide pane
+ * reads worse than a narrow one in the middle. */
+/* # A comment inside a selector, and what it cost
+ *
+ * This block used to read:
+ *
+ *     .pane-body > .line,
+ *     .pane-body > |* The way out of a long comment... *|
+ *     .said-shut { … font-size: 12px; … }
+ *
+ * — an edit had dropped the second half of the selector and glued the next
+ * rule's comment into the gap. CSS does not mind: a comment between a combinator
+ * and a selector is whitespace, so the two lines parsed cleanly as one selector
+ * list, and **every line of every sefer took the close button's declarations**.
+ * `font-size: 12px`, at specificity `(0,2,0)` with a child combinator, beating
+ * `.line`'s own `calc(19px * var(--reading-size) / 100)` at `(0,1,0)`.
+ *
+ * > *"The font size buttons do not work; neither does setting it in settings.
+ * > They seem to work only on mefarshim actually."*
+ *
+ * Exactly that. `.said-line` is not a child of `.pane-body`, so the mefarshim
+ * scaled and the sefer did not, and every other symptom of this — the reading
+ * text set at 12px, a hairline rule drawn across every line, `cursor: pointer`
+ * over the words — was invisible as a *bug* because nobody had seen the page
+ * without it.
+ *
+ * The measure (B13) went with it: `max-width` and `margin-inline: auto` are what
+ * this rule was for, and no line of a sefer had been getting either. `none` by
+ * default, so nothing changes for a reader who has not asked; centred when set,
+ * because a column pinned to one edge of a wide pane reads worse than a narrow
+ * one in the middle. */
+.pane-body > .line,
+.pane-body > .line-above,
+.pane-body > .line-said {
+  max-width: var(--measure);
+  margin-inline: auto;
+}
+
+/* The way out of a long comment, at its foot (A14). Quiet, centred, and the
+ * full width of the block, so it reads as the end of the block rather than as
+ * one more control competing with the words above it. */
+.said-shut {
+  display: block;
+  width: 100%;
+  margin-block-start: 0.5em;
+  padding: 2px 0;
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--mark) 22%, transparent);
+  background: none;
+  color: var(--ink-quiet);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.said-shut:hover,
+.said-shut:focus-visible {
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 8%, transparent);
+}
+
+.line-said {
+  max-width: var(--measure);
+  margin-inline: auto;
+}
+
+.line {
+  display: flex;
+  gap: 10px;
+  /* The gap between labelled lines follows the same leading control as the
+   * wrapped ones. At the default 1.95 this is the old 0.55em; at a compact
+   * 1.35 it is 0.20em, so a reader who tightens one tightens both. */
+  margin: 0 0 calc((var(--leading) - 1) * 0.58em);
+  font-family: var(--hebrew);
+  font-size: calc(19px * var(--reading-size) / 100);
+  /* Room for the nikud under and the te'amim over — and the reader's own, if they
+   * have said (B13). */
+  line-height: var(--leading);
+  text-align: justify;
+}
+
+/* The siman and se'if, which is where the reader is standing.
+ *
+ * It was 11px at `opacity: 0.55` on top of `--ink-quiet` — three separate ways
+ * of being faint, multiplied. The reader's word for the result was "barely
+ * legible", and he is the one who has to find סימן א׳ סעיף ד׳ on a page of
+ * Hebrew without hunting for it.
+ *
+ * It is still quieter than the text, because it is an address and not the
+ * words. But an address nobody can read is not restraint, it is a label that
+ * has stopped doing its job — this is the one piece of chrome a person actually
+ * reads a sefer *by*, which is why Otzaria sets its siman headings in bold at
+ * full strength and we look worse beside it.
+ *
+ * `line-height` drops from 2.6 to 2.2 so the taller text keeps the same box and
+ * stays on the first line's baseline. */
+.line-address {
+  /* `0 0 auto` let it grow to whatever the address happened to be, and a
+   * Mishnah's address is two levels — so the column that was meant to hold
+   * `ב.` held `פרק ד משנה א`, and the words began wherever it ended. The reader
+   * read the result as one running sentence, which is what it was.
+   *
+   * `1 0 5.5em` gives it a floor and a ceiling: it may not grow past its basis,
+   * and a longer address wraps inside its own column instead of eating the
+   * text's. What used to make it long is in `.line-above` now. */
+  flex: 0 1 5.5em;
+  max-width: 5.5em;
+  overflow-wrap: anywhere;
+  font-family: var(--plain);
+  font-size: 13px;
+  /* Follows the reading's leading too: a fixed 2.2 kept the gutter taller
+   * than a compact line and nulled the compact control on every labelled
+   * line. */
+  line-height: var(--leading);
+  color: var(--ink-quiet);
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.line-text {
+  flex: 1;
+  min-width: 0;
+}
+
+/* `פרק ד'` — what contains the lines under it, said once, on its own line.
+ *
+ * The reader's report was `פרק ד משנה אחייב אדם` and a drawing of what it
+ * should be instead: the perek on one line, the mishnah on the next, the words
+ * under them. This is the first of those. It is set like a heading rather than
+ * like a margin, because that is what it now is — it is no longer competing
+ * with the text for the width of a line box. */
+.line-above {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.35em;
+  margin: calc(0.615em * var(--leading)) 0 calc(0.18em * var(--leading));
+  font-family: var(--hebrew);
+  font-size: calc(19px * var(--reading-size) / 100);
+  font-weight: 700;
+  line-height: var(--leading);
+  color: var(--mark);
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+
+.line-above-text {
+  min-width: 0;
+}
+
+/* The fold triangle a heading may carry (#104), like an org-mode star. It is a
+ * real button — so it is reachable from the keyboard and has a name for a
+ * screen reader — and it is small enough not to compete with the heading. */
+.line-fold {
+  flex: 0 0 auto;
+  font-family: var(--plain);
+  font-size: 11px;
+  line-height: 1;
+  padding: 0.15em 0.25em;
+  color: var(--ink-quiet);
+  cursor: pointer;
+}
+
+.line-fold:hover,
+.line-fold:focus-visible {
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 10%, transparent);
+}
+
+.line.is-heading > .line-fold {
+  align-self: center;
+}
+
+/* A column following another (#105): the picker is a select with a name of its
+ * own, and the on-state says which column it is tied to. */
+.tool.tool-select {
+  min-width: 0;
+  max-width: 14rem;
+  padding-block: 2px;
+}
+
+/* Not above the first thing on the page: a heading with nothing over it does
+ * not need to be pushed away from it. */
+.line-above:first-child {
+  margin-block-start: 0.2em;
+}
+
+/* The dibur hamatchil. Sefaria marks it `<b>`/`<big>`; without it a column of
+ * Rashi is one grey block and you cannot see where a comment starts. */
+.run-opening {
+  font-weight: 700;
+}
+
+.run-quiet {
+  font-size: 0.88em;
+  color: var(--ink-quiet);
+}
+
+/* A citation in your own writing (W19).
+ *
+ * Underlined rather than coloured, and dotted rather than solid. A mekor that
+ * changed colour would fight the nikud and the te'amim for the reader's eye on
+ * a line they are trying to learn, and this is the one place in the library
+ * where the words under the mark are the reader's own. The underline says
+ * *there is somewhere to go* and nothing more; the ref itself is on the hover.
+ */
+.run-cite {
+  text-decoration: underline dotted var(--mark);
+  text-underline-offset: 0.22em;
+  cursor: pointer;
+}
+
+.run-cite:hover {
+  text-decoration-style: solid;
+  background: color-mix(in srgb, var(--mark) 12%, transparent);
+}
+
+/* A heading segment — the siman's title, `<h1>/<h2>/<h3>` out of Otzaria or a
+ * schema's section name. 1.1em and bold was not enough to read as a heading at
+ * all: a heading has to break the column, not merely be a slightly heavier line
+ * in it. Otzaria's are unmistakable at a glance and ours were not. */
+/* The siman's own title, which the corpus keeps inside the first se'if.
+ *
+ * > *"it also says מי הם הכשרים לשחוט. ובו י\"ד סעיפים: הכל שוחטין לכתחלה
+ * > אפילו נשים…"*
+ *
+ * Two things in one sentence, because `<b>title</b><br>se'if` was drawn inline
+ * and a `<br>` between two spans in a paragraph is not a break. `display:block`
+ * is, and every character stays inside `.line-text` where the offsets are
+ * counted — see `pane.ts`. */
+.line-opens {
+  display: block;
+  font-size: 1.18em;
+  font-weight: 600;
+  line-height: var(--leading);
+  margin-block-end: calc(0.18em * var(--leading));
+  color: var(--ink);
+}
+
+.line.is-heading .line-text {
+  font-weight: 700;
+  font-size: 1.28em;
+  line-height: var(--leading);
+  color: var(--mark);
+}
+
+.line.is-heading {
+  margin-block-start: calc(0.564em * var(--leading));
+}
+
+/* The reader asked for no line numbers by default: the gutter disappears
+ * rather than reserving five and a half em of blank margin. Showing them is
+ * one settings choice, and printing still hides them on its own. */
+:root.hide-addresses .line-address {
+  display: none;
+}
+
+/* A heading has no se'if number of its own to print, and an empty 3.4em gutter
+ * beside a centred-looking title reads as a missing value. */
+.line.is-heading .line-address:empty {
+  min-width: 0;
+}
+
+/* --- corrections (W20) -------------------------------------------------
+ *
+ * A line that was corrected says so, quietly. Two marks and not one: a ✓ is a
+ * scanning error that has been repaired, and a ≠ is a variant that is noted
+ * and *not* in the words on the page (spec.md §7.2). A reader must be able to
+ * tell without asking whether they are looking at the printed text.
+ */
+/* "Here is my place." A bookmark has no words under it, so it stands in the
+ * gutter beside the line like `.line-fix` does, and unlike a highlight it is
+ * full strength: a reader puts it down precisely so it can be found from across
+ * the page. Many are expected — one per sugya you are in the middle of. */
+.line-place {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  font-family: var(--plain);
+  font-size: 13px;
+  line-height: 2.2;
+  color: var(--mark);
+  cursor: help;
+  user-select: none;
+}
+
+.line-fix {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  font-family: var(--plain);
+  font-size: 11px;
+  line-height: 2.4;
+  color: var(--mark);
+  opacity: 0.7;
+  cursor: help;
+  user-select: none;
+}
+
+.line-fix.is-noted {
+  color: var(--ink-quiet);
+}
+
+/* --- the mefarshim on the line (W43) -----------------------------------
+ *
+ * > *"there should be a way to have mefarshim also open like otzaria (click on
+ * > text opens checked mefarshim)"*
+ *
+ * A line one of your ticked mefarshim wrote about carries a mark in the margin.
+ * Otzaria prints a ◆ before the words; this puts it on the address side, where
+ * the eye already goes for the se'if number, and leaves the Hebrew alone.
+ *
+ * The mark is on `.line`, so it costs nothing per line to draw and nothing to
+ * undo when the reader unticks somebody.
+ */
+/* E2: the optional count of stored links touching a line. Quiet, off by
+ * default, and drawn in the margin like a bookmark rather than over the words. */
+.line-links {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  font-family: var(--plain);
+  font-size: 10px;
+  line-height: calc(var(--leading) * 1.55);
+  color: var(--ink-quiet);
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+  cursor: help;
+  user-select: none;
+}
+
+.line.has-mefarshim {
+  cursor: pointer;
+}
+
+.line.has-mefarshim > .line-address::after {
+  content: "◆";
+  margin-inline-start: 0.35em;
+  font-size: 9px;
+  color: var(--mark);
+  opacity: 0.85;
+}
+
+/* # A diamond is a bool, and a bool is what broke
+ *
+ * > *"Ticking a targum marks every line. 1,533 of Bereishis' 1,533."*
+ *
+ * Where more than one of the ticked mefarshim speaks, the margin says **how
+ * many** instead of *at least one* — which is the thing that varies on a sefer
+ * where somebody comments on every posuk, and the thing a reader with six
+ * ticked was looking for in the first place. One speaking keeps the diamond: a
+ * `1` on a page where nothing says `2` is a diamond that has to be read. */
+.line.has-mefarshim > .line-address[data-said]::after {
+  content: attr(data-said);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 1;
+}
+
+.line.has-mefarshim:hover > .line-text,
+.pane.is-marked-everywhere .line:hover > .line-text {
+  /* Enough to say *this line answers a click*, not enough to compete with a
+   * highlight or a correction. */
+  background: color-mix(in srgb, var(--mark) 7%, transparent);
+}
+
+/* Every line is a marked line, so every line is clickable and none of them
+ * carries a mark saying so. The strip above says it once instead. */
+.pane.is-marked-everywhere .line {
+  cursor: pointer;
+}
+
+.pane-everywhere {
+  margin: 0;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.pane-everywhere:empty {
+  display: none;
+}
+
+/* What they said, under the line and not over it.
+ *
+ * > *"i opened halashon smucha and it is weirdly over the text, so i cant see
+ * > it r the text."*
+ *
+ * Eleven panels in this window are `position: fixed`. This is not one of them:
+ * a comment on a line belongs beside the line, and an answer that covers the
+ * question is not an answer. */
+.line-said {
+  margin: 0 0 0.9em;
+  padding: 0.5em 0.9em;
+  border-inline-start: 2px solid color-mix(in srgb, var(--mark) 45%, transparent);
+  background: color-mix(in srgb, var(--mark) 4%, transparent);
+  border-radius: 3px;
+}
+
+/* One mefaresh's saying, inside `.line-said`. The class is `said-one` and not
+ * `said` because `.said` is the toast (line 1768) — fixed to the foot of the
+ * window at zero opacity — and the two were written into the same stylesheet,
+ * 1,168 lines apart, meaning opposite things. The later rule won, so every
+ * comment this window has ever drawn was invisible. */
+.said-one + .said-one {
+  margin-top: 0.7em;
+  padding-top: 0.7em;
+  border-top: 1px solid var(--rule);
+}
+
+.said-who {
+  margin: 0 0 0.2em;
+  font-family: var(--plain);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: var(--ink-quiet);
+}
+
+.said-line {
+  margin: 0 0 0.35em;
+  font-family: var(--hebrew);
+  /* A shade smaller than the sefer: it is the commentary, and the daf is what
+   * the reader is reading. That ratio is this application's opinion, and
+   * `--mefarshim-size` is where a reader argues with it — one control for the
+   * daf, one for what is written on it, because a reader whose eyes are fine on
+   * a Gemara and not on Rashi's script was moving both and keeping the gap. */
+  font-size: calc(17px * var(--mefarshim-size) / 100);
+  line-height: 1.85;
+  text-align: justify;
+}
+
+/* The sentence a click gets when it opens nothing — and there are four of those,
+ * which is the whole point of `nothingHere`. */
+.said-none {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* `◇` — the ticked-mefarshim `◆` with nothing filled in, which is what it
+ * means: somebody wrote here and you have not asked to see them.
+ *
+ * > *"If it is worth mentioning this at all, it should be a discrete symbol,
+ * > not words."*
+ *
+ * It was a full sentence in the place a comment would have gone, printed every
+ * time a line with no ticked mefaresh was clicked. The words are on its
+ * `title`. */
+.said-none.is-mark {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--mark);
+  opacity: 0.6;
+  cursor: help;
+}
+
+.tool.is-quiet {
+  opacity: 0.55;
+}
+
+.tool.is-on {
+  color: var(--mark);
+}
+
+/* --- links, and repairing them (W23) -----------------------------------
+ *
+ * A drawer down the side, like the queue. Two things are load-bearing rather
+ * than decorative: an uncurated type is grey (spec.md §8.3 — a blank-typed link
+ * is never presented as curated fact), and a rejected row stays on the page,
+ * struck through, because a rejection is yours to take back.
+ */
+.links {
+  position: fixed;
+  /* A column, so the list takes whatever the head and the sentence above it
+   * leave — it was `height: calc(100% - 44px)`, a number that had to be kept in
+   * step with the height of a header nothing measures, and the sentence that
+   * says what this panel is for would have pushed the bottom of the list off
+   * the screen. */
+  display: flex;
+  flex-direction: column;
+  /* Logical, not physical: `left: 0` in an RTL window puts a drawer on the
+   * trailing edge, the far side of the text from the line it is about. The dock
+   * had the same bug and it is the same fix - see `--dock`. */
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: var(--page-raised);
+  transition: width 0.12s ease-out;
+}
+
+/* **The edge belongs to the open drawer and not to the shut one.**
+ *
+ * This was on the rule above, and `box-sizing: border-box` does not fold a
+ * border into a `width: 0` — so a closed drawer was a 1px column of `--rule`
+ * down the full height of the window, at `z-index: 30`, over the sefer, on every
+ * screen in the application. Measured at exactly 1px by `tools/eyes.mjs`, which
+ * is the only thing here that could have. */
+.links.is-open,
+.desks.is-open {
+  width: var(--links-wide);
+  border-inline-end: 1px solid var(--rule);
+}
+
+/* Named arrangements. Same drawer as the links panel — one column on the
+ * leading edge, opening to a width — because it is the same kind of thing: a
+ * list you go into, act on, and leave. */
+.desks {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: var(--page-raised);
+  transition: width 0.12s ease-out;
+}
+/* Its open width and its edge are with the links drawer's, four hundred lines
+ * up — one rule, because they are the same drawer. */
+
+.desks-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.desks-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+  flex: 1;
+}
+
+.desks-note {
+  margin: 0;
+  padding: 8px 14px 0;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.desks-keep {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+}
+
+.desks-box {
+  flex: 1;
+  min-width: 0;
+}
+
+.desks-list {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.desk {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+}
+
+.desk.is-here {
+  /* Where you are sitting. A rail rather than a fill: the list is short and a
+   * filled row in a column of four reads as *selected in a menu*, which is not
+   * what this is — you are already at it. */
+  box-shadow: inset 3px 0 0 var(--mark);
+}
+
+.desk-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: start;
+  color: inherit;
+}
+
+.desk-name {
+  font-family: var(--hebrew);
+  font-size: 15px;
+}
+
+.desk-what {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.links-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.links-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+/* Follow the reading, or stay put. Quiet when it is doing the ordinary thing
+ * and marked when it is not, because *pinned* is the state a reader can forget
+ * they are in and then wonder why the panel has stopped answering. */
+.links-pin {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: none;
+  color: var(--ink-quiet);
+  font-family: var(--hebrew);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* The word in front of the lens row. Five bare nouns in a line are five nouns;
+ * a line that begins *show:* is a filter with five settings. */
+.lenses-what {
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  align-self: center;
+}
+
+/* Drawing a link is the one thing this panel writes, so it is at the foot and
+ * folded. Open, it was a `<select>` of link kinds sitting directly under the
+ * lens row, which every reader is entitled to read as the control that filters
+ * the list. */
+.links-drawer {
+  margin-block-start: 12px;
+  padding-block-start: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.links-drawer > summary {
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  cursor: pointer;
+}
+
+.links-drawer > summary:hover {
+  color: var(--ink);
+}
+
+.links-pin.is-on {
+  border-color: var(--mark-quiet);
+  color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 10%, transparent);
+}
+
+.links-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+/* What a panel is for, under its title.
+ *
+ * The reader, asked what the chain panel and the links panel showed him:
+ * *"All of it — I don't know what I'm looking at."* Both panels already carried
+ * good sentences explaining exactly this, on `title` — which is to say, on a
+ * tooltip you have to already suspect is there. See `controls.ts` `about()`. */
+.panel-about {
+  flex: none;
+  margin: 0;
+  padding: 8px 14px 10px;
+  border-bottom: 1px solid var(--rule);
+  font-family: var(--hebrew);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ink-quiet);
+}
+
+.links-list {
+  flex: 1;
+  /* A flex item will not shrink below its content without this, so a long list
+   * would push the panel taller than the window instead of scrolling. */
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.links-warn {
+  margin: 10px 14px;
+  font-family: var(--plain);
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--mark);
+}
+
+/* The lenses (W24). Saved filters, so the row draws whatever is on the file —
+ * including one you added and not including one you deleted. */
+.lenses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.lens {
+  font-family: var(--hebrew);
+  font-size: 14px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 2px 12px;
+  cursor: pointer;
+}
+
+.lens.is-on {
+  color: var(--ink);
+  border-color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 14%, transparent);
+}
+
+/* W37. A row of reading, not a row of provenance.
+ *
+ * > *"kishuri i cant tell what is going on. it is hard to read."*
+ *
+ * A column and not a line: the sefer and the place on top, its first words under
+ * them, and everything the corpus says about the link behind a disclosure that
+ * starts closed. */
+/* The words on a chain hop.
+ *
+ * A chain was a column of sefer names and dates — a genealogy — and the
+ * question a person asks it is what each of them *said*. The line is quiet and
+ * on its own row, under the name and the date, so the shape of the walk still
+ * reads as a walk. */
+.chain-said {
+  margin: 2px 0 0;
+  /* The row is a flex line; this takes the whole of the next one. */
+  flex: 0 0 100%;
+  font-family: var(--hebrew);
+  font-size: calc(14px * var(--reading-size) / 100);
+  line-height: 1.7;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chain-said:empty {
+  display: none;
+}
+
+/* The kind of book speaking, above its seforim (D2, E3). A header and not a
+ * control: the count is how many edges this class contributes to the line. */
+.link-class {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 14px 4px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
+  background: var(--page-raised);
+  font-family: var(--hebrew);
+  font-size: 13px;
+  color: var(--ink-quiet);
+}
+
+.link-class-count {
+  font-family: var(--plain);
+  font-size: 11px;
+  min-width: 2.2em;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--mark);
+}
+
+.link-class-open {
+  margin-inline-start: auto;
+  padding: 1px 7px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: none;
+  color: var(--ink-quiet);
+  font-family: var(--plain);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.link-class-open:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+.link-class-open:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.link-class-ask {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 65%, transparent);
+  background: var(--page);
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.link-class-ask > span {
+  flex: 1 1 100%;
+}
+
+/* One sefer's links, behind one line.
+ *
+ * 280 rows from 61 seforim, and 78 of them said `כף החיים` and differed by one
+ * number. The name is said once now, with a count and the range it covers. */
+.link-sefer {
+  border-bottom: 1px solid var(--rule);
+}
+
+.link-sefer > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 14px;
+  cursor: pointer;
+  font-family: var(--hebrew);
+}
+
+.link-sefer > summary:hover {
+  background: var(--page-raised);
+}
+
+.link-sefer-count {
+  font-family: var(--plain);
+  font-size: 11px;
+  /* Fixed width so sixty-one counts line up as a column a reader can scan
+   * rather than sixty-one numbers wandering across the panel. */
+  min-width: 2.2em;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--mark);
+}
+
+.link-sefer-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* `ס״ק א׳ … ס״ק ע״ח` — what the seventy-eight rows cover, so a reader can see
+ * at a glance that they are a run and not a repetition. */
+.link-sefer-span {
+  font-size: 11px;
+  color: var(--mark);
+  flex: 0 0 auto;
+}
+
+.link-sefer-pin {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--ink-quiet);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.link-sefer-pin:hover {
+  color: var(--mark);
+}
+
+.link-sefer-pin.is-on {
+  color: var(--mark);
+}
+
+.link-sefer-rows {
+  border-top: 1px solid color-mix(in srgb, var(--rule) 50%, transparent);
+}
+
+/* D5: hovering a sefer (or its place) shows the first lines without leaving
+ * the page. Fixed so the panel's scroll does not clip it; the pointer can move
+ * into it and click to open. */
+.link-peek {
+  position: fixed;
+  z-index: 1200;
+  max-width: min(44ch, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: var(--page-raised);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+  cursor: pointer;
+}
+
+.link-peek[hidden] {
+  display: none;
+}
+
+.link-peek-title {
+  font-family: var(--hebrew);
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.link-peek-ref {
+  margin-top: 2px;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--mark);
+}
+
+.link-peek-said {
+  margin-top: 8px;
+  max-height: 14.5em;
+  overflow: hidden;
+  font-family: var(--hebrew);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.link-peek-said p {
+  margin: 0 0 2px;
+}
+
+.link-peek-hint {
+  margin-top: 8px;
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--ink-quiet);
+}
+
+/* The whole line, one click under the row. */
+.link-open > summary {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--mark);
+  cursor: pointer;
+}
+
+.link-said {
+  margin: 4px 0 0;
+  font-family: var(--hebrew);
+  font-size: calc(15px * var(--reading-size) / 100);
+  line-height: 1.8;
+  color: var(--ink);
+}
+
+/* A row whose sefer could not be read keeps the sefer and the place and has
+ * nothing to open out, so it does not offer to. */
+.link:not(.has-words) .link-open {
+  display: none;
+}
+
+.link {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+}
+
+.link-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.link-preview {
+  margin: 0;
+  font-family: var(--hebrew);
+  font-size: calc(15px * var(--reading-size) / 100);
+  line-height: 1.7;
+  color: var(--ink);
+  /* Two lines at most: it is a hint about what is at the other end, not the
+   * other end. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.link-shown > summary {
+  font-size: 11px;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  list-style: none;
+  padding: 1px 0;
+}
+
+.link-shown > summary::marker,
+.link-shown > summary::-webkit-details-marker {
+  display: none;
+}
+
+.link-shown > summary::before {
+  content: "›";
+  display: inline-block;
+  margin-inline-end: 5px;
+  transition: transform 90ms;
+}
+
+.link-shown[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.link-shown[open] {
+  padding-block-end: 4px;
+}
+
+.link-shown > summary:hover {
+  color: var(--ink);
+}
+
+.link.is-rejected {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.link.is-mine .link-kind {
+  color: var(--mark);
+}
+
+.link-kind {
+  flex: 0 0 auto;
+  min-width: 3.6em;
+  font-family: var(--hebrew);
+  font-size: 15px;
+}
+
+/* The corpus did not say what the connection is. Shown, and not dressed up. */
+.link-kind.is-uncurated {
+  color: var(--ink-quiet);
+  font-style: italic;
+}
+
+.link-where {
+  flex: 1;
+  text-align: right;
+  font-family: var(--hebrew);
+  font-size: 15px;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-where:hover {
+  color: var(--mark);
+}
+
+.link-work {
+  flex: 0 0 auto;
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--ink-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.link-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Which of your folders this line is in. Above everything, because it is about
+   the line rather than about any one link on it. */
+.links-folders {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  padding: 8px 14px 0;
+}
+
+/* Drawing a link of your own: under the lenses, above the links themselves,
+ * because it makes one more of the rows below it and belongs with them rather
+ * than with the panel's chrome. */
+.link-draw {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.link-retype {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 2px 4px;
+}
+
+/* --- the OCR queue (W21) -----------------------------------------------
+ *
+ * A drawer down the side rather than a dialog: the reader works down it with
+ * the sefer open, and every row that is opened puts the word on the page
+ * beside the list.
+ */
+.suspects {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: var(--page-raised);
+  border-inline-end: 1px solid var(--rule);
+  transition: width 0.12s ease-out;
+}
+
+.suspects.is-open {
+  width: var(--suspects-wide);
+}
+
+.suspects-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.suspects-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.suspects-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.suspects-list {
+  height: calc(100% - 44px);
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.suspects-empty {
+  margin: 16px 14px;
+  font-family: var(--plain);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ink-quiet);
+  direction: ltr;
+  text-align: left;
+  word-break: break-word;
+}
+
+.suspect {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+}
+
+.suspect:hover {
+  background: color-mix(in srgb, var(--mark) 8%, transparent);
+}
+
+.suspect-words {
+  flex: 0 0 auto;
+  min-width: 11em;
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.suspect-arrow {
+  color: var(--ink-quiet);
+}
+
+.suspect-counts,
+.suspect-how,
+.suspect-where {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+.suspect-how {
+  flex: 0 0 auto;
+  min-width: 4.5em;
+  color: var(--mark);
+}
+
+.suspect-where {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--hebrew);
+  font-size: 13px;
+}
+
+/* --- a word, and every place it is said (#48) ---------------------------
+ *
+ * A column beside the reading, like the queue above it and for the same
+ * reason: every row that is opened puts the word on the page next to the list,
+ * and the word is already lit on the page the reader started from.
+ */
+.concordance {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  transition: width 0.12s ease-out;
+}
+
+/* The rule down its edge belongs to the open column. On the closed one it is
+ * the only thing with any width, and a column that is shut is then a hairline
+ * down the side of the window. */
+.concordance.is-open {
+  width: var(--concordance-wide);
+  border-inline-end: 1px solid var(--rule);
+}
+
+.concordance-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px 6px;
+}
+
+.concordance-title {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* The word itself, as the sefer writes it — the largest thing in the column,
+ * because it is what every row below is about. */
+.concordance-word {
+  flex: 1;
+  font-family: var(--hebrew);
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.concordance-scope {
+  display: flex;
+  gap: 6px;
+  padding: 0 14px;
+}
+
+.concordance-scope .tool[aria-pressed="true"] {
+  border-color: var(--mark);
+  color: var(--ink);
+}
+
+/* The count is the answer, so it is not set as a footnote. */
+.concordance-count {
+  margin: 8px 14px 0;
+  font-family: var(--plain);
+  font-size: 13px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.concordance-note {
+  margin: 0 14px;
+  font-family: var(--plain);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.concordance-note:empty {
+  display: none;
+}
+
+.concordance-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+/* A sefer's name, once, above its places — and still on screen while the
+ * reader is forty rows into it. */
+.concordance-sefer {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  padding: 6px 14px;
+  background: var(--page-raised);
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+  font-family: var(--hebrew);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.concordance-place {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+  color: var(--ink);
+  text-align: start;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.concordance-place:hover,
+.concordance-place:focus-visible {
+  background: color-mix(in srgb, var(--mark) 8%, transparent);
+}
+
+/* The way to the rest of the list. At its foot, where the reader runs out. */
+.concordance-more {
+  margin: 10px 14px;
+}
+
+.concordance-where {
+  display: block;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.concordance-text {
+  display: block;
+  font-family: var(--hebrew);
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+/* The correction box: it opens where the words are, with the words in it. */
+.fixbox {
+  position: fixed;
+  z-index: 40;
+  width: 300px;
+  padding: 12px 14px 10px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 14px 40px rgb(0 0 0 / 45%);
+}
+
+.fixbox-head {
+  margin: 0 0 8px;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fixbox-printed {
+  font-family: var(--hebrew);
+  font-size: 15px;
+  color: var(--ink);
+  opacity: 0.75;
+}
+
+.fixbox-input {
+  width: 100%;
+  padding: 7px 9px;
+  font-family: var(--hebrew);
+  font-size: 19px;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--mark-quiet);
+  border-radius: 5px;
+}
+
+.fixbox-input:focus {
+  outline: none;
+  border-color: var(--mark);
+}
+
+.fixbox-kinds {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.fixbox-kind {
+  flex: 1;
+  padding: 5px 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.fixbox-kind.is-on {
+  color: var(--ink);
+  border-color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 14%, transparent);
+}
+
+.fixbox-hint,
+.fixbox-was {
+  margin: 8px 0 0;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.fixbox-was {
+  font-family: var(--hebrew);
+  font-size: 13px;
+}
+
+.fixbox-existing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--hebrew);
+  font-size: 14px;
+}
+
+.fixbox-back {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 3px 7px;
+  cursor: pointer;
+}
+
+.fixbox-back:hover {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+/* Where the pane was put, because the pane beside it moved. Two seconds of
+ * colour and then out of the way — a permanent highlight would be read as a
+ * selection. */
+.line.is-here .line-text {
+  background: color-mix(in srgb, var(--mark) 18%, transparent);
+  border-radius: 3px;
+  transition: background 1.6s ease-out 1.4s;
+}
+
+/* Every place the find bar found **on the page in front of you**, not only the
+ * one it is standing on. Drawn as a `<mark>`, which is the element the spec has
+ * for exactly this, and coloured from `--mark` rather than the browser's yellow
+ * so it belongs to this stylesheet: a reader's own marks and a search's hits are
+ * then two shades of the same ink, which is what they are.
+ *
+ * Deliberately quieter than `.line.is-here`, which exists for two seconds to say
+ * *this is where you were put*. A page can carry twenty of these at once and
+ * none of them is the reader's place. */
+.line-hit {
+  background: color-mix(in srgb, var(--mark) 26%, transparent);
+  color: inherit;
+  border-radius: 2px;
+}
+
+/* The place the bar is standing on, among them. One shade stronger, so *next* is
+ * a thing the eye can find without reading the counter. */
+.line-hit.is-at {
+  background: color-mix(in srgb, var(--mark) 52%, transparent);
+}
+
+/* --- nothing open ------------------------------------------------------ */
+
+.empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.empty-title {
+  margin: 0;
+  font-family: var(--hebrew);
+  font-size: 54px;
+  color: var(--mark);
+}
+
+.empty-hint {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 13px;
+}
+
+.empty-button {
+  font-size: 14px;
+  padding: 8px 20px;
+}
+
+/* B1: the home surface — search first, then the next doors and the five-minute
+ * loop. It lives inside `.empty` so the shelf stays the default and a reader
+ * who has opened something never sees it in place of their sefer. */
+.home {
+  width: min(780px, 92vw);
+  max-height: 82vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 2px;
+  text-align: start;
+}
+
+.home-lead {
+  margin: 0;
+  align-self: center;
+  font-family: var(--hebrew);
+  font-size: 18px;
+  color: var(--ink-quiet);
+}
+
+.home-search {
+  display: flex;
+  gap: 6px;
+}
+
+.home-search-box {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--hebrew);
+  font-size: 17px;
+  color: var(--ink);
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  padding: 8px 11px;
+}
+
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.home-part {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--page-raised);
+}
+
+.home-part-title {
+  margin: 0 0 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-quiet);
+}
+
+.home-part-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.home-card {
+  font: inherit;
+  font-family: var(--hebrew);
+  font-size: 14px;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.home-card:hover,
+.home-card:focus-visible {
+  border-color: var(--mark);
+  color: var(--mark);
+}
+
+.home-card.is-quiet {
+  color: var(--ink-quiet);
+}
+
+.home-none {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.home-steps {
+  margin: 0;
+  padding-inline-start: 20px;
+  font-family: var(--hebrew);
+  font-size: 14px;
+  line-height: 1.8;
+  color: var(--ink-quiet);
+}
+
+/* Where the corpus was looked for (finding 19). The four directories used to be
+ * the whole screen, in Latin, across the top of a right-to-left window. They are
+ * still exactly the same four directories — on the hover of this line, because
+ * they are the answer to a question only somebody debugging an installation is
+ * asking, and the reader beside them is asking a different one. */
+.empty-detail {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-size: 12px;
+  opacity: 0.7;
+  cursor: help;
+  border-bottom: 1px dotted var(--rule);
+}
+
+/* What it takes to get seforim, on the screen that has none. Left-aligned and
+ * monospaced-ish for the commands, because a command a reader has to type is a
+ * string they have to copy exactly, and justified Hebrew prose is the wrong
+ * shape for one. */
+.empty-steps {
+  margin: 0;
+  padding-inline-start: 22px;
+  max-width: 62ch;
+  text-align: start;
+  color: var(--ink-quiet);
+  font-size: 12.5px;
+  line-height: 1.9;
+}
+
+/* A column whose sefer will not open. It said this by being black and empty. */
+.pane-broken {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 13px;
+}
+
+/* --- the picker -------------------------------------------------------- */
+
+.picker[hidden] {
+  display: none;
+}
+
+.picker {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  z-index: 10;
+}
+
+.picker-sheet {
+  width: min(620px, 92vw);
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  overflow: hidden;
+}
+
+.picker-heading {
+  margin: 0;
+  padding: 10px 14px 0;
+  font-family: var(--hebrew);
+  font-size: 14px;
+  color: var(--ink-quiet);
+}
+
+.picker-input {
+  width: 100%;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--hebrew);
+  font-size: 21px;
+  padding: 10px 14px;
+  outline: none;
+}
+
+.picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  max-height: 52vh;
+  overflow-y: auto;
+}
+
+.picker-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.picker-row.is-cursor {
+  background: color-mix(in srgb, var(--mark) 16%, transparent);
+}
+
+.picker-row-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.picker-row-aside {
+  margin-inline-start: auto;
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.picker-empty {
+  padding: 14px;
+  color: var(--ink-quiet);
+  font-family: var(--hebrew);
+}
+
+/* The tick-box (W43). On a row that can carry one — a mefaresh whose comments
+ * the link graph can actually place on a line. A row without one still opens
+ * that sefer in the column beside you, which is the split. */
+/* *This sefer keeps the same order as the one I am reading* (A6). Drawn like
+ * `.picker-pick` because it is the same kind of gesture — a press, not a tick —
+ * and `≡` / `≢` say *the same* and *not the same* without a word. */
+/* Move this column into another tab (A12). A select and not a button, because
+ * *which tab* has as many answers as there are tabs. Sized like the buttons
+ * beside it so the header does not grow a row. */
+.pane-move {
+  max-width: 130px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink-quiet);
+  font: inherit;
+  font-family: var(--hebrew);
+  font-size: 12px;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.pane-move:hover,
+.pane-move:focus-visible {
+  color: var(--mark);
+  border-color: var(--mark-quiet);
+}
+
+.picker-pair {
+  width: 20px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 0;
+}
+
+.picker-pair.is-on {
+  color: var(--mark);
+  border-color: var(--mark-quiet);
+  background: var(--mark-quiet);
+}
+
+.picker-tick {
+  flex: 0 0 auto;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--mark);
+}
+
+/* A folder heading in the list (W44). Rishonim together, acharonim together —
+ * the first thing anybody wants to know about a mefaresh, and a flat list of
+ * sixty throws it away. */
+.picker-folder {
+  padding: 10px 14px 3px;
+  padding-inline-start: calc(14px + var(--depth, 0) * 14px);
+  font-family: var(--plain);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--ink-quiet);
+  border-top: 1px solid var(--rule);
+  user-select: none;
+}
+
+.picker-folder:first-child {
+  border-top: none;
+}
+
+.picker-row {
+  padding-inline-start: calc(14px + var(--depth, 0) * 14px);
+}
+
+.picker-said {
+  margin: 0;
+  padding: 8px 14px 12px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.picker-said:empty {
+  display: none;
+}
+
+/* --- a tree, anywhere one is drawn --------------------------------------- */
+/*
+ * # The indent was arithmetic in two views, and it was too small in both
+ *
+ * > *"`תנ״ך · 66` is a parent whose children are indented 14 px; it reads as a
+ * > category with 66 seforim and nothing under it."*
+ *
+ * `shelf.ts` and `scopeview.ts` each carried `paddingInlineStart = 8 + depth *
+ * 14`. Two files, one decision, made twice — and 14px is narrower than one
+ * Hebrew letter at the size these rows are set in, so a child sat almost
+ * exactly under its parent and the whole tree read as a flat list of shelves
+ * with numbers beside them.
+ *
+ * Now the nesting is nesting: children go inside a `.tree-kids`, which is the
+ * only thing that knows a measurement. The guide is a rule down the leading
+ * edge — the indent alone says *these are further in*, and the line says *they
+ * are further in **than that row***, which is the part a reader needs and the
+ * part 14px of whitespace could never carry.
+ */
+.tree-kids {
+  padding-inline-start: 18px;
+  margin-inline-start: 10px;
+  border-inline-start: 1px solid var(--rule);
+}
+
+/* --- the shelf (W10) ---------------------------------------------------- */
+/*
+ * A place rather than an overlay: it takes the window, because browsing a
+ * library is what you are doing while you are doing it. Two columns, and the
+ * tree is on the right — the side a Hebrew reader's eye starts on.
+ */
+
+.shelf[hidden] {
+  display: none;
+}
+
+.shelf {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 11;
+}
+
+.shelf-sheet {
+  width: min(1080px, 94vw);
+  height: min(760px, 88vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  overflow: hidden;
+  /* So the body below can ask **how wide am I** rather than *which class put me
+   * here*. See the `@container` at the end of this section. */
+  container: shelf / inline-size;
+}
+
+.shelf-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.shelf-title {
+  margin: 0 0 0 auto;
+  font-family: var(--hebrew);
+  font-size: 18px;
+}
+
+.shelf-close {
+  margin-inline-start: 0;
+}
+
+.shelf-map-toggle.is-active {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+.shelf-map-filter {
+  margin: 8px 12px 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 5px 8px;
+}
+
+.shelf-map-filter[hidden] {
+  display: none;
+}
+
+.shelf-map-rows .shelf-row {
+  cursor: pointer;
+}
+
+.book-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+}
+
+/* C10: the page's right-click verbs. Its own class, not `.book-menu`, because
+ * a fixed-position class belongs to one module (`collision.test.mjs`). */
+.page-menu {
+  position: fixed;
+  z-index: 40;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+}
+
+.book-menu-item {
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.book-menu-item:hover,
+.book-menu-item:focus-visible {
+  background: var(--sheet-quiet, var(--page));
+  color: var(--mark);
+}
+
+.shelf-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.shelf-tree {
+  width: 320px;
+  border-inline-start: 1px solid var(--rule);
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.shelf-column {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.shelf-heading {
+  margin: 0;
+  padding: 10px 14px;
+  font-family: var(--hebrew);
+  font-size: 15px;
+  color: var(--ink-quiet);
+  border-bottom: 1px solid var(--rule);
+}
+
+.shelf-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.shelf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px 5px 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.shelf-row.is-chosen {
+  background: color-mix(in srgb, var(--mark) 16%, transparent);
+}
+
+.shelf-row.is-target,
+.shelf-rows.is-target {
+  border-color: var(--mark);
+  border-radius: 6px;
+}
+
+.shelf-rows {
+  min-height: 100%;
+}
+
+/* The one mark saying a row has anything under it, previously set at 10px in a
+ * 14px box — which is to say, not saying it. */
+.shelf-twist {
+  width: 18px;
+  flex: none;
+  border: none;
+  background: none;
+  color: var(--ink-quiet);
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+
+.shelf-name {
+  font-family: var(--hebrew);
+  font-size: 16px;
+}
+
+.shelf-name.is-mine {
+  color: var(--mark);
+}
+
+/* The gathered-seforim child (W42). Quieter than a shelf, because it is not one
+ * — it is the seforim that stand on the shelf above it. */
+.shelf-name.is-loose {
+  color: var(--ink-quiet);
+  font-style: italic;
+}
+
+.shelf-count {
+  margin-inline-start: auto;
+  font-size: 11px;
+  color: var(--ink-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A total of what is **under** this shelf rather than a list you will get by
+ * clicking it. Set in the reader's own accent so that the two kinds of number
+ * are not one grey number in two meanings; the hover says which. */
+.shelf-count.is-below {
+  color: var(--mark-quiet);
+}
+
+.shelf-pin {
+  border: none;
+  background: none;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  opacity: 0;
+  padding: 0 2px;
+}
+
+.shelf-row:hover .shelf-pin {
+  opacity: 1;
+}
+
+.shelf-rename {
+  font-family: var(--hebrew);
+  font-size: 16px;
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--mark);
+  border-radius: 4px;
+  padding: 1px 4px;
+  outline: none;
+}
+
+.shelf-work {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.shelf-work:hover {
+  background: color-mix(in srgb, var(--mark) 10%, transparent);
+}
+
+.shelf-work-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.shelf-work-aside {
+  margin-inline-start: auto;
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.shelf-work-aside.is-mine {
+  color: var(--mark);
+}
+
+/* Open this one **into the tab I am already in**, beside what I am reading.
+ *
+ * Quiet until the row is under the pointer, because the row's own click is
+ * still the ordinary way to open a sefer and a second face competing with it on
+ * every one of two hundred rows would read as two equal choices. It is not
+ * `display: none` when idle: a control that is not in the layout moves the row
+ * when it appears, and it has to be reachable by keyboard, which is what
+ * `:focus-visible` is doing here. */
+.shelf-work-here,
+.shelf-work-info {
+  margin-inline-start: 6px;
+  width: 22px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 0;
+  opacity: 0;
+}
+
+.shelf-work:hover .shelf-work-here,
+.shelf-work:hover .shelf-work-info,
+.shelf-work-here:focus-visible,
+.shelf-work-info:focus-visible {
+  opacity: 1;
+}
+
+.shelf-work-here:hover,
+.shelf-work-info:hover {
+  color: var(--mark);
+  border-color: var(--mark-quiet);
+  background: var(--mark-quiet);
+}
+
+.shelf-empty {
+  padding: 14px;
+  color: var(--ink-quiet);
+  font-family: var(--hebrew);
+}
+
+/* A shelf whose seforim all stand on the shelves under it lists those shelves,
+ * rather than one grey sentence saying they are somewhere else. Drawn as a list
+ * of places to go, not as seforim — no title font, no era, just a name and what
+ * is behind it. */
+.shelf-under-title {
+  margin: 0;
+  padding: 12px 14px 4px;
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.shelf-under {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.shelf-under:hover {
+  background: color-mix(in srgb, var(--mark) 10%, transparent);
+}
+
+.shelf-under-name {
+  font-family: var(--hebrew);
+  font-size: 16px;
+}
+
+.shelf-under-name.is-loose {
+  color: var(--ink-quiet);
+  font-style: italic;
+}
+
+.shelf-note {
+  margin: 0;
+  padding: 8px 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  min-height: 32px;
+}
+
+.shelf-note.is-trouble {
+  color: var(--mark);
+}
+
+/* # Two columns need the width of two columns
+ *
+ * > *"The docked shelf squeezes the seforim to a 70 px column, one word per
+ * > line, with the era clipped to a single letter."*
+ *
+ * `--dock` is 380px and `.shelf-tree` is 320 of it, so what was left for the
+ * seforim — the thing the panel is *for* — was about seventy. The arithmetic
+ * was in the stylesheet the whole time, in two rules nobody read together.
+ *
+ * The condition is the width, not the class. Keying this off `.is-docked`, the
+ * way `.find-body` does, would fix the docked shelf and leave the floating one
+ * broken on a narrow window, where `min(1080px, 94vw)` produces exactly the
+ * same squeeze for a completely different reason. A container query asks the
+ * only question that matters — *is there room for two columns* — so the answer
+ * cannot go stale when a new way of making the sheet narrow turns up. */
+@container shelf (width < 640px) {
+  .shelf-body {
+    flex-direction: column;
+  }
+
+  .shelf-tree {
+    width: auto;
+    flex: 0 0 auto;
+    max-height: 40%;
+    border-inline-start: none;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  /* Author and era on their own line: side by side they are what got clipped to
+   * a single letter, and a sefer's name is not the thing to shorten. */
+  .shelf-work {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1px;
+  }
+
+  .shelf-work-aside {
+    margin-inline-start: 0;
+  }
+}
+
+/* The search (W14).
+ *
+ * A place, like the shelf: it takes the window rather than floating over the
+ * reading, because searching and reading are two things a person does and
+ * neither is a mode of the other. Three regions, and the order they are in is
+ * the order spec.md §9 puts them: what you asked for, what came back, and what
+ * you can narrow it by.
+ */
+
+.find[hidden] {
+  display: none;
+}
+
+.find {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 12;
+}
+
+.find-sheet {
+  width: min(1180px, 95vw);
+  height: min(820px, 90vh);
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  overflow: hidden;
+  /* As the shelf's sheet: the body asks how wide it is, not what put it there. */
+  container: find / inline-size;
+}
+
+.find-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.find-box {
+  flex: 1;
+  min-width: 0;
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: var(--hebrew);
+  font-size: 20px;
+}
+
+.find-box:focus {
+  outline: 2px solid var(--mark-quiet);
+}
+
+/* The chips of §9.5. Every control an object: what it is set to on the face,
+ * every other setting one click away, and the sigil that does the same thing
+ * printed beside it. */
+.find-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.find-chip {
+  position: relative;
+}
+
+.find-chip-face {
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-family: var(--plain);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.find-chip-face:hover {
+  border-color: var(--mark-quiet);
+}
+
+.find-chip-menu {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(100% + 4px);
+  min-width: 220px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 40%);
+  padding: 4px;
+  z-index: 3;
+}
+
+.find-chip-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font-family: var(--plain);
+  font-size: 13px;
+  text-align: start;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.find-chip-item:hover {
+  background: var(--page);
+}
+
+.find-chip-item.is-chosen {
+  color: var(--mark);
+}
+
+/* A choice this row cannot honour — one of them, and it is *a mareh makom* on
+ * the find bar, which is a jump out of the sefer the bar is inside.
+ *
+ * Grey **and** it says why, on `title`, because a control that is grey and
+ * silent is one a reader clicks twice and then wonders about. `cursor:
+ * not-allowed` rather than `pointer`: the pointer is the one part of this a
+ * reader reads without deciding to. */
+.find-chip-item:disabled {
+  color: var(--ink-quiet);
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.find-chip-item:disabled:hover {
+  background: none;
+}
+
+.find-sigil {
+  color: var(--ink-quiet);
+  font-family: var(--plain);
+  font-size: 12px;
+}
+
+.find-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--rule);
+  min-height: 20px;
+}
+
+/* F5: turn the books in this result set into a folder of the reader's own. */
+.find-recent {
+  max-width: 140px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.find-recent:disabled {
+  opacity: 0.5;
+}
+
+.find-elapsed {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  margin-inline-start: 8px;
+}
+
+.find-operators {
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.find-group-head {
+  display: block;
+  width: 100%;
+  text-align: start;
+  font-family: var(--hebrew);
+  font-size: 14px;
+  color: var(--mark);
+  background: var(--sheet-quiet, var(--page));
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  padding: 7px 10px;
+  margin-top: 8px;
+  cursor: pointer;
+}
+
+.find-group-head:hover,
+.find-group-head:focus-visible {
+  background: var(--page-raised);
+}
+
+.find-hit.is-grouped .find-where {
+  margin-inline-start: 10px;
+}
+
+.find-save {
+  margin-top: 8px;
+}
+
+.find-save-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--plain);
+  font-size: 12px;
+}
+
+.find-save-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-quiet);
+}
+
+.find-save-name {
+  min-width: 12em;
+}
+
+.find-save-status {
+  color: var(--mark);
+  font-family: var(--plain);
+  font-size: 12px;
+}
+
+
+.find-head.is-trouble {
+  color: var(--mark);
+}
+
+/* What was searched for — read off the query that ran, never off the box. */
+.find-said {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 13px;
+  color: var(--ink-quiet);
+}
+
+.find-count {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 13px;
+}
+
+.find-note {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* F7: the forms a part-of-word search actually matched, each a shortcut to
+ * that form itself. One row that wraps, so a long list stays in the header. */
+.find-forms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+}
+.find-forms-label {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* A rung, priced before the click. Nothing has been applied yet. */
+.find-offer {
+  background: none;
+  border: 1px dashed var(--mark-quiet);
+  border-radius: 999px;
+  color: var(--mark);
+  font-family: var(--plain);
+  font-size: 12px;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+
+.find-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.find-list {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.find-hit {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+  text-align: start;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.find-hit:hover {
+  background: var(--page);
+}
+
+.find-where {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* The hit itself (W39). *"the search result is not clear (the actual hit)"* —
+ * the row showed the whole line and nothing said which words matched. */
+.run.is-hit {
+  background: color-mix(in srgb, var(--mark) 32%, transparent);
+  color: var(--ink);
+  border-radius: 2px;
+  padding: 0 1px;
+  font-weight: 600;
+}
+
+.find-text {
+  margin: 4px 0 0;
+  font-family: var(--hebrew);
+  font-size: 19px;
+  line-height: 1.9;
+}
+
+.find-near {
+  margin: 4px 14px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.find-more {
+  margin: 10px 14px;
+}
+
+/* The facets of §9.8: a count, and two clicks — narrow, or rule out. */
+.find-rail {
+  width: 300px;
+  border-inline-start: 1px solid var(--rule);
+  overflow-y: auto;
+  padding: 8px 10px;
+}
+
+/* 300px of facets out of a 380px column leaves eighty for the results. The
+ * facets go under them instead — the same answer the shelf gives, asked the
+ * same way, so that a sheet made narrow by something nobody has invented yet
+ * still lays itself out. */
+@container find (width < 660px) {
+  .find-body {
+    flex-direction: column;
+  }
+
+  .find-rail {
+    width: auto;
+    flex: 0 0 auto;
+    max-height: 40%;
+    border-inline-start: none;
+    border-top: 1px solid var(--rule);
+  }
+}
+
+.find-facet {
+  margin-bottom: 14px;
+}
+
+.find-facet-title {
+  margin: 0 0 4px;
+  font-family: var(--plain);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.find-facet-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.find-facet-narrow {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font-family: var(--hebrew);
+  font-size: 15px;
+  text-align: start;
+  padding: 2px 0;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.find-facet-narrow:hover {
+  color: var(--mark);
+}
+
+.find-facet-count {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.find-facet-out {
+  background: none;
+  border: 0;
+  color: var(--ink-quiet);
+  font-family: var(--plain);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.find-facet-out:hover {
+  color: var(--mark);
+}
+
+.find-facet-none {
+  margin: 2px 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* What the window says after something happened — a copy, mostly (W15).
+   Fixed to the foot of the window rather than in the flow, so a confirmation
+   never moves the words a reader is in the middle of. */
+.said {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 14px;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: 80%;
+  padding: 6px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--page-raised);
+  color: var(--ink);
+  font-size: 13px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 12%);
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 140ms ease, transform 140ms ease;
+  pointer-events: none;
+}
+
+.said.is-on {
+  opacity: 1;
+  transform: none;
+}
+
+.said.is-trouble {
+  border-color: var(--mark);
+  color: var(--mark);
+}
+
+/* The buffer (W17): a drawer along the foot of the window, so the sefer you
+   are writing about stays on the screen. A pane would have taken half the
+   reading, and the thing you were about to say is the thing you then go and
+   look up again. */
+.writing {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  height: 38vh;
+  display: none;
+  flex-direction: column;
+  background: var(--page-raised);
+  border-top: 1px solid var(--rule);
+  box-shadow: 0 -4px 18px rgb(0 0 0 / 18%);
+  z-index: 20;
+}
+
+.writing.is-open {
+  display: flex;
+}
+
+.writing-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--rule);
+  flex-wrap: wrap;
+}
+
+.writing-name {
+  font: inherit;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 3px 8px;
+  min-width: 10ch;
+  max-width: 28ch;
+}
+
+.writing-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  direction: ltr;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.writing-note.is-trouble {
+  color: var(--mark);
+}
+
+/* Monospace on purpose: this is markup, and a bracket that does not line up
+   is the commonest thing to get wrong in it.
+
+   **Paper, and a rule around it.** This was `background: transparent` with
+   `border: 0` inside a drawer that is itself `--page-raised`, so on a dark
+   theme the writing surface was a black rectangle with no edge — no frame, no
+   placeholder, no caret until you clicked it. Typing worked and nothing said
+   so. It is `--page` now, inset from the drawer's walls, with a rule of its
+   own: the same relationship a sheet has to a desk. */
+.writing-box {
+  flex: 1;
+  width: 100%;
+  resize: none;
+  margin: 0 10px 10px;
+  padding: 10px 14px;
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  font-family: "Cascadia Mono", "Consolas", var(--hebrew), monospace;
+  font-size: calc(15px * var(--reading-size) / 100);
+  line-height: 1.7;
+}
+
+.writing-box::placeholder {
+  color: var(--ink-quiet);
+  opacity: 1;
+}
+
+/* The focus ring the `outline: none` above removed and never replaced, which
+   is half of why the drawer read as inert. Drawn on the border rather than as
+   an outline so it does not jump the sheet a pixel. */
+.writing-box:focus {
+  outline: none;
+  border-color: var(--mark);
+}
+
+/* --- scans (spec.md §6.3, W25) -------------------------------------------
+ *
+ * The scan *is* the daf, so the page is the whole of what this pane shows: no
+ * chrome over it, no toolbar of somebody else's, nothing between the reader
+ * and the photograph. The canvas is drawn at a fixed pixel width and scaled to
+ * the column, which is what keeps a daf legible in a narrow split.
+ */
+.pane.is-scan .pane-body {
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  background: var(--page);
+}
+
+.scan-canvas {
+  max-width: 100%;
+  height: auto;
+  /* C4: reserved by the cached aspect ratio before the render lands, in paper's
+   * own colour so the space is the page rather than a black hole. */
+  background: var(--page-raised);
+  /* A scan is a photograph of paper. On a dark background it wants a border,
+     or the white page bleeds into the window. */
+  border: 1px solid var(--rule);
+}
+
+.scan-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.scan-page {
+  width: 4.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-goto {
+  width: 9em;
+  font-family: var(--hebrew);
+}
+
+.scan-page,
+.scan-goto,
+.scan-anchors,
+.scan-of,
+.scan-scheme {
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 3px 8px;
+}
+
+.scan-page:focus,
+.scan-goto:focus,
+.scan-anchors:focus,
+.scan-of:focus {
+  outline: none;
+  border-color: var(--mark);
+}
+
+/* The once-per-sefer chore. A small form on the pane rather than a dialogue:
+   the reader is looking at the page they are describing, and a modal would
+   cover the one thing they need to read the answer off. */
+.scan-map {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-top: 1px solid var(--rule);
+  background: var(--page-raised);
+}
+
+.scan-anchors {
+  font-family: "Cascadia Mono", "Consolas", var(--hebrew), monospace;
+  resize: vertical;
+}
+
+/* The refusal, in the words `girsa-scan` refused it in — never a second
+   opinion written here, which could disagree with the one the mekoros are
+   printed from. */
+.scan-said {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mark);
+  min-height: 1.2em;
+}
+
+/* --- Reading a scan (spec.md §6.3 and §9.7, W26) ------------------------- */
+
+/* The canvas and the marks, stacked in a box exactly the size of the drawn
+   page — so a rectangle given in fractions of the page is positioned in
+   percentages and stays right at every zoom. A mark positioned in pixels of
+   the render would sit in the margin the moment the window is resized. */
+.scan-stage {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.scan-sheet {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+
+.scan-sheet[hidden] {
+  display: none;
+}
+
+/* C7: in a spread both pages share the width equally, and each keeps its own
+ * aspect-box so the pair does not jump while the second renders. */
+.scan-body.is-spread .scan-sheet {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.scan-body.is-spread .scan-sheet .scan-canvas {
+  width: 100%;
+}
+
+.scan-text {
+  display: none;
+  flex: 1;
+  min-width: 220px;
+  max-width: 46ch;
+  align-self: stretch;
+  font-family: var(--hebrew);
+  font-size: 17px;
+  line-height: 1.7;
+  color: var(--ink);
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.scan-body.is-text .scan-text {
+  display: block;
+}
+
+.scan-text-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.scan-text-badge {
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.scan-text-badge.is-ocr {
+  border-color: var(--mark);
+  color: var(--mark);
+}
+
+.scan-text-status {
+  flex: 1;
+  min-width: 8ch;
+}
+
+.scan-text-head button {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.scan-text-head button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* C9: the region drag on a scan. The box rides above the marks and below the
+ * correction field; it never takes the pointer itself, because the sheet's
+ * pointerdown is what starts a new rectangle. */
+.scan-body.is-selecting .scan-sheet {
+  cursor: crosshair;
+}
+
+.scan-region {
+  flex: 1;
+  min-width: 220px;
+  max-width: 46ch;
+  align-self: stretch;
+  font-family: var(--hebrew);
+  font-size: 17px;
+  line-height: 1.7;
+  color: var(--ink);
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.scan-region[hidden] {
+  display: none;
+}
+
+.scan-region-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+}
+
+.scan-region-actions button {
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.scan-region-actions button:hover,
+.scan-region-actions button:focus-visible {
+  border-color: var(--mark);
+  color: var(--mark);
+}
+
+.scan-region-box {
+  position: absolute;
+  z-index: 1;
+  border: 1.5px solid var(--mark);
+  background: color-mix(in srgb, var(--mark) 12%, transparent);
+  pointer-events: none;
+}
+
+.scan-region-box[hidden] {
+  display: none;
+}
+
+.scan-text-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.scan-text-none {
+  margin: 0;
+  color: var(--ink-quiet);
+  font-family: var(--plain);
+  font-size: 13px;
+}
+
+.scan-sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scan-tint, transparent);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+.scan-marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.scan-mark {
+  position: absolute;
+  background: var(--mark-wash, rgba(255, 214, 0, 0.32));
+  border-radius: 2px;
+  /* Multiply, so the ink under a mark stays readable: the photograph is the
+     text and the mark is over it, never instead of it. */
+  mix-blend-mode: multiply;
+}
+
+/* A mark over words a machine guessed at is drawn as an outline rather than a
+   wash. The rectangle is where the engine says the word is, and on a page it
+   read badly that is a claim worth looking dashed. */
+.scan-marks.is-guessed .scan-mark {
+  background: none;
+  border: 1px dashed var(--mark);
+}
+
+/* Correcting the engine (W21). Every box on the page is drawn and every box is
+   clickable, so the overlay has to stop being transparent to the pointer — the
+   one state in which it is furniture rather than a mark. */
+.scan-marks.is-correcting {
+  pointer-events: auto;
+}
+
+.scan-marks.is-correcting .scan-mark {
+  background: none;
+  border: 1px solid var(--rule);
+  cursor: text;
+}
+
+/* Where the engine says it was unsure. Drawn from its own confidence and not
+   from anything we think about the word — an outline a reader can scan a page
+   for is the whole difference between correcting a page and proofreading it. */
+.scan-marks.is-correcting .scan-mark.is-doubtful {
+  border-color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 16%, transparent);
+}
+
+/* The one word the OCR queue sent the reader here for. Every box on the page is
+   drawn while correcting, which is right for hunting and useless for being sent
+   — so the candidate is the only one filled in, and it is findable at a glance
+   on a page holding three hundred outlines. */
+.scan-marks.is-correcting .scan-mark.is-suspect {
+  border-color: var(--mark);
+  border-width: 2px;
+  background: color-mix(in srgb, var(--mark) 34%, transparent);
+}
+
+.scan-fix {
+  position: absolute;
+  z-index: 2;
+  font-family: var(--hebrew);
+  font-size: 15px;
+  min-width: 8ch;
+  padding: 2px 6px;
+  color: var(--ink);
+  background: var(--page-raised);
+  border: 1px solid var(--mark);
+  border-radius: 3px;
+}
+
+.scan-proof {
+  font-family: var(--plain);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mark);
+  margin-inline-start: 6px;
+  white-space: nowrap;
+}
+
+.scan-proof-pick {
+  font-family: var(--plain);
+  font-size: 12px;
+}
+
+.scan-reading {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  margin-inline-start: auto;
+}
+
+.scan-reading.is-empty {
+  color: var(--mark);
+}
+
+/* *4 PDFs on this shelf aren't searchable yet* — never a silent gap. */
+.find-gap {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.find-gap:empty {
+  display: none;
+}
+
+/* Badge them, don't demote them. */
+.find-badge {
+  font-family: var(--plain);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 1px 7px;
+  color: var(--ink-quiet);
+  margin-inline-start: 6px;
+}
+
+.find-badge.is-guessed {
+  border-style: dashed;
+  border-color: var(--mark-quiet);
+  color: var(--mark);
+}
+
+/* ── Your own layer (spec.md §11, W27) ──────────────────────────────────────
+ *
+ * A drawer on the same side as the links, because it is the same kind of
+ * thing: what is attached to what you are reading. It is a different drawer
+ * only because a note is a thing you *edit*, and a text box in the links panel
+ * would make the links panel a text box.
+ */
+.yours {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 31;
+  background: var(--page-raised);
+  border-inline-end: 1px solid var(--rule);
+  transition: width 0.12s ease-out;
+}
+
+.yours.is-open {
+  width: var(--yours-wide);
+}
+
+.yours-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.yours-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.yours-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.yours-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.yours-list {
+  height: calc(100% - 88px);
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.yours-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.yours-row.is-folder {
+  display: block;
+}
+
+/* A mark whose words have gone is shown greyed rather than hidden: it is a
+ * thing you did, and only you can put it right. */
+.yours-row.is-stale {
+  opacity: 0.6;
+}
+
+.yours-where {
+  font-family: var(--hebrew);
+  font-size: 15px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-align: start;
+}
+
+.yours-where:hover:not(:disabled) {
+  color: var(--mark);
+}
+
+.yours-where:disabled {
+  cursor: default;
+  color: var(--ink-quiet);
+}
+
+.yours-said {
+  flex: 1;
+  font-family: var(--hebrew);
+  font-size: 13px;
+  color: var(--ink-quiet);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yours-about {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+/* A tag. A `<button>` since W27's second half — clicking one shows everything
+ * of yours carrying it — so the background and the inherited font have to be
+ * said out loud, which a `<span>` never needed. */
+.yours-tag {
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.yours-tag:hover {
+  color: var(--ink);
+  border-color: var(--mark);
+}
+
+/* The tag you are standing in, at the head of what carries it. */
+.yours-row.is-tagged {
+  border-bottom: 1px solid var(--rule);
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+}
+
+.yours-row.is-tagged .yours-where {
+  font-weight: 700;
+  color: var(--mark);
+}
+
+.yours-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0 3px 18px;
+}
+
+.yours-editor {
+  width: 100%;
+  padding: 6px 0 10px;
+}
+
+.yours-para {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+/* The paragraph's ordinal, shown. Not decoration: it is the name every note,
+ * link and citation pointing at this paragraph uses, and a reader who can see
+ * it can check that inserting a paragraph above did not change it. */
+.yours-id {
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--ink-quiet);
+  min-width: 2.5em;
+  padding-top: 6px;
+}
+
+.yours-words {
+  flex: 1;
+  font-family: var(--hebrew);
+  font-size: 15px;
+  line-height: 1.8;
+  direction: rtl;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 4px 8px;
+  resize: vertical;
+}
+
+/* A highlight of yours, on the words (spec.md §11). Where it goes was decided
+ * in Rust; this only says what it looks like. */
+.line-mark {
+  background: color-mix(in srgb, var(--mark) 22%, transparent);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+/* --- a sefer of your own, with its shape (W29) ---------------------------
+ *
+ * A .ksav on the shelf carries its headings, footnotes, list items, table rows
+ * and block quotes as segment kinds of their own, so the page can draw each as
+ * what it is. Nothing in the corpus has these kinds — Sefaria and Otzaria give
+ * text and headings and nothing else — so no sefer but yours changes shape.
+ */
+.line.is-note .line-text {
+  font-size: 0.9em;
+  color: var(--ink-quiet);
+}
+
+.line.is-item .line-text {
+  padding-inline-start: 1.2em;
+}
+
+.line.is-quote .line-text {
+  padding-inline: 1.4em;
+  border-inline-start: 2px solid var(--rule);
+  color: var(--ink-quiet);
+  font-style: italic;
+}
+
+.line.is-row .line-text {
+  display: flex;
+  gap: 1.5em;
+}
+
+/* A cell keeps its own column rather than running into the next one, and the
+ * widest cell in the table is what sets the width — which is a table, and is
+ * why the row is not simply a line with tabs in it. */
+.line-cell {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* ── The semantic lane (spec.md §9.9, W30) ───────────────────────────────────
+ *
+ * Everything below exists to make one thing visible: **these results were not
+ * found by matching your words.** §9.9 says the lane is *always visually
+ * separated from literal results, never blended* — and the separation is not
+ * decoration, it is the claim. A reader who cannot tell at a glance which list
+ * they are looking at has been handed an adjacent result as a literal one.
+ *
+ * So: a rule above it, a different background, a dashed border, the label in
+ * italic at the top, and the cosine on every row. Nothing here shares a class
+ * with `.find-hit`, so a stylesheet change to one cannot quietly make the other
+ * look like it.
+ */
+.lane {
+  border-top: 2px solid var(--rule);
+  background: var(--page);
+}
+
+.lane[hidden] {
+  display: none;
+}
+
+.lane-box {
+  padding: 10px 14px 14px;
+  border-inline-start: 3px dashed var(--mark-quiet);
+}
+
+/* The label. Italic and quiet on purpose — it is a caveat, not a heading. */
+.lane-label {
+  margin: 0 0 2px;
+  font-family: var(--plain);
+  font-size: 11px;
+  font-style: italic;
+  letter-spacing: 0.02em;
+  color: var(--mark);
+}
+
+/* What is in the index and what is not. Never hidden, never collapsed: a
+ * partial lane that reads as a complete one is the defect this whole section
+ * exists to avoid, and `:empty { display: none }` would be how it happened. */
+/* What the lane was measured to do, and what it is known to be bad at. Same
+   weight as the coverage line below it: two admissions, neither of them a
+   footnote. */
+.lane-measured,
+.lane-shortlisted,
+.lane-coverage {
+  margin: 0 0 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.lane-measured {
+  margin-bottom: 2px;
+}
+
+.lane-refused,
+.lane-adrift {
+  margin: 0 0 8px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--mark);
+}
+
+.lane-hit {
+  display: block;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-bottom: 1px dashed var(--rule);
+  color: var(--ink);
+  text-align: start;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.lane-hit:hover {
+  background: var(--page-raised);
+}
+
+.lane-where {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* The cosine, shown on every row. The numbers cluster — an un-finetuned encoder
+ * puts everything between about 0.6 and 0.85 — so hiding them would make a 0.64
+ * read like a 0.83, and a reader deciding whether to follow one of these is
+ * entitled to the number. */
+.lane-near {
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--mark);
+  margin-inline-start: 8px;
+}
+
+.lane-text {
+  margin: 2px 0 0;
+  /* `--hebrew`, not `--reading`. The lane's own results were the one place in
+     the window drawing Hebrew in the fallback serif. */
+  font-family: var(--hebrew);
+  font-size: 0.95em;
+  line-height: 1.6;
+}
+
+/* The panel where the lane is turned on, pointed at a model, and told what to
+ * embed. A sheet like the search box, because it is a decision and not a
+ * drawer. */
+/* > *"i opened halashon smucha and it is weirdly over the text, so i cant see it
+ * > or the text."*
+ *
+ * It was a scrim over the whole window with a sheet floating in the middle of
+ * it. Docking answered exactly this complaint for the bookcase and the search
+ * and left the lane behind, which is how the one panel the reader named by name
+ * stayed the way they found it. It is a column on the reading's leading edge
+ * now, like the others, and the reading is made narrower rather than covered. */
+.lane-panel {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: var(--lane-wide);
+  background: var(--page-raised);
+  border-inline-end: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  z-index: 40;
+}
+
+.lane-panel[hidden] {
+  display: none;
+}
+
+.lane-sheet {
+  width: 100%;
+  overflow-y: auto;
+  /* `--page-raised`, not `--paper`. `--paper` was never defined anywhere, so
+     this panel had **no background at all** — the reading behind it showed
+     through a 560px sheet of results. Two more uses of it and one of
+     `--reading`, all three undefined; see the check in `app/test/`. */
+  background: var(--page-raised);
+  /* No border, no radius, no shadow: it is a column of the window now rather
+   * than a card floating over one, and the panels beside it are drawn the same
+   * way. */
+  border: 0;
+}
+
+.lane-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.lane-title {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lane-body {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lane-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.lane-what,
+.lane-said,
+.lane-terms,
+.lane-covered {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  line-height: 1.5;
+}
+
+.lane-said {
+  color: var(--ink);
+}
+
+/* The licence and the size, before the button does anything. */
+.lane-terms {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lane-about {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--mark);
+  word-break: break-all;
+}
+
+.lane-allow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.lane-progress {
+  margin: 0;
+  padding: 8px 14px 12px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  border-top: 1px solid var(--rule);
+  white-space: pre-wrap;
+}
+
+.lane-progress[hidden] {
+  display: none;
+}
+
+/* --- the settings panel (B13) -------------------------------------------
+ *
+ * > *"There is no settings panel. No font. No theme control … This is a step
+ * > backwards from what you are replacing."*
+ *
+ * A sheet and not a dock: settings are a thing you go and change and come back
+ * from, unlike the shelf and the search, which you consult *while* reading (W47,
+ * W48). Different job, different shape.
+ */
+.settings[hidden] {
+  display: none;
+}
+
+.settings {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 14;
+}
+
+.settings-sheet {
+  width: min(560px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  box-shadow: 0 18px 50px rgb(0 0 0 / 45%);
+  overflow: hidden;
+}
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.settings-head h2 {
+  margin: 0;
+  font-family: var(--hebrew);
+  font-size: 18px;
+  font-weight: 500;
+  flex: 1;
+}
+
+.settings-body {
+  overflow-y: auto;
+  padding: 4px 14px 16px;
+}
+
+.settings-heading {
+  margin: 16px 0 4px;
+  font-family: var(--plain);
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  color: var(--ink-quiet);
+  border-bottom: 1px solid var(--rule);
+  padding-bottom: 4px;
+}
+
+.settings-note {
+  margin: 4px 0 8px;
+  font-family: var(--hebrew);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  font-family: var(--hebrew);
+  font-size: 14px;
+}
+
+.settings-row > span:first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-with-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.settings-unit {
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.settings-number,
+.settings-text,
+.settings-select {
+  font: inherit;
+  font-size: 13px;
+  font-family: var(--plain);
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 3px 6px;
+}
+
+.settings-number {
+  width: 5.5em;
+}
+
+.settings-text {
+  width: 13em;
+}
+
+.settings-check {
+  accent-color: var(--mark);
+}
+
+/* A shortcut row's key reads as a key: monospaced, boxed, and wide enough that
+ * `Ctrl+Shift+K` and `Ctrl+J` do not make the column ragged. */
+.settings-key {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+  min-width: 8.5em;
+  text-align: center;
+}
+
+
+/* ── Where the search looks (the scope panel) ───────────────────────────────
+ *
+ * A panel and not a rail: the facet rail is derived from an answer, so it did
+ * not exist before a search and was cleared at the start of the next one — the
+ * tree that *"flashes, then flashes off"*. This is the scope itself, which
+ * exists before any search and outlives every one.
+ */
+.scope {
+  border-block-end: 1px solid var(--rule);
+  background: var(--page-raised);
+  max-height: 42vh;
+  overflow-y: auto;
+  padding: 8px 12px 10px;
+}
+
+.scope-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-block-end: 6px;
+}
+
+.scope-title {
+  margin: 0;
+  font-family: var(--hebrew);
+  font-size: 15px;
+}
+
+.scope-said {
+  margin: 0;
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--mark);
+}
+
+.scope-said.is-everything {
+  color: var(--ink-quiet);
+}
+
+/* What is in the scope now — one chip per step, each with its own `×`, because
+ * taking one back used to mean starting over. */
+/* F4: your folders are lists of seforim, and narrowing the search to one is
+ * the same kind of scope step as a shelf. */
+.scope-folders:not(:empty) {
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+  margin-top: 4px;
+}
+
+.scope-folders-title {
+  margin: 0;
+  padding: 2px 12px 4px;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.scope-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-block-end: 8px;
+}
+
+.scope-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--mark-quiet);
+  border-radius: 10px;
+  background: var(--page);
+  font-family: var(--hebrew);
+  font-size: 12px;
+}
+
+.scope-step.is-out {
+  border-style: dashed;
+  color: var(--ink-quiet);
+}
+
+.scope-step-drop {
+  border: 0;
+  background: none;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.scope-box {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--hebrew);
+  font-size: 13px;
+}
+
+.scope-found:not(:empty) {
+  padding-block: 6px;
+  border-block-end: 1px solid var(--rule);
+  margin-block-end: 6px;
+}
+
+.scope-tree {
+  max-height: 26vh;
+  overflow-y: auto;
+}
+
+.scope-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  font-family: var(--hebrew);
+  font-size: 13px;
+}
+
+.scope-row:hover {
+  background: var(--page);
+}
+
+.scope-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-count {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.scope-twist {
+  width: 16px;
+  border: 0;
+  background: none;
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0;
+}
+
+/* The box on a row. A state, not an event — the `+` and `−` it replaced could
+ * be read only by remembering having clicked them. */
+.scope-box-tick {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--mark);
+  cursor: pointer;
+}
+
+/* Ticked off, which is a third state and not the absence of the second: the
+ * whole shelf minus this one. `indeterminate` is where the box puts it and this
+ * is where the row says it. */
+.scope-row.is-out .scope-name {
+  color: var(--ink-quiet);
+  text-decoration: line-through;
+}
+
+.scope-row.is-in .scope-name {
+  color: var(--mark);
+}
+
+.scope-row.is-waiting {
+  color: var(--ink-quiet);
+  font-family: var(--plain);
+  font-size: 12px;
+  padding-inline-start: 22px;
+}
+
+/* A failed shelf read is a sentence, never a blank tree — the same rule as the
+ * `is-waiting` row, in the window's trouble colour. */
+.scope-row.is-trouble {
+  color: var(--mark);
+  font-family: var(--plain);
+  font-size: 12px;
+  padding-inline-start: 22px;
+}
+
+/* One line that says what the panel comes to, which is the question the panel
+ * is named after and which a list of labels cannot answer. */
+.scope-counted {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.scope-counted.is-everything {
+  color: var(--ink-quiet);
+}
+
+/* The scope chip is a doorway rather than a setting, and says so by looking
+ * like one: it opens the panel above instead of a menu of one item. */
+.find-chip-face.is-doorway {
+  border-style: dashed;
+}
+
+/* Pick several mefarshim and open them together (the reader's eighth bug). */
+.picker-open {
+  margin-block-start: 8px;
+  width: 100%;
+}
+
+/* *Rashi · Tosfos* — the mefarshim printed on the page, in one press.
+ *
+ * Above the list rather than under it, because it is the thing a person came
+ * for and the list is what they read when it was not. Its face is the seforim's
+ * own names, so it is quiet: a button that shouted would be a button competing
+ * with the forty rows it exists to save you reading. */
+.picker-usual {
+  width: 100%;
+  margin-block-end: 8px;
+  font-family: var(--hebrew);
+  font-size: 13px;
+}
+
+.picker-usual[hidden] {
+  display: none;
+}
+
+/* The pick is a press, not a tick — see `picker.ts`. Two identical checkboxes
+ * on one row is a control a reader has to discover by trying it. */
+.picker-pick {
+  width: 20px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0;
+}
+
+.picker-pick.is-on {
+  color: var(--mark);
+  border-color: var(--mark-quiet);
+  background: var(--mark-quiet);
+}
+
+.picker-tick {
+  accent-color: var(--mark);
+}
+
+/* The same control in the *open a sefer* door: this one into the tab I am
+ * already in. Drawn like `.picker-pick`, because it is the same kind of thing
+ * — a press, not a tick — and two controls that do comparable jobs should not
+ * have to be told apart by their tooltips. */
+.picker-here {
+  width: 20px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink-quiet);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 0;
+}
+
+.picker-here:hover,
+.picker-here:focus-visible {
+  color: var(--mark);
+  border-color: var(--mark-quiet);
+  background: var(--mark-quiet);
+}
+
+
+/* ── The table of contents (A3) ─────────────────────────────────────────────
+ *
+ * > *"there should be a table of contents on the side for each sefer, so you
+ * > can jump around."*
+ *
+ * A column like the other drawers, and the same rule: docked, so the reading is
+ * made narrower rather than covered. */
+/* A source sheet (#63, spec.md §9.7) — `sheetview.ts`.
+ *
+ * A column standing in the dock, and styled as one: the reading keeps its place
+ * beside it, because the whole point of a sheet is reading several passages
+ * *while* writing. `.lane-panel` and `.toc` are the two neighbours this copies —
+ * fixed to the leading edge, full height, the dock's own width.
+ *
+ * Hidden by width rather than by `display`, so that opening and closing it is the
+ * same 120ms the contents panel takes: a column that appears instantly beside a
+ * column that slides reads as a glitch rather than as a panel. */
+.sheet {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: var(--page-raised);
+  border-inline-end: 1px solid var(--rule);
+  transition: width 0.12s ease-out;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheet.is-open {
+  width: var(--dock);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.sheet-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+  flex: 1;
+  min-width: 0;
+}
+
+.sheet-note {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.sheet-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 12px 16px;
+}
+
+/* One passage. A rule between passages and none after the last, so the column
+ * reads as a list rather than as a table. */
+.sheet-row {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--rule-quiet, var(--rule));
+}
+
+.sheet-row:last-of-type {
+  border-bottom: none;
+}
+
+.sheet-where {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.sheet-ref {
+  font-size: 11px;
+  opacity: 0.6;
+  overflow-wrap: anywhere;
+}
+
+/* The words. Hebrew first in the font stack, and generous leading: a sheet is
+ * read, not scanned. */
+.sheet-words {
+  margin: 4px 0 0;
+  font-family: var(--hebrew);
+  font-size: 15px;
+  line-height: 1.6;
+  text-align: start;
+}
+
+/* A reference that could not be found. Marked, because it is the one line in the
+ * column that is not a passage. */
+.sheet-missing {
+  margin: 8px 0;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-inline-start: 2px solid var(--mark-quiet, var(--rule));
+  opacity: 0.8;
+  overflow-wrap: anywhere;
+}
+
+.sheet-none {
+  margin: 10px 0;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.toc {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: var(--page-raised);
+  border-inline-end: 1px solid var(--rule);
+  transition: width 0.12s ease-out;
+  display: flex;
+  flex-direction: column;
+}
+
+.toc.is-open {
+  width: var(--toc-wide);
+}
+
+.toc-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.toc-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.toc-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+/* Otzaria's filter box, which is the thing that makes seven hundred simanim
+ * usable. Named through `field()`, so it is a control a screen reader can find
+ * — the two text fields that were invisible to the accessibility snapshot are
+ * the reason that helper exists. */
+.toc-daf-grid {
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.toc-daf-grid[hidden] {
+  display: none;
+}
+
+.toc-daf-title {
+  margin: 0 0 5px;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.toc-daf-cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 4px;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.toc-daf {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+}
+
+.toc-daf-name {
+  min-width: 3.2em;
+  color: var(--ink-quiet);
+  white-space: nowrap;
+}
+
+.toc-daf-button {
+  font: inherit;
+  min-width: 22px;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 2px 5px;
+  cursor: pointer;
+}
+
+.toc-daf-button:hover,
+.toc-daf-button:focus-visible {
+  border-color: var(--mark);
+  color: var(--mark);
+}
+
+.toc-daf-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.toc-filter {
+  flex: none;
+  margin: 8px 14px;
+  padding: 6px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  font-family: var(--hebrew);
+  font-size: 14px;
+}
+
+.toc-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The tall element the list scrolls. Rows are absolutely positioned inside it
+ * at `top: rowTop(i)` (tocview.ts), and its height is the whole filtered list
+ * — so the scrollbar is honest about the length while the document holds only
+ * the rows the viewport can see. The old top and bottom padding live in that
+ * arithmetic (`TOP_PAD`/`BOTTOM_PAD`), because a pad on the list would shift
+ * every row's position by exactly the thing the math forgot. */
+.toc-fill {
+  position: relative;
+}
+
+/* One place. The indent is the tree — a Tur's simanim sit under their chelek —
+ * and it is `--depth` rather than nested elements, the same way `.chain-hop`
+ * draws a chain twelve deep without nesting twelve divs to say so.
+ *
+ * A fixed height, and `box-sizing: border-box`: the windowing in tocview.ts
+ * knows where every row sits from `ROW` and an index, and that arithmetic only
+ * holds if the row measures what it says. It can, because the title is one
+ * line by rule — `.toc-row-title` is `nowrap` with an ellipsis — so nothing
+ * can ever make a row taller. */
+.toc-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 27px;
+  box-sizing: border-box;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 5px 14px;
+  padding-inline-start: calc(14px + var(--depth, 0) * 14px);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.toc-row:hover {
+  background: color-mix(in srgb, var(--mark) 10%, transparent);
+}
+
+/* Where the reader is. Not a hover colour and not a border: the row has to be
+ * findable in a column of seven hundred by looking, which is what the mark
+ * colour is for everywhere else in this window. */
+.toc-row.is-here {
+  background: var(--mark-quiet);
+  color: var(--mark);
+  font-weight: 600;
+}
+
+.toc-row-address {
+  flex: none;
+  font-family: var(--hebrew);
+  font-size: 13px;
+  color: var(--ink-quiet);
+}
+
+.toc-row.is-here .toc-row-address {
+  color: var(--mark);
+}
+
+.toc-row-title {
+  font-family: var(--hebrew);
+  font-size: 14px;
+  /* One line. A siman title is a sentence — *מי הם הכשרים לשחוט. ובו י"ד
+   * סעיפים:* — and seven hundred of them wrapped to three lines each is a
+   * column nobody can scan. The whole of it is on the row's `aria-label` and
+   * in the filter, so nothing is lost, only folded. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── An English interface around a Hebrew sefer ─────────────────────────────
+ *
+ * The chrome turns; **the reading does not**. `speakInterface` puts
+ * `dir="ltr"` on the document when the window is in English, which is right for
+ * a menu and catastrophic for a daf — so every surface that holds corpus text
+ * is pinned back to RTL here rather than relying on the document.
+ *
+ * This is the same rule `names.ts` states for `is-english` and could not
+ * enforce, because it only ever changed which of two titles was printed.
+ */
+:root.is-english-ui .panes,
+:root.is-english-ui .pane,
+:root.is-english-ui .line,
+:root.is-english-ui .line-above,
+:root.is-english-ui .find-text,
+:root.is-english-ui .said-line,
+:root.is-english-ui .link-preview,
+/* The chain, which this list did not name and which is nothing *but* corpus
+ * text: a column of sefer titles with a line of each of them quoted under it.
+ * *"Chain is left-aligned in english (not good)"* — it was left-aligned
+ * because it inherited `dir="ltr"` from the document, along with every Hebrew
+ * name in it.
+ *
+ * The **list**, not the panel: the head, the three way-tabs and the tally are
+ * chrome and read in whichever language the window is in, so they turn. Only
+ * what holds the seforim is pinned. */
+:root.is-english-ui .chain-list,
+/* Same division on the links panel, which had one of its four corpus surfaces
+ * on this list. `.link-said` is the whole line; `.link-sefer` is the sefer's
+ * name and the range of it these rows cover. */
+:root.is-english-ui .link-said,
+:root.is-english-ui .link-sefer summary,
+/* And the two trees of sefer names a reader picks from. */
+:root.is-english-ui .scope-tree,
+:root.is-english-ui .scope-found,
+/* A concordance's list is corpus text from top to bottom: a sefer's name, an
+ * address in its own letters, and a line of it. */
+:root.is-english-ui .concordance-list {
+  direction: rtl;
+}
+
+:root.is-english-ui .tools,
+:root.is-english-ui .tabs {
+  font-family: var(--plain);
+}
+
+/* A question, in this window's own furniture (finding 11).
+ *
+ * Four `window.prompt` calls used to do this, drawn by the webview with its own
+ * caption — `localhost:5174 says` — its own buttons and its own language. Above
+ * everything, because a question is modal: while one is open, nothing else in
+ * the window takes a key. */
+.ask {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 40;
+}
+
+.ask-sheet {
+  width: min(520px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  background: var(--page-raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
+}
+
+.ask-question {
+  font-family: var(--hebrew);
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.ask-hint {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  margin-top: -6px;
+}
+
+.ask-box {
+  font-family: var(--hebrew);
+  font-size: 15px;
+  color: var(--ink);
+  background: var(--page);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 7px 10px;
+  width: 100%;
+}
+
+.ask-box.is-prose {
+  min-height: 7.5em;
+  resize: vertical;
+  line-height: 1.7;
+}
+
+.ask-box:focus {
+  outline: none;
+  border-color: var(--mark);
+}
+
+.ask-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* The one that answers, told apart from the one that backs out. Everything else
+   in this window is a quiet `.tool`, which is right for a toolbar and wrong for
+   the button a reader is looking for at the end of a question. */
+.ask-buttons .is-primary {
+  color: var(--page);
+  background: var(--mark);
+  border-color: var(--mark);
+}
+
+/* ── The transmission chain (spec.md §8, W28) ────────────────────────────────
+ *
+ * The walk and its terminal tool have existed since W28; nothing drew them, so
+ * the whole tier was a feature a reader had to leave the window to see. Docked
+ * beside the reading like every other panel, never over it. */
+.chain {
+  position: fixed;
+  /* The same column as `.links`, and it had the same magic number — 92px, for a
+   * header and a row of three buttons. */
+  display: flex;
+  flex-direction: column;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  background: var(--page-raised);
+  border-inline-end: 1px solid var(--rule);
+  transition: width 0.12s ease-out;
+}
+
+.chain.is-open {
+  width: var(--chain-wide);
+}
+
+.chain-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.chain-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.chain-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.chain-ways {
+  display: flex;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.chain-way.is-on {
+  color: var(--ink);
+  border-color: var(--mark);
+  background: color-mix(in srgb, var(--mark) 14%, transparent);
+}
+
+.chain-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0 14px;
+}
+
+/* One hop. The indent is the tree, and it is `--depth` rather than nested
+ * elements so a chain twelve deep does not nest twelve divs to say so. */
+.chain-hop {
+  display: flex;
+  /* Wraps, because the quoted line takes a row of its own under the name and
+   * the date. Without this the sefer, the date and eight words of Hebrew fight
+   * over one line and the walk stops reading as a walk. */
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 14px;
+  padding-inline-start: calc(14px + var(--depth, 0) * 14px);
+}
+
+.chain-hop:hover {
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+
+.chain-where {
+  font-family: var(--hebrew);
+  font-size: 15px;
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  padding: 0;
+  cursor: pointer;
+  text-align: start;
+}
+
+.chain-where:hover {
+  text-decoration: underline;
+}
+
+.chain-kind {
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--ink-quiet);
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 0 8px;
+}
+
+/* 49% of this graph says only *these two are connected somehow*. A row that
+ * drew that like `quotes` would be presenting a shrug as evidence. */
+.chain-hop.is-shrug .chain-kind {
+  border-style: dashed;
+}
+
+.chain-hop.is-transmission .chain-where {
+  color: var(--ink);
+}
+
+.chain-hop:not(.is-transmission) .chain-where {
+  color: var(--ink-quiet);
+}
+
+.chain-when {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+/* *No date* is a state with a name, not a blank cell: a blank reads as
+ * *earlier than the row above*. */
+.chain-when.is-empty {
+  font-style: italic;
+}
+
+.chain-mine {
+  font-family: var(--hebrew);
+  font-size: 11px;
+  color: var(--mark);
+}
+
+.chain-weakest {
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--ink-quiet);
+}
+
+.chain-tally,
+.chain-refused,
+.chain-caveat,
+.chain-empty {
+  margin: 10px 14px;
+  font-family: var(--plain);
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--ink-quiet);
+}
+
+/* What the walk would not follow is part of the answer, so it is drawn like
+ * one rather than greyed into a footnote. */
+.chain-refused {
+  border-top: 1px solid var(--rule);
+  padding-top: 10px;
+  color: var(--mark);
+}
+
+.chain-fork {
+  margin: 10px 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+
+.chain-fork.is-joined {
+  border-color: var(--mark);
+}
+
+.chain-side {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.chain-side.is-witness {
+  padding-inline-start: 16px;
+}
+
+.chain-side.is-witness .chain-where {
+  font-size: 13px;
+  color: var(--ink-quiet);
+}
+
+.chain-witnesses {
+  margin: 6px 0 2px;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+/* How far down a witness is. Drawn only when it is not the near case, so a
+ * fork whose witnesses all quote both sides directly says nothing extra — and a
+ * fork whose nearest is six hops away cannot be mistaken for one. */
+.chain-steps {
+  font-family: var(--plain);
+  font-size: 10px;
+  color: var(--ink-quiet);
+}
+
+/* Your highlights on a photograph (W24 meeting W26).
+ *
+ * Drawn from the rectangles they were made on and not from any offset, so they
+ * are in the right place on a page a better engine has read since — which is
+ * the whole reason the ink is what gets written down. A wash rather than an
+ * outline, because unlike the correcting boxes these are not a grid to hunt
+ * through: they are the few places the reader chose. */
+.scan-yours {
+  position: absolute;
+  background: color-mix(in srgb, var(--yours, var(--mark)) 34%, transparent);
+  border-radius: 2px;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+/* The first word of a run, waiting for its second click. Lit rather than
+ * merely outlined: a reader who clicked and looked away has to be able to see
+ * that the window is still holding one end. */
+.scan-marks.is-correcting .scan-mark.is-picked {
+  border-color: var(--mark);
+  border-width: 2px;
+  background: color-mix(in srgb, var(--mark) 28%, transparent);
+}
+
+/* The caveat that applies to *this* query rather than to every answer. Drawn
+   like the measurement above it and marked, because a reader who has typed a
+   question is about to read ten plausible rows as an answer. */
+.lane-asking {
+  margin: 6px 14px;
+  font-family: var(--plain);
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--mark);
+}
+
+/* ── Paper ──────────────────────────────────────────────────────────────────
+ *
+ * The sheet is in the document all the time and off the screen all the time.
+ * It is built into `.print-sheet` by `printview.ts` and is the only thing
+ * `@media print` leaves standing.
+ *
+ * `position: absolute; left: -10000px` and not `display: none`: a hidden
+ * element has no layout, and a printer asked to lay out a page that has never
+ * been laid out gets it wrong in a way that shows up only on paper. Off to the
+ * side it is measured like everything else and nobody sees it.
+ *
+ * `aria-hidden` on the element keeps it out of the reading order; this keeps it
+ * out of the way. */
+.print-sheet {
+  position: absolute;
+  left: -10000px;
+  top: 0;
+  width: 18cm;
+}
+
+.print-head {
+  margin-bottom: 1.2em;
+  border-bottom: 1pt solid #000;
+  padding-bottom: 0.6em;
+}
+
+.print-title {
+  font-family: var(--hebrew);
+  font-size: 15pt;
+  margin: 0;
+}
+
+/* The edition and the terms. On the page because spec.md §13 asks for them,
+ * small because nobody is reading them — they are there for the person who
+ * finds the sheet in a year and wants to know which printing it is. */
+.print-provenance {
+  font-family: var(--plain);
+  font-size: 8pt;
+  margin: 0.2em 0 0;
+  opacity: 0.75;
+}
+
+.print-where {
+  font-family: var(--hebrew);
+  font-size: 10pt;
+  margin: 0.4em 0 0;
+}
+
+@media print {
+  /* Ink on paper. The reader's theme is a decision about a lit screen in a
+   * room, and it has nothing to say about a sheet of paper — a dark theme sent
+   * to a printer is a black page, which is both unreadable and an act of
+   * violence against a toner cartridge. */
+  body.is-printing {
+    background: #fff;
+    color: #000;
+  }
+
+  /* Everything that is the application rather than the sefer. */
+  body.is-printing > *:not(.print-sheet) {
+    display: none !important;
+  }
+
+  body.is-printing .print-sheet {
+    position: static;
+    left: auto;
+    width: auto;
+    color: #000;
+  }
+
+  /* The margin address stays — it is what makes a sheet citable once it is off
+   * the screen — and goes grey, because on paper it is apparatus and the words
+   * are the text. */
+  body.is-printing .line-address {
+    color: #555;
+  }
+
+  /* A siman that runs over a page break should break between its se'ifim and
+   * not through the middle of one. */
+  body.is-printing .line {
+    break-inside: avoid;
+  }
+
+  @page {
+    margin: 1.6cm;
+  }
+}
+
+
+/* The commentator register (#46), a docked column beside the reading. */
+.timeline {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  transition: width 0.12s ease-out;
+}
+
+.timeline.is-open {
+  width: var(--timeline-wide);
+  border-inline-end: 1px solid var(--rule);
+}
+
+.timeline-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px 6px;
+}
+
+.timeline-title {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.timeline-note {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.timeline-filter {
+  margin: 6px 14px;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--plain);
+  font-size: 13px;
+}
+
+.timeline-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--rule);
+}
+
+.timeline-empty {
+  margin: 16px 14px;
+  font-family: var(--plain);
+  font-size: 13px;
+  color: var(--ink-quiet);
+}
+
+.timeline-person {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.timeline-person-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.timeline-name {
+  flex: 1;
+  margin: 0;
+  font-family: var(--hebrew);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.timeline-when {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+  white-space: nowrap;
+}
+
+.timeline-when.is-empty {
+  font-style: italic;
+}
+
+.timeline-detail {
+  margin: 2px 0 4px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.timeline-also {
+  color: var(--ink-quiet);
+}
+
+.timeline-on {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.timeline-place {
+  font-family: var(--hebrew);
+  font-size: 12px;
+}
+
+.timeline-doubt {
+  margin: 4px 0 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.timeline-foot {
+  margin: 0;
+  padding: 8px 14px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+/* A sefer's own page (A4–A5, I5), a docked column beside the reading. */
+.book {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  transition: width 0.12s ease-out;
+}
+
+.book.is-open {
+  width: var(--book-wide);
+  border-inline-end: 1px solid var(--rule);
+}
+
+.book-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.book-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+}
+
+.book-note {
+  flex: 1;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.book-note.is-trouble {
+  color: var(--mark);
+}
+
+.book-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px 18px;
+}
+
+.book-name {
+  margin: 0 0 12px;
+  font-family: var(--hebrew);
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.book-section {
+  margin-block: 0 14px;
+  padding-block-end: 10px;
+  border-bottom: 1px solid var(--rule-quiet, var(--rule));
+}
+
+.book-section:last-child {
+  border-bottom: none;
+}
+
+.book-proof-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.book-proof-badge {
+  font-family: var(--plain);
+  font-weight: 600;
+  color: var(--mark);
+}
+
+.book-proof-said {
+  color: var(--ink-quiet);
+}
+
+.book-section-title {
+  margin: 0 0 6px;
+  font-family: var(--plain);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-quiet);
+}
+
+.book-field {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  font-family: var(--plain);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.book-field-name {
+  flex: 0 0 34%;
+  color: var(--ink-quiet);
+}
+
+.book-field-value {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+
+.book-readonly,
+.book-not-scan,
+.book-credits-about {
+  margin: 8px 0 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-quiet);
+}
+
+.book-credits-about {
+  margin: 0 0 6px;
+}
+
+.book-own {
+  margin-block-start: 4px;
+}
+
+.book-own .book-section-title {
+  margin-bottom: 8px;
+}
+
+.book-note-input {
+  display: block;
+  width: 100%;
+  min-height: 96px;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--ink);
+  font-family: var(--hebrew);
+  font-size: 15px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.book-own .tool {
+  margin-top: 8px;
+}
+
+.reading-ruler {
+  position: fixed;
+  inset-inline: 0;
+  top: 35vh;
+  height: 9vh;
+  z-index: 900;
+  pointer-events: none;
+  border-block: 1px solid var(--mark-quiet);
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55);
+}
+
+/* K6: motion is a preference, not a fact about the machine. The window's
+ * animations and transitions are small, but a reader who asked the system for
+ * less motion gets none of them rather than a shorter version. */
+/* K1: the reader's own request to stop motion, independent of the OS. */
+:root.still *,
+:root.still *::before,
+:root.still *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.print-panel {
+  position: fixed;
+  z-index: 80;
+  inset-inline-start: 50%;
+  top: 18%;
+  transform: translateX(-50%);
+  width: min(560px, 90vw);
+  background: var(--page);
+  color: var(--ink);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 16px;
+  box-shadow: 0 8px 30px rgb(0 0 0 / 22%);
+}
+.print-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin: 10px 0;
+}
+.print-panel-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.print-marks {
+  margin-top: 16px;
+  border-top: 1px solid var(--rule);
+  padding-top: 8px;
+}
+
+.tools-more-toggle {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .tools {
+    flex-wrap: wrap;
+  }
+  .tools .tools-advanced {
+    display: none;
+  }
+  .tools .tools-advanced[hidden] {
+    display: none;
+  }
+  .tools.is-more-open .tools-advanced {
+    display: inline-block;
+  }
+  .tools .tools-more-toggle {
+    display: inline-block;
+  }
+}

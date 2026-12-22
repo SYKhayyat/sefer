@@ -1,0 +1,1559 @@
+{
+  "_readme": "The coverage manifest. Every surface of the tree, where it is tested, and what is honestly not swept. `node tools/check-coverage.mjs` validates every claim in here against the tree on every gate run: files must exist, named tests must exist, and each invariant's pinning test must actually mention the thing it pins (the `keyword`). The mutation table doubles as the input to `node tools/mutation.mjs`, which breaks each guard and demands the pinning test fail. The narrative version of this file is docs/coverage.md; if the two ever disagree, the checker is right and the prose has rotted. Counts are not kept in here, because nothing in this file recounts one: docs/coverage.md carries them marked, and `the_numbers_in_the_readme_are_measurements` holds them to the tree.",
+  "surfaces": [
+    {
+      "name": "girsa-plain",
+      "what": "plaintext reading and normalization",
+      "tests": [
+        "crates/girsa-plain/src/lib.rs"
+      ],
+      "note": "unit-tested inside the crate"
+    },
+    {
+      "name": "girsa-personal",
+      "what": "the personal layer: append-only logs, tombstones, compaction, six stores",
+      "tests": [
+        "crates/girsa-personal/src/log.rs",
+        "crates/girsa-personal/src/store.rs"
+      ],
+      "note": "unit-tested inside the crate, including the durability findings M2/M3"
+    },
+    {
+      "name": "girsa-corpus",
+      "what": "import, continuity, sections, taxonomy, work, redirects",
+      "tests": [
+        "crates/girsa-corpus/tests/a_reimport_keeps_every_name.rs",
+        "crates/girsa-corpus/tests/a_sweep_down_a_sefer_is_not_quadratic.rs",
+        "crates/girsa-corpus/tests/anchors_survive_editing.rs",
+        "crates/girsa-corpus/tests/a_library_says_what_it_is.rs",
+        "crates/girsa-corpus/tests/a_volume_is_not_a_place.rs",
+        "crates/girsa-corpus/tests/spec_counts.rs",
+        "crates/girsa-corpus/tests/your_own_seforim.rs",
+        "crates/girsa-corpus/tests/a_mitzvot_registry_says_where_it_came_from.rs"
+      ],
+      "note": "the re-import invariants the audit called the highest-consequence logic in the tree"
+    },
+    {
+      "name": "girsa-search",
+      "what": "the index, citation, facets, the widening ladder, proximity",
+      "tests": [
+        "crates/girsa-search/tests/a_build_takes_a_personal_layer_with_no_seforim_in_it.rs",
+        "crates/girsa-search/tests/a_note_is_searchable_before_the_next_rebuild.rs",
+        "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "crates/girsa-search/tests/a_section_named_like_a_level_word.rs",
+        "crates/girsa-search/tests/a_sefer_of_yours_is_citable.rs",
+        "crates/girsa-search/tests/a_sefer_that_arrives_later_is_readable.rs",
+        "crates/girsa-search/tests/a_typo_you_fixed_is_findable_by_the_word.rs",
+        "crates/girsa-search/tests/a_word_and_every_place_it_is_said.rs",
+        "crates/girsa-search/tests/a_word_is_found_in_every_spelling.rs",
+        "crates/girsa-search/tests/a_word_is_found_with_its_endings.rs",
+        "crates/girsa-search/tests/narrow_on_the_second_try.rs",
+        "crates/girsa-search/tests/offered_not_applied.rs",
+        "crates/girsa-search/tests/one_index_two_places.rs",
+        "crates/girsa-search/tests/one_normalized_index.rs",
+        "crates/girsa-search/tests/the_ladder_never_widens_into_meaning.rs",
+        "crates/girsa-search/tests/the_other_three_modes.rs",
+        "crates/girsa-search/tests/what_tesseract_got_wrong_is_in_the_queue.rs",
+        "crates/girsa-search/tests/what_you_typed_is_what_was_searched_for.rs",
+        "crates/girsa-search/tests/where_is_this_from.rs",
+        "crates/girsa-search/tests/every_mode_agrees_with_a_scan_of_the_same_words.rs",
+        "crates/girsa-search/tests/every_daf_in_the_corpus_is_reached_by_the_citation_that_names_it.rs",
+        "crates/girsa-search/tests/every_seif_in_the_corpus_is_reached_by_the_citation_that_names_it.rs",
+        "crates/girsa-search/tests/the_score_of_a_row_is_the_arithmetic_it_claims.rs"
+      ],
+      "note": "scoring and facets were 'read for shape only' by the 23-Aug audit; the per-gap proximity contract is new in this pass; and every mode is compared against an independent scan of the same words, so a missing or an extra row is a failure rather than an opinion; and a page is checked to be a slice of the whole answer at every page size, which is what the window scrolls"
+    },
+    {
+      "name": "girsa-link",
+      "what": "the link graph, inbound caches, repair layer",
+      "tests": [
+        "crates/girsa-link/tests/how_it_became_halacha.rs",
+        "crates/girsa-link/tests/known_good_lookup.rs",
+        "crates/girsa-link/tests/the_data_is_wrong_and_you_can_say_so.rs",
+        "crates/girsa-link/tests/the_meforshim_are_on_the_daf.rs",
+        "crates/girsa-link/tests/every_reference_named_before_an_edit_still_names_its_words.rs"
+      ],
+      "note": "the repair layer the audit said was 'sampled, not swept' is pinned here, including attribution after a restart; and the reference promise is a property over a generated population of every stored reference, asserted after each upstream edit kind"
+    },
+    {
+      "name": "girsa-fix",
+      "what": "corrections and their application",
+      "tests": [
+        "crates/girsa-fix/tests",
+        "crates/girsa-fix/src/lib.rs"
+      ],
+      "note": "unit and integration"
+    },
+    {
+      "name": "girsa-note",
+      "what": "notes, marks, saved queries, two people's layers",
+      "tests": [
+        "crates/girsa-note/tests/two_peoples_layers_become_one.rs",
+        "crates/girsa-note/src/lib.rs"
+      ],
+      "note": "merge-across-layers refusal is the hard case and is pinned"
+    },
+    {
+      "name": "girsa-scan",
+      "what": "OCR, paging schemes, anchors, the daf a page is",
+      "tests": [
+        "crates/girsa-scan/tests/a_page_is_citable.rs",
+        "crates/girsa-scan/tests/the_image_is_ground_truth.rs",
+        "crates/girsa-scan/tests/which_page_is_which_daf.rs",
+        "crates/girsa-scan/src/engine.rs",
+        "crates/girsa-scan/src/paging.rs"
+      ],
+      "note": "paging and anchor arithmetic were 'read for shape only'; the bounded probe is new in this pass"
+    },
+    {
+      "name": "girsa-lane",
+      "what": "the semantic lane: vectors, signatures, coverage",
+      "tests": [
+        "crates/girsa-lane/src/bring.rs",
+        "crates/girsa-lane/src/chosen.rs",
+        "crates/girsa-lane/src/coverage.rs",
+        "crates/girsa-lane/src/job.rs",
+        "crates/girsa-lane/src/lane.rs",
+        "crates/girsa-lane/src/model.rs",
+        "crates/girsa-lane/src/signature.rs",
+        "crates/girsa-lane/src/vectors.rs",
+        "crates/girsa-lane/tests/every_neighbour_is_the_one_a_cosine_says_is_nearest.rs"
+      ],
+      "note": "the vectors themselves, which the audit said nothing was checked about; and the ranking is now compared with a dot product recomputed in the test, which the crate had never done"
+    },
+    {
+      "name": "girsa-app",
+      "what": "the library the shell calls: sending, held, workspace, gedolah, luach, view, arrangement, session",
+      "tests": [
+        "crates/girsa-app/tests"
+      ],
+      "note": "integration files, including the gates that read the whole tree"
+    },
+    {
+      "name": "girsa-export",
+      "what": "fixed seforim out to text and word files",
+      "tests": [
+        "crates/girsa-export/tests/a_fixed_sefer_comes_out.rs",
+        "crates/girsa-export/tests/every_format_the_importer_reads_carries_every_shape.rs"
+      ],
+      "note": "the word-file round-trip is the interop half, and it is now every format the importer reads against every shape of sefer rather than one fixture"
+    },
+    {
+      "name": "girsa-nearby",
+      "what": "adjacency and what you have not seen",
+      "tests": [
+        "crates/girsa-nearby/tests",
+        "crates/girsa-nearby/src/unseen.rs"
+      ],
+      "note": "thin — one integration file and the unseen unit tests"
+    },
+    {
+      "name": "girsa-desk",
+      "what": "the desk: sessions, refreshing, citing, documents",
+      "tests": [
+        "crates/girsa-desk/src",
+        "crates/girsa-desk/tests/the_desk_remembers_what_it_was_told.rs"
+      ],
+      "note": "unit-tested inside the crate; no integration file"
+    },
+    {
+      "name": "girsa-mcp",
+      "what": "the MCP server and its tool surface",
+      "tests": [
+        "crates/girsa-mcp/tests/a_program_can_write_into_your_own_layer.rs",
+        "crates/girsa-mcp/tests/a_program_gets_the_same_engine.rs",
+        "crates/girsa-mcp/tests/the_page_and_the_list_say_the_same_places.rs",
+        "crates/girsa-mcp/src/protocol.rs",
+        "crates/girsa-mcp/tests/mitzvot_are_told_with_their_source.rs"
+      ],
+      "note": "the tool surface the audit said was 'sampled, not swept'; the read-only door is pinned"
+    },
+    {
+      "name": "girsa-fixture",
+      "what": "the test shelf",
+      "tests": [
+        "crates/girsa-fixture/src/lib.rs"
+      ],
+      "note": "what every other crate's tests stand on"
+    },
+    {
+      "name": "app/src-tauri",
+      "what": "the Tauri shell: commands, refusal codes, post, clipboard",
+      "tests": [
+        "app/src-tauri/src/adapter_tests.rs"
+      ],
+      "note": "adapter_tests.rs drives 108 commands against the fixture shelf; held by shell clippy, shell fmt, the window suite's wire tests, and the girsa-app checks that read the shell's source"
+    },
+    {
+      "name": "app/src (the window)",
+      "what": "the window's TypeScript modules",
+      "tests": [
+        "app/test"
+      ],
+      "note": "the window test files, run by `node test/run.mjs`"
+    }
+  ],
+  "invariants": [
+    {
+      "name": "Near is a per-gap contract",
+      "source": "crates/girsa-search/src/proximity.rs",
+      "find": "step: gap.saturating_add(1)",
+      "replace": "step: gap.saturating_add(0)",
+      "test": {
+        "file": "crates/girsa-search/tests/what_you_typed_is_what_was_searched_for.rs",
+        "fn": "near_is_a_per_gap_contract_for_three_words_too",
+        "keyword": "gap"
+      },
+      "crate": "girsa-search",
+      "why": "M4: tantivy's slop is a summed budget, so the per-gap promise was recall loss. A mutation that tightens every step by one must be caught."
+    },
+    {
+      "name": "OCR structural rows are not words",
+      "source": "crates/girsa-scan/src/engine.rs",
+      "find": "if text.trim().is_empty() {",
+      "replace": "if false {",
+      "test": {
+        "file": "crates/girsa-scan/src/engine.rs",
+        "fn": "the_structural_rows_are_not_words_and_the_boxes_are_fractions_of_the_page",
+        "keyword": "פרק"
+      },
+      "crate": "girsa-scan",
+      "why": "tesseract's TSV carries level-1 and level-4 rows beside the words; if they leaked in, every page's words would be polluted."
+    },
+    {
+      "name": "Repairs attribute by time, not by key order",
+      "source": "crates/girsa-link/src/repair.rs",
+      "find": "records.sort_by_key(|record| record.when);",
+      "replace": "",
+      "test": {
+        "file": "crates/girsa-link/tests/the_data_is_wrong_and_you_can_say_so.rs",
+        "fn": "attribution_after_a_restart_goes_to_the_latest_action_not_the_kind_that_sorts_last",
+        "keyword": "restart"
+      },
+      "crate": "girsa-link",
+      "why": "minor 17: a replay rebuilds the index through a key-sorted map; without the when-sort your repair attributes to whichever kind sorted last."
+    },
+    {
+      "name": "An anchor counts for the page it is on, and never a page before it",
+      "source": "crates/girsa-scan/src/paging.rs",
+      "find": "a.page <= page",
+      "replace": "a.page < page",
+      "test": {
+        "file": "crates/girsa-scan/src/paging.rs",
+        "fn": "an_anchor_counts_for_the_page_it_is_on",
+        "keyword": "own page"
+      },
+      "crate": "girsa-scan",
+      "why": "the boundary is what makes an anchor page its own page; a mutation to `<` unpages the anchor's own page and breaks the bijection between the pages a scan covers and the dafim they carry."
+    },
+    {
+      "name": "A small layer is never rewritten",
+      "source": "crates/girsa-personal/src/log.rs",
+      "find": "const FLOOR: usize = 64;",
+      "replace": "const FLOOR: usize = 0;",
+      "test": {
+        "file": "crates/girsa-personal/src/log.rs",
+        "fn": "a_small_layer_is_never_rewritten_for_a_stray_deletion",
+        "keyword": "rewritten"
+      },
+      "crate": "girsa-personal",
+      "why": "M2: the floor is what keeps a store from rewriting the whole file for a stray deletion — and what keeps an unreadable file (0 lines, 0 live) from ever being rewritten at all."
+    },
+    {
+      "name": "A read-only MCP server refuses writes at the door",
+      "source": "crates/girsa-mcp/src/tools.rs",
+      "find": "if !server.is_writable() && WRITES.contains(&name)",
+      "replace": "if false",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_program_can_write_into_your_own_layer.rs",
+        "fn": "a_write_against_a_read_only_server_is_refused_at_the_door",
+        "keyword": "--writable"
+      },
+      "crate": "girsa-mcp",
+      "why": "a client that remembered the tools from a writable session must be refused by name, not silently written into somebody's layer. The guard reads the crate's one list of writes, which is the point: the door and the catalogue cannot disagree about what writes."
+    },
+    {
+      "name": "A stored range is placed by its words and its Standing",
+      "source": "crates/girsa-corpus/src/span.rs",
+      "find": "if !at.named_by(&self.at) {",
+      "replace": "if false {",
+      "test": {
+        "file": "crates/girsa-corpus/src/span.rs",
+        "fn": "a_mark_belonging_to_another_seif_places_nothing",
+        "keyword": "inserted"
+      },
+      "crate": "girsa-corpus",
+      "why": "A pin is the one placement in the links panel a reader vouched for, and it was placed by `SegmentId::covers` and by raw offsets — the two predicates this repository keeps two types for. A mutation that accepts any segment must be caught: `covers` says yes to a cut's child and to a se'if inserted beside it, and only the first is the parent's words. This is the only test that separates the two — through the panel they agree on every input it can produce, because an inserted se'if is not reachable by the link either."
+    },
+    {
+      "name": "A broken queue is not an empty queue",
+      "source": "crates/girsa-corpus/src/fetch.rs",
+      "find": "Err(poisoned) => Err(poisoned.into_inner().len()),",
+      "replace": "Err(poisoned) => Ok(None),",
+      "test": {
+        "file": "crates/girsa-corpus/src/fetch.rs",
+        "fn": "a_run_that_stopped_early_is_an_error_and_not_a_complete_one",
+        "keyword": "QueuePoisoned"
+      },
+      "crate": "girsa-corpus",
+      "why": "#55: `queue.lock().ok()?` made a poisoned queue answer as an empty one, every worker stood down, and `run` returned `Ok(0)` — which `girsa-fetch` prints as *complete* and exits 0 on. The comment above that line named the failure mode and the code could not express it, which is the audit's own finding. A mutation that restores the `None` must be caught."
+    },
+    {
+      "name": "A damaged index refuses rather than answering with less",
+      "source": "crates/girsa-link/src/inbound.rs",
+      "find": "let row: Line = serde_json::from_str(line).map_err(|_| Unusable::Row)?;",
+      "replace": "let Ok(row) = serde_json::from_str(line) else { continue };",
+      "test": {
+        "file": "crates/girsa-link/src/inbound.rs",
+        "fn": "a_corrupt_row_costs_the_reader_nothing_and_is_told_about",
+        "keyword": "a body row that will not parse is its own reason"
+      },
+      "crate": "girsa-link",
+      "why": "#56 proposed skipping a row that will not parse. A row names the byte range the edges landing on one place live in, so skipping it makes the index answer with *fewer* edges than the gate — and it is the fast path, so nothing notices. That breaks the only property licensing a second read path: it may differ in speed and may not differ in answers. A mutation that skips instead of refusing must be caught, because this is the shape the proposal would have taken."
+    },
+    {
+      "name": "A citation resolves against the document it names",
+      "source": "spec.md",
+      "find": "### 9.4 Morphology — deliberately deferred",
+      "replace": "### 9.4a Morphology — deliberately deferred",
+      "test": {
+        "file": "crates/girsa-app/tests/a_citation_names_something_that_is_there.rs",
+        "fn": "every_section_a_comment_cites_is_a_section",
+        "keyword": "§9.4"
+      },
+      "crate": "girsa-app",
+      "why": "lamdan item 11: §9.4 is cited from the search crate, the ladder and the shell, and a renumbering is the one edit no compiler sees. The citation reads like a fact for exactly as long as nobody checks it, which is item 13 in the wild."
+    },
+    {
+      "name": "The shelf's steps are the program's, and the prose agrees in order",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "runStep(\"companions\", tool(\"girsa-companions\"), [corpus]);",
+      "replace": "runStep(\"companions\", tool(\"girsa-index\"), [corpus]);",
+      "test": {
+        "file": "crates/girsa-app/tests/the_shelf_build_order_is_written_once.rs",
+        "fn": "the_program_performs_six_steps_and_this_is_their_order",
+        "keyword": "girsa-companions"
+      },
+      "crate": "girsa-app",
+      "why": "lamdan item 7: the order was written down in four places and the one that performs it is a program. This is the shape drift takes — a step swapped, dropped or added in the program while the docs keep saying *the six below* — and the pinning test reads the sequence out of this file, so a wrong order is a red gate rather than a shelf missing its fifth step."
+    },
+    {
+      "name": "An archive that is not the one recorded is refused before it is unpacked",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "if (found.sha256 !== record.sha256) {",
+      "replace": "if (found.bytes !== record.bytes) {",
+      "test": {
+        "file": "crates/girsa-app/tests/an_archive_that_is_not_the_one_recorded_is_refused.rs",
+        "fn": "an_archive_changed_since_it_was_verified_is_refused_and_told_why",
+        "keyword": "sha256"
+      },
+      "crate": "girsa-app",
+      "why": "#21: the marker beside a downloaded library was read as a yes or a no, so an archive that changed after it was verified was unpacked and imported as the library. The guard is the comparison of hashes, and the way it rots is back into the check it replaced — a count of bytes — which the pinning test defeats on purpose with a file of the same length and one byte different."
+    },
+    {
+      "name": "An archive with no recorded hash is refused, whatever else its marker says",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "if (record.lacks) {",
+      "replace": "if (record.lacks) return;\n  if (record.lacks) {",
+      "test": {
+        "file": "crates/girsa-app/tests/an_archive_that_is_not_the_one_recorded_is_refused.rs",
+        "fn": "an_archive_with_no_recorded_hash_is_refused_though_its_length_agrees",
+        "keyword": "no recorded hash"
+      },
+      "crate": "girsa-app",
+      "why": "#21: a marker written before hashes were kept holds a count of bytes, and a count that agrees was once enough to unpack on. It is what a file with one byte changed still has. The guard is the refusal of a record with no hash in it, and the pinning test hands it the case that used to pass: the right length, and nothing that says what the content was."
+    },
+    {
+      "name": "A record whose archive has disappeared is refused, not quietly fetched again",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "if (!existsSync(zip) && !existsSync(settled)) {",
+      "replace": "if (!existsSync(zip)) {",
+      "test": {
+        "file": "crates/girsa-app/tests/an_archive_that_is_not_the_one_recorded_is_refused.rs",
+        "fn": "an_archive_that_has_disappeared_from_under_its_record_is_refused_and_not_replaced",
+        "keyword": "disappeared"
+      },
+      "crate": "girsa-app",
+      "why": "#21: a record with no archive beside it used to be settled by downloading, and the download overwrote the record — so the hash a shelf was built against could be replaced by whatever the release held that day, with nothing said. The guard is that a fetch needs both halves to be absent, and the way it rots is the natural simplification: fetch whenever the zip is not there. The pinning test runs with the network refused, so the rot fails on a connection and not on 1.28 GB."
+    },
+    {
+      "name": "An archive with no record beside it is refused and left where it is",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "if (!existsSync(marker)) return { lacks: `there is no ${name} beside it`, absent: true };",
+      "replace": "if (!existsSync(marker)) return { bytes: 0, sha256: createHash(\"sha256\").update(readFileSync(marker.slice(0, -5))).digest(\"hex\") };",
+      "test": {
+        "file": "crates/girsa-app/tests/an_archive_that_is_not_the_one_recorded_is_refused.rs",
+        "fn": "an_archive_with_no_record_beside_it_is_refused_and_left_where_it_is",
+        "keyword": "no recorded hash"
+      },
+      "crate": "girsa-app",
+      "why": "#21: an archive with no record at all used to be deleted and fetched again, which is the wrong thing to do to a file somebody may have put there and the wrong thing to say about it, which was nothing. The way this guard rots is trust on first use — no record, so take the hash the file has now as the one it should have — which looks like a convenience and is the yes-or-no marker again."
+    },
+    {
+      "name": "A list that reaches the caches reaches the companions step",
+      "source": "docs/the-libraries.md",
+      "find": "girsa-companions  corpus                     # which seforim open beside which\n",
+      "replace": "",
+      "test": {
+        "file": "crates/girsa-app/tests/the_shelf_build_order_is_written_once.rs",
+        "fn": "a_list_that_reaches_the_caches_reaches_companions",
+        "keyword": "girsa-companions"
+      },
+      "crate": "girsa-app",
+      "why": "lamdan item 9 called `girsa-companions` the step easiest to miss, because nothing refuses without it: the מפרשים list is simply short, in a way a reader reads as *this sefer has no commentaries*. A documented list stopping before it is that failure written down, so deleting the line from the prose has to fail the test that names it — the first guard in this table whose source is a document and not code."
+    },
+    {
+      "name": "The lexicon the link importer needs is written by the import",
+      "source": "crates/girsa-corpus/src/bin/girsa-import.rs",
+      "find": "beside::write(&root.join(\"lexicon.tsv\"), built.tsv)?;",
+      "replace": "let _ = &built;",
+      "test": {
+        "file": "crates/girsa-corpus/src/bin/girsa-import.rs",
+        "fn": "the_work_index_is_written_beside_and_renamed",
+        "keyword": "lexicon.tsv"
+      },
+      "crate": "girsa-corpus",
+      "why": "#65: `girsa-link-import` refuses to start without `corpus/lexicon.tsv`, and that file used to come from an example nothing in a shelf build ran, so the documented one-command build died at step 3 on a fresh clone. The import now writes it out of the schemas it has already read, and this is the guard that keeps it written: delete the step and the test that names it goes red."
+    },
+    {
+      "name": "The OCR harness makes words the way the crate does",
+      "source": "tools/degraded-ocr.mjs",
+      "find": "kept += FINAL[character] ?? character;",
+      "replace": "kept += character;",
+      "test": {
+        "file": "crates/girsa-app/tests/the_ocr_harness_normalizes_like_the_crate.rs",
+        "fn": "the_agreed_listing_has_the_nikud_off_and_the_final_forms_folded",
+        "keyword": "final mem"
+      },
+      "crate": "girsa-app",
+      "why": "#12: the tree's one strict duplicate of Rust logic, and it cannot be deleted because the harness is node on a machine that may have no cargo. So the duplicate is pinned instead, and this is the pin's own guard: unfold the final forms and the harness starts comparing two ways of writing a mem, which turns a reported percentage into a smaller number that still looks like a percentage."
+    },
+    {
+      "name": "The writes are one list, and the catalogue is built from it",
+      "source": "crates/girsa-mcp/src/tools.rs",
+      "find": "list.extend(writing());",
+      "replace": "let _ = writing();",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_program_can_write_into_your_own_layer.rs",
+        "fn": "the_catalogue_adds_exactly_the_tools_the_door_refuses",
+        "keyword": "one list of writes"
+      },
+      "crate": "girsa-mcp",
+      "why": "ten write tools were written out three times — the catalogue's second half, the door's alternation, the refusal test's table — so a tool added to one and not the others was a door that opened where the list said it was shut (#26). The difference between a writable catalogue and a read-only one now has to be exactly `WRITES`, which is a comparison and not a fourth copy."
+    },
+    {
+      "name": "The words as typed are an answer, and the ladder is not climbed",
+      "source": "crates/girsa-search/src/mekoros.rs",
+      "find": "    if whole_word {",
+      "replace": "    if false && whole_word {",
+      "test": {
+        "file": "crates/girsa-search/tests/where_is_this_from.rs",
+        "fn": "the_words_as_typed_are_an_answer_and_the_ladder_is_not_climbed",
+        "keyword": "as_typed"
+      },
+      "crate": "girsa-search",
+      "why": "a near match offered as a source is the one failure this module is written around; `whole_word` is the asker saying *these words, not their near forms*, and turning it off silently would answer a different question than the one asked (#51)."
+    },
+    {
+      "name": "A phrase search answers inside the scope it was given",
+      "source": "crates/girsa-search/src/mekoros.rs",
+      "find": "    let mut scope = scope.unwrap_or_else(Scope::everything);",
+      "replace": "    let mut scope = Scope::everything();",
+      "test": {
+        "file": "crates/girsa-search/tests/where_is_this_from.rs",
+        "fn": "a_scope_answers_in_the_sefer_it_names_and_nowhere_else",
+        "keyword": "scope"
+      },
+      "crate": "girsa-search",
+      "why": "a scope that is dropped on the way to the index is a *nothing in that sefer* answer to a question that was only asked about one sefer, and the count is the whole of the answer's honesty (#51)."
+    },
+    {
+      "name": "A phrase is searched as words, not as query-bar syntax",
+      "source": "crates/girsa-search/src/mekoros.rs",
+      "find": "    match bar.ask_as_written(",
+      "replace": "    match bar.ask(",
+      "test": {
+        "file": "crates/girsa-search/tests/where_is_this_from.rs",
+        "fn": "whole_words_are_not_found_inside_a_longer_word",
+        "keyword": "whole_word"
+      },
+      "crate": "girsa-search",
+      "why": "a quotation that carries a `*` or a `~` of its own was read as the asker choosing to match inside a word, so a whole-word search for `ארי` answered `כארי` and called it exact (#51)."
+    },
+    {
+      "name": "A scope that names no sefer is refused, not searched as the whole shelf",
+      "source": "crates/girsa-search/src/mekoros.rs",
+      "find": "    if scope.as_ref().is_some_and(Scope::is_everything) {",
+      "replace": "    if false && scope.as_ref().is_some_and(Scope::is_everything) {",
+      "test": {
+        "file": "crates/girsa-search/tests/where_is_this_from.rs",
+        "fn": "a_scope_that_names_no_sefer_is_refused_and_not_the_whole_shelf",
+        "keyword": "scope"
+      },
+      "crate": "girsa-search",
+      "why": "`Scope` drops a step that names nothing, so *only in these* with none named was answered from every sefer with nothing in the answer to say the bound had gone (#51)."
+    },
+    {
+      "name": "A name nobody on the shelf is called is not matched to the nearest one",
+      "source": "crates/girsa-app/src/meant.rs",
+      "find": "const AS_CLOSE_AS: f32 = 0.4;",
+      "replace": "const AS_CLOSE_AS: f32 = 1.0;",
+      "test": {
+        "file": "crates/girsa-app/tests/what_the_reader_meant.rs",
+        "fn": "a_name_that_is_on_no_sefer_comes_back_as_none_and_not_as_the_nearest",
+        "keyword": "Meant::None"
+      },
+      "crate": "girsa-app",
+      "why": "navigation that always resolves opens the wrong masechet with no sign it guessed; the bound is what makes `None` an answer (#63)."
+    },
+    {
+      "name": "The worst word decides whether two names are one name",
+      "source": "crates/girsa-app/src/meant.rs",
+      "find": "        .fold(0.0_f32, f32::max)",
+      "replace": "        .fold(0.0_f32, f32::min)",
+      "test": {
+        "file": "crates/girsa-app/tests/what_the_reader_meant.rs",
+        "fn": "two_masechtot_that_share_a_word_are_never_confused_for_each_other",
+        "keyword": "bava"
+      },
+      "crate": "girsa-app",
+      "why": "averaged, `bava batra` and `bava kamma` are 3/10 apart and the word that tells them apart is outvoted by the one they share (#63)."
+    },
+    {
+      "name": "A sefer is not renamed by what follows its name",
+      "source": "crates/girsa-app/src/meant.rs",
+      "find": "        .zip(&name[..take])",
+      "replace": "        .zip(&name[name.len() - take..])",
+      "test": {
+        "file": "crates/girsa-app/tests/what_the_reader_meant.rs",
+        "fn": "two_seforim_called_berakhot_is_a_question_and_not_a_choice",
+        "keyword": "rashi"
+      },
+      "crate": "girsa-app",
+      "why": "read from the back, `berakhot` is as close to `rashi on berakhot` as to `berakhot`, and the commentary ties with the masechet it comments on (#63)."
+    },
+    {
+      "name": "A name the lexicon reads is not second-guessed by a nearer spelling",
+      "source": "crates/girsa-app/src/nav.rs",
+      "find": "    if read != Nav::Nothing {",
+      "replace": "    if false {",
+      "test": {
+        "file": "crates/girsa-app/tests/a_name_the_lexicon_does_not_hold_is_a_question.rs",
+        "fn": "a_name_the_lexicon_reads_is_not_second_guessed_by_a_nearer_spelling",
+        "keyword": "Berachos"
+      },
+      "crate": "girsa-app",
+      "why": "the lexicon is the authority on what a sefer is called; a fuzzy match allowed to overrule it is the near-miss sefer #69 refuses, arriving one layer up (#63)."
+    },
+    {
+      "name": "A name the lexicon does not hold is a question and never a landing",
+      "source": "crates/girsa-app/src/nav.rs",
+      "find": "    match meant(works, typed) {",
+      "replace": "    match Meant::None {",
+      "test": {
+        "file": "crates/girsa-app/tests/a_name_the_lexicon_does_not_hold_is_a_question.rs",
+        "fn": "a_name_the_lexicon_does_not_hold_comes_back_as_a_question_naming_the_sefer",
+        "keyword": "brachos"
+      },
+      "crate": "girsa-app",
+      "why": "what the shelf thinks a name means is a suggestion; navigating on it unseen is the wrong-page guess `nav` exists to prevent (#63)."
+    },
+    {
+      "name": "A word inside another word is not that word",
+      "source": "crates/girsa-app/src/inside.rs",
+      "find": "            if word != form {",
+      "replace": "            if !word.contains(form) {",
+      "test": {
+        "file": "crates/girsa-app/src/inside.rs",
+        "fn": "a_word_inside_another_word_is_not_that_word",
+        "keyword": "looks inside"
+      },
+      "crate": "girsa-app",
+      "why": "#48: the page lights a word wherever it stands and the column beside it counts the places. The find bar looks inside words on purpose; a concordance that did would mark `ויאמר` under `אמר` and show a reader a count the list beside it does not have — a wrong number that looks like a right one."
+    },
+    {
+      "name": "A concordance row holds the word it is listed under",
+      "source": "crates/girsa-app/src/enough.rs",
+      "find": "    let from = first_hit.map_or(0, |at| at.saturating_sub(width / 4));",
+      "replace": "    let from = first_hit.map_or(0, |at| at.saturating_sub(at));",
+      "test": {
+        "file": "crates/girsa-app/src/enough.rs",
+        "fn": "a_long_line_is_cut_around_the_word_and_not_from_its_opening",
+        "keyword": "does not contain the word"
+      },
+      "crate": "girsa-app",
+      "why": "#48: `girsa_search::snippet` exists because a row once showed the opening of a segment whose match was half a megabyte away. The window cuts its own rows, out of runs rather than out of stored text, and the same failure is one constant away: a list of every place a word is said in which the rows do not say it."
+    },
+    {
+      "name": "A stretch of a concordance is cut out of reading order",
+      "source": "crates/girsa-search/src/concordance.rs",
+      "find": "    places.sort_by(|a, b| a.id.cmp(&b.id));",
+      "replace": "    places.sort_by(|a, b| b.id.cmp(&a.id));",
+      "test": {
+        "file": "crates/girsa-search/tests/a_word_and_every_place_it_is_said.rs",
+        "fn": "every_place_is_reached_by_walking_and_none_of_them_twice",
+        "keyword": "laid end to end"
+      },
+      "crate": "girsa-search",
+      "why": "#48's acceptance is *lists every occurrence*. An answer holds five hundred places, so the list is walked a stretch at a time, and the walk reaches every place once only if each stretch is cut out of the one order. The first version cut it out of the search's ranking: five hundred places with holes between them and no way to the rest."
+    },
+    {
+      "name": "An ending of one letter is never taken off a typed word",
+      "source": "crates/girsa-search/src/endings.rs",
+      "find": "        if letters < SHORTEST_TAKEN_OFF {",
+      "replace": "        if letters < 1 {",
+      "test": {
+        "file": "crates/girsa-search/tests/a_word_is_found_with_its_endings.rs",
+        "fn": "an_ending_of_one_letter_is_never_taken_off",
+        "keyword": "the one-letter ending was taken off"
+      },
+      "crate": "girsa-search",
+      "why": "#17: seven single letters are endings, and most words end in one of them. Smart applies this rung without being asked, so taking them off answers `שלום` with every `שלו` and `היום` with every `היו` — the drowned result page the issue's own triage names as its risk."
+    },
+    {
+      "name": "What an ending leaves behind is never a particle",
+      "source": "crates/girsa-search/src/endings.rs",
+      "find": "        if stem.chars().count() >= LEAST_LEFT {",
+      "replace": "        if stem.chars().count() >= 1 {",
+      "test": {
+        "file": "crates/girsa-search/tests/a_word_is_found_with_its_endings.rs",
+        "fn": "what_is_left_under_an_ending_is_never_a_particle",
+        "keyword": "a stem of two letters was offered"
+      },
+      "crate": "girsa-search",
+      "why": "#17: `עלינו` really is `על` + `ינו`, and the two-letter words are the particles. Without the floor a reader who typed one inflected preposition is handed every line in Shas that has the preposition."
+    },
+    {
+      "name": "A word of two letters has no spellings and is not one",
+      "source": "crates/girsa-search/src/spellings.rs",
+      "find": "    if letters.len() < LEAST_LETTERS || !letters.iter().all(|c| is_hebrew_letter(*c)) {",
+      "replace": "    if letters.len() < 1 || !letters.iter().all(|c| is_hebrew_letter(*c)) {",
+      "test": {
+        "file": "crates/girsa-search/tests/a_word_is_found_in_every_spelling.rs",
+        "fn": "a_word_of_two_letters_is_never_the_answer_and_never_the_question",
+        "keyword": "a word of two letters was respelled"
+      },
+      "crate": "girsa-search",
+      "why": "#17: `ים` with a letter written in is `יום`. Smart applies the spellings without being asked, and the two-letter words are the commonest on any page — the floor is what stands between a search for a sea and every day in Shas."
+    },
+    {
+      "name": "A word of two letters is forgiven no mistake",
+      "source": "crates/girsa-search/src/mistyped.rs",
+      "find": "    if letters.len() < LEAST_LETTERS || !letters.iter().all(|c| is_hebrew_letter(*c)) {",
+      "replace": "    if letters.len() < 1 || !letters.iter().all(|c| is_hebrew_letter(*c)) {",
+      "test": {
+        "file": "crates/girsa-search/tests/the_other_three_modes.rs",
+        "fn": "one_mistake_is_forgiven_and_two_are_not",
+        "keyword": "every other word of two"
+      },
+      "crate": "girsa-search",
+      "why": "#17: one letter of two changed is another word, and nearly always a real one — `עת` for `את`, `אל` for `על`. The Mistyped mode with no floor answers a particle with every particle that sounds like it."
+    },
+    {
+      "name": "Alef and heh are one sound only at the end of a word",
+      "source": "crates/girsa-search/src/mistyped.rs",
+      "find": "        for meant in sounds_like(*letter, at == last) {",
+      "replace": "        for meant in sounds_like(*letter, true) {",
+      "test": {
+        "file": "crates/girsa-search/src/mistyped.rs",
+        "fn": "alef_and_heh_are_one_sound_only_at_the_end",
+        "keyword": "alef for heh in the middle of a word"
+      },
+      "crate": "girsa-search",
+      "why": "#17: the table of letters that sound alike is closed so that what the mode forgives can be said. `דוגמא` and `דוגמה` are one word; `אמר` and `המר` are two, and a pair that applied anywhere would make the second a spelling of the first."
+    },
+    {
+      "name": "A commentator with nothing on this sefer is absent, and is not a shut column",
+      "source": "crates/girsa-app/src/workspace.rs",
+      "find": "            return Standing::Absent;",
+      "replace": "            return Standing::Shut;",
+      "test": {
+        "file": "crates/girsa-app/tests/a_sefer_opens_with_the_mefarshim_kept_for_its_shelf.rs",
+        "fn": "a_class_with_nothing_on_this_sefer_is_still_a_class_of_its_gedolah",
+        "keyword": "Standing::Absent"
+      },
+      "crate": "girsa-app",
+      "why": "#44: the reader kept the Shach for the Shulchan Arukh and Orach Chayim has none. *Shut* offers to open a column that cannot open and is dropped by the next keep; *absent* is said on the strip and stays kept. One word apart, and the wrong one takes a commentator off every sefer of a shelf because of the one he is not on."
+    },
+    {
+      "name": "Keeping again does not drop the commentator who has nothing here",
+      "source": "crates/girsa-app/src/gedolah.rs",
+      "find": "            if tab.standing(class) != Standing::Shut {",
+      "replace": "            if tab.standing(class) == Standing::Open {",
+      "test": {
+        "file": "crates/girsa-app/tests/a_sefer_opens_with_the_mefarshim_kept_for_its_shelf.rs",
+        "fn": "keeping_again_from_a_gedolah_does_not_drop_the_class_that_has_nothing_here",
+        "keyword": "is still kept for the shelf"
+      },
+      "crate": "girsa-app",
+      "why": "#44: keeping *what is open* is the obvious rule and it is wrong for a tab that was opened from a shelf — on a sefer where one of the kept commentators has nothing, it rewrites the shelf without him. Only a column the reader shut is a column the reader gave up."
+    },
+    {
+      "name": "A sefer that is already open is gone to, and is not given its columns back",
+      "source": "crates/girsa-app/src/gedolah.rs",
+      "find": "    if workspace.tabs.len() > before {",
+      "replace": "    if workspace.tabs.len() >= before {",
+      "test": {
+        "file": "crates/girsa-app/tests/a_sefer_opens_with_the_mefarshim_kept_for_its_shelf.rs",
+        "fn": "a_sefer_that_is_already_open_is_gone_to_and_not_seated_a_second_time",
+        "keyword": "stays shut"
+      },
+      "crate": "girsa-app",
+      "why": "#44: a sefer opens with its mefarshim when a tab is made for it. Asked for again while it is open, it is gone to — and a reader who shut Rashi an hour ago did not ask for him back by clicking the shelf."
+    },
+    {
+      "name": "The nearest shelf with anything kept decides",
+      "source": "crates/girsa-app/src/gedolah.rs",
+      "find": "            .iter()\n            .find_map(|key| self.of.get(key)",
+      "replace": "            .iter()\n            .rev()\n            .find_map(|key| self.of.get(key)",
+      "test": {
+        "file": "crates/girsa-app/src/gedolah.rs",
+        "fn": "the_nearest_shelf_with_anything_kept_is_the_one_that_applies",
+        "keyword": "Seder Nashim"
+      },
+      "crate": "girsa-app",
+      "why": "#44: mefarshim are kept for a shelf and apply to everything beneath it, so a seder may differ from the rest of Shas without a second mechanism. Walked from the top instead, the widest shelf wins and the narrower one a reader set up afterwards never applies."
+    },
+    {
+      "name": "An abbreviation is a name only because the schema's own spellings are read",
+      "source": "crates/girsa-corpus/src/lexicon.rs",
+      "find": "        .pointer(\"/schema/titles\")",
+      "replace": "        .pointer(\"/schema/no-titles\")",
+      "test": {
+        "file": "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "fn": "an_abbreviation_reaches_its_sefer_whichever_mark_it_was_typed_with",
+        "keyword": "abbreviations"
+      },
+      "crate": "girsa-search",
+      "why": "#67 F8: the short names a reader types for the Shulchan Arukh and its chalakim are not either of a work's two titles; they are in the schema's nested list. With that read gone the lexicon still builds, counts the same works, and every abbreviated mareh makom typed into the box is unresolved."
+    },
+    {
+      "name": "A place is put above the hits only when it is really there",
+      "source": "crates/girsa-search/src/bar.rs",
+      "find": "        (!landing.places.is_empty()).then(|| Box::new(landing))",
+      "replace": "        Some(Box::new(landing))",
+      "test": {
+        "file": "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "fn": "with_no_mode_chosen_a_line_that_names_nothing_here_is_offered_nothing",
+        "keyword": "near miss"
+      },
+      "crate": "girsa-search",
+      "why": "#67 F8: with no mode chosen the reader asked for words, and the place those words also name is an offer above the hits. A near miss offered there is the resolver interrupting a word search with a sefer nobody asked for; before this row neither the offer nor its limit was held by any test."
+    },
+    {
+      "name": "An abbreviation typed with no mark is read as the name it is",
+      "source": "crates/girsa-search/src/citation.rs",
+      "find": "        let bare = Lexicon::from_tsv(&bare_rows(titles.tsv(), &spellings));",
+      "replace": "        let bare = Lexicon::from_tsv(\"\");",
+      "test": {
+        "file": "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "fn": "an_abbreviation_typed_with_no_mark_at_all_reaches_its_sefer",
+        "keyword": "F18"
+      },
+      "crate": "girsa-search",
+      "why": "F18: Sefaria lists an abbreviation with its gershayim and never without, so the bare letters are in no lexicon the importer writes, and the commonest way to type the Shulchan Arukh's chalakim with no quote key named nothing. The spellings are held beside the lexicon and not in it; with them gone every other case in the file still passes."
+    },
+    {
+      "name": "Bare letters are a name only when numbers follow them",
+      "source": "crates/girsa-search/src/citation.rs",
+      "find": "        a_name_and_numbers.then_some(read)",
+      "replace": "        (!candidates.is_empty()).then_some(read)",
+      "test": {
+        "file": "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "fn": "bare_letters_with_no_number_after_them_are_not_a_name",
+        "keyword": "Only a number"
+      },
+      "crate": "girsa-search",
+      "why": "F18: two letters with the mark taken off are also a word. Without this rule the box opens Choshen Mishpat for somebody who typed the word for heat, and says nothing about having guessed."
+    },
+    {
+      "name": "An answer the shelf could not refute is not replaced by a bare reading",
+      "source": "crates/girsa-search/src/citation.rs",
+      "find": "                .any(|n| matches!(n, NearMiss::NotOnTheShelf { .. }));",
+      "replace": "                .any(|_| false);",
+      "test": {
+        "file": "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "fn": "where_the_reader_is_standing_does_not_take_the_bare_name_for_a_section",
+        "keyword": "nothing here can"
+      },
+      "crate": "girsa-search",
+      "why": "F18: the bare reading is asked only when every candidate was refuted by a sefer that is here. A candidate whose sefer is absent is not refuted, and replacing it with a sefer that happens to be downloaded is picking by what is on the disk."
+    },
+    {
+      "name": "A bare reading is not offered over a search that found its words",
+      "source": "crates/girsa-search/src/bar.rs",
+      "find": "                    .filter(|landing| !landing.bare || results.total == 0);",
+      "replace": "                    .filter(|_| true);",
+      "test": {
+        "file": "crates/girsa-search/tests/a_place_typed_into_the_box_opens_there.rs",
+        "fn": "with_no_mode_chosen_bare_letters_the_search_found_are_words",
+        "keyword": "a word that was found"
+      },
+      "crate": "girsa-search",
+      "why": "F18: with no mode chosen nobody asked for a place. A name typed with its mark is offered above the hits because it can only be a name; bare letters the search found are words somebody was looking for, and a sefer put above them is the resolver interrupting."
+    },
+    {
+      "name": "The lexicon running text is read with holds no bare abbreviation",
+      "source": "crates/girsa-corpus/src/lexicon.rs",
+      "find": "    out.extend(reader_spellings(&out));",
+      "replace": "    out.extend(reader_spellings(&out)); out.extend(out.clone().iter().map(|v| v.replace('\\u{5f4}', \"\")));",
+      "test": {
+        "file": "crates/girsa-app/tests/a_citation_in_your_own_writing_is_a_link.rs",
+        "fn": "letters_that_are_an_abbreviation_with_its_mark_left_off_are_not_a_link",
+        "keyword": "became a link"
+      },
+      "crate": "girsa-app",
+      "why": "F18: the obvious fix is a bare spelling for every abbreviation in `lexicon.tsv`, and that file is what linkify reads a reader's own prose with and what the link importer resolves Sefaria's citations against. Made there, the fix is a link on the word for heat. This row is what goes red when somebody makes it there."
+    },
+    {
+      "name": "One request for a chain answers every sefer in it",
+      "source": "crates/girsa-app/src/link_words.rs",
+      "find": "        out.extend(in_sefer(sefer.borrow(), ats, drawn));",
+      "replace": "        out = in_sefer(sefer.borrow(), ats, drawn);",
+      "test": {
+        "file": "crates/girsa-app/tests/the_words_of_a_chain_are_one_request.rs",
+        "fn": "one_request_for_a_walk_says_what_a_request_for_each_sefer_says",
+        "keyword": "answered differently in one request"
+      },
+      "crate": "girsa-app",
+      "why": "#14: a chain panel sends one request naming every sefer its walk reached. An answer that kept only the last sefer's words would still be a well-formed list, and the panel would draw it without complaint: most hops would simply have no words."
+    },
+    {
+      "name": "A commentator on two seforim shows both places",
+      "source": "crates/girsa-corpus/src/commentator.rs",
+      "find": "                    if !on.contains(base) {",
+      "replace": "                    if on.is_empty() {",
+      "test": {
+        "file": "crates/girsa-corpus/tests/the_commentators_are_a_register.rs",
+        "fn": "one_name_on_two_seforim_is_one_entry_that_shows_both_places",
+        "keyword": "both places are not shown"
+      },
+      "crate": "girsa-corpus",
+      "why": "#46: a register entry that kept only the first sefer its man stands on is still a well-formed entry with a name, dates and a place, and nothing about it says a second place was dropped. Asked who comments on the second sefer, the register would leave him out."
+    },
+    {
+      "name": "One commentator spelled two ways is one entry",
+      "source": "crates/girsa-corpus/src/commentator.rs",
+      "find": "        .then(|| girsa_hebrew::normalize(written))",
+      "replace": "        .then(|| written.to_string())",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_program_gets_the_same_engine.rs",
+        "fn": "the_whole_register_is_one_list_in_the_order_of_time_and_says_where_each_one_comments",
+        "keyword": "one name is not one entry"
+      },
+      "crate": "girsa-mcp",
+      "why": "#46: the fixture, like the catalogue, spells one man two ways, once on each sefer he is on. Filed by the spelling as written he is two entries with one place each, and each of them looks complete. Held over the wire because that is where the two spellings meet a shelf."
+    },
+    {
+      "name": "A name with no place recorded is named, and is not unknown",
+      "source": "crates/girsa-corpus/src/commentator.rs",
+      "find": "            .filter(|(key, _)| !index.contains_key(key))",
+      "replace": "            .filter(|(key, _)| index.contains_key(key))",
+      "test": {
+        "file": "crates/girsa-corpus/tests/the_commentators_are_a_register.rs",
+        "fn": "a_name_with_no_place_recorded_is_named_and_is_given_no_place",
+        "keyword": "a name on the shelf is not an unknown name"
+      },
+      "crate": "girsa-corpus",
+      "why": "#46: an author on works that declare no base text has no entry, and without this table he is the same `None` as a name nobody wrote under. Every caller then says the corpus does not name a man it files four works under, which is the one sentence about him that is false."
+    },
+    {
+      "name": "The ledger does not call one issue finished and open",
+      "source": "PLAN.md",
+      "find": "- [ ] #64 the same disease one layer up: a Source Packet carries `Range` as bare",
+      "replace": "- [ ] #64 the same disease one layer up: a Source Packet carries `Range` as bare, #17 pane walks",
+      "test": {
+        "file": "crates/girsa-app/tests/the_plan_says_each_thing_once.rs",
+        "fn": "an_issue_with_an_entry_of_its_own_is_not_also_on_an_open_line",
+        "keyword": "says two things about one issue"
+      },
+      "crate": "girsa-app",
+      "why": "#30: the guard is a line of PLAN.md. The ledger's rule is *top unchecked item only*, and on 1 December it listed six finished issues on lines with an open box. Nothing about such a line looks wrong: it is a list of numbers, and the entry that says the work is done is three hundred lines above it."
+    },
+    {
+      "name": "An unfinished item is not left out of the ordered plan",
+      "source": "docs/PLAN-2026-12-17.md",
+      "find": "**3. #64, a Source Packet carries a range and no words.** STOP AND ASK",
+      "replace": "**3. A Source Packet carries a range and no words.** STOP AND ASK",
+      "test": {
+        "file": "crates/girsa-app/tests/the_plan_says_each_thing_once.rs",
+        "fn": "every_unfinished_issue_is_placed_in_the_ordered_plan",
+        "keyword": "unfinished and not in the ordered plan"
+      },
+      "crate": "girsa-app",
+      "why": "#30: the guard is a line of the ordered plan. An order that leaves an open item out reads exactly like an order that has none to leave out, and the item is then one nobody is going to reach. Held against the ledger and against the findings table, so the claim *every unfinished item* is checked and not remembered."
+    },
+    {
+      "name": "An audit item a comment cites is a row of the audits page",
+      "source": "audit/README.md",
+      "find": "| 7 | #29 |",
+      "replace": "| 7a | #29 |",
+      "test": {
+        "file": "crates/girsa-app/tests/a_citation_names_something_that_is_there.rs",
+        "fn": "every_audit_item_a_comment_cites_is_an_item_the_audits_page_gives_a_status",
+        "keyword": "lamdan item"
+      },
+      "crate": "girsa-app",
+      "why": "#32, the last volume: the audit of 30 August is in git history and comments still cite it by item number, so the table of thirteen rows in audit/README.md is the only place those numbers mean anything. The guard is a row of that table. A row that is lost or renumbered leaves every comment that cites it pointing at nothing, which is what a renumbered section of spec.md did before this file read those."
+    },
+    {
+      "name": "Two biographies under one name are refused, and neither is chosen",
+      "source": "crates/girsa-corpus/src/biography.rs",
+      "find": "            if let Some(already) = by_key.get(&key) {",
+      "replace": "            if let Some(already) = by_key.get(&key).filter(|_| false) {",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_biography_says_where_it_came_from.rs",
+        "fn": "two_lives_under_one_name_are_refused_and_neither_is_chosen",
+        "keyword": "two lives under one name were read as one"
+      },
+      "crate": "girsa-corpus",
+      "why": "#52: a biographies file that spells one man two ways holds two texts for one key. Kept by the last one written, the lookup is still one well-formed biography with a source and a version, and nothing about it says another life was claimed for the same name and dropped."
+    },
+    {
+      "name": "A biographies file that was refused is not an absent one",
+      "source": "crates/girsa-corpus/src/biography.rs",
+      "find": "            Ok(json) => Self::read(&json).map(Some),",
+      "replace": "            Ok(json) => Ok(Self::read(&json).ok()),",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_biography_says_where_it_came_from.rs",
+        "fn": "no_file_a_refused_file_and_a_silent_file_are_three_answers",
+        "keyword": "a refused file is not an absent one"
+      },
+      "crate": "girsa-corpus",
+      "why": "#52: a file with a mistake in it and no file at all both end in no biography. Said as one, the reader who put the file there is told the shelf has none, and the sentence naming the entry that was wrong is never shown to anyone."
+    },
+    {
+      "name": "Words with no edition of their file are not answered from",
+      "source": "crates/girsa-corpus/src/biography.rs",
+      "find": "        let version = stated(on_disk.version).ok_or(Refused::NoVersion)?;",
+      "replace": "        let version = stated(on_disk.version).unwrap_or_default();",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_biography_is_told_with_its_source.rs",
+        "fn": "who_is_this_mefaresh_says_what_is_written_of_him_and_who_wrote_it",
+        "keyword": "words with no edition were answered from"
+      },
+      "crate": "girsa-mcp",
+      "why": "#52: the version is what lets two answers about one man be told apart by the file each came from. A file without one, answered from with a blank where the edition goes, hands a program a biography that reads as sourced and cannot be traced. Held over the wire because a program is the caller that cannot ask."
+    },
+    {
+      "name": "A link the corpus left untyped is not a parallel",
+      "source": "crates/girsa-link/src/lib.rs",
+      "find": "            _ => Self::References,",
+      "replace": "            _ => Self::ParallelTo,",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "a_link_that_does_not_say_parallel_is_not_one_however_alike_the_words",
+        "keyword": "an untyped link is not a claim of parallel"
+      },
+      "crate": "girsa-app",
+      "why": "#47: three quarters of the graph arrives with no kind, and much of it joins places that share words. Typed as parallel on import, every one of those is offered to a reader as two seforim saying the same thing, on nobody's word."
+    },
+    {
+      "name": "The lens for parallels takes no weaker kind of link",
+      "source": "crates/girsa-app/src/lens.rs",
+      "find": "                &[EdgeType::Emends, EdgeType::ParallelTo],",
+      "replace": "                &[EdgeType::Emends, EdgeType::ParallelTo, EdgeType::References],",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "the_lens_for_parallels_lets_no_weaker_link_through",
+        "keyword": "the lens shows only what somebody called parallel"
+      },
+      "crate": "girsa-app",
+      "why": "#47: the shipped lens is where a reader sees parallels today. If it lets an untyped link through, a line of Gemara and the mishnah it happens to share four words with are shown as a parallel the corpus never claimed."
+    },
+    {
+      "name": "A drawer that will not open is not an empty drawer",
+      "source": "crates/girsa-desk/src/buffer.rs",
+      "find": "            Err(source) => return Err(unlisted(source)),",
+      "replace": "            Err(_) => return Ok(Vec::new()),",
+      "test": {
+        "file": "crates/girsa-desk/src/buffer.rs",
+        "fn": "a_drawer_that_will_not_open_is_not_an_empty_drawer",
+        "keyword": "listed as an empty one"
+      },
+      "crate": "girsa-desk",
+      "why": "#61: `read_dir(…).into_iter().flatten()` made every failure to list the drawer a drawer with nothing in it. The window then opened a new document where the last one written should have been, and *who cites this* answered for no documents at all. A drawer nobody has written in is the one absence that is an answer, and it is the arm above this one."
+    },
+    {
+      "name": "A document that would not read is said, and is not left out",
+      "source": "crates/girsa-desk/src/citing.rs",
+      "find": "                cited.unread.push(Unread::of(name, &why));",
+      "replace": "                let _ = why;",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_program_can_write_into_your_own_layer.rs",
+        "fn": "who_cites_says_which_of_your_documents_it_could_not_read",
+        "keyword": "passed over in silence"
+      },
+      "crate": "girsa-mcp",
+      "why": "#61: `let Ok(buffer) = … else { continue }` left a document the drawer holds and cannot read out of the answer, which is then the answer a drawer without that document gives: *nothing of yours cites this place*, said of a document nobody opened. A Hebrew file saved by an editor that does not write UTF-8 is such a document. Held over the wire because a program is the caller that cannot look in the folder."
+    },
+    {
+      "name": "A link that does not say parallel puts nothing side by side",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "    link.repaired.edge.edge_type == EdgeType::ParallelTo && !link.repaired.rejected",
+      "replace": "    !link.repaired.rejected",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "an_untyped_link_does_not_put_two_places_side_by_side",
+        "keyword": "a link that does not say parallel put two places side by side"
+      },
+      "crate": "girsa-app",
+      "why": "#47: the comparison is the one surface that puts two places beside each other and says they are parallel. Half the graph is links with no kind, and many of them join places that share words; opened on any link, the first line of the Gemara and the mishnah it quotes are shown as two seforim saying one thing, on nobody's word."
+    },
+    {
+      "name": "A claim the reader rejected puts nothing side by side",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "EdgeType::ParallelTo && !link.repaired.rejected",
+      "replace": "EdgeType::ParallelTo",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "a_claim_the_reader_rejected_puts_nothing_side_by_side",
+        "keyword": "a claim the reader rejected opened side by side"
+      },
+      "crate": "girsa-app",
+      "why": "#47: a parallel is a claim, and the issue asks that it can be corrected through the repair layer like any other link. A rejection that the comparison does not read is a correction the reader made and then sees undone the next time the two places are opened."
+    },
+    {
+      "name": "A claim stored once is found from either place",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "    joining.extend(joined(shelf, &right_stands, &left_stands));",
+      "replace": "    joining.extend(Vec::new());",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "a_claim_written_from_the_other_place_is_found_with_no_landing_index",
+        "keyword": "a claim stored once is a claim from either place"
+      },
+      "crate": "girsa-app",
+      "why": "#47: an edge is in the shard of the work it points from, and from the other end it is read out of the landing index. On a shelf where that index was never built the comparison would open in one order and say *nothing joins them* in the other, which is a statement about a cache made in the words of a statement about the graph."
+    },
+    {
+      "name": "A place upstream deleted is said to be gone",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "        return Err(if shelf.moves(slug).of(asked) == Moved::Gone {",
+      "replace": "        return Err(if shelf.moves(slug).of(asked) != Moved::Gone {",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "a_comparison_with_a_place_upstream_deleted_says_so_and_opens_nothing",
+        "keyword": "the refusal names the place that is gone"
+      },
+      "crate": "girsa-app",
+      "why": "#47: a comparison is a pair of refs kept and asked again, and one of them can be a se'if upstream has since deleted. *This names no place* is what a mistyped ref is told; said of a place that was real, it sends the reader to look for a typing error in a ref that was right when it was written."
+    },
+    {
+      "name": "Two refs that are one place now are not compared",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "    if left.at == right.at {",
+      "replace": "    if false {",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "two_places_upstream_folded_into_one_are_not_compared_with_themselves",
+        "keyword": "one place was put beside itself"
+      },
+      "crate": "girsa-app",
+      "why": "#47: upstream can fold two se'ifim somebody called parallel into one. Both refs then lead to the same words, and without this the comparison opens a place beside itself and says the graph calls the two columns parallel."
+    },
+    {
+      "name": "Neither column of a comparison follows the other",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "        let right = workspace.split(left, Axis::Vertical, self.right.at.work(), false)?;",
+      "replace": "        let right = workspace.split(left, Axis::Vertical, self.right.at.work(), true)?;",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "a_parallel_somebody_claimed_puts_the_two_places_side_by_side",
+        "keyword": "neither column follows the other"
+      },
+      "crate": "girsa-app",
+      "why": "#47: a split follows by default, because that is what putting Rashi beside the Gemara means. A parallel is a claim about two places and nothing after them; a second column that scrolled with the first would show line after line as corresponding when one pair was ever claimed."
+    },
+    {
+      "name": "A comparison opens where its places are today",
+      "source": "crates/girsa-app/src/parallels.rs",
+      "find": "        .position_of(asked)",
+      "replace": "        .segments.iter().position(|s| s.id == *asked)",
+      "test": {
+        "file": "crates/girsa-app/tests/shared_words_are_not_a_parallel.rs",
+        "fn": "a_comparison_follows_both_places_through_a_resegmentation",
+        "keyword": "a comparison follows its two places"
+      },
+      "crate": "girsa-app",
+      "why": "#47: the issue's acceptance is that a comparison follows both anchors through a re-segmentation. Looked up by the name it was written under, a place upstream folded into its neighbour is not found at all, and one pushed down a se'if is refused though its words have not changed."
+    },
+    {
+      "name": "A library is unpacked beside its place and takes its name when it is whole",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "  rmSync(arriving, { recursive: true, force: true });\n  try {",
+      "replace": "  rmSync(tree, { recursive: true, force: true });\n  rmSync(arriving, { recursive: true, force: true });\n  try {",
+      "test": {
+        "file": "crates/girsa-app/tests/an_update_that_stopped_says_so_and_the_shelf_still_reads.rs",
+        "fn": "an_unpacking_that_fails_leaves_the_library_that_was_there",
+        "keyword": "written over by the one that broke"
+      },
+      "crate": "girsa-app",
+      "why": "#21: the archive was unpacked where the library stands, and a folder with something in it was a library. An unpacking that stopped part of the way left a third of one that every later run took whole and imported, and an archive that broke while it was unpacked wrote over the library that had been there. The guard is that nothing of the library that stands there is removed until the new one is whole, and the way it rots is making room first, which on a full disk is the obvious thing to do; the pinning test hands it an archive whose first sefer comes out and whose second fails its checksum."
+    },
+    {
+      "name": "A library unpacked from another archive is not taken for this one",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "    if (standing?.sha256 && standing.sha256 === archive.sha256) {",
+      "replace": "    if (standing?.sha256) {",
+      "test": {
+        "file": "crates/girsa-app/tests/an_update_that_stopped_says_so_and_the_shelf_still_reads.rs",
+        "fn": "a_newer_archive_is_unpacked_in_place_of_the_library_the_older_one_left",
+        "keyword": "the older library is still the library"
+      },
+      "crate": "girsa-app",
+      "why": "#21: the tool looked at the unpacked tree before it looked at the archive, so with a library already there a newer archive beside it was never opened: *already unpacked, skipping*. The tree records which archive it came from now, and the guard is the comparison of that record with the archive's. It rots back into a yes: there is a tree, so there is a library."
+    },
+    {
+      "name": "A step done for another library is not done for this one",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "  marker.library === library || (marker.library === null && library === UNRECORDED);",
+      "replace": "  true;",
+      "test": {
+        "file": "crates/girsa-app/tests/an_update_that_stopped_says_so_and_the_shelf_still_reads.rs",
+        "fn": "a_step_done_for_another_library_is_run_again_for_this_one",
+        "keyword": "called done"
+      },
+      "crate": "girsa-app",
+      "why": "#21: a step's marker held a date, so it said the step had been done and not what for. With a newer library unpacked, the import, the links, the caches, the companions and the search each said *already done* and the run ended on *Done* over the shelf it had found. A marker names its library now, and one that holds only a date is taken at its word only where the run has no recorded library to compare it with."
+    },
+    {
+      "name": "A step that begins is written down before it runs",
+      "source": "tools/build-a-shelf.mjs",
+      "find": "  if (!dryRun) mark(begunAt(step));",
+      "replace": "  if (!dryRun) mkdirSync(markers, { recursive: true });",
+      "test": {
+        "file": "crates/girsa-app/tests/an_update_that_stopped_says_so_and_the_shelf_still_reads.rs",
+        "fn": "an_update_stopped_at_any_step_says_where_and_the_shelf_still_reads",
+        "keyword": "did not finish"
+      },
+      "crate": "girsa-app",
+      "why": "#21: a run stopped inside a step leaves that step's output part the older library's and part the newer one's, and the marker of the step still says it was done for the older. Without the file written first, the next run's account of the shelf says a step that is half rewritten is whole and the older library's, which is the one thing about the shelf that is not true."
+    },
+    {
+      "name": "The companions table is the one before or the whole new one",
+      "source": "crates/girsa-app/src/bin/girsa-companions.rs",
+      "find": "    if let Err(e) = girsa_corpus::beside::write(&out, body) {",
+      "replace": "    if let Err(e) = std::fs::write(&out, body) {",
+      "test": {
+        "file": "crates/girsa-app/tests/an_update_that_stopped_says_so_and_the_shelf_still_reads.rs",
+        "fn": "the_companions_that_were_there_are_whole_until_the_new_ones_are",
+        "keyword": "written over in place"
+      },
+      "crate": "girsa-app",
+      "why": "#21, and the correctness audit's second conclusion: this was the one step of a shelf build that wrote its output with a truncating write. `Shelf` reads the table a line at a time and passes over a line that will not parse, so a run stopped in the write left companions beside some seforim and none beside the rest, with nothing unfinished to see. The pinning test watches the old file through a second name, which a write in place changes and a rename does not."
+    },
+    {
+      "name": "A mekor in a line's words is live only where a link of the line lands in it",
+      "source": "crates/girsa-app/src/quoted.rs",
+      "find": "            if stored.from.work() != slug || !inside(stored.from.path(), &spelled) {",
+      "replace": "            if stored.from.work() != slug {",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_mekor_no_link_stands_behind_stays_plain_text",
+        "keyword": "and it is not put on words that name another place"
+      },
+      "crate": "girsa-app",
+      "why": "#45: the corpus is never linkified by its words alone, because a link read off a string would lie beside the graph's with nothing to tell them apart. The citations a commentary writes are made live by putting the graph's own link on them, so the whole of the rule is this comparison: the place the link was written to lies inside the address the words spell. Without it any link into the same sefer is put on any mekor that names that sefer."
+    },
+    {
+      "name": "A mekor is held against the name its link was written with",
+      "source": "crates/girsa-app/src/quoted.rs",
+      "find": "            let stored = stored_far_end(link);",
+      "replace": "            let stored = &link.other;",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_quoted_seif_pushed_down_is_followed_and_said_to_have_moved",
+        "keyword": "it opens where the words are"
+      },
+      "crate": "girsa-app",
+      "why": "#45: the words of a commentary spell the address the quoted place had when the link was made. Upstream puts a se'if above it and the place is one further down, under the same name. Held against where the place is now, the words and the link no longer agree and the mekor goes dead; read by address instead, it opens the se'if that took the old address. The guard is which of a link's two names for its far end the words are compared with."
+    },
+    {
+      "name": "A place that left the address the words spell is said to have moved",
+      "source": "crates/girsa-app/src/quoted.rs",
+      "find": "                moved: !link.gone && !inside(link.other.from.path(), &spelled),",
+      "replace": "                moved: false,",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_quoted_seif_pushed_down_is_followed_and_said_to_have_moved",
+        "keyword": "the answer says the address is no longer its own"
+      },
+      "crate": "girsa-app",
+      "why": "#45: following the quoted place is a choice between what the words say and what the graph holds, and a surface that makes it silently has the reader open `1:4` from a line that says `1:3` with no word of why. The answer carries the disagreement, so it is the reader's to settle."
+    },
+    {
+      "name": "A mekor whose place the corpus deleted opens nothing",
+      "source": "crates/girsa-app/src/quoted.rs",
+      "find": "        (!self.gone).then_some(&self.at)",
+      "replace": "        Some(&self.at)",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_quoted_seif_upstream_deleted_says_so_and_opens_nothing",
+        "keyword": "and opens nothing"
+      },
+      "crate": "girsa-app",
+      "why": "#45: a deleted place keeps the name it had, and nothing answers to that name. Opened, the sefer shows wherever it was left, and the address the name spells is the next se'if's. `opens` is the one door a surface has to the place, so it is shut here."
+    },
+    {
+      "name": "A link the reader rejected is not put back on the words",
+      "source": "crates/girsa-app/src/quoted.rs",
+      "find": "            if link.repaired.rejected {",
+      "replace": "            if false {",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_link_the_reader_rejected_holds_nothing",
+        "keyword": "a link the reader struck"
+      },
+      "crate": "girsa-app",
+      "why": "#45: the panel still lists a rejected link, struck, so the reader can take the verdict back. On the words there is no struck state: the mekor is live or it is ink. A rejected link made live there is the one statement the reader's layer exists to withdraw."
+    },
+    {
+      "name": "A chain hop is named where its place stands today",
+      "source": "crates/girsa-app/src/naming.rs",
+      "find": "                naming: self.of(places.first().unwrap_or(stored)),",
+      "replace": "                naming: self.of(stored),",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_chain_hop_onto_a_place_that_moved_is_named_where_it_is",
+        "keyword": "the address it has today"
+      },
+      "crate": "girsa-app",
+      "why": "#45: the links panel followed a moved place and the chain did not. A hop printed the address its row was written with, so after upstream put a se'if above the quoted one the chain ran through `1:3`, which is other words now. `Names::of_stored` is the one place a surface outside the panel learns where a name out of the graph leads, and the chain panel, `girsa-chain` and the three MCP walks all read it."
+    },
+    {
+      "name": "A chain hop onto a deleted place has no address",
+      "source": "crates/girsa-app/src/naming.rs",
+      "find": "                naming.address = String::new();",
+      "replace": "                naming.address = naming.address.clone();",
+      "test": {
+        "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
+        "fn": "a_chain_hop_onto_a_place_that_was_deleted_says_so_and_has_no_address",
+        "keyword": "with no address to mistake for another's"
+      },
+      "crate": "girsa-app",
+      "why": "#45: deleting a se'if moves the next one up to its address. A hop onto the deleted one, printed as stored, is a chain running through the neighbour's words. The hop stays in the chain, because somebody did quote something there, and says the sefer alone."
+    },
+    {
+      "name": "A program is told a mekor's offsets in the text it was handed",
+      "source": "crates/girsa-mcp/src/tools.rs",
+      "find": "        girsa_app::quoted::in_the_words(&server.shelf, lexicon, drawn.text(), &touching.links)",
+      "replace": "        girsa_app::quoted::in_the_words(&server.shelf, lexicon, text, &touching.links)",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_mekor_in_the_words_is_told_with_where_it_leads.rs",
+        "fn": "the_mekor_is_told_on_the_words_read_hands_out",
+        "keyword": "The offsets count into `counting`"
+      },
+      "crate": "girsa-mcp",
+      "why": "#45: `read` hands a program two strings, the line as stored and the line with its markup out, and `correct` once counted into one while describing the other. The mekoros of a line are found in the second. Read in the first they are still found, a bold tag's length to the right of where the caller will look."
+    },
+    {
+      "name": "A corpus with no lexicon says the words were not read",
+      "source": "crates/girsa-mcp/src/tools.rs",
+      "find": "        \"quoted_read\": lexicon.is_some(),",
+      "replace": "        \"quoted_read\": true,",
+      "test": {
+        "file": "crates/girsa-mcp/tests/a_mekor_in_the_words_is_told_with_where_it_leads.rs",
+        "fn": "a_corpus_with_no_lexicon_says_the_words_were_not_read",
+        "keyword": "an empty list here is not a line that names no mekor"
+      },
+      "crate": "girsa-mcp",
+      "why": "#45: with no `lexicon.tsv` nothing can read a title, and the list of mekoros is empty for every line of the shelf. An empty list is also the true answer for a line that cites nothing, and a program cannot tell the two apart unless it is told."
+    },
+    {
+      "name": "A stored reference still reaches the words it named after an upstream edit",
+      "source": "crates/girsa-corpus/src/import/continuity.rs",
+      "find": "    let old_once = once_by_text(previous.iter().map(|p| p.text.as_str()));",
+      "replace": "    let old_once: HashMap<String, usize> = HashMap::new(); // mutation: names are never matched on their text",
+      "test": {
+        "file": "crates/girsa-link/tests/every_reference_named_before_an_edit_still_names_its_words.rs",
+        "fn": "each_edit_kind_on_its_own_leaves_every_reference_reaching_its_words",
+        "keyword": "references"
+      },
+      "crate": "girsa-corpus",
+      "why": "spec.md §3 and the README's first line: what is stored is the reference. The matching that keeps a name across a re-import is by text; a mutation that matches nothing must cost every reference its words, and the test must say which reference broke."
+    },
+    {
+      "name": "A phrase is adjacent and a pattern is a whole term, against a scan of the same words",
+      "source": "crates/girsa-search/src/index.rs",
+      "find": "            Together::Phrase => self.exactly(\n                wide.matching,\n                &positions.iter().collect::<Vec<_>>(),\n                0,",
+      "replace": "            Together::Phrase => self.exactly(\n                wide.matching,\n                &positions.iter().collect::<Vec<_>>(),\n                1,",
+      "test": {
+        "file": "crates/girsa-search/tests/every_mode_agrees_with_a_scan_of_the_same_words.rs",
+        "fn": "a_phrase_is_found_where_it_is_adjacent_and_nowhere_it_is_merely_present",
+        "keyword": "Phrase"
+      },
+      "crate": "girsa-search",
+      "why": "The modes are checked against a scan written in the test file rather than against another expectation: a phrase one word apart is a proximity search wearing the phrase chip, and an oracle over the same words sees it."
+    },
+    {
+      "name": "Every format the importer reads carries every shape of sefer and gives its words back",
+      "source": "crates/girsa-export/src/lib.rs",
+      "find": "        document.push_str(&paragraph(&line.words, line.heading, false));",
+      "replace": "        document.push_str(&paragraph(&line.words, false, false));",
+      "test": {
+        "file": "crates/girsa-export/tests/every_format_the_importer_reads_carries_every_shape.rs",
+        "fn": "every_format_the_importer_reads_carries_every_shape_and_gives_back_its_words",
+        "keyword": "docx"
+      },
+      "crate": "girsa-export",
+      "why": "The formats are computed from `Format::named` over the importer's own `ACCEPTS`, so the population is the intersection of two tables rather than a list; a heading written as ordinary text is invisible to a fixture that only reads words back, and plain to a fence that reads structure."
+    },
+    {
+      "name": "A page is a slice of the whole answer and no boundary repeats or drops a row",
+      "source": "crates/girsa-search/src/index.rs",
+      "find": "                        .and_offset(paging.from)",
+      "replace": "                        .and_offset(paging.from.saturating_sub(1))",
+      "test": {
+        "file": "crates/girsa-search/tests/every_mode_agrees_with_a_scan_of_the_same_words.rs",
+        "fn": "the_rows_come_back_ranked_and_no_page_repeats_or_drops_one",
+        "keyword": "page"
+      },
+      "crate": "girsa-search",
+      "why": "Every page size down to one row visits every boundary the window can land on; an offset that is off by one only at `from > 0` is invisible to a first-page test and plain here. The tie order that is still unstable is asserted separately, with a test that goes red when it is fixed."
+    },
+    {
+      "name": "Every daf in the corpus is reached by the citation that names it",
+      "source": "crates/girsa-search/src/citation.rs",
+      "find": "                        Some(run) => places.push(Place { reference, run }),",
+      "replace": "                        Some(_run) => {}",
+      "test": {
+        "file": "crates/girsa-search/tests/every_daf_in_the_corpus_is_reached_by_the_citation_that_names_it.rs",
+        "fn": "every_daf_in_the_corpus_is_reached_by_the_citation_that_names_it",
+        "keyword": "daf"
+      },
+      "crate": "girsa-search",
+      "why": "The citation half of the mode had only cases somebody typed. Here the daf is spelled from the corpus by `girsa_ref::daf::to_hebrew` and the expected place is read off the generated segments, so a daf the resolver cannot reach is a failure rather than a case nobody wrote — and a landing that silently stops offering a place is red for every daf in one run."
+    },
+    {
+      "name": "Every se'if in the corpus is reached by the citation that names it, two levels and all",
+      "source": "crates/girsa-corpus/src/index.rs",
+      "find": "        let (first, first_last) = work.at(reference.from())?;",
+      "replace": "        let only_first = girsa_ref::Address::new(\n            reference.from().levels().iter().take(1).cloned().collect(),\n        );\n        let (first, first_last) = work.at(&only_first)?;",
+      "test": {
+        "file": "crates/girsa-search/tests/every_seif_in_the_corpus_is_reached_by_the_citation_that_names_it.rs",
+        "fn": "every_seif_in_the_corpus_is_reached_by_the_citation_that_names_it",
+        "keyword": "se'if"
+      },
+      "crate": "girsa-search",
+      "why": "Both levels are numerals spelled by the resolver's own `to_hebrew`, so the asking and the answering share one spelling and nothing is copied from a test. Resolving only the first level is exactly the failure the reader would feel — every se'if opening at the start of its siman — and it is a single-line change."
+    },
+    {
+      "name": "The nearest neighbours are the ones an exact dot product puts first",
+      "source": "crates/girsa-lane/src/vectors.rs",
+      "find": "            let at = best.partition_point(|(_, held)| *held >= near);",
+      "replace": "            let at = best.partition_point(|(_, held)| *held <= near);",
+      "test": {
+        "file": "crates/girsa-lane/tests/every_neighbour_is_the_one_a_cosine_says_is_nearest.rs",
+        "fn": "the_neighbours_are_the_ones_a_cosine_puts_first",
+        "keyword": "dot product"
+      },
+      "crate": "girsa-lane",
+      "why": "The crate had no integration file at all and the ranking was only asserted through the store's own unit tests. The population is unit vectors, so the documented exact dot product is comparable with a number recomputed in the test; an ascending insertion point is the smallest possible change to the ranking and the fence sees it on the first query."
+    },
+    {
+      "name": "A row's score rises with the word count and falls with the length",
+      "source": "crates/girsa-search/src/index.rs",
+      "find": "        Some(Hit {\n            id,\n            kind,\n            text,\n            score,",
+      "replace": "        Some(Hit {\n            id,\n            kind,\n            text,\n            score: -score,",
+      "test": {
+        "file": "crates/girsa-search/tests/the_score_of_a_row_is_the_arithmetic_it_claims.rs",
+        "fn": "more_of_the_word_ranks_higher_and_a_shorter_line_ranks_higher",
+        "keyword": "score"
+      },
+      "crate": "girsa-search",
+      "why": "Two properties the formula's shape forces — same length, more of the word, higher; same count, shorter, higher — compared over every pair inside a generated population of twenty-four segments, and a negative score is a number a list cannot show. A negation is the cheapest possible break of both."
+    },
+    {
+      "name": "The desk remembers what it was told, and says when a document has gone",
+      "source": "crates/girsa-desk/src/documents.rs",
+      "find": "        if let Err(e) = self.log.append(&row) {",
+      "replace": "        if let Err(e) = Ok::<(), LogError>(()) {",
+      "test": {
+        "file": "crates/girsa-desk/tests/the_desk_remembers_what_it_was_told.rs",
+        "fn": "every_document_the_desk_was_told_about_is_there_after_a_restart",
+        "keyword": "restart"
+      },
+      "crate": "girsa-desk",
+      "why": "The registry is the reader's list rather than a cache of the disk: a row written down is there after a restart, a row whose file has gone still says so, and forgetting one forgets one. Dropping the append leaves the in-memory answer right and the restart empty, which is the shape no unit test of `Log` alone can see."
+    },
+    {
+      "name": "A mitzvot registry keeps both numberings and refuses a row without a source",
+      "source": "crates/girsa-corpus/src/mitzvot.rs",
+      "find": "            let Some(source) = stated(entry.source).or_else(|| file_source.clone()) else {",
+      "replace": "            let Some(source) = Some(\"the collection\".to_string());",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_mitzvot_registry_says_where_it_came_from.rs",
+        "fn": "a_verse_answers_with_every_numbering_and_each_row_names_its_source",
+        "keyword": "names its source"
+      },
+      "crate": "girsa-corpus",
+      "why": "#49: a registry is editorial data and its failure is quiet. A row answered without the source it came from, or one numbering picked over the other, still looks like a confident answer and a reader cannot check it."
+    },
+    {
+      "name": "A file with no edition and a row without a source are refused whole",
+      "source": "crates/girsa-corpus/src/mitzvot.rs",
+      "find": "        let version = stated(on_disk.version).ok_or(Refused::NoVersion)?;",
+      "replace": "        let version = stated(on_disk.version).unwrap_or_default();",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_mitzvot_registry_says_where_it_came_from.rs",
+        "fn": "a_file_with_no_version_or_a_row_with_no_source_is_refused",
+        "keyword": "refused a file without an edition"
+      },
+      "crate": "girsa-corpus",
+      "why": "#49: the file's version is what lets one answer be traced to its edition; a registry missing it, answered from blank, hands the reader a mapping that reads as sourced and is not. One malformed row refuses the whole file, because a reader told the verse is not held cannot see what was dropped."
+    },
+    {
+      "name": "A verse the registry does not hold says so rather than answering empty",
+      "source": "crates/girsa-corpus/src/mitzvot.rs",
+      "find": "            if rows.is_empty() {\n                VerseAnswer::Silent {",
+      "replace": "            if rows.is_empty() {\n                VerseAnswer::NoFile",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_mitzvot_registry_says_where_it_came_from.rs",
+        "fn": "the_verse_file_does_not_hold_says_so",
+        "keyword": "a verse the file does not hold says so"
+      },
+      "crate": "girsa-corpus",
+      "why": "#49: an empty list reads like a mapping with no results rather than the file not naming the verse. The four answers — no file, unreadable, silent and told — keep an absent verse distinct from a malformed registry."
+    },
+    {
+      "name": "Two numberings that disagree are both shown and neither is chosen",
+      "source": "crates/girsa-corpus/src/mitzvot.rs",
+      "find": "    pub fn numberings_for_verse(&self, verse: &str) -> Vec<String> {",
+      "replace": "    pub fn numberings_for_verse(&self, verse: &str) -> Vec<String> { return self.numberings_for_verse(verse).into_iter().take(1).collect();",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_mitzvot_registry_says_where_it_came_from.rs",
+        "fn": "both_numberings_that_disagree_are_shown_and_neither_is_chosen",
+        "keyword": "neither is chosen"
+      },
+      "crate": "girsa-corpus",
+      "why": "#49: Rambam's count and Sefer HaChinukh's count do not agree on the number of every mitzvah. Picking one puts a single number in front of the reader, who has no way to know a second count exists."
+    },
+    {
+      "name": "Both registry directions survive a corpus re-segmentation",
+      "source": "crates/girsa-corpus/src/mitzvot.rs",
+      "find": "                        Moved::Still | Moved::Gone => Some(raw),",
+      "replace": "                        Moved::Still | Moved::Gone => None,",
+      "test": {
+        "file": "crates/girsa-corpus/tests/a_mitzvot_registry_says_where_it_came_from.rs",
+        "fn": "both_directions_survive_a_corpus_resegmentation",
+        "keyword": "resegmentation"
+      },
+      "crate": "girsa-corpus",
+      "why": "#49: a registry row records a permanent SegmentId. An upstream re-segmentation that moves the words leaves the row naming a name nobody answers to, and both a verse's mitzvot and a mitzvah's source verse vanish from the reader's side."
+    },
+    {
+      "name": "The mitzvot tool answers a verse under every numbering and names each row's source",
+      "source": "crates/girsa-mcp/src/tools.rs",
+      "find": "    if let Some(verse) = args.get(\"verse\").and_then(Value::as_str) {",
+      "replace": "    if let Some(verse) = args.get(\"verse\").and_then(Value::as_str).filter(|_| false) {",
+      "test": {
+        "file": "crates/girsa-mcp/tests/mitzvot_are_told_with_their_source.rs",
+        "fn": "a_verse_answers_under_both_numberings_and_the_file_says_when_it_does_not_hold_one",
+        "keyword": "both numberings"
+      },
+      "crate": "girsa-mcp",
+      "why": "#49: a program cannot look in the shelf folder. Over the wire the tool is the only place a mitzvah registry is answered from, and the one place a missing file, a silent verse and a told verse must be distinguishable."
+    },
+    {
+      "name": "A measure is shown under both readings and neither is chosen",
+      "source": "crates/girsa-app/src/measure.rs",
+      "find": "        out.push(convert(value, from, to, opinion)?);",
+      "replace": "        out.push(convert(value, from, to, Opinion::Naeh)?);",
+      "test": {
+        "file": "crates/girsa-app/tests/shiurim_are_told_with_their_source.rs",
+        "fn": "both_opinions_are_shown_when_nobody_says_which",
+        "keyword": "convert_both"
+      },
+      "crate": "girsa-app",
+      "why": "#22 item 4: a measure is a dispute between published readings, not a single number. Leaving the opinion out must show both side by side with each one's source; choosing one silently is the answer a reader cannot tell was chosen."
+    },
+    {
+      "name": "A length does not convert into a volume",
+      "source": "crates/girsa-app/src/measure.rs",
+      "find": "            if target.kind != unit.kind {",
+      "replace": "            if false {",
+      "test": {
+        "file": "crates/girsa-app/tests/shiurim_are_told_with_their_source.rs",
+        "fn": "a_unit_that_is_not_known_or_crosses_kinds_is_refused",
+        "keyword": "DifferentKinds"
+      },
+      "crate": "girsa-app",
+      "why": "#22 item 4: a length and a volume are different kinds of measure; silently dividing millimetres by microlitres would give a number that looks converted and is meaningless. The guard is the kind comparison, and the pinning test asks for amot in millilitres."
+    }
+  ],
+  "uncovered": [
+    {
+      "surface": "girsa-corpus fetch",
+      "what": "the downloader's path handling and library layout",
+      "status": "sampled — the path-finding fixes (finding 12) are pinned; the network half of fetch cannot be exercised without the libraries"
+    },
+    {
+      "surface": "girsa-search scoring",
+      "what": "the score arithmetic that orders answers",
+      "status": "sampled — order is pinned by offered_not_applied.rs and the typo-queue ranking; the score formula itself is asserted only through those orders"
+    },
+    {
+      "surface": "girsa-lane nearest-neighbour arithmetic",
+      "what": "the vector distance and ranking",
+      "status": "sampled — vectors.rs pins persistence, signatures and restarts; the distance formula is asserted through ranked outcomes only"
+    },
+    {
+      "surface": "girsa-nearby",
+      "what": "adjacency beyond one integration file and unseen.rs",
+      "status": "thin — the smallest crate in the tree and the least swept"
+    },
+    {
+      "surface": "girsa-desk",
+      "what": "sessions, refreshing and documents",
+      "status": "unit-tested inside the crate; no integration file exercises it against a real shelf"
+    },
+    {
+      "surface": "app/src-tauri",
+      "what": "every line of the shell's commands",
+      "status": "108 of the 161 commands are called by adapter_tests.rs against the fixture shelf; the rest are covered by clippy, fmt, the wire tests, crate tests and the girsa-app gates"
+    },
+    {
+      "surface": "the runtime half of the offline promise",
+      "what": "every binary started under strace, and no connect() to another host",
+      "status": "measured, with a printed skip for a binary that is not built and for a machine with no strace — never a silent green"
+    },
+    {
+      "surface": "the Tauri command surface's behaviour",
+      "what": "what each of the 159 commands does when it is called",
+      "status": "0 of the 161 are named in no test at all (#82 closed): lane_embed is driven on the mock runtime with a stop, and check_for_update answers from a checked-in release response. The three lists are agreed on every run, and the debt register in tools/commands-manifest.json cannot grow and cannot rot (node tools/commands.mjs)"
+    }
+  ],
+  "platform_gated": [
+    {
+      "surface": "the eyes step",
+      "what": "the one thing in the gate that has ever seen a pixel",
+      "status": "skipped on a machine with no browser — and the gate runs it with EYES_REQUIRED=1 so a skipped eyes is a red step, never a green one",
+      "requires": "a browser (Edge on Windows, or EYES_BROWSER)"
+    },
+    {
+      "surface": "OCR against real tesseract",
+      "what": "the engine probes, bounded but real",
+      "status": "the engine's absence is pinned as a sentence, not a silence; the hung-probe bound is pinned; a real OCR run needs tesseract with heb installed",
+      "requires": "tesseract with the heb traineddata"
+    },
+    {
+      "surface": "WebKitGTK and macOS WebKit",
+      "what": "the window on the other two platforms",
+      "status": "never seen — docs/not-yet.md is the honest account; the CI matrix builds and lints them, it does not look at them",
+      "requires": "a Linux desktop with WebKitGTK, a Mac"
+    },
+    {
+      "surface": "the semantic lane on a real shelf",
+      "what": "candle embedding against the libraries",
+      "status": "the lane's coverage disclosure is pinned; an end-to-end embed needs the model and the two-library shelf",
+      "requires": "the model weights and the shelf"
+    },
+    {
+      "surface": "Ksav interop",
+      "what": "the pen's side of the seam",
+      "status": "CI checks out Ksav beside this tree and catches drift; a live pen is a machine this desk does not have",
+      "requires": "Ksav's repository and a real pen"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "name": "girsa-app",
+  "private": true,
+  "version": "0.1.2",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node test/run.mjs",
+    "eyes": "node tools/eyes.mjs",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.11.1",
+    "@tauri-apps/plugin-dialog": "^2.7.2",
+    "pdfjs-dist": "^6.2.108"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.4",
+    "esbuild": "^0.28.1",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.3"
+  }
+}
