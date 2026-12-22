@@ -1011,7 +1011,6 @@ fn a_fork_side_or_witness_that_moved_or_was_deleted_is_named_where_it_is() {
     cleared(&root, &personal);
 }
 
-
 // The reverse direction (#45): given a place, the works whose units cite it.
 // The anchor is a different relation and is not listed, nor is a claim of
 // parallel; a row the reader rejected is not a statement any more.
@@ -1067,7 +1066,10 @@ fn the_works_that_cite_a_place_are_its_citations_and_not_its_anchors() {
         1,
         "only the citation, and not the anchor or the claimed parallel"
     );
-    assert_eq!(found.works[0].links[0].repaired.edge.edge_type, EdgeType::Quotes);
+    assert_eq!(
+        found.works[0].links[0].repaired.edge.edge_type,
+        EdgeType::Quotes
+    );
     assert_eq!(found.works[0].links[0].other.from, quoting);
 
     cleared(&root, &personal);
@@ -1088,7 +1090,10 @@ fn the_citation_index_follows_a_place_pushed_down() {
         vec![
             seif(1, FIRST),
             seif(2, SECOND),
-            seif(3, "a se'if that upstream found missing and put back in its place"),
+            seif(
+                3,
+                "a se'if that upstream found missing and put back in its place",
+            ),
             seif(4, THIRD),
             seif(5, FOURTH),
         ],
@@ -1107,7 +1112,10 @@ fn the_citation_index_follows_a_place_pushed_down() {
             found.works
         );
         assert_eq!(found.works[0].links.len(), 1);
-        assert_eq!(found.works[0].links[0].repaired.edge.edge_type, EdgeType::Quotes);
+        assert_eq!(
+            found.works[0].links[0].repaired.edge.edge_type,
+            EdgeType::Quotes
+        );
         assert_eq!(found.works[0].links[0].other.from, quoting);
     }
 
@@ -1157,7 +1165,9 @@ fn an_ambiguous_mekor_is_settled_when_only_one_sefer_has_the_link() {
     let mefaresh = shelf.read(MEFARESH).expect("the mefaresh opens");
     let standing = mefaresh.standing(&quoting);
     let links = girsa_app::touching(&shelf, shelf.repairs(), &standing).links;
-    let nth = mefaresh.position_of(&quoting).expect("the paragraph is here");
+    let nth = mefaresh
+        .position_of(&quoting)
+        .expect("the paragraph is here");
     let text = &mefaresh.segments.get(nth).expect("a segment").text;
     let drawn = girsa_app::display::Shown::of(text, girsa_app::session::Pointing::Full);
     let found = in_the_words(&shelf, &lexicon, drawn.text(), &links);

@@ -72,8 +72,6 @@ pub(crate) struct Offered {
     /// Where it sits in the text, in **characters**.
     pub(crate) from: usize,
     pub(crate) to: usize,
-    /// The citation as it was written.
-    pub(crate) text: String,
     /// Every ref the words can name, one per work when the title is shared.
     pub(crate) references: Vec<String>,
 }
@@ -121,7 +119,6 @@ pub(crate) fn offered(lexicon: &Lexicon, prose: &str) -> Vec<Offered> {
         .map(|found| Offered {
             from: found.from,
             to: found.to,
-            text: found.text,
             references: found.references,
         })
         .collect()
@@ -387,7 +384,13 @@ mod tests {
             "{:?}",
             found[0].references
         );
-        assert_eq!(found[0].text, "או\"ח סימן א' סעיף ג'");
+        let prose = "עיין או\"ח סימן א' סעיף ג'";
+        let span: String = prose
+            .chars()
+            .skip(found[0].from)
+            .take(found[0].to - found[0].from)
+            .collect();
+        assert_eq!(span, "או\"ח סימן א' סעיף ג'");
     }
 
     #[test]

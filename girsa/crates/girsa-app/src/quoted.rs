@@ -150,7 +150,11 @@ pub fn cited_by(shelf: &Shelf, at: &Standing) -> Citations {
             });
         }
     }
-    works.sort_by(|a, b| a.he_title.cmp(&b.he_title).then_with(|| a.work.cmp(&b.work)));
+    works.sort_by(|a, b| {
+        a.he_title
+            .cmp(&b.he_title)
+            .then_with(|| a.work.cmp(&b.work))
+    });
     Citations {
         works,
         incoming_unknown: found.incoming_unknown,
@@ -189,10 +193,13 @@ pub fn in_the_words(shelf: &Shelf, lexicon: &Lexicon, drawn: &str, links: &[Link
             if places.is_empty() {
                 continue;
             }
-            if let Some((chosen_ref, _)) = &chosen {
-                if chosen_ref == &reference {
-                    continue;
-                }
+            let duplicate = chosen
+                .as_ref()
+                .is_some_and(|(chosen_ref, _)| chosen_ref == &reference);
+            if duplicate {
+                continue;
+            }
+            if chosen.is_some() {
                 ambiguous = true;
                 break;
             }
