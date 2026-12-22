@@ -139,36 +139,23 @@ and the CHANGELOG entries quote before/after counts against real shelves — see
 the 0.5.4 entry, which moved 555 citations from *missed* to *landed*. If you
 change a resolver, produce that table. "It looks better" is not a release note.
 
-## 6. Developing across the three repositories
+## 6. Developing across the one repository
 
-Put the three checkouts side by side. The script, CI, and both applications'
-path overrides all assume this exact shape:
+All three trees live in one checkout:
 
 ```
-<parent>/
-  Girsa/          the library app
-  Ksav/           the writing app
-  sefer-crates/   this repository
+<repository root>/
+  girsa/          the library app
+  ksav/           the writing app
+  sefer-crates/   this workspace
 ```
 
-The two applications depend on these crates **differently**, and the asymmetry
-is deliberate:
-
-- **Girsa** carries both `version` and `path` in its manifests. `path` points at
-  the sibling checkout for day-to-day work; when these crates are published,
-  cargo uses `version` and ignores `path`. It feels like one workspace without
-  being one.
-- **Ksav** carries `version` plus **`git` + `rev`**. A bare `path` to a sibling
-  of its checkout root broke `git clone ksav && cargo build` at `cargo
-  metadata`, before a compiler ever ran. For work that spans the seam,
-  `Ksav/.cargo/config.toml.example` restores the sibling layout with a `paths`
-  override — and explains, at length, why `paths` and not `[patch]`.
-
-The short version of that explanation, because you will want it: `[patch]`
-re-resolves the dependency graph and rewrites the lock file; `paths` substitutes
-sources for crates that are *already resolved* and leaves the lock file
-byte-identical. When the thing you are verifying is "does this tree build the
-app," you do not want the resolver moving underneath you.
+Both applications carry `version` and `path` to these crates in their manifests.
+The path points inside this repository (`../sefer-crates` from `girsa/`,
+`../../sefer-crates` from `ksav/engine`), so a clone builds with no second
+checkout. The exact version stays beside the path so a mismatched manifest is a
+resolution error. There is no `git` + `rev` pin and no `paths` override to
+install; edit a crate here and rebuild either app.
 
 ### The check that pays for the split
 
@@ -184,11 +171,11 @@ finally bumps a pin.
 To convince yourself it works: rename a public item in `girsa-hebrew` and run
 it. Both applications go red, here, before the change can reach either of them.
 
-Mechanically, the script installs a `paths` override into each dependent's
-`.cargo/config.toml`, **asserts via `cargo metadata` that the override actually
-took**, builds and tests, then removes the override on exit — including on
-Ctrl-C. That assertion is not paranoia. The script spent part of its life
-building Ksav against the last *pushed* commit rather than the working tree, and
+Mechanically, the script finds the dependents at `../girsa` and `../ksav` in
+this repository, asserts via `cargo metadata` that every girsa package resolves
+to this checkout's `crates/` by path, builds and tests, and leaves the tracked
+config as it found it. The assertion is not paranoia: the script spent part of
+its life building Ksav against a pinned commit rather than the working tree, and
 reported success for it.
 
 ## 7. The checks that are not compilers
@@ -199,7 +186,7 @@ will save you a confusing red run:
 1. **The version pins agree.** The workspace declares one version and seven
    dependency lines pin it exactly. Seven hand-written strings that must move
    together; nothing said so until a bump left six behind.
-2. **The override took**, per dependent, by reading package ids out of `cargo
+2. **The path took**, per dependent, by reading package ids out of `cargo
    metadata` and confirming each is a `path+file://` into *this* checkout rather
    than a `git+https://...?rev=...` pin.
 3. **A self-test of that comparison**, run before anything is built, against

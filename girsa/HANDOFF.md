@@ -3,8 +3,8 @@
 **Working tree clean, in sync with both remotes, `node tools/verify.mjs` green
 9 of 9 before every commit, CI green on `main`, and `cargo test --release --
 --ignored` green — nineteen tests, against the two-library shelf described
-below rather than the one they were last run against.** `sefer-crates` is pinned
-at `7d64cba` (0.5.6). Nothing is at risk and nothing is half-finished on disk.
+below rather than the one they were last run against.** `sefer-crates` is the
+`sefer-crates/` directory beside this tree (0.5.6), reached by path.
 
 **[v0.1.2 is out](https://github.com/SYKhayyat/girsa/releases/tag/v0.1.2)** —
 public, eight assets, installers for Windows and bundles for macOS and Linux,
@@ -80,9 +80,9 @@ a sidecar by filename in the order it was given.
 hour — and for a work from a `.txt` library that includes its edition, which is
 the only place that fact lives.
 
-Working on Girsa and `sefer-crates` at once: `.cargo/config.toml` carries a
-commented-out `paths` override with the reasoning on it. Use that, never
-`[patch]`, and take it out before committing.
+Working on Girsa and `sefer-crates` at once: `sefer-crates/` is a directory in
+this repository and `Cargo.toml` points at it by path. Edit it and rebuild; there
+is no override to install or remove.
 
 ---
 

@@ -23,9 +23,9 @@ over it, and it is not going into a browser tab. The moment that was decided,
 one process could not be both, and everything below follows from it.
 
 That is a *forced* decision and worth separating from a weaker one it gets
-confused with: the shared code lives in a **third** repository,
-[`sefer-crates`](https://github.com/SYKhayyat/sefer-crates), and that is a
-choice rather than a necessity.
+confused with: the shared code lives in its own directory,
+`sefer-crates/`, inside this repository, and that is a choice rather than a
+necessity.
 
 ---
 
@@ -52,23 +52,18 @@ the shipped dictionary. Anything in Ksav that needs to know what a Hebrew word
 is asks this crate. It is already in the binary, resolved through
 `girsa-source`; there is nothing to add and nothing to write a second time.
 
-### How they are pinned, and how you edit both halves
+### How they are reached, and how you edit both halves
 
-Every one of them is a git dependency pinned by commit SHA, in
-`ksav/engine/Cargo.toml` and `ksav/app/src-tauri/Cargo.toml`. Bumping is
-deliberate: edit the rev in both, and `engine/tests/manifests.rs` fails if the
-two ever disagree, because one product must not compile two `sefer-crates`.
+Every one of them is a path dependency in `girsa/Cargo.toml`,
+`ksav/engine/Cargo.toml` and `ksav/app/src-tauri/Cargo.toml`, pointing at
+`sefer-crates/crates/…` inside this repository. Bumping is still deliberate —
+the exact versions move together — and both `manifests.rs` fences fail if a
+manifest and its lock file disagree, because one product must not compile two
+different `sefer-crates` trees.
 
-A pin rather than `path = "../../../sefer-crates/crates/…"`, because that
-resolves to a sibling of the *checkout root*: `git clone ksav && cargo build`
-fails inside `cargo metadata`, before a compiler runs, naming a directory the
-reader has never heard of, and every CI job needs a second checkout to fake
-somebody's desk layout.
-
-What the path dependency bought was editing both halves at once, and that is
-kept. Copy `.cargo/config.toml.example` to `config.toml` beside it, and a local
-`sefer-crates` checkout overrides the pinned one for every crate. The example is
-committed; the copy you make is ignored.
+There is no checkout layout to fake and no local config override to copy:
+edit a crate under `sefer-crates/` and both applications build it from that
+tree.
 
 ---
 
@@ -182,13 +177,13 @@ document that cites it.
 
 ## The fences across the seam
 
-A contract between two repositories is exactly where a check stops running,
+A contract between two applications is exactly where a check stops running,
 because each half can be green about its own copy.
 
 | Test | What it holds |
 |---|---|
 | `engine/tests/from_girsa.rs` | a packet **Girsa really produced**, landing on a Ksav page — the hand-built ones in `source.rs` only prove the shape agrees with itself |
-| `engine/tests/manifests.rs` | the two Ksav manifests pin the same `sefer-crates` rev |
+| `engine/tests/manifests.rs` | the two Ksav manifests reach the same `sefer-crates` path, inside this repository |
 | `engine/tests/pairing.rs` | the desk, and the moment it is let go of |
 | `engine/tests/deep_link.rs` | the scheme is claimed once, and uninstalling takes it away |
 

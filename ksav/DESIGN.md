@@ -3,8 +3,8 @@
 This is `ksav/README.md`'s other half. The README is for somebody who wants to
 use Ksav or work on it; **this** is for somebody who wants to know why it is
 shaped the way it is — one registry per surface, one authority per fact, a
-documentation fence, and a pin on the shared crates that cost more to get right
-than any feature in the product.
+documentation fence, and the shared crates reached by path inside one source
+tree.
 
 It was split out because the README had grown to 903 lines of which roughly 161
 were how-to-use and roughly 310 had a past defect as their subject: two to one
@@ -174,8 +174,8 @@ nests past a handful.
 Every command above works from a plain `git clone`, with nothing set up first.
 That sentence is new, and it is the whole point of this section.
 
-Ksav compiles five crates from a second repository,
-[`sefer-crates`](https://github.com/SYKhayyat/sefer-crates):
+Ksav compiles five crates from `sefer-crates/`, which sits beside `ksav/` and
+`girsa/` in this repository:
 
 | Crate | What Ksav uses it for |
 | --- | --- |
@@ -196,83 +196,48 @@ and regenerating it against a corrected edition would have handed back the
 whole se'if, which is the one thing the pairing exists to make impossible. The
 packet grew an optional `range`, `#מראה_מקום` grew a `תווים:` argument to
 keep it in the document, and `typst/ksav.typ` learned to accept it. Three
-repositories, one change, and the test that proves it is here: only this side
-can put a partial quote through the **real Typst engine**. Absent means the
-whole place, so every document already written is untouched.
+crates, one change, and the test that proves it is here: only this side can put a
+partial quote through the **real Typst engine**. Absent means the whole place,
+so every document already written is untouched.
 
-They are pinned by commit:
+They are path dependencies inside this repository:
 
 ```toml
-girsa-source = { version = "=0.5.1", git = "https://github.com/SYKhayyat/sefer-crates", rev = "c8edeaa…" }
+girsa-source = { version = "=0.5.6", path = "../../sefer-crates/crates/girsa-source" }
 ```
 
-**This used to be `path = "../../../sefer-crates/crates/…"`** — a sibling of the
-checkout root, so `git clone ksav && cargo build` failed inside `cargo metadata`,
-before any compiler ran, naming a directory the reader had never heard of. No
-submodule, no `[patch]`, nothing vendored, and **no page in this repository
-mentioned it**, including this one, which handed you a `cargo run` that could not
-work. CI worked around it with a second checkout in four of five jobs and in the
-release matrix, and `ci.yml`'s first run is the record of what happens without
-that. `= 0.5.0` beside a path read as a pin and was not one: with a path
-dependency the path always wins and there is no version to fall back to. A commit
-SHA is the pin it was pretending to be.
+**This used to be a git dependency pinned by commit.** `sefer-crates` was a
+separate repository, so Ksav pinned it by `git` and `rev` and Girsa pinned a
+different rev; keeping the two in step took a deliberate bump in both manifests
+and all the lock files. Now all three trees live in one repository and the
+`path` resolves inside the checkout, so `git clone && cargo build` needs no
+second checkout and no network fetch beyond crates.io. The exact version stays
+beside the path so a mismatched manifest is still a resolution error rather than
+a surprise at the first behaviour difference.
 
-### Working on Ksav and sefer-crates at the same time
+One `girsa-post` is compiled into the desktop binary — the engine's loopback
+desk and the shell's deep-link parser are the same crate — because there is one
+`sefer-crates/` directory and both manifests point at it.
 
-That is what the path dependency actually bought, and it is kept. Copy the
-example override and a local checkout wins over the pinned commit:
+### Working on the shared crates
 
-```sh
-cp .cargo/config.toml.example .cargo/config.toml     # at the repository root
-```
+There is nothing to set up: edit a crate under `sefer-crates/` and rebuild in
+`ksav/engine`, `ksav/wasm` or `ksav/app/src-tauri` (or in `girsa/`). Cargo
+builds the crate from that directory for every consumer.
 
-It expects `sefer-crates` beside this repository (`Videos/Ksav`,
-`Videos/sefer-crates`, `Videos/Girsa`); edit the paths if yours differ — they
-resolve from the repository root, not from `.cargo/`. Cargo finds the file by
-walking up from wherever you invoked it, so one copy at the root covers
-`engine`, `wasm` and `app/src-tauri` alike, and deleting it puts the pin back.
+`.cargo/config.toml.example` stays as a note saying the old `paths` override is
+gone; the ignored config file beside it remains git-ignored. `[patch]` is still
+the wrong tool here: it re-resolves the dependency graph and rewrites
+`Cargo.lock`, while a path dependency already points where you are editing.
 
-It is a `paths` override and not `[patch]` on purpose: `[patch]` re-resolves and
-rewrites `Cargo.lock`, which erases the pin from it — five entries to zero on
-the first `cargo metadata`, measured both ways — and a lock file committed in
-that state is the fresh-clone build broken again by the fix for it. `paths`
-leaves the lock byte-identical. It does print a warning about an altered
-dependency list on every invocation, which is expected while all five crates are
-overridden together; the example file says why.
+### Bumping the shared crates
 
-### What the pin costs the other repository
-
-One thing, and it needs fixing there rather than here. `sefer-crates` runs
-`tools/check-dependents.sh` — *"a break shows up in this repository's PR, not
-weeks later inside an app"* — by building each sibling checkout against its
-working tree. That worked because the sibling *was* the dependency. Now Ksav
-builds against the pinned commit, so the Ksav half of that check would compile
-old code and pass no matter what the change broke. Girsa is unaffected; it still
-reaches `sefer-crates` by path.
-
-The check keeps its meaning with one flag on the Ksav build, no state and no
-file to clean up:
-
-```sh
-cargo build --manifest-path "$siblings/Ksav/ksav/engine/Cargo.toml" --all-targets \
-  --config "paths=['$siblings/sefer-crates/crates/girsa-source', …]"
-```
-
-Worth being plain about which way this trades. Before, a change next door could
-turn this repository red with no commit landing anywhere near it; now it cannot,
-and the price is that the other repository has to opt back in to finding out.
-The opt-in is one line and it lives where the change is being made, which is the
-right end for it.
-
-### Bumping the pin
-
-Push to `sefer-crates`, then edit the `rev` in **both** `engine/Cargo.toml` and
-`app/src-tauri/Cargo.toml`, and run `cargo metadata` (or any build) in each of
-`engine`, `wasm` and `app/src-tauri` so all three lock files record the new
-commit. Both manifests, because the desktop binary links the engine and the
-Tauri shell into one
-process: two revs would put two `girsa-post`s in it, the loopback desk and the
-deep-link parser disagreeing about the wire between them. `engine/tests/manifests.rs`
-fails by name if they diverge, if a lock file falls behind, if a path dependency
-is ever reintroduced that points outside the repository, or if this section stops
-existing.
+Change `workspace.package.version` and the seven exact-version entries under
+`[workspace.dependencies]` in `sefer-crates/Cargo.toml`, and the version beside
+each `path` in `ksav/engine/Cargo.toml`, `ksav/app/src-tauri/Cargo.toml` and
+`girsa/Cargo.toml`. Run `cargo metadata` (or any build) in `girsa` and in each
+of `ksav/engine`, `ksav/wasm` and `ksav/app/src-tauri` so every lock file records
+the new version. `engine/tests/manifests.rs` and
+`girsa/crates/girsa-app/tests/manifests.rs` fail by name if a manifest and its
+lock file disagree, if a path dependency leaves the repository, or if this
+section stops existing.

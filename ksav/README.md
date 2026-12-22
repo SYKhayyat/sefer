@@ -500,7 +500,7 @@ wrappers, wrong magic, prose that merely opens with a brace.
 ### Why it is built this way
 
 One registry per surface, one authority per fact, a documentation fence that
-sweeps in both directions, and a commit pin on the shared crates — with the
+sweeps in both directions, and the shared crates reached by path inside one source tree — with the
 defects that produced each of them — are in **[DESIGN.md](DESIGN.md)**. They are
 the reasoning, not the reference, and this file is long enough.
 
@@ -748,7 +748,7 @@ One is Emacs inside Ksav; this is Ksav inside Emacs.
 - [x] **Licensed** — MIT OR Apache-2.0, with the bundled fonts' OFL/GUST notices
       shipped in the installers *and* rendered in the app. See [Licence](#licence).
 - [x] **CI, running and green** — `ci.yml` runs on every push and is green across
-      all eleven jobs: the typechecker and more than 16,000 editor assertions across
+      all nineteen jobs: the typechecker and more than 16,000 editor assertions across
       more than 200 files, more than 1,300 tests in the engine, formatting and
       `clippy -D warnings`, the engine
       again on macOS **and on Windows**, a build-and-run check of the browser (wasm)
@@ -809,10 +809,10 @@ the feature is developed.
 
 ## The shared crates
 
-Ksav compiles `girsa-post`, `girsa-source` and `girsa-ksav` from the
-[sefer-crates](https://github.com/SYKhayyat/sefer-crates) repository, pinned by
-commit in `engine/Cargo.toml`. Working on both at once, what the pin costs the
-other repository, and how to bump it are in [DESIGN.md](DESIGN.md#the-shared-crates).
+Ksav compiles `girsa-post`, `girsa-source` and `girsa-ksav` from `sefer-crates/`,
+a directory in this repository, reached by path in `engine/Cargo.toml`. Working
+on the shared crates and how to bump them are in
+[DESIGN.md](DESIGN.md#the-shared-crates).
 
 ## Test
 

@@ -2,28 +2,29 @@
 
 The shared Rust crates behind **[Girsa](https://github.com/SYKhayyat/girsa)**
 (the Torah library app) and **[Ksav](https://github.com/SYKhayyat/ksav)** (the
-Hebrew writing app). Both applications live in their own repositories and each
-builds and ships on its own, but the pieces where they have to *agree* — the
-wire format they exchange, how a citation is parsed and printed, how Hebrew text
-is normalized, and the localhost link between them — live here, compiled into
-both, so the two sides cannot drift apart.
+Hebrew writing app). Both applications and these crates live in one repository
+now: `girsa/` and `ksav/` are the applications and this directory is the shared
+workspace they both depend on by path. The pieces where they have to *agree* —
+the wire format they exchange, how a citation is parsed and printed, how Hebrew
+text is normalized, and the localhost link between them — live here, compiled
+into both, so the two sides cannot drift apart.
 
-This repository is the contract. It is for anyone working on Girsa or Ksav who
+This workspace is the contract. It is for anyone working on Girsa or Ksav who
 needs to change something that crosses between them, and for anyone who wants to
 understand how the two apps stay in sync without being one codebase.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/SYKhayyat/sefer-crates
 cd sefer-crates
 cargo test
 ```
 
 That is the whole setup. The pinned toolchain in
 [`rust-toolchain.toml`](rust-toolchain.toml) installs itself on first build; you
-need `rustup` and nothing else. Sibling checkouts of Girsa and Ksav are needed
-only for the cross-repo check described below.
+need `rustup` and nothing else. The applications sit beside this directory at
+`../girsa` and `../ksav`, so the dependents check below runs in the same
+checkout.
 
 ## Documentation
 
@@ -53,20 +54,19 @@ Panicking paths (`unwrap`, `expect`) are denied in library code and allowed only
 in tests: a wrong ref is worse than no ref, so a resolver returns an ambiguity
 rather than panicking.
 
-## Why a separate repository, and how the cost is paid
+## Why a separate workspace, and how the cost is paid
 
-Girsa and Ksav each stand alone: neither is unbuildable or unreleasable because
-of the other. The price of that independence is that a breaking change to a
-shared crate is no longer one atomic commit that compile-checks both apps —
-which is the drift these crates exist to prevent. Three things pay that price,
-and none of them are optional:
+Girsa and Ksav each stand alone inside the one repository. The price of that
+separation is that a breaking change to a shared crate has to be made
+compile-check both apps explicitly — which is the drift these crates exist to
+prevent. Three things pay that price, and none of them are optional:
 
 1. **Exact version pins.** Both apps depend on `=<version>`, not `^`. Taking a
    new release is a deliberate act on each side.
-2. **CI here builds both dependents.** `tools/check-dependents.sh`, run by
-   `.github/workflows/ci.yml`, builds and tests Girsa and Ksav against the
-   proposed change, so a break surfaces in *this* repository's pull request
-   rather than weeks later inside an app.
+2. **CI builds both dependents.** `tools/check-dependents.sh`, run by the root
+   `.github/workflows/ci.yml` `dependents` job, builds and tests Girsa and Ksav
+   against the proposed change, so a break surfaces in the pull request rather
+   than weeks later inside an app.
 3. **The Source Packet carries a schema version.** A mismatched pair fails
    loudly at the handshake instead of quietly mis-rendering a citation.
 
@@ -80,8 +80,9 @@ checklist.
 
 - The pinned Rust toolchain in [`rust-toolchain.toml`](rust-toolchain.toml)
   (currently 1.97.1). `rustup` installs it automatically on first build.
-- `bash` and sibling checkouts of Girsa and Ksav to run the cross-repo check
-  (see below). The crates themselves build with `cargo` alone.
+- `bash` and the Girsa and Ksav trees beside this directory (`../girsa`,
+  `../ksav`) to run the dependents check (see below). The crates themselves
+  build with `cargo` alone.
 
 ## Build and test
 
@@ -121,31 +122,25 @@ the Source Packet still matches the fixture Ksav asserts against. Each message
 it can print is listed in
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#the-cross-repo-check).
 
-## Developing across the three repositories
+## Developing across the one repository
 
-The three repositories sit side by side:
+All three trees live inside one checkout:
 
 ```
-Videos/
-  Girsa/          the library app
-  Ksav/           the writing app
-  sefer-crates/   this repository
+<repository root>/
+  girsa/          the library app
+  ksav/           the writing app
+  sefer-crates/   this workspace
 ```
 
-The two apps depend on these crates differently, by design:
+Both applications carry `version` and `path` to these crates in their manifests:
+the path points inside this repository, so a clone builds with no second
+checkout and no network fetch. The exact version stays beside the path so a
+mismatched manifest is a resolution error rather than a surprise. There is no
+`git` + `rev` pin and no `.cargo/config.toml` override to install.
 
-- **Girsa** carries both `version` and `path` in its manifests. The `path`
-  points at the sibling checkout for day-to-day work; when these crates are
-  published, cargo uses `version` and ignores `path`. It feels like one
-  workspace without being one.
-- **Ksav** carries `version` and **`git` + `rev`**, because a bare path to a
-  sibling of its checkout root breaks `git clone ksav && cargo build` at
-  `cargo metadata`. For work that spans the seam, `Ksav/.cargo/config.toml.example`
-  restores the sibling-checkout layout with a `paths` override; that file explains
-  why `paths` and not `[patch]`.
-
-If a change of yours appears in one app and not the other, that asymmetry is
-the reason — see
+If a change of yours appears in one app and not the other, edit both trees in
+the same commit — see
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#the-two-applications).
 
 ## Licence

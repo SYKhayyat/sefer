@@ -1947,7 +1947,6 @@ dependencies = [
 [[package]]
 name = "girsa-alive"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 
 [[package]]
 name = "girsa-app"
@@ -1978,7 +1977,6 @@ dependencies = [
 [[package]]
 name = "girsa-cite"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 dependencies = [
  "girsa-hebrew",
  "girsa-ref",
@@ -2058,7 +2056,6 @@ dependencies = [
 [[package]]
 name = "girsa-hebrew"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 dependencies = [
  "serde",
 ]
@@ -2066,7 +2063,6 @@ dependencies = [
 [[package]]
 name = "girsa-ksav"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 dependencies = [
  "girsa-source",
 ]
@@ -2173,7 +2169,6 @@ dependencies = [
 [[package]]
 name = "girsa-post"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 dependencies = [
  "getrandom 0.3.4",
  "girsa-alive",
@@ -2186,7 +2181,6 @@ dependencies = [
 [[package]]
 name = "girsa-ref"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 dependencies = [
  "girsa-hebrew",
  "serde",
@@ -2262,7 +2256,6 @@ dependencies = [
 [[package]]
 name = "girsa-source"
 version = "0.5.6"
-source = "git+https://github.com/SYKhayyat/sefer-crates?rev=7d64cba79fff0cef41a42dbe5ea6f322464c6e66#7d64cba79fff0cef41a42dbe5ea6f322464c6e66"
 dependencies = [
  "girsa-ref",
  "serde",

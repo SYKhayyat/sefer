@@ -492,9 +492,9 @@ fn the_buffer_girsa_wrote_reads_back_with_its_structure_intact() {
 /// which is the whole reason it is worth having — it proves what the library
 /// *puts on the clipboard* is what the pen *reads*, which a packet built by hand
 /// in a unit test cannot. What it cannot do by itself is stay true. The shared
-/// crate is pinned by commit in `engine/Cargo.toml`, so `cargo update` or a new
-/// rev can change the wire format underneath this file, and every test above
-/// goes on passing against a packet the current Girsa would never send.
+/// crate lives at `sefer-crates/` in this repository and is reached by path, so
+/// a change to it can alter the wire format underneath this file, and every test
+/// above goes on passing against a packet the current Girsa would never send.
 ///
 /// The check for that lived only in Girsa's CI. Ksav could break the contract
 /// and stay green, which is the wrong way round: Ksav is the *reader*, and a

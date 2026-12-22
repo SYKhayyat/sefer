@@ -130,12 +130,13 @@ All of these come from `tools/check-dependents.sh`.
 
 ### `SKIPPED (checkout missing): girsa ksav`
 
-The script finds dependents as **sibling checkouts**, and they are not there.
+The script finds dependents at `../girsa` and `../ksav` inside the one
+repository, and one of them is not there.
 
 ```
-<parent>/
-  Girsa/
-  Ksav/
+<repository root>/
+  girsa/
+  ksav/
   sefer-crates/     <- you are here
 ```
 
@@ -288,26 +289,24 @@ Transitive reachability does not count. `girsa-ref` reaching Ksav through
 
 ## The two applications
 
-### My change to a shared crate does not show up in Ksav
+### My change to a shared crate does not show up in an application
 
-Ksav pins these crates by **git rev**, not by path. Until you push and Ksav's
-`rev` moves, Ksav is compiling the last pushed commit — by design, so that
-`git clone ksav && cargo build` works for someone who does not have this
-repository at all.
+Both applications reach these crates by `path` inside this repository, so an
+edit under `crates/` is the tree both of them build. If a change is not visible,
+check that cargo is running from the workspace root and that the dependent's
+manifest still names `../sefer-crates/crates/…` (or `../../sefer-crates` from
+`ksav/engine`). There is no revision pin to bump and no `paths` override to
+install.
 
-For work that spans the seam, copy `Ksav/.cargo/config.toml.example` into place;
-it installs the `paths` override that points Ksav at your sibling checkout. That
-file explains why it uses `paths` and not `[patch]`.
-
-`tools/check-dependents.sh` installs the same override temporarily, which is
-exactly why it can check your working tree at all.
+`tools/check-dependents.sh` still asserts via `cargo metadata` that every girsa
+package resolves into this checkout, so a stale override or a missing path is
+reported rather than silently built from somewhere else.
 
 ### My change shows up in Girsa but not Ksav (or vice versa)
 
-Expected, and it is the asymmetry described in
-[ONBOARDING §6](ONBOARDING.md#6-developing-across-the-three-repositories).
-Girsa carries `version` + `path`; Ksav carries `version` + `git` + `rev`. Girsa
-picks up your edits immediately; Ksav does not without the override.
+Both applications reach the same `sefer-crates/` directory by path, so they pick
+up the edit together. If they disagree, one of them is building a different
+tree: check its `Cargo.toml` path and `Cargo.lock`.
 
 ### The packet fixture check fails
 
@@ -316,12 +315,12 @@ picks up your edits immediately; Ksav does not without the override.
 ```
 
 Ksav asserts against a fixture of a packet Girsa really produced
-(`Ksav/ksav/engine/tests/fixtures/girsa-packet.json`). A change here can move
+(`ksav/engine/tests/fixtures/girsa-packet.json`). A change here can move
 the producer away from that fixture while every build stays green — building
 both applications proves they compile, not that they still agree.
 
-Girsa owns the check (`Girsa/tools/check-ksav-fixture.sh`); this repository runs
-it, because a change here is what would cause the break. If the change to the
+Girsa owns the check (`girsa/tools/check-ksav-fixture.sh`); the root CI runs it,
+because a change here is what would cause the break. If the change to the
 packet is intended, regenerate the fixture on the Ksav side and land the two
 together.
 
@@ -359,10 +358,10 @@ CI and your desk run the *same script* for the dependents job, on purpose, so
 they cannot disagree about what "the dependents build" means. When they do
 disagree, the difference is nearly always one of:
 
-- **Toolchain.** CI installs via `dtolnay/rust-toolchain@stable`; your desk
-  respects `rust-toolchain.toml`. Check `rustc --version` in both.
-- **Checkout layout.** CI checks out into `sefer-crates/`, `Girsa/`, `Ksav/`
-  side by side. If your local parent directory names differ, the sibling lookup
+- **Toolchain.** CI installs the pinned `1.97.1`; your desk respects
+  `rust-toolchain.toml`. Check `rustc --version` in both.
+- **Checkout layout.** CI runs in the one repository with `girsa/`, `ksav/` and
+  `sefer-crates/` side by side. If your local directory names differ, the lookup
   finds nothing and skips.
 - **Stale local state.** A leftover `.cargo/config.toml` in a sibling, or a
   `target/` from a different toolchain.

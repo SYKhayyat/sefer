@@ -386,13 +386,12 @@ is one colour; a drawn page is hundreds.
 | `apt` exits 100 before a compiler runs | `libappindicator3-dev` and `libayatana-appindicator3-dev` conflict. Install the ayatana one only — Tauri v2 wants it |
 | `build.rs` panics naming another command | you ran `cargo build --release -p girsa-shell`. That embeds no frontend and produces a window that navigates to the dev server. Use `npx tauri build` from `app/`, which is what the panic says |
 | the shell will not compile, missing `app/dist` | the frontend has not been built. `npm --prefix app run build`, or use `tauri build`, which does it for you |
-| `cargo metadata` fails before any compiler | historical, and worth recognising: the manifest used to name a sibling checkout. The shared crates are pinned by git rev in `Cargo.toml` now and cargo fetches them itself |
+| `cargo metadata` fails before any compiler | `sefer-crates/` is a directory in this repository and `Cargo.toml` reaches it by path; if it is missing, the checkout is incomplete |
 | the first `tauri dev` takes fifteen minutes | it is compiling a BERT and tantivy. Every run after that is seconds |
 
-**Working on Girsa and `sefer-crates` at once:** `.cargo/config.toml` carries a
-commented-out `paths` override with the reasoning on it. Use that, and take it
-out before committing. Never `[patch]` — it rewrites `Cargo.lock` and drops the
-git pin out of it, so one distracted `git add -A` breaks a fresh clone.
+**Working on Girsa and `sefer-crates` at once:** `sefer-crates/` is a directory
+in this repository and `Cargo.toml` points at it by path. Edit it and rebuild;
+there is no override to install or remove.
 
 ---
 

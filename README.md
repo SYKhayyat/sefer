@@ -68,13 +68,15 @@ Start with a user-visible issue: record the operating system, installation metho
 
 ## Girsa, the other half
 
-Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/girsa) is the library; Ksav is the pen.** They exchange versioned Source Packets through the shared `sefer-crates` project. Ksav remains useful without Girsa installed.
+Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/girsa) is the library; Ksav is the pen.** They exchange versioned Source Packets through the shared crates in this repository. Ksav remains useful without Girsa installed.
 
 ## Repository layout
 
 | Path | Description |
 | --- | --- |
 | [`ksav/`](ksav) | Rust Typst engine, CodeMirror SPA, WASM crate, Tauri shell, and packaging |
+| [`girsa/`](girsa) | Girsa, the Torah library application |
+| [`sefer-crates/`](sefer-crates) | The shared crates both applications compile |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Setup, verification gate, and contribution rules |
 | [`docs/`](docs) | Reader and contributor documentation |
 | [`flake.nix`](flake.nix) | Reproducible development shell |
