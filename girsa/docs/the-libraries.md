@@ -29,12 +29,26 @@ the run rather than leaving a shelf with a hole in the middle.
 library records which archive it came from (`otzaria_latest.done`), and each
 long step records which library it was done for. When the archive on disk is
 another one, it is unpacked beside the library and renamed into its place once
-it is whole, and the five steps run again in order. The command does not go
-looking for a newer archive: it fetches one only when neither an archive, its
-record nor an unpacked library is there. So taking a newer one is removing
-`otzaria_latest.zip`, `otzaria_latest.zip.done`, the unpacked `otzaria_latest`
-and its `otzaria_latest.done` from the libraries folder, and running the
-command again. The shelf itself is not touched by that and goes on being read.
+it is whole, and the five steps run again in order. Without a flag asking for
+it the command does not go looking for a newer archive: it fetches one only
+when neither an archive, its record nor an unpacked library is there. Taking a
+newer one is therefore either `--refresh-otzaria`, which asks the release API
+once and fetches only while its provenance sha256 differs from the library's,
+or removing `otzaria_latest.zip`, `otzaria_latest.zip.done`, the unpacked
+`otzaria_latest` and its `otzaria_latest.done` from the libraries folder and
+running the command again. The shelf itself is not touched by either and goes
+on being read.
+
+**Offline, from a USB stick.** `--otzaria-bundle <folder>` takes a folder
+holding an `otzaria_latest.zip` and the `otzaria_release_provenance.json`
+published beside it, holds the archive to that file's sha256 and size before
+anything is copied and again after the copy, then unpacks and carries it
+through the steps. Nothing is fetched. `tools/offline-update.mjs` is that same
+path as one command:
+
+```sh
+node tools/offline-update.mjs /media/usb/girsa corpus
+```
 
 A run that stops part of the way leaves a shelf between two libraries. The
 seforim that were on it are still read, and the next run, or `--dry-run`, says
@@ -121,8 +135,16 @@ one.
 The maintained release is published **daily**; Girsa takes only `otzaria_latest.zip`
 and checks it against the release's `otzaria_release_provenance.json` (sha256 and
 size) before unpacking. Nothing checks for a newer release on a schedule —
-spec §14 allows no background network request; take a newer one by hand as
-described above.
+spec §14 allows no background network request. The button for it is
+`--refresh-otzaria`: it asks the release API once, compares the provenance's
+sha256 with the library's recorded hash, and downloads **nothing** when the two
+agree. When they differ it fetches the whole archive and holds it to the
+provenance's sha256 and size; the release publishes no per-file manifest or
+delta for this archive, so a full download is the explicit fallback. A release
+brought by hand is `--otzaria-bundle` (or `tools/offline-update.mjs`), which
+refuses an archive with no provenance beside it rather than trusting it for
+having arrived on a stick. Neither flag replaces the Girsa application; only
+the library is updated here.
 
 | asset | size | what Girsa does with it |
 |---|---|---|

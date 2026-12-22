@@ -48,6 +48,16 @@ library has changed, it carries the newer one through every step, and says
 where the shelf stands if a run stopped on the way. `--tools <folder>` runs
 binaries that are already built and compiles none. `--help` for the options.
 
+**Asking for the newest release, or bringing one by hand.** `--refresh-otzaria`
+asks the release API once, compares the release's provenance sha256 with the
+library's, and downloads only when they differ; it is a flag somebody passes
+and nothing runs on a schedule (§14). `--otzaria-bundle <folder>` takes an
+`otzaria_latest.zip` and its `otzaria_release_provenance.json` from a folder
+brought by hand, verifies the archive against that provenance, and fetches
+nothing. `tools/offline-update.mjs <usb-folder> <corpus>` is the offline one as
+a single command. Neither replaces the Girsa application; see
+[`the-libraries.md`](the-libraries.md#the-assets-a-release-publishes).
+
 The rest of this section is what it does, for when you want to do it by hand.
 
 In this order, once, before anything else. `docs/start-here.md` is the

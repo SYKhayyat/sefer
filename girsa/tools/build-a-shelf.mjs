@@ -67,6 +67,20 @@
 // shelf reads like any other. So each step writes `<step>.started` before it
 // runs, and every run after it, and `--dry-run`, says step by step which
 // library each part of the shelf is from and which step did not finish.
+//
+// # Asking for a newer one, or bringing one by hand
+//
+// `--refresh-otzaria` is the button spec §14 allows: it asks the release API
+// once, compares the release's provenance sha256 with the library's recorded
+// hash, and fetches nothing while they agree. When they differ it takes the
+// whole archive — the release publishes no delta for this archive — and the
+// same unpack-and-rename and step-marker rules carry it through. Nothing here
+// has a timer or a check on start.
+//
+// `--otzaria-bundle <folder>` is the same update from two files brought by
+// hand: `otzaria_latest.zip` and the `otzaria_release_provenance.json`
+// published beside it. The archive is held to that provenance before anything
+// is copied and again after the copy; no request is made.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -164,6 +178,39 @@ async function libraryAsset(repo) {
 }
 
 /**
+ * The sha256 and size a provenance document says its archive has.
+ *
+ * The same document is published as `otzaria_release_provenance.json` beside
+ * `otzaria_latest.zip` in the maintained repository's release and carried on a
+ * USB stick beside an archive brought by hand, so the reading of it is one
+ * function and not two. Without it a download could only be held to its
+ * `content-length`, which is a length, not a proof of the bytes.
+ */
+function provenanceFrom(text, where) {
+  let document;
+  try {
+    document = JSON.parse(text);
+  } catch {
+    throw new Error(`${where} is not JSON, so it cannot say what the archive's sha256 is`);
+  }
+  const asset = document?.asset;
+  if (
+    !asset ||
+    typeof asset.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(asset.sha256) ||
+    !Number.isSafeInteger(asset.size) ||
+    asset.size <= 0
+  ) {
+    throw new Error(`${where} has no asset sha256 and size to hold the archive to`);
+  }
+  return {
+    sha256: asset.sha256,
+    size: asset.size,
+    tag: typeof document.tag === "string" && document.tag ? document.tag : null,
+  };
+}
+
+/**
  * The sha256 and size a release says its archive has.
  *
  * `otzaria_release_provenance.json` sits beside `otzaria_latest.zip` in the
@@ -173,19 +220,9 @@ async function libraryAsset(repo) {
 async function archiveProvenance(url) {
   const response = await fetch(url, { headers: { accept: "application/json" } });
   if (!response.ok) throw new Error(`${url} — ${response.status} ${response.statusText}`);
-  const document = await response.json();
-  const asset = document.asset;
-  if (
-    !asset ||
-    typeof asset.sha256 !== "string" ||
-    !/^[0-9a-f]{64}$/.test(asset.sha256) ||
-    !Number.isSafeInteger(asset.size) ||
-    asset.size <= 0
-  ) {
-    throw new Error(`${url} has no asset sha256 and size to hold the archive to`);
-  }
-  console.log(`   release provenance: sha256 ${asset.sha256}, ${asset.size} bytes`);
-  return { sha256: asset.sha256, size: asset.size, tag: document.tag };
+  const provenance = provenanceFrom(await response.text(), url);
+  console.log(`   release provenance: sha256 ${provenance.sha256}, ${provenance.size} bytes`);
+  return provenance;
 }
 
 /** Where the archive comes from: given, or resolved through the API. */
@@ -224,6 +261,7 @@ const TAKES_A_VALUE = new Set([
   "--otzaria",
   "--otzaria-repo",
   "--otzaria-url",
+  "--otzaria-bundle",
   "--index",
   "--personal",
   "--libraries",
@@ -238,6 +276,7 @@ const words = argv.filter(
   (a, i) => !a.startsWith("--") && !(i > 0 && TAKES_A_VALUE.has(argv[i - 1])),
 );
 const dryRun = has("--dry-run");
+const refreshing = has("--refresh-otzaria");
 
 // Imported by a test, this file is a library of its functions and not a run.
 const isMain =
@@ -252,6 +291,12 @@ if (isMain && (words.length !== 1 || has("--help") || has("-h"))) {
 
   --otzaria <path>      an Otzaria library already on disk
   --download-otzaria    fetch and unpack it instead (1.30 GB)
+  --refresh-otzaria     ask the release API once for the newest release, and
+                        download it only while its provenance sha256 differs
+                        from the library's. Nothing here runs on a schedule
+  --otzaria-bundle <dir>  a folder brought by hand — otzaria_latest.zip and
+                        otzaria_release_provenance.json — verified against that
+                        provenance before it is used. Nothing is fetched
   --otzaria-repo <o/n>  which repository the library comes from
                         (default: Otzaria/otzaria-library — the maintained one;
                         Sivan22/otzaria-library is the frozen 2024-12 mirror)
@@ -282,6 +327,7 @@ const index = resolve(value("--index") ?? "index");
 // somebody else's seforim appearing as untracked files inside it is not a
 // thing to do to a person.
 const librariesDir = resolve(value("--libraries") ?? join(corpus, "..", "libraries"));
+const bundleDir = value("--otzaria-bundle") ? resolve(value("--otzaria-bundle")) : null;
 const personal = resolve(value("--personal") ?? "personal");
 const toolsDir = value("--tools") ? resolve(value("--tools")) : null;
 // `fileURLToPath`, never `.pathname`. The latter stays percent-encoded, so a
@@ -1070,6 +1116,22 @@ async function main() {
   console.log(`Building a shelf in ${corpus}`);
   if (dryRun) console.log("(--dry-run: printing the plan, running nothing)");
 
+  if (refreshing && value("--otzaria")) {
+    console.error(
+      "   --refresh-otzaria asks the release API for the newest library and cannot be\n" +
+        "   combined with --otzaria <path>. Nothing was started.",
+    );
+    process.exit(2);
+  }
+  if (bundleDir && (value("--otzaria") || refreshing || value("--otzaria-url"))) {
+    console.error(
+      "   --otzaria-bundle brings an archive and its provenance from a folder; it\n" +
+        "   cannot be combined with --otzaria, --otzaria-url or --refresh-otzaria.\n" +
+        "   Nothing was started.",
+    );
+    process.exit(2);
+  }
+
   if (toolsDir) {
     // Before the first step and not at the fourth: a run that finds a binary
     // missing an hour in has left a shelf between two libraries for no reason.
@@ -1110,7 +1172,7 @@ async function main() {
     // from. Any other tree is a library by its path and nothing else.
     const came = recorded(`${otzaria}.done`);
     origins.push(came.sha256 ? `sha256 ${came.sha256}` : UNRECORDED);
-  } else if (has("--download-otzaria")) {
+  } else if (bundleDir || refreshing || has("--download-otzaria")) {
     const tree = join(librariesDir, "otzaria_latest");
     const zip = join(librariesDir, "otzaria_latest.zip");
     // An archive is used only with the record of its hash beside it, and
@@ -1126,7 +1188,145 @@ async function main() {
     const standing = libraryIn(tree) ? recorded(`${tree}.done`) : null;
     const archive = recorded(settled);
     let from = null;
-    if (standing?.sha256 && standing.sha256 === archive.sha256) {
+    // Whether the archive this run settled on still has to be unpacked into the
+    // library's place. False when the library that stands is already its own.
+    let replace = true;
+
+    if (bundleDir) {
+      // An archive brought by hand — on a USB stick, say — with the provenance
+      // file published beside it. Held to that file before anything in the
+      // libraries folder is touched, and held to it again after the copy, so a
+      // stick that is corrupt or half-written cannot replace a library that
+      // reads. Nothing here asks a server anything.
+      const bundleZip = join(bundleDir, "otzaria_latest.zip");
+      const bundleProvenance = join(bundleDir, "otzaria_release_provenance.json");
+      if (!existsSync(bundleZip)) {
+        throw new Error(
+          `${bundleDir} has no otzaria_latest.zip in it. A bundle is the archive and the\n` +
+            `otzaria_release_provenance.json published beside it. Nothing was used or deleted.`,
+        );
+      }
+      if (!existsSync(bundleProvenance)) {
+        throw new Error(
+          `${bundleDir} has no otzaria_release_provenance.json in it, so nothing says what\n` +
+            `sha256 the archive should have. Nothing was used or deleted.`,
+        );
+      }
+      const expected = provenanceFrom(readFileSync(bundleProvenance, "utf8"), bundleProvenance);
+      console.log(`   release provenance: sha256 ${expected.sha256}, ${expected.size} bytes`);
+      const checked = await measured(bundleZip);
+      if (checked.sha256 !== expected.sha256 || checked.bytes !== expected.size) {
+        throw new Error(
+          `${bundleZip} is not the archive its provenance names, so nothing was unpacked.\n` +
+            `   expected:  sha256 ${expected.sha256}, ${expected.size} bytes, recorded in ${basename(bundleProvenance)}\n` +
+            `   on disk:   sha256 ${checked.sha256}, ${checked.bytes} bytes\n` +
+            `The library that stands was not touched.`,
+        );
+      }
+      const repo = value("--otzaria-repo") ?? OTZARIA_REPO;
+      const releaseUrl = expected.tag
+        ? `https://github.com/${repo}/releases/tag/${expected.tag}`
+        : null;
+      archiveSource = { url: releaseUrl ?? bundleZip, repo, tag: expected.tag };
+      if (standing?.sha256 && standing.sha256 === expected.sha256) {
+        console.log(
+          `   ${tree} is already the library that archive holds\n` +
+            `   (sha256 ${standing.sha256}), skipping`,
+        );
+        from = standing.sha256;
+        replace = false;
+      } else if (archive.sha256 === expected.sha256 && existsSync(zip)) {
+        // An earlier offline run copied it and stopped before the unpacking.
+        from = await held(zip, settled);
+      } else {
+        const arriving = `${zip}.part`;
+        if (!dryRun) {
+          rmSync(arriving, { force: true });
+          await pipeline(createReadStream(bundleZip), createWriteStream(arriving));
+        }
+        // Verified a second time where it now lies: a copy that lost its end is
+        // no more an archive than a download that did.
+        const copied = dryRun ? checked : await measured(arriving);
+        if (copied.sha256 !== expected.sha256 || copied.bytes !== expected.size) {
+          if (!dryRun) rmSync(arriving, { force: true });
+          throw new Error(
+            `${arriving} is not the archive the provenance names after it was copied, so it was deleted.\n` +
+              `   expected:  sha256 ${expected.sha256}, ${expected.size} bytes\n` +
+              `   copied:    sha256 ${copied.sha256}, ${copied.bytes} bytes\n` +
+              `The library that stands was not touched.`,
+          );
+        }
+        if (!dryRun) {
+          const record = {
+            bytes: expected.size,
+            sha256: expected.sha256,
+            from: releaseUrl ?? bundleZip,
+            ...(expected.tag ? { release: expected.tag } : {}),
+            at: new Date().toISOString(),
+          };
+          writeFileSync(settled, `${JSON.stringify(record)}\n`);
+          renameSync(arriving, zip);
+        }
+        from = expected.sha256;
+      }
+    } else if (refreshing) {
+      // A button somebody presses: ask the release API once for the newest
+      // release and compare the provenance's sha256 with the library's before
+      // fetching 1.28 GB. Nothing here runs on a schedule (§14).
+      const newest = await libraryZip();
+      archiveSource = newest;
+      const expected = newest.expected;
+      if (standing?.sha256 && expected && standing.sha256 === expected.sha256) {
+        console.log(
+          `   ${tree} is already the newest release\n` +
+            `   (sha256 ${standing.sha256}), skipping`,
+        );
+        from = standing.sha256;
+        replace = false;
+      } else if (expected && archive.sha256 === expected.sha256 && existsSync(zip)) {
+        // An earlier refresh fetched it and stopped before the unpacking.
+        console.log(
+          `   a newer release: ${newest.tag ?? "(no tag)"} (sha256 ${expected.sha256})`,
+        );
+        from = await held(zip, settled);
+      } else {
+        if (expected) {
+          console.log(
+            `   a newer release: ${newest.tag ?? "(no tag)"} (sha256 ${expected.sha256})`,
+          );
+        } else {
+          console.log(
+            "   the release names no sha256 of its archive to compare with, so this fetches the\n" +
+              "   whole archive and compares what arrives with the library",
+          );
+        }
+        const arriving = `${zip}.part`;
+        const arrived = await download(newest.url, arriving, expected);
+        if (dryRun) {
+          from = expected?.sha256 ?? null;
+        } else if (standing?.sha256 && arrived.sha256 === standing.sha256) {
+          // The release published a new tag over the same bytes, or named no
+          // hash to compare with before fetching.
+          rmSync(arriving, { force: true });
+          console.log(
+            `   the release's archive is the one this library already has\n` +
+              `   (sha256 ${arrived.sha256}), skipping`,
+          );
+          from = standing.sha256;
+          replace = false;
+        } else {
+          const record = {
+            ...arrived,
+            from: newest.url,
+            ...(newest.tag ? { release: newest.tag } : {}),
+            at: new Date().toISOString(),
+          };
+          writeFileSync(settled, `${JSON.stringify(record)}\n`);
+          renameSync(arriving, zip);
+          from = arrived.sha256;
+        }
+      }
+    } else if (standing?.sha256 && standing.sha256 === archive.sha256) {
       // The two records agree, so there is nothing to unpack and the archive
       // is not measured: it may have been deleted since, to have the room back.
       console.log(
@@ -1134,12 +1334,14 @@ async function main() {
           `   (sha256 ${standing.sha256}), skipping`,
       );
       from = standing.sha256;
+      replace = false;
     } else if (standing?.sha256 && archive.absent && !existsSync(zip)) {
       console.log(
         `   ${tree} is already unpacked (from sha256 ${standing.sha256}),\n` +
           `   and there is no archive here to hold it to, skipping`,
       );
       from = standing.sha256;
+      replace = false;
     } else {
       if (!existsSync(zip) && !existsSync(settled)) {
         if (standing) {
@@ -1189,12 +1391,15 @@ async function main() {
           // No record: the tree gets an edition and no invented provenance.
         }
       }
-      if (standing?.sha256) {
+    }
+
+    if (replace) {
+      if (standing?.sha256 && standing.sha256 !== from) {
         console.log(
           `   the library in ${tree} was unpacked from another archive\n` +
             `   (sha256 ${standing.sha256}); this one takes its place`,
         );
-      } else if (standing) {
+      } else if (standing && !standing.sha256) {
         console.log(
           `   nothing says ${tree} is a whole library or which archive it is from\n` +
             `   (${standing.lacks}), so it is unpacked again`,

@@ -31,6 +31,17 @@
 //!    length and its hash that the next run holds it to; what arrives short of
 //!    the length the server gave, or does not match the release's provenance,
 //!    leaves no archive, no record and no library.
+//! 6. **A refresh is a button somebody presses.** `--refresh-otzaria` asks the
+//!    release API once and compares the provenance's sha256 with the library's
+//!    before fetching anything; when the two agree the archive is not asked
+//!    for. When they differ the whole archive is fetched (the release publishes
+//!    no delta to apply) and carried through the same unpack and step rules.
+//! 7. **An archive brought by hand is held to the provenance carried beside
+//!    it.** `--otzaria-bundle` verifies a folder's archive against its
+//!    `otzaria_release_provenance.json` before anything is copied, and again
+//!    after the copy; `tools/offline-update.mjs` is the same path as one
+//!    command. A bundle that fails leaves the library that stands untouched,
+//!    and nothing is fetched.
 //!
 //! # What this does not cover
 //!
@@ -161,6 +172,94 @@ fn sha256_of(path: &Path) -> String {
     let sha256 = String::from_utf8(hashed.stdout).unwrap();
     assert_eq!(sha256.len(), 64, "node did not hash the archive");
     sha256
+}
+
+/// The sha256 of bytes on disk the way node counts it, through a probe file.
+fn sha256_of_bytes(place: &Place, bytes: &[u8]) -> String {
+    let probe = place.dir.join("a-probe-for-hashing.bin");
+    fs::write(&probe, bytes).unwrap();
+    let sha256 = sha256_of(&probe);
+    let _ = fs::remove_file(&probe);
+    sha256
+}
+
+/// Bytes as the hex lines the stand-in reads a downloaded body from.
+fn hex_lines(bytes: &[u8]) -> Vec<String> {
+    bytes
+        .chunks(32)
+        .map(|chunk| chunk.iter().map(|byte| format!("{byte:02x}")).collect())
+        .collect()
+}
+
+/// The checked-in release answer rewritten for another release: the same
+/// three requests, this archive, and a provenance whose sha256 and size are of
+/// it. Not a server — a file for `a-download-that-answers-from-a-file.mjs`.
+fn the_answer_for(place: &Place, tag: &str, archive: &[u8]) -> PathBuf {
+    let canned = the_canned_response();
+    let mut answer = canned.json.clone();
+    let sha256 = sha256_of_bytes(place, archive);
+    let archive_url = format!(
+        "https://github.com/Otzaria/otzaria-library/releases/download/{tag}/otzaria_latest.zip"
+    );
+    let provenance_url = format!(
+        "https://github.com/Otzaria/otzaria-library/releases/download/{tag}/otzaria_release_provenance.json"
+    );
+    let provenance = serde_json::json!({
+        "schema_version": 1,
+        "tag": tag,
+        "asset": {
+            "name": "otzaria_latest.zip",
+            "sha256": sha256,
+            "size": archive.len(),
+        }
+    });
+    let provenance_text = serde_json::to_string(&provenance).unwrap();
+    let listed = serde_json::json!([{
+        "tag_name": tag,
+        "published_at": "2026-12-18T10:00:00Z",
+        "assets": [
+            {
+                "name": "otzaria_latest.zip",
+                "size": archive.len(),
+                "browser_download_url": archive_url,
+            },
+            {
+                "name": "otzaria_release_provenance.json",
+                "size": provenance_text.len(),
+                "browser_download_url": provenance_url,
+            },
+        ],
+    }]);
+    let answers = answer["answers"].as_array_mut().expect("it holds answers");
+    for one in answers.iter_mut() {
+        let url = one["request"]["url"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        if url.ends_with("/releases?per_page=20") {
+            one["response"]["body"] = serde_json::json!({
+                "encoding": "utf8",
+                "text": serde_json::to_string(&listed).unwrap(),
+            });
+        } else if url.ends_with("/otzaria_release_provenance.json") {
+            one["request"]["url"] = serde_json::Value::String(provenance_url.clone());
+            one["response"]["body"] = serde_json::json!({
+                "encoding": "utf8",
+                "text": provenance_text,
+            });
+        } else if url.ends_with("/otzaria_latest.zip") {
+            one["request"]["url"] = serde_json::Value::String(archive_url.clone());
+            one["response"]["headers"]["content-length"] =
+                serde_json::Value::String(archive.len().to_string());
+            one["response"]["body"] = serde_json::json!({
+                "encoding": "hex",
+                "lines": hex_lines(archive),
+            });
+        }
+    }
+    let path = place.dir.join(format!("answer-for-{tag}.json"));
+    fs::write(&path, serde_json::to_string(&answer).unwrap()).unwrap();
+    path
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -374,6 +473,30 @@ impl Place {
     /// this file and every other request fails.
     fn build_answered_from(&self, canned: &Path, extra: &[&str]) -> Output {
         self.run(Some(canned), extra)
+    }
+
+    /// The standalone offline entry point, given the USB folder and the
+    /// flags build-a-shelf takes for the places beside the corpus.
+    fn offline(&self, usb: &Path, extra: &[&str]) -> Output {
+        Command::new("node")
+            .arg("tools/offline-update.mjs")
+            .arg(usb)
+            .arg(self.dir.join("corpus"))
+            .arg("--libraries")
+            .arg(self.libraries())
+            .arg("--tools")
+            .arg(self.dir.join("tools"))
+            .arg("--index")
+            .arg(self.dir.join("index"))
+            .arg("--personal")
+            .arg(self.dir.join("personal"))
+            .args(extra)
+            .env("NODE_USE_ENV_PROXY", "1")
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env("HTTP_PROXY", "http://127.0.0.1:9")
+            .current_dir(repo())
+            .output()
+            .expect("node runs the offline updater")
     }
 
     fn run(&self, canned: Option<&Path>, extra: &[&str]) -> Output {
@@ -1031,5 +1154,288 @@ fn an_archive_that_is_not_the_releases_provenance_is_refused() {
     assert!(
         place.ran().is_empty(),
         "a step was run for an archive that failed its provenance:\n{said}"
+    );
+}
+
+/// #21's *daily* without a schedule: a button that asks the release API once.
+/// When the release's provenance sha256 is the library's, the archive is not
+/// asked for at all — the point on which 1.28 GB is saved — and nothing on the
+/// shelf is touched.
+#[test]
+fn a_refresh_asks_for_the_newest_release_and_fetches_nothing_when_the_library_is_it() {
+    let place = Place::new("refresh-current");
+    let older = place.arrives(&the_older_archive());
+    place.built();
+    assert_eq!(place.ran(), all_five());
+    let libraries = everything_in(&place.libraries());
+
+    let answer = the_answer_for(&place, "library-links-current", &the_older_archive());
+    let out = place.build_answered_from(&answer, &["--refresh-otzaria"]);
+    let said = said(&out);
+
+    assert!(out.status.success(), "the refresh did not finish:\n{said}");
+    assert!(
+        said.contains("already the newest") && said.contains(&older),
+        "it does not say the library is the newest and hold it to the hash:\n{said}"
+    );
+    assert!(
+        !said.contains("GET "),
+        "the archive was fetched although the provenance's sha256 was the library's:\n{said}"
+    );
+    assert!(
+        place.ran().is_empty(),
+        "a step ran for the same library:\n{said}"
+    );
+    assert_eq!(
+        everything_in(&place.libraries()),
+        libraries,
+        "a refresh that found the library current changed the libraries folder:\n{said}"
+    );
+}
+
+/// And when the provenance names another archive, the refresh fetches it whole
+/// (the release publishes no delta to apply), records it, and carries the new
+/// library through every step as any other update is carried.
+#[test]
+fn a_refresh_brings_the_newer_release_through_every_step() {
+    let place = Place::new("refresh-newer");
+    let older = place.arrives(&the_older_archive());
+    place.built();
+    assert_eq!(place.ran(), all_five());
+
+    let newer_archive = the_newer_archive();
+    let newer = sha256_of_bytes(&place, &newer_archive);
+    let tag = "library-links-2-newer";
+    let answer = the_answer_for(&place, tag, &newer_archive);
+    let out = place.build_answered_from(&answer, &["--refresh-otzaria"]);
+    let said = said(&out);
+
+    assert!(out.status.success(), "the refresh did not finish:\n{said}");
+    assert!(
+        said.contains("a newer release") && said.contains(tag) && said.contains(&newer),
+        "it does not say which release and which sha256 it is taking:\n{said}"
+    );
+    assert_eq!(
+        place.sefer("first.txt").as_deref(),
+        Some("as it is now"),
+        "{said}"
+    );
+    assert_eq!(
+        place.sefer("only-in-the-newer-one.txt").as_deref(),
+        Some("added since"),
+        "{said}"
+    );
+    assert_eq!(
+        place.sefer("only-in-the-older-one.txt"),
+        None,
+        "a sefer the newer release does not hold was left in the library:\n{said}"
+    );
+    assert_eq!(
+        place.ran(),
+        all_five(),
+        "the library changed and a step done for the older one was called done:\n{said}"
+    );
+    let record = fs::read_to_string(place.libraries().join("otzaria_latest.zip.done")).unwrap();
+    assert!(
+        record.contains(&newer) && record.contains(tag) && !record.contains(&older),
+        "the archive record is not of the newer release:\n{record}\n{said}"
+    );
+    let tree = fs::read_to_string(place.libraries().join("otzaria_latest.done")).unwrap();
+    assert!(
+        tree.contains(&newer),
+        "the library is not recorded as the newer archive's:\n{tree}\n{said}"
+    );
+    let declared = fs::read_to_string(place.tree().join("library.json")).unwrap();
+    assert!(
+        declared.contains(tag),
+        "the unpacked library does not name the release it came from:\n{declared}\n{said}"
+    );
+
+    // Asked once more with nothing newer, it asks for no archive and runs no
+    // step: the comparison that saved the download is the provenance's sha256.
+    let out = place.build_answered_from(&answer, &["--refresh-otzaria"]);
+    let said = said(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(
+        said.contains("already the newest") && !said.contains("GET "),
+        "a refresh over the library it just unpacked fetched the archive again:\n{said}"
+    );
+    assert!(
+        place.ran().is_empty(),
+        "a refresh over the library it just unpacked ran a step:\n{said}"
+    );
+}
+
+/// #21's *offline*: an archive brought by hand, on a stick, with the provenance
+/// file published beside it. The standalone `tools/offline-update.mjs` is the
+/// same path as one command; nothing is fetched, and the archive is held to
+/// the sha256 before it is copied and to it again after.
+#[test]
+fn an_archive_brought_by_hand_is_verified_against_its_provenance_and_carried_in() {
+    let place = Place::new("bundle");
+    place.arrives(&the_older_archive());
+    place.built();
+    assert_eq!(place.ran(), all_five());
+
+    let usb = place.dir.join("usb");
+    fs::create_dir_all(&usb).unwrap();
+    let newer_archive = the_newer_archive();
+    let newer = sha256_of_bytes(&place, &newer_archive);
+    fs::write(usb.join("otzaria_latest.zip"), &newer_archive).unwrap();
+    fs::write(
+        usb.join("otzaria_release_provenance.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "tag": "library-links-usb",
+            "asset": {
+                "name": "otzaria_latest.zip",
+                "sha256": newer.clone(),
+                "size": newer_archive.len(),
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let out = place.offline(&usb, &[]);
+    let said = said(&out);
+
+    assert!(
+        out.status.success(),
+        "the offline update did not finish:\n{said}"
+    );
+    assert_eq!(
+        place.sefer("first.txt").as_deref(),
+        Some("as it is now"),
+        "{said}"
+    );
+    assert_eq!(
+        place.sefer("only-in-the-newer-one.txt").as_deref(),
+        Some("added since"),
+        "{said}"
+    );
+    assert_eq!(place.sefer("only-in-the-older-one.txt"), None, "{said}");
+    assert_eq!(
+        place.ran(),
+        all_five(),
+        "the library changed and a step done for the older one was called done:\n{said}"
+    );
+    assert!(
+        !said.contains("GET "),
+        "the offline update asked a server for something:\n{said}"
+    );
+    assert_eq!(
+        fs::read(place.libraries().join("otzaria_latest.zip")).unwrap(),
+        newer_archive,
+        "the staged archive is not, byte for byte, the one brought by hand:\n{said}"
+    );
+    let record = fs::read_to_string(place.libraries().join("otzaria_latest.zip.done")).unwrap();
+    assert!(
+        record.contains(&newer) && record.contains("library-links-usb"),
+        "the staged archive is not recorded as the one its provenance names:\n{record}\n{said}"
+    );
+    let tree = fs::read_to_string(place.libraries().join("otzaria_latest.done")).unwrap();
+    assert!(tree.contains(&newer), "{tree}\n{said}");
+}
+
+/// A stick whose archive is not the one its provenance file names is refused
+/// before anything in the libraries folder is touched: the library that reads
+/// stays, no step runs, and nothing of the stick is left behind.
+#[test]
+fn a_bundle_that_is_not_its_provenance_is_refused_and_the_library_stands() {
+    let place = Place::new("bundle-wrong");
+    place.arrives(&the_older_archive());
+    place.built();
+    place.ran();
+    let before = place.reads();
+    let libraries = everything_in(&place.libraries());
+
+    let usb = place.dir.join("usb");
+    fs::create_dir_all(&usb).unwrap();
+    let newer_archive = the_newer_archive();
+    let newer = sha256_of_bytes(&place, &newer_archive);
+    // The provenance is of the newer archive and the stick holds the older
+    // one, which would unpack to a whole library if nobody measured it.
+    fs::write(usb.join("otzaria_latest.zip"), &the_older_archive()).unwrap();
+    fs::write(
+        usb.join("otzaria_release_provenance.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "tag": "library-links-usb",
+            "asset": {
+                "name": "otzaria_latest.zip",
+                "sha256": newer.clone(),
+                "size": newer_archive.len(),
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let out = place.offline(&usb, &[]);
+    let said = said(&out);
+
+    assert!(
+        !out.status.success(),
+        "an archive that is not the one its provenance names was used:\n{said}"
+    );
+    assert!(
+        said.contains("not the archive its provenance names") && said.contains(&newer),
+        "the refusal does not say what it expected:\n{said}"
+    );
+    assert_eq!(
+        place.sefer("first.txt").as_deref(),
+        Some("as it was"),
+        "{said}"
+    );
+    assert_eq!(
+        place.reads(),
+        before,
+        "the shelf reads differently:\n{said}"
+    );
+    assert!(
+        place.ran().is_empty(),
+        "a step was run for a bundle that was refused:\n{said}"
+    );
+    assert_eq!(
+        everything_in(&place.libraries()),
+        libraries,
+        "the libraries folder changed on a refused bundle:\n{said}"
+    );
+}
+
+/// An archive with no provenance beside it is refused rather than trusted for
+/// having been carried in by hand — the same rule the download path keeps.
+#[test]
+fn a_bundle_without_its_provenance_is_refused_before_anything_is_used() {
+    let place = Place::new("bundle-no-provenance");
+    place.arrives(&the_older_archive());
+    place.built();
+    place.ran();
+    let libraries = everything_in(&place.libraries());
+
+    let usb = place.dir.join("usb");
+    fs::create_dir_all(&usb).unwrap();
+    fs::write(usb.join("otzaria_latest.zip"), &the_newer_archive()).unwrap();
+
+    let out = place.build(&["--otzaria-bundle", usb.to_str().unwrap()]);
+    let said = said(&out);
+
+    assert!(
+        !out.status.success(),
+        "an archive brought by hand with nothing to hold it to was used:\n{said}"
+    );
+    assert!(
+        said.contains("otzaria_release_provenance.json"),
+        "the refusal does not name the provenance file it wanted:\n{said}"
+    );
+    assert_eq!(
+        everything_in(&place.libraries()),
+        libraries,
+        "the libraries folder changed on a bundle with no provenance:\n{said}"
+    );
+    assert!(
+        place.ran().is_empty(),
+        "a step was run for an archive that was refused:\n{said}"
     );
 }
