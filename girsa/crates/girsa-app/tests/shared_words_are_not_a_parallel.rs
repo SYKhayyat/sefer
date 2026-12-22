@@ -265,6 +265,66 @@ fn a_parallel_somebody_claimed_is_offered_from_either_end_and_alone() {
     }
 }
 
+#[test]
+fn a_parallel_claimed_between_two_runs_is_offered_on_every_place_inside() {
+    // #47's unit is an anchor range: *a unit (anchor range) is in parallel with
+    // one or more other units elsewhere*. A claim written between a run of the
+    // second sefer and one place of the first is offered on both places of the
+    // run, and the comparison opens from any of them.
+    let root = scratch("span");
+    let personal = scratch("span-personal");
+    catalogue(&root);
+    let one = import(
+        &root,
+        ONE,
+        vec![
+            seif(1, "a first line"),
+            seif(2, "a second line"),
+            seif(3, LAW),
+        ],
+    );
+    let two = import(
+        &root,
+        TWO,
+        vec![
+            seif(1, "an opening line"),
+            seif(2, "a middle line"),
+            seif(3, OTHER_LAW),
+        ],
+    );
+    let law = id_saying(&one, LAW);
+    let middle = id_saying(&two, "a middle line");
+    let other = id_saying(&two, OTHER_LAW);
+    let claim = Edge {
+        from: Anchor::span(middle.clone(), other.clone()),
+        to: Anchor::point(law.clone()),
+        edge_type: EdgeType::ParallelTo,
+        method: Method::SefariaSeed,
+        direction: girsa_link::Direction::NotRecorded,
+        source_label: "parallel".into(),
+    };
+    ship(&root, &claim);
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    for here in [&middle, &other] {
+        let offered = parallels_at(&shelf, here);
+        assert_eq!(
+            names(&offered, &law),
+            1,
+            "the run's claim is offered on {here}: {offered:?}"
+        );
+    }
+    for here in [&middle, &other] {
+        let compared =
+            parallels::compare(&shelf, &law, here).expect("a run's claim opens the comparison");
+        assert_eq!(compared.pair(), (&law, here));
+        assert_eq!(compared.claim.edge.edge_type, EdgeType::ParallelTo);
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&personal);
+}
+
 // The two places side by side (#47). Everything above asks what is offered on
 // a line. This asks for the comparison itself, with both places named.
 
