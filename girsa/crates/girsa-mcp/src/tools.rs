@@ -1380,6 +1380,9 @@ fn commentator(server: &Server, args: &Value) -> Result<Value, String> {
         // same man by it. Always present: a missing field would be a fourth
         // way of saying nothing.
         "biography": girsa_corpus::biography::answer(server.root(), &person.key),
+        // Optional by construction: a shelf without places.json says `no_file`,
+        // which is not an empty place.
+        "place": girsa_corpus::places::answer(server.root(), &person.key),
     }))
 }
 
