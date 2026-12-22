@@ -32,8 +32,21 @@ set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 siblings="$(cd "$here/.." && pwd)"
-ksav="${KSAV:-$siblings/Ksav}"
-fixture="$ksav/ksav/engine/tests/fixtures/girsa-packet.json"
+# In the merged repository Ksav is `ksav/` beside `girsa/`; a stand-alone
+# checkout can still point KSAV at a sibling Ksav repository. Either root works
+# here: the merged one has engine/ directly, the old one has ksav/engine/.
+if [[ -n "${KSAV:-}" ]]; then
+  ksav="$KSAV"
+elif [[ -f "$siblings/ksav/engine/tests/fixtures/girsa-packet.json" ]]; then
+  ksav="$siblings/ksav"
+else
+  ksav="$siblings/Ksav"
+fi
+if [[ -f "$ksav/engine/tests/fixtures/girsa-packet.json" ]]; then
+  fixture="$ksav/engine/tests/fixtures/girsa-packet.json"
+else
+  fixture="$ksav/ksav/engine/tests/fixtures/girsa-packet.json"
+fi
 
 write=0
 [[ "${1:-}" == "--write" ]] && write=1
@@ -43,8 +56,8 @@ if [[ ! -f "$fixture" ]]; then
   # the exact failure this script exists to end.
   echo "FAILED: no Ksav fixture at $fixture"
   echo
-  echo "Ksav is looked for as a sibling checkout, or at \$KSAV. Clone it beside"
-  echo "this repository (github.com/SYKhayyat/ksav), or set KSAV=/path/to/Ksav."
+  echo "Ksav is looked for at ../ksav in this repository, or at \$KSAV."
+  echo "Run from the merged repository (girsa/ beside ksav/), or set KSAV=/path/to/Ksav."
   exit 1
 fi
 

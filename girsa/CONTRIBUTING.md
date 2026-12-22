@@ -328,14 +328,14 @@ and it is the one the workspace build does not see.
 
 ## 7 · Continuous integration
 
-[`.github/workflows/ci.yml`](.github/workflows/ci.yml), five jobs:
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml), the Girsa jobs in the one CI workflow:
 
 | Job | Runs on | What it holds |
 |---|---|---|
 | `rust` | ubuntu | build, test, clippy, fmt — plus two generate-and-diff checks: the shortcut card, and the packet Ksav's own test asserts against |
 | `shell` | ubuntu | the window: `npm test`, `npm run eyes` with a browser **required**, then the frontend build and the Tauri crate's own clippy and fmt |
 | `nixos` | ubuntu | the flake, entered inside a container with no FHS: `nix develop`, the shell built with `tauri/custom-protocol`, and the window opened on `xvfb-run` and **photographed**. The picture is an artifact of the run, whichever way it went |
-| `macos` | macos | the library half again, and `cargo check` on the shell against macOS's own webview bindings — what it catches is platform-conditional code that does not exist on Linux |
+| `girsa-macos` | macos | the library half again, and `cargo check` on the shell against macOS's own webview bindings — what it catches is platform-conditional code that does not exist on Linux |
 | `bundle` | windows, macos, ubuntu | on a `v*` tag or manual dispatch: the installers and the five corpus tools, attached to the release |
 
 The table said *four jobs* and listed four for as long as `nixos` has existed,
@@ -348,7 +348,7 @@ person to look at its photograph found a defect in the picture.
 and a `fail-fast: false` so that a `.dmg` nobody can sign does not throw away a
 Windows installer somebody is waiting for.
 
-The `macos` job is a second **operating system**, not a second rendering engine,
+The `girsa-macos` job is a second **operating system**, not a second rendering engine,
 and [`docs/not-yet.md`](docs/not-yet.md) says so where it matters: the eyes tool
 drives Chrome, and Chrome on macOS is the same Blink it is on Windows. What the
 shipped window there uses is Safari's WebKit, and nothing here has rendered

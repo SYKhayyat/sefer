@@ -60,7 +60,7 @@ had not built this opened it and used it, written down without softening.
 | [`the-second-sitting.md`](the-second-sitting.md) | an hour with the running window afterwards: what got fixed, what came back, and a grade — then a second pass over the untested paths, which found that no build of the application had ever been produced |
 | [`the-third-sitting.md`](the-third-sitting.md) | twenty-four findings from the shipped window: two root causes account for six of them — a `/*` opened inside a CSS selector list, and an `AND` where the search meant `OR` — and every one re-measured against a 7,189-sefer shelf |
 
-Ksav's own pages are in the pen's repository, at `Ksav/docs/` — a
+Ksav's own pages are at `docs/` in the repository root — a
 getting-started, a *coming from Word*, and its own generated shortcut card. Not
 a link, because a link out of this repository is a link that is broken for
 anybody who cloned only this one, which is everybody reading it on GitHub.
@@ -77,7 +77,7 @@ forget about.
 cargo run -p girsa-app --bin girsa-card > docs/shortcuts.md
 
 # Ksav
-cd Ksav/ksav/app && node tools/card.mjs > ../../docs/shortcuts.md
+cd ksav/app && node tools/card.mjs > ../../docs/shortcuts.md
 ```
 
 Girsa's reads `crates/girsa-app/src/keys.rs`, which is the table the window

@@ -111,19 +111,27 @@ self_test() {
 self_test
 
 # name -> path to the manifest cargo should be pointed at.
-# Ksav is listed but not yet wired: it gains its girsa-source dependency in W4,
-# and until then building it proves the checkout is healthy and nothing more.
+#
+# In the merged repository both dependents live beside this directory (`../girsa`
+# and `../ksav`). A stand-alone checkout keeps the old side-by-side layout.
+if [[ -f "$siblings/girsa/Cargo.toml" ]]; then
+  girsa_root="$siblings/girsa"
+  ksav_root="$siblings/ksav"
+else
+  girsa_root="$siblings/Girsa"
+  ksav_root="$siblings/Ksav"
+fi
 dependents=(
-  "girsa:$siblings/Girsa/Cargo.toml"
-  "ksav:$siblings/Ksav/ksav/engine/Cargo.toml"
+  "girsa:$girsa_root/Cargo.toml"
+  "ksav:$ksav_root/ksav/engine/Cargo.toml"
 )
 
 # Where each dependent's repository root is, for the `.cargo/config.toml` that
 # the override goes in. Cargo walks up from the invocation directory, so one
 # file at the repository root covers every workspace inside it.
 declare -A roots=(
-  ["girsa"]="$siblings/Girsa"
-  ["ksav"]="$siblings/Ksav"
+  ["girsa"]="$girsa_root"
+  ["ksav"]="$ksav_root"
 )
 
 failed=()
@@ -366,10 +374,12 @@ fi
 # quietly move the producer away from that fixture while every build stays
 # green. Girsa owns the check; this runs it, because this is the repository
 # whose change would cause it.
-fixture_check="$siblings/Girsa/tools/check-ksav-fixture.sh"
-if [[ -f "$fixture_check" && -f "$siblings/Ksav/ksav/engine/tests/fixtures/girsa-packet.json" ]]; then
+fixture_check="$girsa_root/tools/check-ksav-fixture.sh"
+if [[ -f "$fixture_check" ]] && \
+   { [[ -f "$ksav_root/engine/tests/fixtures/girsa-packet.json" ]] || \
+     [[ -f "$ksav_root/ksav/engine/tests/fixtures/girsa-packet.json" ]]; }; then
   echo "== girsa -> ksav: the packet against the fixture the pen asserts on"
-  if ! bash "$fixture_check"; then
+  if ! KSAV="$ksav_root" bash "$fixture_check"; then
     failed+=("girsa->ksav (packet fixture)")
   fi
 else
