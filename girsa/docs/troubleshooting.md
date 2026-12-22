@@ -111,6 +111,30 @@ Common stops, in the order you will meet them:
 `--dry-run` prints every command it would run and touches nothing, which is the
 fastest way to see whether it is about to do what you meant.
 
+## `girsa-update` refused the folder
+
+**What you see:** one of the sentences below, and nothing installed.
+
+`girsa-update <folder>` verifies the signed update carried on the stick against
+the Ed25519 public key compiled into the build, checks the manifest's platform
+and that its version is strictly newer than the running one, and checks the
+installer's sha256 against the signed manifest. `--check` runs the same checks
+and launches nothing. The folder layout, the manifest and the owner's steps for
+creating and compiling in the release key are in
+[`updating-the-app.md`](updating-the-app.md).
+
+| It said | What to do |
+|---|---|
+| `this build has no release signing key compiled in …` | no public key is configured in `RELEASE_PUBLIC_KEY_HEX`, so nothing can be verified. Nothing was installed and no file was read |
+| `there is no update for <target> in <folder>: expected girsa-update-<target>.json and its .sig beside it` | the folder has no manifest for this platform. Put the installer, its `girsa-update-<target>.json` and the `.sig` in one folder |
+| `the update manifest for <target> is not signed by the key compiled into this build` | the manifest changed after signing, was damaged on the stick, or was signed by another key. Copy it again; it is not installed |
+| `the update is for <offered>, and this is <here>` | another platform's manifest. Use the manifest named for this build's target |
+| `the update is version <offered>, which is not newer than the running <running>` | the stick is the version already installed or an older one. Nothing was installed |
+| `<file> is not the file the signed manifest names: expected sha256 … got …` | the installer's bytes are not the signed ones — a truncated copy or a different file. Copy it again |
+| `the manifest names <file>, and it is not in <folder>` | the installer is missing beside the manifest. Put it there |
+| `<file> is not an installer this platform opens …` | the manifest names an extension this platform's installer does not open |
+| `could not hand <installer> to <program> … Run it by hand: …` | the platform's opener could not be started; the sentence names the command to run yourself |
+
 ## A library you added is not on the shelf
 
 **What you see:** `girsa-import` ran, said nothing was wrong, and the seforim you

@@ -26,6 +26,7 @@ for pages that are not:
 |---|---|
 | [`start-here.md`](start-here.md) | **read this first.** The five minutes that are the whole idea, end to end |
 | [`the-libraries.md`](the-libraries.md) | where every part of a shelf comes from — the exact downloads, what each costs, and what its terms are |
+| [`updating-the-app.md`](updating-the-app.md) | updating Girsa itself offline from a signed release on a USB stick — the manifest, the key, and the refusals |
 | [`from-otzar.md`](from-otzar.md) | you use Otzar HaChochma — what is worse here, and what you can do that you could not |
 | [`from-bar-ilan.md`](from-bar-ilan.md) | you use Bar Ilan — including where Girsa is genuinely behind |
 | [`troubleshooting.md`](troubleshooting.md) | when it will not do what these pages say it does — by symptom, with the command that fixes it |

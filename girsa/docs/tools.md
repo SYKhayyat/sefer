@@ -1,6 +1,6 @@
 # Every command this repository can be told to run
 
-Girsa is a window, and behind it are **16**<!--=bins--> binaries and
+Girsa is a window, and behind it are **17**<!--=bins--> binaries and
 **17**<!--=examples--> examples: the ones that build the corpus, the ones that
 read the same data on a terminal so a feature can be checked without a window,
 and the ones that measure a claim somebody made in prose.
@@ -57,6 +57,24 @@ brought by hand, verifies the archive against that provenance, and fetches
 nothing. `tools/offline-update.mjs <usb-folder> <corpus>` is the offline one as
 a single command. Neither replaces the Girsa application; see
 [`the-libraries.md`](the-libraries.md#the-assets-a-release-publishes).
+
+**Updating the Girsa application itself, offline.** `girsa-update <folder>`
+verifies the signed update carried in a folder — a USB stick — against the
+Ed25519 public key compiled into the build, checks the manifest's platform and
+that its version is newer than the running one, checks the installer's sha256,
+and hands it to the platform installer. `--check` runs every check and launches
+nothing:
+
+```sh
+cargo run -p girsa-app --bin girsa-update -- /media/usb/girsa --check
+cargo run -p girsa-app --bin girsa-update -- /media/usb/girsa
+```
+
+`node tools/sign-release.mjs` is the release side of that pair: the release
+workflow runs it with the private key in `GIRSA_RELEASE_SIGNING_KEY` to write
+the manifest and its signature for each platform's installer. The key, the
+folder layout and every refusal are in
+[`updating-the-app.md`](updating-the-app.md).
 
 The rest of this section is what it does, for when you want to do it by hand.
 

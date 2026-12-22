@@ -34,7 +34,7 @@ Nothing is retyped, because what gets stored is the **reference**, not a printed
 
 ## The tree
 
-**15**<!--=crates--> crates and **16**<!--=bins--> command-line binaries, wrapped
+**15**<!--=crates--> crates and **17**<!--=bins--> command-line binaries, wrapped
 in a Tauri shell: a window and **161**<!--=commands--> commands,
 **50**<!--=window-modules--> TypeScript modules and one stylesheet of
 **6,459**<!--=styles-lines--> lines. The shell is **11,341**<!--=shell-lines-->

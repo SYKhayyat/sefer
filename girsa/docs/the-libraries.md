@@ -56,6 +56,22 @@ which step did not finish and which library each of the others was done for.
 What a step that stopped had begun to write is part old and part new until the
 step is run to its end.
 
+**The application itself, from the same stick.** The library update above does
+not replace Girsa. The application has its own offline update: a folder holding
+the platform's installer, a signed `girsa-update-<target>.json` manifest and its
+`.sig`, verified against the Ed25519 public key compiled into the build, with
+the manifest's version required to be strictly newer and its platform required
+to be this one, then handed to the platform installer. Nothing is fetched.
+
+```sh
+girsa-update /media/usb/girsa --check
+girsa-update /media/usb/girsa
+```
+
+Until a release key is compiled into the build the updater refuses everything
+and says so. The key, the manifest and the refusals are in
+[`updating-the-app.md`](updating-the-app.md).
+
 ```sh
 node tools/build-a-shelf.mjs --help
 ```

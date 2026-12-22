@@ -20,8 +20,9 @@
 // the provenance file before anything is copied and again after the copy, by
 // `build-a-shelf.mjs` itself. It does not fetch: the bundle path never asks a
 // server for anything. And it updates the **library**, not the Girsa
-// application — replacing the installed binary is a separate decision about
-// signatures, and this says so rather than pretending otherwise.
+// application — the application update is `girsa-update <usb-folder>`, which
+// verifies a signed manifest against the key compiled into the build and hands
+// the installer to the platform's installer (see docs/updating-the-app.md).
 
 import { spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
@@ -37,7 +38,8 @@ const usage = `usage: node tools/offline-update.mjs <usb-folder> <corpus> [optio
 
 Everything else is passed to tools/build-a-shelf.mjs (--libraries, --index,
 --personal, --tools, --skip-search, --dry-run). Nothing is fetched from the
-network. This updates the library; it does not replace the Girsa application.`;
+network. This updates the library; it does not replace the Girsa application —
+for that run girsa-update <usb-folder> (see docs/updating-the-app.md).`;
 
 // build-a-shelf's flags that take a value, so a value is not mistaken for a
 // positional word when the two positional words are picked out.
