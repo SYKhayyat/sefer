@@ -259,6 +259,67 @@ fn a_repair_about_an_edge_that_is_no_longer_shipped_is_kept_and_says_so() {
 }
 
 #[test]
+fn undoing_the_rejection_of_a_link_i_drew_leaves_the_link_and_what_else_i_said() {
+    // The links panel's "Undo the rejection" calls `undo_named`. It used to
+    // tombstone every record under the pair's key, the `Drawn` record
+    // included, so undoing a rejection on a link the reader drew deleted the
+    // link itself. A drawing is the edge's existence, not a statement about
+    // it: undo takes back the judgement, and undrawing stays its own path.
+    let root = scratch("draw-rejected-undo");
+    let (mut repairs, _) = Repairs::open(&root.join("personal"));
+    let from = Anchor::point(id("mishnah/berakhot", 1));
+    let to = Anchor::point(id("rambam-on-mishnah/berakhot", 5));
+    repairs
+        .draw(from.clone(), to.clone(), EdgeType::Codifies, "me")
+        .expect("draws");
+    let name = girsa_link::repair::name_of(&girsa_link::Edge {
+        from: from.clone(),
+        to: to.clone(),
+        edge_type: EdgeType::Codifies,
+        method: Method::ByHand,
+        direction: girsa_link::Direction::Declared,
+        source_label: String::new(),
+    });
+    let bound = girsa_corpus::span::Anchored::new(id("mishnah/berakhot", 1), 0..2, "ab");
+    repairs.pin_named(&name, &bound, "me").expect("pins");
+    repairs
+        .judge_named(&name, Verdict::Rejected, "me")
+        .expect("rejects");
+
+    assert!(
+        repairs.undo_named(&name).expect("undoes"),
+        "the judgement is taken back"
+    );
+    let drawn: Vec<_> = repairs.drawn().collect();
+    assert_eq!(drawn.len(), 1, "the link the reader drew is still there");
+    assert!(!drawn[0].rejected, "and the rejection is gone");
+    assert_eq!(drawn[0].edge.from, from);
+    assert_eq!(drawn[0].edge.to, to);
+    assert_eq!(drawn[0].edge.edge_type, EdgeType::Codifies);
+    assert_eq!(
+        drawn[0].pinned,
+        Some(bound),
+        "and a pin on the link was not the button's business"
+    );
+
+    // Read back from the layer: the tombstone names the judgement and not the
+    // drawing.
+    let (mut repairs, trouble) = Repairs::open(&root.join("personal"));
+    assert!(trouble.is_empty(), "{trouble:?}");
+    assert_eq!(repairs.drawn().count(), 1);
+    assert!(!repairs.drawn().next().expect("still drawn").rejected);
+
+    // Twice is not a second removal: there is no judgement left to take back,
+    // and the link stays.
+    assert!(!repairs.undo_named(&name).expect("undoes nothing"));
+    assert_eq!(repairs.drawn().count(), 1);
+
+    // Undrawing is the explicit path that removes the link.
+    assert!(repairs.undraw(&from, &to).expect("undraws"));
+    assert_eq!(repairs.drawn().count(), 0);
+}
+
+#[test]
 fn attribution_after_a_restart_goes_to_the_latest_action_not_the_kind_that_sorts_last() {
     // Minor 17: a replay rebuilds the index through a key-sorted map, so the
     // kinds of what you said about one edge arrive sorted by name, not by the
