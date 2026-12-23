@@ -160,11 +160,34 @@ impl Profiles {
 
     /// The classes that apply on a sefer whose shelves, nearest first, are
     /// `above`: those of the first shelf that has any.
+    ///
+    /// An empty list is not an answer. It can only arrive from a hand-edited
+    /// file or an older writer — [`Profiles::keep`] removes the key instead —
+    /// and treating it as *this shelf keeps nothing* would hide the classes
+    /// kept one shelf above it.
     #[must_use]
     pub fn nearest<'a>(&'a self, above: &'a [String]) -> Option<(&'a str, &'a [Kept])> {
-        above
+        above.iter().find_map(|key| {
+            self.of
+                .get(key)
+                .filter(|kept| !kept.is_empty())
+                .map(|kept| (key.as_str(), kept.as_slice()))
+        })
+    }
+
+    /// Every shelf that actually keeps some classes, in shelf-key order.
+    ///
+    /// The window can only forget a shelf from a strip on a sefer beneath it;
+    /// this is the engine's own list for a surface that shows all of them at
+    /// once, and it does not include the empty entries [`Self::nearest`]
+    /// ignores.
+    #[must_use]
+    pub fn kept_shelves(&self) -> Vec<&str> {
+        self.of
             .iter()
-            .find_map(|key| self.of.get(key).map(|kept| (key.as_str(), kept.as_slice())))
+            .filter(|(_, kept)| !kept.is_empty())
+            .map(|(key, _)| key.as_str())
+            .collect()
     }
 }
 
@@ -519,6 +542,25 @@ mod tests {
             profiles.nearest(&["Tanakh/Torah".to_string(), "Tanakh".to_string()]),
             None
         );
+    }
+
+    #[test]
+    fn an_empty_entry_does_not_hide_the_classes_kept_above_it() {
+        let mut profiles = Profiles::default();
+        profiles.keep("Talmud/Bavli", vec![kept("rashi")]);
+        // What a hand edit or an older file could leave behind: a nearer shelf
+        // with an empty list is not a shelf that decided on no columns.
+        profiles
+            .of
+            .insert("Talmud/Bavli/Seder Nashim".to_string(), Vec::new());
+        let above = [
+            "Talmud/Bavli/Seder Nashim".to_string(),
+            "Talmud/Bavli".to_string(),
+        ];
+        let (shelf, classes) = profiles.nearest(&above).expect("the shelf above");
+        assert_eq!(shelf, "Talmud/Bavli");
+        assert_eq!(classes, [kept("rashi")]);
+        assert_eq!(profiles.kept_shelves(), ["Talmud/Bavli"]);
     }
 
     #[test]
