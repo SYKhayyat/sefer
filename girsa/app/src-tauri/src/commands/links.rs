@@ -5,7 +5,6 @@
 //! anything — see the note at the top of `lib.rs` for why that rule is not
 //! negotiable.
 
-use girsa_app::display;
 use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{LensRow, LinkRow, Links};
 use girsa_corpus::segment::SegmentId;
@@ -240,9 +239,7 @@ fn first_words(
     shemos: girsa_app::shemos::Shemos,
 ) -> Option<String> {
     let sefer = state.open.peek(&link.work)?;
-    let nth = sefer.position_of(&link.other.from)?;
-    let said = girsa_app::shemos::written(&sefer.segments.get(nth)?.text, shemos);
-    let text = display::Shown::of(&said, pointing).text().to_string();
+    let text = girsa_app::link_words::words_at(sefer, &link.other.from, pointing, shemos)?;
     Some(girsa_app::enough::first_words(&text))
 }
 

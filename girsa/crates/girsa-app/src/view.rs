@@ -2228,13 +2228,16 @@ impl Line {
                     .chain(c.noted.iter().map(|a| FixMark::of(a, false)))
                     .collect()
             }),
+            // A line break is a space here: this is the line as it reads,
+            // beside the corrected one, and `Shown::text`'s count (where a
+            // `<br>` is no character) glued the words either side of one.
             printed: corrected.map(|_| {
                 display::Shown::of(
                     &crate::shemos::written(sefer.as_printed(&segment.id), shemos),
                     pointing,
                 )
-                .text()
-                .to_string()
+                .spaced()
+                .0
             }),
         }
     }
@@ -2297,6 +2300,49 @@ mod tests {
         let twice: Vec<String> = rows.iter().map(|r| r.title.clone()).collect();
         assert_eq!(once, twice);
         assert_eq!(once, ["א", "ב", "ג"]);
+    }
+
+    #[test]
+    fn the_word_printed_beside_a_correction_reads_across_a_line_break() {
+        use girsa_corpus::import::{Segment, SegmentKind};
+
+        let id = girsa_corpus::segment::SegmentId::new(
+            "s",
+            vec!["1".into()],
+            girsa_corpus::segment::Ordinal::root(1),
+        );
+        let segment = Segment {
+            id: id.clone(),
+            kind: SegmentKind::Text,
+            text: "ראשון<br>שני".to_string(),
+            anchors: Vec::new(),
+        };
+        let mut layer = girsa_fix::Layer::nowhere();
+        layer
+            .add(girsa_fix::Patch::new(
+                id,
+                0..5,
+                "ראשון",
+                "ראשון!",
+                girsa_fix::Kind::Ocr,
+                "me",
+            ))
+            .expect("takes it");
+        let sefer = crate::Open::corrected(
+            crate::shelf::tests::work("s"),
+            vec![segment.clone()],
+            &layer,
+            girsa_fix::Showing::Fixed,
+        );
+        let line = Line::of(
+            &sefer,
+            &segment,
+            crate::session::Pointing::Full,
+            crate::shemos::Shemos::AsWritten,
+            girsa_cite::CiteStyle::HebrewFull,
+            None,
+        );
+        assert_eq!(line.printed.as_deref(), Some("ראשון שני"));
     }
 
     #[test]

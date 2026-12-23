@@ -162,9 +162,15 @@ pub fn export(
             // The shemos as the reader asked for them — and this is the file
             // that made the setting worth having. An export is printed, and a
             // printed page with a shem on it may not be thrown away.
+            //
+            // **A line break is a space here.** `Shown::text` is the pane's
+            // own count, where a `<br>` is no character; copied into a file,
+            // that glued the two words either side of every break into one.
+            // `spaced` is the same drawing with the break written as a space,
+            // which is the reading `display::plain` gives a quote.
             words: display::Shown::of(&girsa_app::shemos::written(&segment.text, shemos), pointing)
-                .text()
-                .to_string(),
+                .spaced()
+                .0,
         })
         .filter(|line| !line.words.trim().is_empty())
         .collect();
