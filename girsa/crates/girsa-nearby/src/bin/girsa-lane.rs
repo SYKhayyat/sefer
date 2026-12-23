@@ -27,8 +27,12 @@ use girsa_app::naming::Names;
 use girsa_app::session::Language;
 use girsa_app::Shelf;
 use girsa_lane::{bring, Chosen, Settings, BEREL};
-use girsa_nearby::Adjacency;
+use girsa_nearby::{Adjacency, Pick, Request, Searcher};
 use girsa_plain::argv::{self, Argv, Roots};
+use girsa_ref::resolve::Context;
+use girsa_search::bar::Bar;
+use girsa_search::chips::Chips;
+use girsa_search::index::Paging;
 
 fn main() -> std::process::ExitCode {
     let typed: Vec<String> = std::env::args().skip(1).collect();
@@ -40,7 +44,11 @@ fn main() -> std::process::ExitCode {
     // --all` worked and `girsa-lane … --all add` set the corpus root to
     // `--all`, in the one binary in `girsa-app` that required the prefix while
     // its four siblings in the same directory defaulted it.
-    let args = match Argv::of(typed, &["--all"], &[]) {
+    let args = match Argv::of(
+        typed,
+        &["--all", "--regular", "--semantic", "--hybrid"],
+        &[],
+    ) {
         Ok(args) => args,
         Err(e) => {
             eprintln!("{e}");
@@ -91,6 +99,30 @@ fn main() -> std::process::ExitCode {
             );
             ask(&lane, &names, text)
         }
+        // #19: the terminal's one search that offers all three choices. The
+        // two groups are printed under their own headings and never merged.
+        ["search", text] => {
+            let semantic = args.switch("--semantic");
+            let hybrid = args.switch("--hybrid");
+            let regular = args.switch("--regular");
+            let pick = match (regular, semantic, hybrid) {
+                (false, true, false) => Pick::Semantic,
+                (false, false, true) => Pick::Hybrid,
+                (_, false, false) => Pick::Regular,
+                _ => {
+                    eprintln!("pick one of --regular, --semantic, --hybrid");
+                    return argv::refuse(&usage());
+                }
+            };
+            let timeline = girsa_corpus::era::Timeline::across(&root, &personal).ok();
+            let names = Names::new(
+                &shelf,
+                timeline.as_ref(),
+                Language::Hebrew,
+                girsa_app::CiteStyle::HebrewFull,
+            );
+            search(&lane, &shelf, names, text, pick)
+        }
         _ => return argv::refuse(&usage()),
     };
     if done {
@@ -118,7 +150,9 @@ fn usage() -> String {
   add --all              put the whole library in it
   drop <slug>            take one back out
   embed                  embed what is chosen. Stop it with Ctrl-C; it resumes
-  ask <text>             ask the lane. Adjacent results, and what is not covered
+  search <text>          regular, semantic or hybrid — --regular (default),
+                         --semantic, --hybrid. The two groups are never merged
+  ask <text>             ask the lane alone. Adjacent results, and what is not covered
 
 corpus and personal default to directories of those names beside you.",
         BEREL.name,
@@ -292,6 +326,13 @@ fn embed(lane: &mut Adjacency, shelf: &Shelf) -> bool {
 
 fn ask(lane: &Adjacency, names: &Names, text: &str) -> bool {
     let answer = lane.ask(names, text, &[], girsa_lane::MOST);
+    print_semantic(&answer);
+    true
+}
+
+/// The lane's group, printed under its own label — one printer for `ask` and
+/// for the semantic half of `search`, so the two cannot drift apart.
+fn print_semantic(answer: &girsa_nearby::adjacent::Answer) {
     // The label first, every time. These are adjacent results and they are
     // never to be read as the places the words appear (spec.md §14).
     println!("{}", answer.label);
@@ -307,11 +348,11 @@ fn ask(lane: &Adjacency, names: &Names, text: &str) -> bool {
     }
     if let Some(why) = &answer.refused {
         println!("nothing: {why}");
-        return true;
+        return;
     }
     if answer.near.is_empty() {
         println!("nothing near it in what is covered");
-        return true;
+        return;
     }
     for near in &answer.near {
         println!();
@@ -321,7 +362,96 @@ fn ask(lane: &Adjacency, names: &Names, text: &str) -> bool {
         println!("  {:.4}  {}", near.nearness, near.at.dated());
         println!("          {}", one_line(&near.text, 140));
     }
+}
+
+/// `search`: regular, semantic, or both — the same three the window and the MCP
+/// `search` tool offer (#19), so the terminal is an independent reproduction of
+/// what the reader sees.
+fn search(lane: &Adjacency, shelf: &Shelf, names: Names<'_>, text: &str, pick: Pick) -> bool {
+    let answer = if pick == Pick::Semantic {
+        // Semantic-only does not need the index at all, so it must not fail on
+        // one that is missing: the same call `ask` makes, in the same shape.
+        let (semantic, unavailable) = lane.ask_and_why(&names, text, &[], girsa_lane::MOST);
+        girsa_nearby::Answer {
+            picked: Pick::Semantic,
+            regular: None,
+            semantic: Some(semantic),
+            lane_coverage: Some(lane.coverage().clone()),
+            unavailable,
+        }
+    } else {
+        let bar = match open_bar(shelf) {
+            Ok(bar) => bar,
+            Err(why) => {
+                eprintln!("{why}");
+                return false;
+            }
+        };
+        let chips = Chips::default();
+        let context = Context::default();
+        let request = Request {
+            pick,
+            text,
+            chips: &chips,
+            paging: Paging::first(),
+            context: &context,
+            most: girsa_lane::MOST,
+        };
+        Searcher::new(&bar, lane, names).ask(&request)
+    };
+    println!("search: {}", answer.picked.as_str());
+    if let Some(regular) = &answer.regular {
+        print_regular(regular);
+    }
+    if let Some(semantic) = &answer.semantic {
+        if let Some(why) = answer.fell_back() {
+            println!("the semantic half did not run: {}", why.said());
+        }
+        print_semantic(semantic);
+    }
     true
+}
+
+/// The regular group, printed under its own heading. Never carries a lane row.
+fn print_regular(answer: &girsa_search::bar::Answer) {
+    match answer {
+        girsa_search::bar::Answer::Segments { results, .. } => {
+            println!("searched for: {}", results.header);
+            println!("{} results", results.total);
+            for hit in &results.hits {
+                println!();
+                println!("  {}", hit.id);
+                println!("          {}", one_line(&hit.text, 140));
+            }
+        }
+        girsa_search::bar::Answer::Cited(landing) => {
+            println!("citation: {}", landing.typed);
+            for place in &landing.places {
+                println!("  {}", place.run.first);
+            }
+        }
+        girsa_search::bar::Answer::Refused(why) => println!("refused: {}", why.said),
+    }
+}
+
+/// Open the shelf's index and put a bar over it — the same three lines
+/// `open_bar` in the shell does, over this shelf.
+fn open_bar(shelf: &Shelf) -> Result<Bar, String> {
+    let index_dir = girsa_app::find_index(shelf.root())?;
+    let index = girsa_search::index::SearchIndex::open(&index_dir).map_err(|e| e.to_string())?;
+    let mut catalogue = girsa_search::facets::Catalogue::of(shelf.works());
+    for work in shelf.works() {
+        let key = girsa_app::taxonomy::shelf_key_of(work, shelf.arrangement(), shelf.shipped());
+        catalogue.filed(&work.slug, key.split('/').map(str::to_string).collect());
+    }
+    let (notes, _) = girsa_note::note::Notes::open(shelf.personal());
+    let catalogue = catalogue.tagged(&notes);
+    Ok(Bar::new(
+        index,
+        catalogue,
+        shelf.root(),
+        Some(shelf.personal()),
+    ))
 }
 
 /// A segment on one line, cut at a character boundary and **marked** where it
