@@ -472,6 +472,27 @@ fn desks_keep_be_refused_and_forget_the_arrangement_they_were_given() {
         .expect("with `over` it overwrites");
     assert_eq!(rows.len(), 1);
 
+    // Opening the desk the reader is already sitting at is not a revert: the
+    // desk is written back and then replaced by the clone taken before it, so
+    // the arrangement on screen went back to what the desk held last time it
+    // was kept — losing every pane opened since.
+    crate::commands::panes::open_tab(shared.clone(), "bavli/berakhot".to_string(), None)
+        .expect("a tab opens on the fixture shelf");
+    crate::commands::desks::desk_keep(shared.clone(), "sugya".to_string(), true)
+        .expect("the desk is kept with one tab");
+    crate::commands::panes::open_tab(shared.clone(), "bavli/bava-metzia".to_string(), None)
+        .expect("a second tab opens");
+    crate::commands::desks::desk_open(shared.clone(), "sugya".to_string(), false)
+        .expect("opening the desk already sat at answers the list");
+    let tabs = {
+        let state = shared.lock().expect("unpoisoned");
+        state.session.workspace.tabs.len()
+    };
+    assert_eq!(
+        tabs, 2,
+        "opening the current desk reverted the arrangement on screen"
+    );
+
     let rows = crate::commands::desks::desk_forget(shared, "sugya".to_string())
         .expect("forgetting a desk answers the remaining list");
     assert!(rows.is_empty(), "the forgotten desk is still listed");
