@@ -464,6 +464,7 @@ fn a_name_with_no_place_recorded_is_said_to_be_named_and_is_given_no_place() {
     // out for that reason: the authors of the Shulchan Arukh and of the Tur.
     let all = tool(&mut server, "commentators", json!({"limit": 50}));
     let rows = all["commentators"].as_array().expect("commentators");
+    assert!(!rows.is_empty(), "the register listed nobody to inspect: {all}");
     assert!(rows.iter().all(|row| row["name"] != json!(author)), "{all}");
     assert_eq!(all["named_with_no_place"], json!(2), "{all}");
 }

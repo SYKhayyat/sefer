@@ -242,17 +242,25 @@ fn a_false_offer_is_counted_against_the_queue_and_every_offer_is_a_declinable_qu
     let mut found = hunt(&vocab, Settings::default());
     assert_eq!(found.len(), 1, "{found:?}");
     let scanned = ["זה הדבר הזה", "וזה הרבר הזה"];
-    let before = found.len();
     for suspect in &mut found {
         for line in scanned {
-            let _ = suspect.verify_context(line);
+            let agreed = suspect.verify_context(line);
+            assert_eq!(
+                agreed,
+                suspect.context == Some(true),
+                "verify_context's answer and the state it stores must agree"
+            );
         }
     }
     let false_offers = found.iter().filter(|s| s.context == Some(true)).count();
-    let rate = false_offers as f64 / before as f64;
-    assert!(
-        (0.0..=1.0).contains(&rate),
-        "a measured ratio, not a guess: {rate}"
+    // The two lines deny the offer around the rare word: `וזה` and `הזה` are
+    // ordinary words, so the context disagrees and the finding is not lifted.
+    // A ratio over an empty set or a range that always holds would assert
+    // nothing; the count itself is the claim.
+    assert_eq!(
+        false_offers, 0,
+        "the fixture's context agreed with a false offer: {:?}",
+        found.iter().map(|s| &s.context).collect::<Vec<_>>()
     );
 
     let dir = scratch("false-offer");
