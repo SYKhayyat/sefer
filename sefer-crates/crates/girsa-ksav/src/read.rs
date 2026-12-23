@@ -632,15 +632,26 @@ impl Reader<'_> {
         // than interrupting its rows.
         let mut held: Vec<Block> = Vec::new();
         for cell in &args.parts {
+            // A row ends when the column count says so, or when the kind of
+            // cell changes — which is what separates a header row from the
+            // first row of the body in a table that never said how wide it is.
+            //
+            // The second half of that rule was only in the comment: with no
+            // `עמודות:` every cell in the table landed in one row, and a
+            // header row and its body came out as a single row of heading
+            // cells.
+            if !row.is_empty() && cell.header != header {
+                self.out.push(Block::Row {
+                    cells: std::mem::take(&mut row),
+                    header,
+                });
+            }
             if row.is_empty() {
                 header = cell.header;
             }
             let (text, inside) = self.sub(&cell.body, depth);
             row.push(text);
             held.extend(inside);
-            // A row ends when the column count says so, or when the kind of
-            // cell changes — which is what separates a header row from the
-            // first row of the body in a table that never said how wide it is.
             let full = columns > 0 && row.len() >= columns;
             if full {
                 self.out.push(Block::Row {
@@ -733,6 +744,13 @@ impl Reader<'_> {
                     self.at += 1;
                 }
                 ')' | ']' => {
+                    // A stray closing bracket in a value that was never opened
+                    // used to underflow `depth` and abort the process while
+                    // reading a document somebody was still typing. End the
+                    // setting and let the caller see the character.
+                    if depth == 0 {
+                        break;
+                    }
                     depth -= 1;
                     out.push(c);
                     self.at += 1;
@@ -937,6 +955,23 @@ mod tests {
     }
 
     #[test]
+    fn a_table_without_columns_still_starts_a_new_row_when_the_cells_change_kind() {
+        assert_eq!(
+            read("#טבלה(כותרת_תא[א], כותרת_תא[ב], תא[1], תא[2])"),
+            vec![
+                Block::Row {
+                    cells: vec!["א".into(), "ב".into()],
+                    header: true
+                },
+                Block::Row {
+                    cells: vec!["1".into(), "2".into()],
+                    header: false
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn a_footnote_leaves_the_sentence_alone() {
         // Before this, `סוף#הערה[הערה].` read as `סוף הערה .` — the note
         // spliced into the middle of the sentence and the full stop orphaned.
@@ -1074,6 +1109,14 @@ mod tests {
             text: "מבוא".into()
         }));
         assert!(!blocks.is_empty());
+    }
+
+    #[test]
+    fn a_stray_closing_bracket_in_a_setting_does_not_panic() {
+        // Half-typed documents are read all the time. A `]` where a setting
+        // never opened a bracket used to underflow the nesting count.
+        assert_eq!(read("#טבלה(עמודות: 2])"), vec![]);
+        assert_eq!(read("#כותרת(רמה: 4])"), vec![]);
     }
 
     #[test]

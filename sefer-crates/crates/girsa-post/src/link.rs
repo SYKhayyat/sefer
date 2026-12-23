@@ -120,10 +120,17 @@ pub fn deep_link(app: App, url: &str) -> Option<Errand> {
     let url = url.trim();
     let scheme = app.as_str();
     // Fold the scheme, keep the rest byte for byte.
-    if url.len() <= scheme.len() || !url[..scheme.len()].eq_ignore_ascii_case(scheme) {
+    //
+    // `get(..)` rather than slicing by bytes: a URL handler is handed whatever
+    // the operating system passes it, and a URL whose first characters are
+    // Hebrew has no char boundary at `scheme.len()` — indexing would panic
+    // instead of refusing. A prefix that is not a whole number of characters
+    // cannot be the ASCII scheme and is refused.
+    let head = url.get(..scheme.len())?;
+    if url.len() <= scheme.len() || !head.eq_ignore_ascii_case(scheme) {
         return None;
     }
-    let rest = url[scheme.len()..].strip_prefix(':')?;
+    let rest = url.get(scheme.len()..)?.strip_prefix(':')?;
 
     // `girsa:bavli/berakhot/2a:1` — a bare ref, which is the form a citation
     // in a document carries.
@@ -390,6 +397,20 @@ mod tests {
     /// whose governing rule is that a wrong ref is worse than no ref, a replacement
     /// character inside a segment id is the exact failure it exists to prevent: a
     /// ref that resolves, opens a page, and opens the wrong page.
+    /// A URL handler receives whatever the operating system hands it, including
+    /// text in Hebrew. Slicing the first `scheme.len()` bytes used to panic on
+    /// a URL whose first character straddles that index; refusing it is the
+    /// answer every other unrecognised scheme gets.
+    #[test]
+    fn a_link_that_is_not_ascii_is_refused_rather_than_panicking() {
+        assert_eq!(deep_link(App::Girsa, "אבגדהוז"), None);
+        assert_eq!(deep_link(App::Ksav, "שלום"), None);
+        // A Hebrew prefix of exactly the right byte length must not match the
+        // scheme either.
+        assert_eq!(deep_link(App::Girsa, "גירסא"), None);
+        assert_eq!(deep_link(App::Girsa, "אבג"), None);
+    }
+
     #[test]
     fn a_link_that_is_not_utf8_is_refused_rather_than_repaired() {
         // A lone 0xFF is not valid UTF-8 in any position.
