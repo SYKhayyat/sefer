@@ -1,6 +1,6 @@
 //! The library's side of the loopback (spec.md §10.6, BUILDER.md W16).
 //!
-//! Eight errands, and each of them is Ksav asking the library a question only
+//! Nine errands, and each of them is Ksav asking the library a question only
 //! the library can answer:
 //!
 //! | | |
@@ -13,6 +13,7 @@
 //! | `POST /search` | *nothing fitted* — put the phrase in the search and open it |
 //! | `POST /linkify` | *which of these are citations?* — the certain ones (W19) |
 //! | `POST /document-saved` | *I have saved a document here* — so *where did I use this* is true (§10.4) |
+//! | `POST /resolve` | *what text does this reference name?* — smart navigation (#66) |
 //!
 //! (It said *three* while there were six of them, then seven. The count is in
 //! the same sentence as the list now, which is the only arrangement that
@@ -235,12 +236,14 @@ pub fn open(handle: &tauri::AppHandle) -> Result<Desk, std::io::Error> {
 }
 
 fn answer(handle: &tauri::AppHandle, path: &str, body: &str) -> Reply {
-    // The two errands that carry a phrase rather than a ref, first.
+    // The errands that carry a phrase or a typed reference rather than a ref,
+    // first.
     match path {
         "/where-from" => return where_from(handle, body),
         "/refresh" => return refresh(handle, body),
         "/search" => return search(handle, body),
         "/linkify" => return linkify(handle, body),
+        p if p == routes::girsa::RESOLVE => return resolve(handle, body),
         // `/document-saved`, and the name it had while it also meant *take this
         // document* in the other direction. Accepting the old name is what
         // makes the rename safe without both applications releasing on the same
@@ -632,6 +635,204 @@ fn linkify(handle: &tauri::AppHandle, body: &str) -> Reply {
     };
     let found = girsa_desk::linkify(lexicon, &prose.text);
     Reply::ok(serde_json::json!({ "found": found }).to_string())
+}
+
+/// *What text does this reference name?* — smart navigation (#66).
+///
+/// The one errand behind Ksav's *type what you mean*: a typed reference —
+/// `berachos 2a`, `ברכות ב א`, `ברכות` for the whole masechet, `ברכות ב א-ג` for
+/// a range — is resolved against the shelf and the lexicon, and the answer is
+/// either the words it names or the places it could be.
+///
+/// Three states, and the middle one is not a failure:
+///
+/// * `one` — one place: the ref, how the citation prints, and the segments'
+///   text (one line per segment, and joined, so the pen chooses its own block
+///   shape);
+/// * `ambiguous` — several places, or a bare `2a` with no masechet named:
+///   every candidate listed, each a ref the pen can send back in `{ref}` once
+///   the writer picks one;
+/// * `unresolved` — nothing in the lexicon matched, with the sentence saying
+///   why.
+///
+/// **It never picks.** A bare `2a` is a daf and no sefer, and answering it with
+/// the first masechet whose daf 2a exists would be a wrong mareh makom in a
+/// printed sefer. The pen asks, and the pen decides how what comes back is put
+/// into the document.
+fn resolve(handle: &tauri::AppHandle, body: &str) -> Reply {
+    #[derive(Deserialize)]
+    struct Ask {
+        /// The reference as it was typed.
+        #[serde(default)]
+        typed: Option<String>,
+        /// A canonical ref, when the writer chose one of the candidates.
+        #[serde(default, rename = "ref")]
+        reference: Option<String>,
+        #[serde(default)]
+        style: Option<String>,
+    }
+    let Ok(asked) = serde_json::from_str::<Ask>(body) else {
+        return Reply::refused(400, "that is not a reference to look up");
+    };
+    let Some(typed) = asked.typed.or(asked.reference) else {
+        return Reply::refused(400, "nothing to look up: send `typed`");
+    };
+    let shared = handle.state::<Shared>();
+    match resolved_text(&shared, &typed, asked.style.as_deref()) {
+        Ok(answer) => Reply::ok(answer),
+        Err(why) => Reply::refused(400, why),
+    }
+}
+
+/// The body of `/resolve`, as the JSON the errand answers with.
+///
+/// A function of its own rather than lines inside the errand, so the whole
+/// answer — the text of one daf, the whole masechet, and the candidates for a
+/// bare `2a` — is testable without a webview (`adapter_tests.rs`).
+///
+/// `style` is the citation style the writer asked for, and absent is the
+/// reader's own setting.
+pub(crate) fn resolved_text(
+    shared: &Shared,
+    typed: &str,
+    style: Option<&str>,
+) -> Result<String, String> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Err("nothing to look up".to_string());
+    }
+    let busy = || "the library is busy".to_string();
+    // Read what the walk needs out of the state, and let the guard go: the
+    // corpus is read below and the window should not wait behind a masechet.
+    let (bar, style, root, personal) = {
+        let state = shared.lock().map_err(|_| busy())?;
+        let style = style
+            .and_then(CiteStyle::named)
+            .unwrap_or(state.session.cite);
+        let root = state.shelf().ok().map(|shelf| shelf.root().to_path_buf());
+        (state.bar.clone(), style, root, state.personal.clone())
+    };
+    // The resolver the search box already uses, so *which place is this* has
+    // one answer. A shelf with no index has no bar and still has a lexicon.
+    let owned: Option<girsa_search::citation::Citations>;
+    let citations = match bar.as_ref().and_then(|bar| bar.citations()) {
+        Some(found) => Some(found),
+        None => {
+            owned = root.as_ref().and_then(|root| {
+                girsa_search::citation::Citations::open(root, Some(&personal)).ok()
+            });
+            owned.as_ref()
+        }
+    };
+    let Some(citations) = citations else {
+        return Err(
+            "there is no lexicon here — citations cannot be resolved until girsa-import has run"
+                .to_string(),
+        );
+    };
+
+    let landing = citations.look_up(typed, &girsa_ref::resolve::Context::default());
+
+    // One place: the words. Read before the state guard is taken — a whole
+    // masechet is millions of bytes off the disk.
+    if let Some(place) = landing.only() {
+        let segments = citations
+            .passage(place, usize::MAX)
+            .map_err(|e| e.to_string())?;
+        let text: Vec<&str> = segments.iter().map(|s| s.text.as_str()).collect();
+        let state = shared.lock().map_err(|_| busy())?;
+        let shelf = state.shelf().ok();
+        let mut answer = place_json(
+            &place.reference,
+            Some(&place.run.first.to_string()),
+            shelf.as_deref(),
+            style,
+        );
+        answer["state"] = serde_json::json!("one");
+        answer["typed"] = serde_json::json!(typed);
+        answer["text"] = serde_json::json!(text.join("\n"));
+        answer["segments"] = serde_json::json!(segments
+            .iter()
+            .map(|segment| serde_json::json!({
+                "id": segment.id.to_string(),
+                "text": segment.text,
+            }))
+            .collect::<Vec<_>>());
+        return Ok(answer.to_string());
+    }
+
+    let state = shared.lock().map_err(|_| busy())?;
+    let shelf = state.shelf().ok();
+    let shelf = shelf.as_deref();
+
+    // Several places, or a bare daf with no sefer named at all.
+    let mut candidates: Vec<serde_json::Value> = landing
+        .places
+        .iter()
+        .map(|place| place_json(&place.reference, None, shelf, style))
+        .collect();
+    for near in &landing.near {
+        if let girsa_search::citation::NearMiss::NotOnTheShelf { reference, .. } = near {
+            candidates.push(place_json(reference, None, shelf, style));
+        }
+    }
+    if candidates.is_empty() {
+        for reference in citations.bare_daf(typed) {
+            candidates.push(place_json(&reference, None, shelf, style));
+        }
+    }
+    if !candidates.is_empty() {
+        return Ok(serde_json::json!({
+            "state": "ambiguous",
+            "typed": typed,
+            "said": landing.describe(),
+            "candidates": candidates,
+        })
+        .to_string());
+    }
+
+    Ok(serde_json::json!({
+        "state": "unresolved",
+        "typed": typed,
+        "said": landing.describe(),
+    })
+    .to_string())
+}
+
+/// One place, as the loopback answers it: the ref, its segment when it is one
+/// segment's, and — where the shelf has the sefer — how the citation prints and
+/// what the sefer is called.
+///
+/// A slug the shelf does not have is answered without a title rather than with
+/// a guess, and says `here` so the pen can tell a candidate it has no text for.
+fn place_json(
+    reference: &Ref,
+    id: Option<&str>,
+    shelf: Option<&girsa_app::Shelf>,
+    style: CiteStyle,
+) -> serde_json::Value {
+    let slug = reference.work_slug();
+    let mut place = serde_json::json!({
+        "ref": reference.to_string(),
+        "slug": slug,
+        "here": false,
+    });
+    if let Some(id) = id {
+        place["id"] = serde_json::json!(id);
+    }
+    if let Some(work) = shelf.and_then(|shelf| shelf.work(&slug)) {
+        let sections = shelf.map(|shelf| shelf.sections(&slug));
+        place["display"] = serde_json::json!(girsa_app::sending::cite_of_ref_in(
+            work,
+            sections.as_deref(),
+            reference,
+            style,
+        ));
+        place["he_title"] = serde_json::json!(work.he_title);
+        place["en_title"] = serde_json::json!(work.en_title);
+        place["here"] = serde_json::json!(true);
+    }
+    place
 }
 
 /// *I have saved a document here.*

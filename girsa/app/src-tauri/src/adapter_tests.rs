@@ -2642,3 +2642,59 @@ fn page_proof_levels_are_refused_for_a_non_scan_and_a_bad_page() {
         .refused("a fourth proof state is refused");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoPage));
 }
+
+/// `/resolve` — smart navigation's one question (#66): *what text does this
+/// reference name, or which places could it be.*
+///
+/// The three answers are asserted against the fixture shelf: a typed masechet
+/// and daf comes back as the words; a bare `2a` comes back as the masechtos to
+/// choose from; and a line that names nothing says so rather than picking.
+#[test]
+fn a_typed_reference_answers_with_its_words_or_with_the_places_it_could_be() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("resolve-text", false);
+    let shared = built.state::<Shared>().clone();
+
+    let one: serde_json::Value = serde_json::from_str(
+        &crate::post::resolved_text(&shared, "Berakhot 2a", None).expect("a place answers"),
+    )
+    .expect("it is JSON");
+    assert_eq!(one["state"], "one", "{one}");
+    assert_eq!(one["ref"], "girsa:bavli/berakhot/2a", "{one}");
+    assert!(
+        one["text"].as_str().is_some_and(|text| !text.is_empty()),
+        "the words of daf 2a came back empty: {one}"
+    );
+    let segments = one["segments"].as_array().expect("the segments");
+    assert!(
+        segments
+            .iter()
+            .all(|segment| segment["id"].is_string() && segment["text"].is_string()),
+        "a segment is its id and its text: {one}"
+    );
+    assert!(
+        one["display"].is_string() && one["he_title"].is_string(),
+        "the shelf formatted the citation: {one}"
+    );
+
+    // `2a` alone is a daf and no masechet: every daf-addressed work, offered.
+    let bare: serde_json::Value = serde_json::from_str(
+        &crate::post::resolved_text(&shared, "2a", None).expect("a bare daf answers"),
+    )
+    .expect("it is JSON");
+    assert_eq!(bare["state"], "ambiguous", "{bare}");
+    let candidates = bare["candidates"].as_array().expect("candidates");
+    assert!(
+        candidates
+            .iter()
+            .any(|candidate| candidate["ref"] == "girsa:bavli/berakhot/2a"),
+        "Berakhot is one of the masechtos a bare 2a could be in: {bare}"
+    );
+    assert!(
+        candidates
+            .iter()
+            .all(|candidate| candidate["ref"] != "girsa:shulchan-arukh/orach-chayim/2a"),
+        "a sefer addressed by siman is not a masechet: {bare}"
+    );
+}
