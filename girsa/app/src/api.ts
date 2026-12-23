@@ -1,9 +1,11 @@
 // The line between the window and everything that decides anything.
 //
-// Every function here is one Tauri command. None of them work anything out:
-// where a pane lands, which seforim may sit beside which, and what the nikud
-// toggle takes off are all answered in Rust, where they are tested. See
-// `app/src-tauri/src/lib.rs`.
+// Every function here reaches one command in the shell — a remaining
+// `#[tauri::command]`, or a service on the registry reached through
+// `girsa_call` and named by the generated `svc` table. None of them work
+// anything out: where a pane lands, which seforim may sit beside which, and
+// what the nikud toggle takes off are all answered in Rust, where they are
+// tested. See `app/src-tauri/src/lib.rs` and `app/src-tauri/src/services.rs`.
 //
 // # Running in a plain browser
 //
@@ -16,6 +18,7 @@
 
 import type { Glyph } from "./glyphs.ts";
 import { type Language } from "./names.ts";
+import { svc, type ServiceRequest } from "./services.gen.ts";
 
 export type PaneId = number;
 
@@ -1651,9 +1654,22 @@ export function assetUrl(path: string): string {
   return asset ? asset(path) : "";
 }
 
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (invoke) return (await invoke(cmd, args)) as T;
-  return fixture<T>(cmd, args);
+function call<T>(request: ServiceRequest): Promise<T>;
+function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
+async function call<T>(
+  cmdOrRequest: string | ServiceRequest,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  if (invoke) {
+    if (typeof cmdOrRequest === "string") return (await invoke(cmdOrRequest, args)) as T;
+    const out = await invoke("girsa_call", {
+      name: cmdOrRequest.name,
+      input: JSON.stringify(cmdOrRequest.args),
+    });
+    return JSON.parse(out as string) as T;
+  }
+  if (typeof cmdOrRequest === "string") return fixture<T>(cmdOrRequest, args);
+  return fixture<T>(cmdOrRequest.name, cmdOrRequest.args);
 }
 
 /**
@@ -1681,93 +1697,93 @@ export const api = {
   search: (query: string) => call<Card[]>("search", { query }),
   recent: () => call<Card[]>("recent"),
   companions: (slug: string) => call<Companion[]>("companions", { slug }),
-  mefarshim: (slug: string) => call<Mefarshim>("mefarshim", { slug }),
+  mefarshim: (slug: string) => call<Mefarshim>(svc.mefarshim({ slug })),
   /** Tick one, and get the **whole** list back as it stands now. It used to
    * answer with the marked lines only, and the window patched the rest of its
    * own copy — which is why ticking a sefer that was not in `works` left the
    * tick-count at zero and clicking a line did nothing. */
   /** Tick the mefarshim printed on the page with this sefer, in one call. */
-  chooseTheUsual: (slug: string) => call<Mefarshim>("choose_the_usual", { slug }),
+  chooseTheUsual: (slug: string) => call<Mefarshim>(svc.choose_the_usual({ slug })),
   chooseMefaresh: (slug: string, work: string, on: boolean) =>
-    call<Mefarshim>("choose_mefaresh", { slug, work, on }),
+    call<Mefarshim>(svc.choose_mefaresh({ slug, work, on })),
   /** Say — or unsay — that two seforim keep the same order (A6). Answers with
    * the whole list, the same as a tick. */
   pairAlongside: (slug: string, work: string, on: boolean) =>
-    call<Mefarshim>("pair_alongside", { slug, work, on }),
-  mefarshimAt: (slug: string, at: string) => call<Comments>("mefarshim_at", { slug, at }),
+    call<Mefarshim>(svc.pair_alongside({ slug, work, on })),
+  mefarshimAt: (slug: string, at: string) => call<Comments>(svc.mefarshim_at({ slug, at })),
   /** A **window** of a sefer, with how long the sefer is. Not the whole of it:
    * see `girsa_app::view::Text`, and `examples/measure-opening.rs` for the 7.7 MB
    * that made this necessary. */
-  openSefer: (slug: string) => call<Text>("open_sefer", { slug }),
+  openSefer: (slug: string) => call<Text>(svc.open_sefer({ slug })),
   /** More of it, for a pane that has scrolled to the edge of what it holds. */
   seferLines: (slug: string, from: number, count: number) =>
-    call<Line[]>("sefer_lines", { slug, from, count }),
+    call<Line[]>(svc.sefer_lines({ slug, from, count })),
   /** Where a segment sits in its sefer. `null` is *this sefer does not have it*,
    * which a link can honestly be. */
   seferIndexOf: (slug: string, at: string) =>
-    call<number | null>("sefer_index_of", { slug, at }),
+    call<number | null>(svc.sefer_index_of({ slug, at })),
   /** The same question about many segments at once, answered in the order they
    * were asked. One round trip for *next highlight* instead of one per mark —
    * see `sefer_indices_of`, which holds the argument. */
   seferIndicesOf: (slug: string, ats: string[]) =>
-    call<(number | null)[]>("sefer_indices_of", { slug, ats }),
+    call<(number | null)[]>(svc.sefer_indices_of({ slug, ats })),
   /** The sefer's table of contents, built from its addresses (A3). One call per
    * sefer: the filter box filters the list it already has. */
   seferContents: (slug: string, typed?: string) =>
-    call<TocEntry[]>("sefer_contents", { slug, typed: typed ?? null }),
+    call<TocEntry[]>(svc.sefer_contents({ slug, typed: typed ?? null })),
   /** Open a sefer — **or go to it**, where it is already open. */
   /** Open a sefer — going to it where it already is, unless `again`, which is
    * a second view of it in a tab of its own. See `Workspace::open_again`. */
-  openTab: (slug: string, again = false) => call<PaneId>("open_tab", { slug, again }),
+  openTab: (slug: string, again = false) => call<PaneId>(svc.open_tab({ slug, again })),
   /** Every sefer that is open, most recently read first. Not the tab strip: a
    * tab holding a Gemara, its Rashi and its Tosafos is one entry in the strip
    * and three seforim that are open. */
-  openSet: () => call<OpenSefer[]>("open_set"),
+  openSet: () => call<OpenSefer[]>(svc.open_set()),
   /** Move a pane into another tab (A12). `null` is a tab of its own; the answer
    * is whether anything moved. */
   movePane: (pane: PaneId, into: number | null) =>
-    call<boolean>("move_pane", { pane, into }),
+    call<boolean>(svc.move_pane({ pane, into })),
   split: (pane: PaneId, axis: "vertical" | "horizontal", slug: string, follow: boolean) =>
-    call<PaneId | null>("split", { pane, axis, slug, follow }),
-  closePane: (pane: PaneId) => call<void>("close_pane", { pane }),
-  closeTab: (index: number) => call<void>("close_tab", { index }),
-  focus: (pane: PaneId) => call<void>("focus", { pane }),
+    call<PaneId | null>(svc.split({ pane, axis, slug, follow })),
+  closePane: (pane: PaneId) => call<void>(svc.close_pane({ pane })),
+  closeTab: (index: number) => call<void>(svc.close_tab({ index })),
+  focus: (pane: PaneId) => call<void>(svc.focus({ pane })),
   setFollows: (pane: PaneId, leader: PaneId | null) =>
-    call<void>("set_follows", { pane, leader }),
+    call<void>(svc.set_follows({ pane, leader })),
   /** **A divider is named by which divider it is**, not by a pane beside it:
    * the splits of the tab being read, in the order `layout.ts` draws them,
    * which is the order a pre-order walk meets them. See
    * `girsa_app::workspace::Layout::at_split` — addressed by a pane, a drag on
    * the outer divider of a nested split resized the inner one. */
-  setRatio: (split: number, ratio: number) => call<void>("set_ratio", { split, ratio }),
+  setRatio: (split: number, ratio: number) => call<void>(svc.set_ratio({ split, ratio })),
   /** Turn one split — side by side to stacked and back. The answer is whether
    * there was such a divider. */
-  turnSplit: (split: number) => call<boolean>("turn_split", { split }),
+  turnSplit: (split: number) => call<boolean>(svc.turn_split({ split })),
   /** Swap the two halves of one split. */
-  swapSplit: (split: number) => call<boolean>("swap_split", { split }),
+  swapSplit: (split: number) => call<boolean>(svc.swap_split({ split })),
   /** Move a tab along the strip. `to` is where it lands after being taken out. */
-  moveTab: (from: number, to: number) => call<boolean>("move_tab", { from, to }),
-  setPointing: (pointing: Pointing) => call<void>("set_pointing", { pointing }),
+  moveTab: (from: number, to: number) => call<boolean>(svc.move_tab({ from, to })),
+  setPointing: (pointing: Pointing) => call<void>(svc.set_pointing({ pointing })),
   /** Keep the mefarshim open beside the sefer being read, for one of the
    * shelves it stands on (#44). What is kept, and every refusal, is
    * `girsa_app::gedolah::keep`; the result is read off `state`. */
-  keepMefarshim: (shelf: string) => call<void>("keep_mefarshim", { shelf }),
+  keepMefarshim: (shelf: string) => call<void>(svc.keep_mefarshim({ shelf })),
   /** Stop keeping any for a shelf. Answers whether it had any; the columns
    * that are open stay open. */
-  forgetMefarshim: (shelf: string) => call<boolean>("forget_mefarshim", { shelf }),
-  setShemos: (shemos: Shemos) => call<void>("set_shemos", { shemos }),
+  forgetMefarshim: (shelf: string) => call<boolean>(svc.forget_mefarshim({ shelf })),
+  setShemos: (shemos: Shemos) => call<void>(svc.set_shemos({ shemos })),
   /** **The window says which day, and what time it is.** `std::time` knows
    * seconds since 1970 and nothing about this machine's timezone; `new Date()`
    * knows both. The hour is sent because a daf turns over in the evening —
    * which hour counts as the evening is a setting, and `girsa_app::luach::at`
    * argues why it is a setting rather than a computed nightfall. */
   luach: (year: number, month: number, day: number, hour: number) =>
-    call<Luach>("luach", { year, month, day, hour }),
+    call<Luach>(svc.luach({ year, month, day, hour })),
   /** Convert between the civil and Hebrew calendars (H3). */
   convertDate: (mode: "civil" | "hebrew", year: number, month: number, day: number) =>
-    call<DateAnswer>("convert_date", { mode, year, month, day }),
+    call<DateAnswer>(svc.convert_date({ mode, year, month, day })),
   /** The hour the daf turns over, 0–23. */
-  setDayTurnsAt: (hour: number) => call<void>("set_day_turns_at", { hour }),
+  setDayTurnsAt: (hour: number) => call<void>(svc.set_day_turns_at({ hour })),
   /** Find a phrase inside one sefer — Ctrl+F. The whole sefer, not the lines
    * the pane happens to be holding. */
   seferFind: (slug: string, query: string) =>
@@ -1787,7 +1803,7 @@ export const api = {
    * typed filter is folded in Rust, by the same normalizer every other search
    * uses. */
   commentators: (typed?: string) =>
-    call<CommentatorsView>("commentators", { typed: typed ?? null }),
+    call<CommentatorsView>(svc.commentators({ typed: typed ?? null })),
   /** Set one option on the find bar — its own chips, not the panel's. */
   findHereChip: (chip: string, key: string) =>
     call<void>("find_here_chip", { chip, key }),
@@ -1805,18 +1821,18 @@ export const api = {
   linkWords: (asked: [string, string[]][]) => call<Words[]>("link_words", { asked }),
   /** **Asked, never volunteered.** The one request this application makes, and
    * it is made when a reader presses a button — see `girsa_app::newer`. */
-  checkForUpdate: () => call<Newer>("check_for_update"),
+  checkForUpdate: () => call<Newer>(svc.check_for_update()),
   /** The releases page, on the machine's own browser. No argument: one address,
    * compiled into Rust — see `girsa_app::newer::open_releases`. */
-  openReleases: () => call<void>("open_releases"),
+  openReleases: () => call<void>(svc.open_releases()),
   /** Save a reader's report under their personal folder (G11, I4). */
-  saveReport: (content: string) => call<SavedReport>("save_report", { content }),
-  desks: () => call<DeskRow[]>("desks"),
+  saveReport: (content: string) => call<SavedReport>(svc.save_report({ content })),
+  desks: () => call<DeskRow[]>(svc.desks()),
   /** `over` says the reader was asked before a desk of this name is replaced. */
-  deskKeep: (name: string, over: boolean) => call<DeskRow[]>("desk_keep", { name, over }),
+  deskKeep: (name: string, over: boolean) => call<DeskRow[]>(svc.desk_keep({ name, over })),
   /** `discard` says the reader was asked before an unnamed arrangement is lost. */
-  deskOpen: (name: string, discard: boolean) => call<DeskRow[]>("desk_open", { name, discard }),
-  deskForget: (name: string) => call<DeskRow[]>("desk_forget", { name }),
+  deskOpen: (name: string, discard: boolean) => call<DeskRow[]>(svc.desk_open({ name, discard })),
+  deskForget: (name: string) => call<DeskRow[]>(svc.desk_forget({ name })),
   setLanguage: (language: Language) => call<void>("set_language", { language }),
   /** What the **window** says, as against what the seforim are called. */
   setInterface: (language: Language) => call<void>("set_interface", { language }),
@@ -1839,10 +1855,10 @@ export const api = {
   /** The mefarshim, sized on their own — a second setting, not a second
    * argument: `A+` and Ctrl+= mean the sefer. */
   setMefarshimSize: (percent: number) => call<void>("set_mefarshim_size", { percent }),
-  moved: (pane: PaneId, at: string) => call<Move[]>("moved", { pane, at }),
+  moved: (pane: PaneId, at: string) => call<Move[]>(svc.moved({ pane, at })),
   /** Jump every related pane in the tab to the corresponding line, without
    * changing which panes follow this one (#106). */
-  pick: (pane: PaneId, at: string) => call<Move[]>("pick", { pane, at }),
+  pick: (pane: PaneId, at: string) => call<Move[]>(svc.pick({ pane, at })),
 
   // --- the shelf (W10) ----------------------------------------------------
   //
@@ -1865,16 +1881,16 @@ export const api = {
   setBookLook: (slug: string, paper: string | null, columnCh: number | null) =>
     call<BookView>("set_book_look", { slug, paper, columnCh }),
   /** One scan page's proof level and the book aggregate (I1). */
-  proofPage: (slug: string, page: number) => call<ProofPage>("proof_page", { slug, page }),
+  proofPage: (slug: string, page: number) => call<ProofPage>(svc.proof_page({ slug, page })),
   /** Set or clear one scan page's proof level (I1). */
   setProofLevel: (slug: string, page: number, level: number) =>
-    call<ProofPage>("set_proof_level", { slug, page, level }),
+    call<ProofPage>(svc.set_proof_level({ slug, page, level })),
   /** The declared start page for a sefer, or null when it opens at the last
    * position (C12). */
-  startPage: (slug: string) => call<string | null>("start_page", { slug }),
+  startPage: (slug: string) => call<string | null>(svc.start_page({ slug })),
   /** Set or clear the declared start page; null returns to the last position. */
   setStartPage: (slug: string, at: string | null) =>
-    call<string | null>("set_start_page", { slug, at }),
+    call<string | null>(svc.set_start_page({ slug, at })),
   shelfPutWork: (slug: string, shelf: string) => call<void>("shelf_put_work", { slug, shelf }),
   shelfPutShelf: (key: string, parent: string) => call<void>("shelf_put_shelf", { key, parent }),
   shelfRename: (key: string, title: string) => call<void>("shelf_rename", { key, title }),
@@ -1888,21 +1904,21 @@ export const api = {
   // The page→daf mapping is a declaration, and everything asked of it —
   // what is on this page, which page is that daf, what does this page cite as
   // — is answered in `girsa-scan`. The window turns pages and draws them.
-  scan: (slug: string) => call<ScanOpen>("scan", { slug }),
-  scanAt: (slug: string, page: number) => call<PageSaid>("scan_at", { slug, page }),
+  scan: (slug: string) => call<ScanOpen>(svc.scan({ slug })),
+  scanAt: (slug: string, page: number) => call<PageSaid>(svc.scan_at({ slug, page })),
   scanMap: (slug: string, scheme: Scheme, anchors: Anchor[], of: string | null) =>
-    call<ScanOpen>("scan_map", { slug, scheme, anchors, of }),
-  scanForget: (slug: string) => call<ScanOpen>("scan_forget", { slug }),
+    call<ScanOpen>(svc.scan_map({ slug, scheme, anchors, of })),
+  scanForget: (slug: string) => call<ScanOpen>(svc.scan_forget({ slug })),
   /** The *go to daf* box. `null` where the scan does not carry it — never the
    * nearest page it does. */
   scanPageOf: (slug: string, written: string) =>
-    call<number | null>("scan_page_of", { slug, written }),
+    call<number | null>(svc.scan_page_of({ slug, written })),
   /** Ctrl+C on a page: the mareh makom, with no quote behind it. */
-  scanCopy: (slug: string, page: number) => call<Copied>("scan_copy", { slug, page }),
+  scanCopy: (slug: string, page: number) => call<Copied>(svc.scan_copy({ slug, page })),
 
   // --- reading a scan (W26) -----------------------------------------------
   /** How far this scan has been read, and what with. */
-  scanReading: (slug: string) => call<Reading>("scan_reading", { slug }),
+  scanReading: (slug: string) => call<Reading>(svc.scan_reading({ slug })),
   /** Hand over the glyphs of one page; the words are worked out in Rust. */
   scanReadPage: (
     slug: string,
@@ -1910,16 +1926,16 @@ export const api = {
     width: number,
     height: number,
     glyphs: Glyph[],
-  ) => call<Reading>("scan_read_page", { slug, page, width, height, glyphs }),
+  ) => call<Reading>(svc.scan_read_page({ slug, page, width, height, glyphs })),
   /** Hand over a picture of one page, for a page that carries no text.
    * Base64, and not a number array: three million boxed values per
    * multi-megabyte render was the IPC cost landing on the one background job
    * that promises never to block reading. */
   scanOcrPage: (slug: string, page: number, width: number, height: number, png: string) =>
-    call<Reading>("scan_ocr_page", { slug, page, width, height, png }),
+    call<Reading>(svc.scan_ocr_page({ slug, page, width, height, png })),
   /** What is on a page, for drawing a highlight over the photograph. */
   scanWords: (slug: string, page: number) =>
-    call<PageWords | null>("scan_words", { slug, page }),
+    call<PageWords | null>(svc.scan_words({ slug, page })),
   /** Correct a word by its ink, so the fix survives the page being read
    * again by something better. */
   /** Highlight a run of words on a page, by the ink they sit on (W24, W26).
@@ -1933,19 +1949,19 @@ export const api = {
     label?: string,
     colour?: string,
   ) =>
-    call<ScanMark[]>("scan_mark", {
+    call<ScanMark[]>(svc.scan_mark({
       slug,
       page,
       fromWord,
       toWord,
       label: label ?? null,
       colour: colour ?? null,
-    }),
-  scanMarks: (slug: string, page: number) => call<ScanMark[]>("scan_marks", { slug, page }),
+    })),
+  scanMarks: (slug: string, page: number) => call<ScanMark[]>(svc.scan_marks({ slug, page })),
   scanFix: (slug: string, page: number, word: number, says: string) =>
-    call<PageWords | null>("scan_fix", { slug, page, word, says }),
+    call<PageWords | null>(svc.scan_fix({ slug, page, word, says })),
   /** The results header's *not searchable yet* line. */
-  scanGap: () => call<Gap | null>("scan_gap"),
+  scanGap: () => call<Gap | null>(svc.scan_gap()),
 
   // --- searching (W14) ----------------------------------------------------
   find: (query: string, page: number) => call<Found>("find", { query, page }),
@@ -2001,35 +2017,35 @@ export const api = {
   copy: (from: string, to: string, fromChar: number, toChar: number | null, note?: string) =>
     call<Copied>("copy", { from, to, fromChar, toChar, note: note ?? null }),
   setCiteStyle: (style: CiteStyleName) =>
-    call<void>("set_cite_style", { style }),
+    call<void>(svc.set_cite_style({ style })),
 
   // --- the loopback (W16) -------------------------------------------------
-  ksavPresence: () => call<Presence>("ksav_presence"),
+  ksavPresence: () => call<Presence>(svc.ksav_presence()),
 
   // --- the buffer (W17) ---------------------------------------------------
   //
   // The window holds the text while it is being typed and Rust holds the file.
   // What the window never does is *write markup*: `sourceMarkup` comes from
   // `girsa-ksav`, the writer Ksav itself compiles.
-  buffers: () => call<string[]>("buffers"),
-  bufferOpen: (name: string) => call<Writing>("buffer_open", { name }),
-  bufferSave: (name: string, text: string) => call<string>("buffer_save", { name, text }),
+  buffers: () => call<string[]>(svc.buffers()),
+  bufferOpen: (name: string) => call<Writing>(svc.buffer_open({ name })),
+  bufferSave: (name: string, text: string) => call<string>(svc.buffer_save({ name, text })),
   /** Save under a new name. Refuses with `already-there` when something is
    * already at `to`, unless `over` says the reader has been asked. The check is
    * in Rust because the DOM is not the only caller. */
   bufferRename: (from: string, to: string, text: string, over: boolean) =>
-    call<string>("buffer_rename", { from, to, text, over }),
+    call<string>(svc.buffer_rename({ from, to, text, over })),
   /** Write a copy of the document into a folder the reader chose. The working
    * buffer stays where `buffers()` can find it. */
   bufferWriteTo: (name: string, text: string, into: string) =>
-    call<string>("buffer_write_to", { name, text, into }),
+    call<string>(svc.buffer_write_to({ name, text, into })),
   sourceMarkup: (from: string, to: string, fromChar: number, toChar: number | null) =>
-    call<string>("source_markup", { from, to, fromChar, toChar }),
-  bufferToKsav: (name: string, text: string) => call<void>("buffer_to_ksav", { name, text }),
+    call<string>(svc.source_markup({ from, to, fromChar, toChar })),
+  bufferToKsav: (name: string, text: string) => call<void>(svc.buffer_to_ksav({ name, text })),
   /** Straight into the open document, no clipboard. Only offered when
    * presence says it would land. */
   sendToKsav: (from: string, to: string, fromChar: number, toChar: number | null, note?: string) =>
-    call<Copied>("send_to_ksav", { from, to, fromChar, toChar, note: note ?? null }),
+    call<Copied>(svc.send_to_ksav({ from, to, fromChar, toChar, note: note ?? null })),
 
   // --- corrections (W20) --------------------------------------------------
   //
@@ -2043,20 +2059,20 @@ export const api = {
     now: string,
     kind: "ocr" | "girsa",
     note?: string,
-  ) => call<Fixed>("fix", { at, fromChar, toChar, now, kind, note: note ?? null }),
-  unfix: (at: string, patch: string) => call<Fixed>("unfix", { at, patch }),
-  setShowing: (showing: Showing) => call<void>("set_showing", { showing }),
-  fixes: (slug?: string) => call<PatchRow[]>("fixes", { slug: slug ?? null }),
+  ) => call<Fixed>(svc.fix({ at, fromChar, toChar, now, kind, note: note ?? null })),
+  unfix: (at: string, patch: string) => call<Fixed>(svc.unfix({ at, patch })),
+  setShowing: (showing: Showing) => call<void>(svc.set_showing({ showing })),
+  fixes: (slug?: string) => call<PatchRow[]>(svc.fixes({ slug: slug ?? null })),
 
   // --- the OCR queue (W21) ------------------------------------------------
   //
   // Written by `girsa-suspects`, a batch job that runs outside the window.
   // Nothing here applies anything: `suspectAt` says where the word is, and the
   // correction goes through `fix` like any other.
-  suspects: (limit: number) => call<SuspectRow[]>("suspects", { limit }),
-  suspectAt: (id: string, at: string) => call<Standing>("suspect_at", { id, at }),
+  suspects: (limit: number) => call<SuspectRow[]>(svc.suspects({ limit })),
+  suspectAt: (id: string, at: string) => call<Standing>(svc.suspect_at({ id, at })),
   suspectDecide: (id: string, decision: "dismissed" | "fixed") =>
-    call<void>("suspect_decide", { id, decision }),
+    call<void>(svc.suspect_decide({ id, decision })),
 
   // --- exporting a fixed sefer (W22) --------------------------------------
   //
@@ -2066,7 +2082,7 @@ export const api = {
   /** `into` is a folder the reader chose. Absent means *where the last one
    * went*, so the second export does not ask again. */
   exportSefer: (slug: string, format: "txt" | "docx", into?: string) =>
-    call<Written>("export_sefer", { slug, format, into: into ?? null }),
+    call<Written>(svc.export_sefer({ slug, format, into: into ?? null })),
 
   // --- the transmission chain (spec.md §8, W28) ---------------------------
   //
@@ -2075,8 +2091,8 @@ export const api = {
   // could disagree about that would be two answers to *how did this become
   // halacha*, and the shape of the answer is the whole claim.
   chainWalk: (at: string, direction: "forward" | "back", depth?: number) =>
-    call<Chain>("chain_walk", { at, direction, depth: depth ?? null }),
-  chainForks: (at: string) => call<Forked>("chain_forks", { at }),
+    call<Chain>(svc.chain_walk({ at, direction, depth: depth ?? null })),
+  chainForks: (at: string) => call<Forked>(svc.chain_forks({ at })),
 
   // --- links, and repairing them (W23) ------------------------------------
   //
@@ -2104,10 +2120,10 @@ export const api = {
     call<string | null>("pin_mefaresh", { at, work }),
   /** Which of your own documents cite a place — the drawer and the registry,
    * the same answer Ksav's panel gives. */
-  whoCites: (reference: string) => call<Cited>("who_cites", { reference }),
+  whoCites: (reference: string) => call<Cited>(svc.who_cites({ reference })),
   /** The citations in a piece of prose — only the certain ones, which is what
    * makes them safe to turn into links. */
-  linkify: (text: string) => call<LinkedRef[]>("linkify", { text }),
+  linkify: (text: string) => call<LinkedRef[]>(svc.linkify({ text })),
   /** What a press is bound to, by Rust's table — asked when a reader is about
    * to take keys another action holds, and nowhere else: the keydown path
    * resolves synchronously from the state's own copy of the bindings. */
@@ -2128,24 +2144,24 @@ export const api = {
   // from `links()` above, in the same list as Rashi and sorted by the same
   // rule. What is left is the writing side, and the two kinds of thing that
   // are not edges — marks and folders.
-  yours: (at: string) => call<Yours>("yours", { at }),
-  notes: () => call<NoteRow[]>("notes"),
+  yours: (at: string) => call<Yours>(svc.yours({ at })),
+  notes: () => call<NoteRow[]>(svc.notes()),
   noteWrite: (at: string, text: string, title?: string) =>
-    call<NoteRow>("note_write", { at, text, title: title ?? null }),
+    call<NoteRow>(svc.note_write({ at, text, title: title ?? null })),
   /** Clip the words you highlighted — or the line you are standing on — into
    * the notebook (#107). The offsets are the line's drawn characters, the same
    * ones `markHere` takes; the note that was written comes back. */
   clipHere: (at: string, span?: [number, number]) =>
-    call<NoteRow>("clip_here", {
+    call<NoteRow>(svc.clip_here({
       at,
       fromChar: span ? span[0] : null,
       toChar: span ? span[1] : null,
-    }),
-  noteRead: (note: string) => call<ParaRow[]>("note_read", { note }),
+    })),
+  noteRead: (note: string) => call<ParaRow[]>(svc.note_read({ note })),
   /** Where a citation in your own writing goes — the same landing a `girsa://`
    * link takes, resolved in Rust because which segments an address names is a
    * question about the corpus. */
-  citeOpen: (reference: string) => call<Asked>("cite_open", { reference }),
+  citeOpen: (reference: string) => call<Asked>(svc.cite_open({ reference })),
   /**
    * #63: the one box. Type a sefer and a place any way you like and either go
    * there or be shown the choice — the five shapes are why this is not
@@ -2186,38 +2202,38 @@ export const api = {
    */
   sheetOpen: (refs: string[]) => call<SourceSheet>("sheet_open", { refs }),
   noteEdit: (note: string, does: string, value?: string, text?: string) =>
-    call<ParaRow[]>("note_edit", {
+    call<ParaRow[]>(svc.note_edit({
       note,
       does,
       value: value ?? null,
       text: text ?? null,
-    }),
-  noteForget: (note: string) => call<boolean>("note_forget", { note }),
+    })),
+  noteForget: (note: string) => call<boolean>(svc.note_forget({ note })),
 
   markHere: (at: string, span?: [number, number], label?: string, colour?: string) =>
-    call<MarkRow>("mark_here", {
+    call<MarkRow>(svc.mark_here({
       at,
       fromChar: span ? span[0] : null,
       toChar: span ? span[1] : null,
       label: label ?? null,
       colour: colour ?? null,
-    }),
-  markForget: (mark: string) => call<boolean>("mark_forget", { mark }),
-  marksIn: (slug: string) => call<MarkRow[]>("marks_in", { slug }),
-  bookmarks: () => call<MarkRow[]>("bookmarks"),
+    })),
+  markForget: (mark: string) => call<boolean>(svc.mark_forget({ mark })),
+  marksIn: (slug: string) => call<MarkRow[]>(svc.marks_in({ slug })),
+  bookmarks: () => call<MarkRow[]>(svc.bookmarks()),
 
-  queryKeep: (name: string, typed: string) => call<QueryRow>("query_keep", { name, typed }),
-  queries: () => call<QueryRow[]>("queries"),
-  queryRecall: (name: string) => call<string>("query_recall", { name }),
-  queryForget: (name: string) => call<boolean>("query_forget", { name }),
+  queryKeep: (name: string, typed: string) => call<QueryRow>(svc.query_keep({ name, typed })),
+  queries: () => call<QueryRow[]>(svc.queries()),
+  queryRecall: (name: string) => call<string>(svc.query_recall({ name })),
+  queryForget: (name: string) => call<boolean>(svc.query_forget({ name })),
 
-  folders: () => call<FolderRow[]>("folders"),
+  folders: () => call<FolderRow[]>(svc.folders()),
   folderEdit: (name: string, does: "put" | "take-out", member: string, title?: string) =>
-    call<number>("folder_edit", { name, does, member, title: title ?? null }),
-  folderForget: (name: string) => call<boolean>("folder_forget", { name }),
+    call<number>(svc.folder_edit({ name, does, member, title: title ?? null })),
+  folderForget: (name: string) => call<boolean>(svc.folder_forget({ name })),
 
-  tags: () => call<TagRow[]>("tags"),
-  exportLayer: (into?: string) => call<string>("export_layer", { into: into ?? null }),
+  tags: () => call<TagRow[]>(svc.tags()),
+  exportLayer: (into?: string) => call<string>(svc.export_layer({ into: into ?? null })),
 };
 
 

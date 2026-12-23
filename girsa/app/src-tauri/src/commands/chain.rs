@@ -92,13 +92,20 @@ impl ForAWalk {
     }
 }
 
+service! {
+    chain_walk_service, "chain_walk", "chain",
+    call: chain_walk,
+    required { at: String, direction: String }
+    optional { depth: usize }
+    order { at, direction, depth }
+}
+
 /// How a line became halacha, or where a ruling came from (spec.md §8.1, §8.2).
 ///
 /// The walk is `girsa-link`'s and is the same one `girsa-chain` prints on a
 /// terminal. What this adds is nothing: if the panel and the tool could
 /// disagree about which hops are real, they would be two answers to one
 /// question, and the shape of the answer is the whole claim.
-#[tauri::command(async)]
 pub(crate) fn chain_walk(
     shared: tauri::State<'_, Shared>,
     at: String,
@@ -141,8 +148,15 @@ pub(crate) fn chain_walk(
     Ok(chain)
 }
 
+service! {
+    chain_forks_service, "chain_forks", "chain",
+    call: chain_forks,
+    required { at: String }
+    optional { }
+    order { at }
+}
+
 /// Where two rishonim read one gemara apart (spec.md §8.6).
-#[tauri::command(async)]
 pub(crate) fn chain_forks(
     shared: tauri::State<'_, Shared>,
     at: String,

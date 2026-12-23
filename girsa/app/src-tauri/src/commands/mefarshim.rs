@@ -23,8 +23,15 @@ use girsa_corpus::segment::SegmentId;
 // something about this line, and what?* Otzaria's model, and the reason the
 // split is untouched by any of it.
 
+service! {
+    mefarshim_service, "mefarshim", "mefarshim",
+    call: mefarshim,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 /// The mefarshim on one sefer, and what the reader has ticked.
-#[tauri::command(async)]
 pub(crate) fn mefarshim(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -88,6 +95,14 @@ fn mefarshim_of(state: &mut State, slug: &str) -> Result<Mefarshim, String> {
     ))
 }
 
+service! {
+    pair_alongside_service, "pair_alongside", "mefarshim",
+    call: pair_alongside,
+    required { slug: String, work: String, on: bool }
+    optional { }
+    order { slug, work, on }
+}
+
 /// Say — or unsay — that two seforim keep the same order (A6).
 ///
 /// > *"1, plus the user can add."*
@@ -100,7 +115,6 @@ fn mefarshim_of(state: &mut State, slug: &str) -> Result<Mefarshim, String> {
 /// Answers with the whole list, the same as `choose_mefaresh`: the window used
 /// to patch its own copy after a tick and that is how a list drifts from what
 /// Rust holds.
-#[tauri::command(async)]
 pub(crate) fn pair_alongside(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -113,11 +127,18 @@ pub(crate) fn pair_alongside(
     mefarshim_of(&mut state, &slug)
 }
 
+service! {
+    choose_mefaresh_service, "choose_mefaresh", "mefarshim",
+    call: choose_mefaresh,
+    required { slug: String, work: String, on: bool }
+    optional { }
+    order { slug, work, on }
+}
+
 /// Tick or untick one mefaresh, and answer with the whole list as it stands
 /// now.
 ///
 /// The **whole** list, not just the marked lines: see [`mefarshim_of`].
-#[tauri::command(async)]
 pub(crate) fn choose_mefaresh(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -128,6 +149,14 @@ pub(crate) fn choose_mefaresh(
     state.session.choose(&slug, &work, on);
     state.save();
     mefarshim_of(&mut state, &slug)
+}
+
+service! {
+    choose_the_usual_service, "choose_the_usual", "mefarshim",
+    call: choose_the_usual,
+    required { slug: String }
+    optional { }
+    order { slug }
 }
 
 /// Tick the mefarshim printed **on the page** with this sefer, in one gesture.
@@ -143,7 +172,6 @@ pub(crate) fn choose_mefaresh(
 ///
 /// **Ticks and never unticks.** A reader who has already opened Rashi and
 /// presses this wants Tosfos as well, not Rashi shut.
-#[tauri::command(async)]
 pub(crate) fn choose_the_usual(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -161,8 +189,15 @@ pub(crate) fn choose_the_usual(
     mefarshim_of(&mut state, &slug)
 }
 
+service! {
+    mefarshim_at_service, "mefarshim_at", "mefarshim",
+    call: mefarshim_at,
+    required { slug: String, at: String }
+    optional { }
+    order { slug, at }
+}
+
 /// Click a line: read the ticked mefarshim on it.
-#[tauri::command(async)]
 pub(crate) fn mefarshim_at(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -251,7 +286,14 @@ pub(crate) fn mefarshim_at(
 /// it used to live here, a policy number in the bridge with no test and no
 /// neighbour.
 
-#[tauri::command(async)]
+service! {
+    open_sefer_service, "open_sefer", "mefarshim",
+    call: open_sefer,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 pub(crate) fn open_sefer(shared: tauri::State<'_, Shared>, slug: String) -> Result<Text, String> {
     hold(&shared, &slug)?;
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
@@ -306,12 +348,19 @@ pub(crate) fn open_sefer(shared: tauri::State<'_, Shared>, slug: String) -> Resu
     })
 }
 
+service! {
+    sefer_lines_service, "sefer_lines", "mefarshim",
+    call: sefer_lines,
+    required { slug: String, from: usize, count: usize }
+    optional { }
+    order { slug, from, count }
+}
+
 /// More of a sefer, for a pane that has scrolled to the edge of what it holds.
 ///
 /// Clamped rather than refused: a pane asking past the end is a reader at the
 /// end of the sefer, and the honest answer is the last lines rather than an
 /// error.
-#[tauri::command(async)]
 pub(crate) fn sefer_lines(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -333,6 +382,14 @@ pub(crate) fn sefer_lines(
     ))
 }
 
+service! {
+    sefer_contents_service, "sefer_contents", "mefarshim",
+    call: sefer_contents,
+    required { slug: String }
+    optional { typed: String }
+    order { slug, typed }
+}
+
 /// The table of contents of a sefer (A3).
 ///
 /// > *"there should be a table of contents on the side for each sefer, so you
@@ -342,7 +399,6 @@ pub(crate) fn sefer_lines(
 /// headings — see `girsa_app::contents`, which holds the argument. Answered per
 /// sefer and per open, not per keystroke: the filter box in the window filters
 /// the list it already has, the way Otzaria's does.
-#[tauri::command(async)]
 pub(crate) fn sefer_contents(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -362,13 +418,20 @@ pub(crate) fn sefer_contents(
     })
 }
 
+service! {
+    sefer_index_of_service, "sefer_index_of", "mefarshim",
+    call: sefer_index_of,
+    required { slug: String, at: String }
+    optional { }
+    order { slug, at }
+}
+
 /// Where a segment sits in its sefer, counted from the start.
 ///
 /// What a pane asks when it is told to go to a line it has not loaded — a search
 /// hit, a link, a mefaresh's place. `None` is *this sefer does not have that
 /// segment*, which is a real answer and not an error: a link can point at a
 /// place a re-import moved, and W23's panel is where that gets repaired.
-#[tauri::command(async)]
 pub(crate) fn sefer_index_of(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -379,6 +442,14 @@ pub(crate) fn sefer_index_of(
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let sefer = state.sefer(&slug)?;
     Ok(sefer.position_of(&at))
+}
+
+service! {
+    sefer_indices_of_service, "sefer_indices_of", "mefarshim",
+    call: sefer_indices_of,
+    required { slug: String, ats: Vec<String> }
+    optional { }
+    order { slug, ats }
 }
 
 /// The same question about many segments at once.
@@ -409,7 +480,6 @@ pub(crate) fn sefer_index_of(
 /// # Errors
 ///
 /// If there is no shelf, or the sefer will not read.
-#[tauri::command(async)]
 pub(crate) fn sefer_indices_of(
     shared: tauri::State<'_, Shared>,
     slug: String,

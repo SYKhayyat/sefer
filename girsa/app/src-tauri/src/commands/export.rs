@@ -12,6 +12,14 @@ use girsa_app::view::Written;
 
 use crate::{Shared, State};
 
+service! {
+    export_sefer_service, "export_sefer", "export",
+    call: export_sefer,
+    required { slug: String, format: String }
+    optional { into: String }
+    order { slug, format, into }
+}
+
 /// Write a sefer out with your corrections in it, into a folder you chose.
 ///
 /// # It used to choose for you
@@ -29,7 +37,6 @@ use crate::{Shared, State};
 /// *the last one you chose*, and failing that the old default — so the second
 /// export does not ask again and a reader who never opens the dialog is exactly
 /// where they were.
-#[tauri::command(async)]
 pub(crate) fn export_sefer(
     shared: tauri::State<'_, Shared>,
     slug: String,

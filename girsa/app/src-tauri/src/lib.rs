@@ -42,9 +42,13 @@
 //! What this does **not** change is that the state is one `Mutex`, so two
 //! commands still take their turn. It changes which thread waits.
 
+#[macro_use]
+mod service_macro;
+
 mod clipboard;
 mod commands;
 mod post;
+pub(crate) mod services;
 mod state;
 
 pub(crate) use state::{
@@ -66,13 +70,33 @@ pub(crate) type Shared = Mutex<State>;
 #[cfg(test)]
 mod adapter_tests;
 
-use commands::proof::{proof_page, set_proof_level};
 use commands::search::open_corpus;
 use commands::shelf::{
     add_mine, book_details, book_note, companions, recent, search, set_book_font, set_book_look,
     shelf_make, shelf_pin, shelf_put_shelf, shelf_put_work, shelf_rename, shelf_reset, shelf_tree,
     shelf_works, titles,
 };
+
+/// Call a migrated command by name — every family on the service registry, in
+/// one command.
+///
+/// The same shape Ksav's desktop shell gives its engine: the frontend passes a
+/// service name and the JSON object of arguments, and this looks the name up in
+/// [`services::SERVICES`]. The per-command `#[tauri::command]` wrappers for a
+/// migrated family are gone with their `generate_handler!` rows; adding the
+/// next command to that family is one `service!` declaration, not a second list
+/// here that can be forgotten.
+///
+/// `#[tauri::command(async)]` for the reason every command in this shell uses
+/// it: the blocking pool, not the thread that draws the window.
+#[tauri::command(async)]
+fn girsa_call(
+    shared: tauri::State<'_, Shared>,
+    name: String,
+    input: String,
+) -> Result<String, String> {
+    services::call(&name, shared, &input)
+}
 
 #[tauri::command(async)]
 fn state(shared: tauri::State<'_, Shared>) -> Result<girsa_app::view::Opening, String> {
@@ -406,6 +430,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            girsa_call,
             state,
             commands::nav::nav_ask,
             commands::nav::sheet_open,
@@ -413,31 +438,6 @@ pub fn run() {
             search,
             recent,
             companions,
-            commands::mefarshim::mefarshim,
-            commands::mefarshim::choose_mefaresh,
-            commands::mefarshim::choose_the_usual,
-            commands::mefarshim::pair_alongside,
-            commands::mefarshim::mefarshim_at,
-            commands::mefarshim::open_sefer,
-            commands::mefarshim::sefer_lines,
-            commands::mefarshim::sefer_index_of,
-            commands::mefarshim::sefer_indices_of,
-            commands::panes::open_tab,
-            commands::panes::start_page,
-            commands::panes::set_start_page,
-            commands::mefarshim::sefer_contents,
-            commands::panes::open_set,
-            commands::scans::scan,
-            commands::scans::scan_at,
-            commands::scans::scan_map,
-            commands::scans::scan_reading,
-            commands::scans::scan_read_page,
-            commands::scans::scan_ocr_page,
-            commands::scans::scan_words,
-            commands::scans::scan_fix,
-            commands::scans::scan_mark,
-            commands::scans::scan_marks,
-            commands::scans::scan_gap,
             commands::lane::lane_state,
             commands::lane::lane_ask,
             commands::lane::lane_set,
@@ -446,29 +446,6 @@ pub fn run() {
             commands::lane::lane_choose,
             commands::lane::lane_embed,
             commands::lane::lane_stop,
-            commands::scans::scan_forget,
-            commands::scans::scan_page_of,
-            commands::scans::scan_copy,
-            commands::panes::split,
-            commands::panes::close_pane,
-            commands::panes::move_pane,
-            commands::panes::close_tab,
-            commands::panes::focus,
-            commands::panes::set_follows,
-            commands::panes::set_ratio,
-            commands::panes::turn_split,
-            commands::panes::swap_split,
-            commands::panes::move_tab,
-            commands::panes::set_pointing,
-            commands::panes::keep_mefarshim,
-            commands::panes::forget_mefarshim,
-            commands::people::commentators,
-            commands::luach::set_shemos,
-            commands::luach::set_day_turns_at,
-            commands::luach::luach,
-            commands::luach::convert_date,
-            proof_page,
-            set_proof_level,
             commands::reading::sefer_find,
             commands::reading::sefer_word,
             commands::reading::sefer_said,
@@ -476,13 +453,6 @@ pub fn run() {
             commands::reading::sefer_sheet,
             commands::reading::sefer_sheet_range,
             commands::reading::link_words,
-            commands::desks::desks,
-            commands::desks::desk_keep,
-            commands::desks::desk_open,
-            commands::desks::desk_forget,
-            commands::updates::check_for_update,
-            commands::updates::open_releases,
-            commands::report::save_report,
             commands::settings::set_language,
             commands::settings::set_interface,
             commands::settings::settings,
@@ -491,8 +461,6 @@ pub fn run() {
             commands::settings::what_key,
             commands::settings::set_text_size,
             commands::settings::set_mefarshim_size,
-            commands::following::moved,
-            commands::following::pick,
             shelf_tree,
             shelf_works,
             titles,
@@ -518,55 +486,12 @@ pub fn run() {
             commands::search::find_scope_folder,
             commands::search::find_scope_drop,
             commands::ksav::copy,
-            commands::cite::set_cite_style,
-            commands::cite::ksav_presence,
-            commands::cite::send_to_ksav,
-            commands::buffer::buffers,
-            commands::buffer::buffer_open,
-            commands::buffer::buffer_save,
-            commands::buffer::buffer_rename,
-            commands::buffer::buffer_write_to,
-            commands::buffer::source_markup,
-            commands::buffer::buffer_to_ksav,
-            commands::cite::who_cites,
-            commands::cite::linkify,
-            commands::cite::cite_open,
-            commands::corrections::fix,
-            commands::corrections::unfix,
-            commands::corrections::set_showing,
-            commands::corrections::fixes,
-            commands::chain::chain_walk,
-            commands::chain::chain_forks,
-            commands::queue::suspects,
-            commands::queue::suspect_at,
-            commands::queue::suspect_decide,
-            commands::export::export_sefer,
             commands::links::links,
             commands::links::link_repair,
             commands::links::link_reanchor,
             commands::links::link_draw,
             commands::links::link_pin,
             commands::links::pin_mefaresh,
-            commands::yours::yours,
-            commands::yours::notes,
-            commands::yours::note_write,
-            commands::yours::clip_here,
-            commands::yours::note_read,
-            commands::yours::note_edit,
-            commands::yours::note_forget,
-            commands::yours::mark_here,
-            commands::yours::mark_forget,
-            commands::yours::marks_in,
-            commands::yours::bookmarks,
-            commands::questions::query_keep,
-            commands::questions::queries,
-            commands::questions::query_recall,
-            commands::questions::query_forget,
-            commands::questions::folders,
-            commands::questions::folder_edit,
-            commands::questions::folder_forget,
-            commands::questions::tags,
-            commands::questions::export_layer,
         ])
         // `build` and then `run(callback)`, where it used to be `run(context)`.
         //

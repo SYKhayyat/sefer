@@ -911,6 +911,7 @@ jobs:
 
       - name: The command surface is the same on both sides
         run: |
+          node app/tools/emit-services.mjs --check
           node tools/commands.mjs --self-test
           node tools/commands.mjs
         working-directory: girsa

@@ -14,6 +14,14 @@ use girsa_search::chips::Chips;
 
 use crate::{Shared, State};
 
+service! {
+    query_keep_service, "query_keep", "questions",
+    call: query_keep,
+    required { name: String, typed: String }
+    optional { }
+    order { name, typed }
+}
+
 /// Keep the question you just asked.
 ///
 /// The chips are saved as the `chip → key` pairs the row itself sends, so
@@ -21,7 +29,6 @@ use crate::{Shared, State};
 /// saved as the seforim it comes to — a scope narrowed by three clicks comes
 /// back as one clause over the same seforim, which matches the same segments
 /// and no longer remembers the three clicks. Said here rather than discovered.
-#[tauri::command(async)]
 pub(crate) fn query_keep(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -56,8 +63,15 @@ pub(crate) fn query_keep(
     })
 }
 
+service! {
+    queries_service, "queries", "questions",
+    call: queries,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// The questions you have kept.
-#[tauri::command(async)]
 pub(crate) fn queries(shared: tauri::State<'_, Shared>) -> Result<Vec<QueryRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
@@ -73,11 +87,18 @@ pub(crate) fn queries(shared: tauri::State<'_, Shared>) -> Result<Vec<QueryRow>,
         .collect())
 }
 
+service! {
+    query_recall_service, "query_recall", "questions",
+    call: query_recall,
+    required { name: String }
+    optional { }
+    order { name }
+}
+
 /// Ask one again: set the chips and the scope back, and hand over the line.
 ///
 /// The line comes back rather than being searched here, because what goes in
 /// the box is the window's business and *what the chips are* is not.
-#[tauri::command(async)]
 pub(crate) fn query_recall(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -112,8 +133,15 @@ pub(crate) fn query_recall(
     Ok(held.typed)
 }
 
+service! {
+    query_forget_service, "query_forget", "questions",
+    call: query_forget,
+    required { name: String }
+    optional { }
+    order { name }
+}
+
 /// Forget a saved query — and its seat in any folder that held it.
-#[tauri::command(async)]
 pub(crate) fn query_forget(shared: tauri::State<'_, Shared>, name: String) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let mut shelf = state.shelf_mut()?;
@@ -123,8 +151,15 @@ pub(crate) fn query_forget(shared: tauri::State<'_, Shared>, name: String) -> Re
         .is_some())
 }
 
+service! {
+    folders_service, "folders", "questions",
+    call: folders,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// Your chaburah folders.
-#[tauri::command(async)]
 pub(crate) fn folders(shared: tauri::State<'_, Shared>) -> Result<Vec<FolderRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
@@ -170,9 +205,16 @@ pub(crate) fn folders(shared: tauri::State<'_, Shared>) -> Result<Vec<FolderRow>
         .collect())
 }
 
+service! {
+    folder_edit_service, "folder_edit", "questions",
+    call: folder_edit,
+    required { name: String, does: String, member: String }
+    optional { title: String }
+    order { name, title, does, member }
+}
+
 /// Put something in a folder, or take it out. The folder is made if it is not
 /// there yet.
-#[tauri::command(async)]
 pub(crate) fn folder_edit(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -209,9 +251,16 @@ pub(crate) fn folder_edit(
     Ok(held)
 }
 
+service! {
+    folder_forget_service, "folder_forget", "questions",
+    call: folder_forget,
+    required { name: String }
+    optional { }
+    order { name }
+}
+
 /// Throw a folder away. What was in it is untouched — it held members, not
 /// copies.
-#[tauri::command(async)]
 pub(crate) fn folder_forget(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -224,8 +273,15 @@ pub(crate) fn folder_forget(
         .map_err(|e| e.to_string())
 }
 
+service! {
+    tags_service, "tags", "questions",
+    call: tags,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// Every tag across your whole layer.
-#[tauri::command(async)]
 pub(crate) fn tags(shared: tauri::State<'_, Shared>) -> Result<Vec<TagRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
@@ -236,11 +292,18 @@ pub(crate) fn tags(shared: tauri::State<'_, Shared>) -> Result<Vec<TagRow>, Stri
         .collect())
 }
 
+service! {
+    export_layer_service, "export_layer", "questions",
+    call: export_layer,
+    required { }
+    optional { into: String }
+    order { into }
+}
+
 /// Write your whole layer out somewhere, as plain files.
 ///
 /// Into `personal/exports/` by default, the way a corrected sefer goes out
 /// (W22): the files are the point and where they land is not.
-#[tauri::command(async)]
 pub(crate) fn export_layer(
     shared: tauri::State<'_, Shared>,
     into: Option<String>,

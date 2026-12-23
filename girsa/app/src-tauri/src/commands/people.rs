@@ -9,9 +9,16 @@ use girsa_app::view::CommentatorsView;
 
 use crate::{Shared, State};
 
+service! {
+    commentators_service, "commentators", "people",
+    call: commentators,
+    required { }
+    optional { typed: String }
+    order { typed }
+}
+
 /// Every commentator the catalogue names, in chronological order with the
 /// undated last, and the counts of what the register cannot place.
-#[tauri::command(async)]
 pub(crate) fn commentators(
     shared: tauri::State<'_, Shared>,
     typed: Option<String>,

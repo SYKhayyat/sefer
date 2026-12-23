@@ -87,9 +87,22 @@ set_marked() {
 # The **directory**, not one file. #68 began moving commands out of `lib.rs`, and
 # `grep` over that file alone would have counted 138 while the tree had 139 — the
 # same shape as the paragraph above, one split later (#72).
-set_marked commands       "$(find app/src-tauri/src -name '*.rs' -print0 \
-                             | xargs -0 grep -hcE '^[[:space:]]*#\[tauri::command' \
-                             | awk '{n += $1} END {print n + 0}')"
+# Two sets now, one surface. Commands migrated onto the service registry lose
+# their `#[tauri::command]` attribute and gain one `service!` declaration beside
+# the function; `girsa_call` is the registry's one transport command and is not
+# a command of the window's surface, so it is not counted either.
+set_marked commands       "$(
+                               tauri="$(find app/src-tauri/src -name '*.rs' -print0 \
+                                 | xargs -0 grep -hcE '^[[:space:]]*#\[tauri::command' \
+                                 | awk '{n += $1} END {print n + 0}')"
+                               if grep -qE 'fn girsa_call\(' app/src-tauri/src/lib.rs 2>/dev/null; then
+                                 tauri=$((tauri - 1))
+                               fi
+                               services="$(find app/src-tauri/src -name '*.rs' -print0 \
+                                 | xargs -0 grep -hcE '^[[:space:]]*service![[:space:]]*\{' \
+                                 | awk '{n += $1} END {print n + 0}')"
+                               echo $((tauri + services))
+                             )"
 # The **directory**, for the reason `commands` above took it: after #68 the shell is
 # twenty-odd files under `app/src-tauri/src`, and a count of `lib.rs` alone answered a
 # question about one file while the README asked about the shell.

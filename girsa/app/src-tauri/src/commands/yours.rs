@@ -23,8 +23,15 @@ use girsa_corpus::segment::SegmentId;
 
 use crate::{hold, searchable, Shared, State};
 
+service! {
+    yours_service, "yours", "yours",
+    call: yours,
+    required { at: String }
+    optional { }
+    order { at }
+}
+
 /// What you have on the line you are standing on.
-#[tauri::command(async)]
 pub(crate) fn yours(shared: tauri::State<'_, Shared>, at: String) -> Result<Yours, String> {
     let at: SegmentId = at.parse().map_err(|e| format!("{e}"))?;
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
@@ -62,8 +69,15 @@ pub(crate) fn yours(shared: tauri::State<'_, Shared>, at: String) -> Result<Your
     })
 }
 
+service! {
+    notes_service, "notes", "yours",
+    call: notes,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// Every note you have, most recently touched first.
-#[tauri::command(async)]
 pub(crate) fn notes(shared: tauri::State<'_, Shared>) -> Result<Vec<NoteRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
@@ -72,8 +86,15 @@ pub(crate) fn notes(shared: tauri::State<'_, Shared>) -> Result<Vec<NoteRow>, St
     Ok(rows)
 }
 
+service! {
+    note_write_service, "note_write", "yours",
+    call: note_write,
+    required { at: String, text: String }
+    optional { title: String }
+    order { at, title, text }
+}
+
 /// Write a note about where you are standing. The three-second one.
-#[tauri::command(async)]
 pub(crate) fn note_write(
     shared: tauri::State<'_, Shared>,
     at: String,
@@ -93,6 +114,14 @@ pub(crate) fn note_write(
     Ok(NoteRow::of(&note))
 }
 
+service! {
+    clip_here_service, "clip_here", "yours",
+    call: clip_here,
+    required { at: String }
+    optional { from_char: usize, to_char: usize }
+    order { at, from_char, to_char }
+}
+
 /// Clip the highlighted words — or the line you are standing on — into the
 /// notebook (#107).
 ///
@@ -100,7 +129,6 @@ pub(crate) fn note_write(
 /// `mark_here` takes. The clip becomes a note anchored here, its body the words
 /// clipped; when words were highlighted they are also marked, so what was
 /// clipped stays lit in the sefer.
-#[tauri::command(async)]
 pub(crate) fn clip_here(
     shared: tauri::State<'_, Shared>,
     at: String,
@@ -136,8 +164,15 @@ pub(crate) fn clip_here(
     Ok(NoteRow::of(&note))
 }
 
+service! {
+    note_read_service, "note_read", "yours",
+    call: note_read,
+    required { note: String }
+    optional { }
+    order { note }
+}
+
 /// One note, paragraph by paragraph, for editing it.
-#[tauri::command(async)]
 pub(crate) fn note_read(
     shared: tauri::State<'_, Shared>,
     note: String,
@@ -158,6 +193,14 @@ pub(crate) fn note_read(
         .collect())
 }
 
+service! {
+    note_edit_service, "note_edit", "yours",
+    call: note_edit,
+    required { note: String, does: String }
+    optional { value: String, text: String }
+    order { note, does, value, text }
+}
+
 /// Change a note: a paragraph's words, another paragraph, one taken out, a tag,
 /// an anchor.
 ///
@@ -168,7 +211,6 @@ pub(crate) fn note_read(
 /// Every one of these writes the whole note back, and none of them renumbers a
 /// paragraph: a paragraph put in the middle mints a child ordinal (spec.md §3),
 /// so an id the window is holding is still the id it was holding.
-#[tauri::command(async)]
 pub(crate) fn note_edit(
     shared: tauri::State<'_, Shared>,
     note: String,
@@ -261,9 +303,16 @@ pub(crate) fn note_edit(
     Ok(rows)
 }
 
+service! {
+    note_forget_service, "note_forget", "yours",
+    call: note_forget,
+    required { note: String }
+    optional { }
+    order { note }
+}
+
 /// Throw a note away — the file, the sefer, the catalogue line, and its seat
 /// in any folder that held it. `false` when there was no such note.
-#[tauri::command(async)]
 pub(crate) fn note_forget(shared: tauri::State<'_, Shared>, note: String) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let (slug, gone) = {
@@ -281,11 +330,18 @@ pub(crate) fn note_forget(shared: tauri::State<'_, Shared>, note: String) -> Res
     Ok(gone)
 }
 
+service! {
+    mark_here_service, "mark_here", "yours",
+    call: mark_here,
+    required { at: String }
+    optional { from_char: usize, to_char: usize, label: String, colour: String }
+    order { at, from_char, to_char, label, colour }
+}
+
 /// Highlight some words, or mark the place.
 ///
 /// The words are read out of the line as the pane drew it and stored with the
 /// mark, because an offset is not a place (`girsa_corpus::span`).
-#[tauri::command(async)]
 pub(crate) fn mark_here(
     shared: tauri::State<'_, Shared>,
     at: String,
@@ -340,8 +396,15 @@ pub(crate) fn mark_here(
     Ok(MarkRow::of(&girsa_app::Marked { mark: held, placed }))
 }
 
+service! {
+    mark_forget_service, "mark_forget", "yours",
+    call: mark_forget,
+    required { mark: String }
+    optional { }
+    order { mark }
+}
+
 /// Take a mark back.
-#[tauri::command(async)]
 pub(crate) fn mark_forget(shared: tauri::State<'_, Shared>, mark: String) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let mut shelf = state.shelf_mut()?;
@@ -349,6 +412,14 @@ pub(crate) fn mark_forget(shared: tauri::State<'_, Shared>, mark: String) -> Res
         .marks_mut()
         .remove(&girsa_note::MarkId::from(mark))
         .map_err(|e| e.to_string())
+}
+
+service! {
+    marks_in_service, "marks_in", "yours",
+    call: marks_in,
+    required { slug: String }
+    optional { }
+    order { slug }
 }
 
 /// Every mark in one sefer, placed against the lines as the pane draws them.
@@ -372,7 +443,6 @@ pub(crate) fn mark_forget(shared: tauri::State<'_, Shared>, mark: String) -> Res
 /// The order is the fix. Ask which places carry a mark, and render those. A
 /// reader has a handful of highlights in a sefer, not one per line, so the work
 /// is now proportional to the answer rather than to the sefer.
-#[tauri::command(async)]
 pub(crate) fn marks_in(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -427,8 +497,15 @@ pub(crate) fn marks_in(
         .collect())
 }
 
+service! {
+    bookmarks_service, "bookmarks", "yours",
+    call: bookmarks,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// Every bookmark, most recent first — the *take me back* list.
-#[tauri::command(async)]
 pub(crate) fn bookmarks(shared: tauri::State<'_, Shared>) -> Result<Vec<MarkRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;

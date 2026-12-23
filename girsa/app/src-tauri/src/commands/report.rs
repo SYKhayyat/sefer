@@ -12,7 +12,14 @@ pub(crate) struct SavedReport {
     version: String,
 }
 
-#[tauri::command(async)]
+service! {
+    save_report_service, "save_report", "report",
+    call: save_report,
+    required { content: String }
+    optional { }
+    order { content }
+}
+
 pub(crate) fn save_report(
     shared: tauri::State<'_, Shared>,
     content: String,

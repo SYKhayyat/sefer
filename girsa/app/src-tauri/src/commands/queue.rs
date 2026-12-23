@@ -11,12 +11,19 @@ use girsa_corpus::segment::SegmentId;
 
 use crate::{personal_of, Shared, State};
 
+service! {
+    suspects_service, "suspects", "queue",
+    call: suspects,
+    required { limit: usize }
+    optional { }
+    order { limit }
+}
+
 /// The next candidates to review, best first.
 ///
 /// Re-read from disk every time: `girsa-suspects` is a batch job that runs
 /// outside this window, and a queue held in memory would be the one from
 /// before it ran.
-#[tauri::command(async)]
 pub(crate) fn suspects(
     shared: tauri::State<'_, Shared>,
     limit: usize,
@@ -62,6 +69,14 @@ pub(crate) fn suspects(
     Ok(rows)
 }
 
+service! {
+    suspect_at_service, "suspect_at", "queue",
+    call: suspect_at,
+    required { id: String, at: String }
+    optional { }
+    order { id, at }
+}
+
 /// Open a candidate: where its word sits in the segment the queue named.
 ///
 /// Two kinds of place, because the queue ranks words off both kinds of sefer.
@@ -73,7 +88,6 @@ pub(crate) fn suspects(
 /// empty string and every candidate on a scan answered *that word is not in
 /// that line any more*. The words of a page are in the reading, and the
 /// correction is by ink, so a page takes the other branch end to end.
-#[tauri::command(async)]
 pub(crate) fn suspect_at(
     shared: tauri::State<'_, Shared>,
     id: String,
@@ -182,11 +196,18 @@ pub(crate) fn suspect_at(
     })
 }
 
+service! {
+    suspect_decide_service, "suspect_decide", "queue",
+    call: suspect_decide,
+    required { id: String, decision: String }
+    optional { }
+    order { id, decision }
+}
+
 /// Say what was done about a candidate: corrected, or not an error.
 ///
 /// Recorded so the batch job does not ask again — never so that anything is
 /// applied. The correction itself, if there is one, went through `fix`.
-#[tauri::command(async)]
 pub(crate) fn suspect_decide(
     shared: tauri::State<'_, Shared>,
     id: String,

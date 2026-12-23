@@ -9,7 +9,14 @@ use std::sync::Arc;
 
 use crate::{Shared, State};
 
-#[tauri::command(async)]
+service! {
+    check_for_update_service, "check_for_update", "updates",
+    call: check_for_update,
+    required { }
+    optional { }
+    order {  }
+}
+
 pub(crate) fn check_for_update(
     shared: tauri::State<'_, Shared>,
 ) -> Result<girsa_app::newer::Newer, String> {
@@ -24,12 +31,19 @@ pub(crate) fn check_for_update(
         .map_err(|e| girsa_app::trouble::refuse(girsa_app::trouble::Code::Offline, e.to_string()))
 }
 
+service! {
+    open_releases_service, "open_releases", "updates",
+    bare: open_releases,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// Open the releases page on the machine's own browser.
 ///
 /// No argument, on purpose: [`girsa_app::newer::open_releases`] opens one
 /// address, compiled in. A command that opened whatever URL it was handed is a
 /// command that opens whatever a bug hands it.
-#[tauri::command(async)]
 pub(crate) fn open_releases() -> Result<(), String> {
     girsa_app::newer::open_releases()
         .map_err(|e| girsa_app::trouble::refuse(girsa_app::trouble::Code::Offline, e.to_string()))

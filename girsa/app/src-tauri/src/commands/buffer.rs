@@ -12,13 +12,27 @@ use girsa_corpus::segment::SegmentId;
 
 use crate::{buffer_said, personal_of, Shared, State};
 
-#[tauri::command(async)]
+service! {
+    buffers_service, "buffers", "buffer",
+    call: buffers,
+    required { }
+    optional { }
+    order {  }
+}
+
 pub(crate) fn buffers(shared: tauri::State<'_, Shared>) -> Result<Vec<String>, String> {
     let personal = personal_of(&shared)?;
     girsa_desk::Buffer::list(&personal).map_err(buffer_said)
 }
 
-#[tauri::command(async)]
+service! {
+    buffer_open_service, "buffer_open", "buffer",
+    call: buffer_open,
+    required { name: String }
+    optional { }
+    order { name }
+}
+
 pub(crate) fn buffer_open(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -33,7 +47,14 @@ pub(crate) fn buffer_open(
     })
 }
 
-#[tauri::command(async)]
+service! {
+    buffer_save_service, "buffer_save", "buffer",
+    call: buffer_save,
+    required { name: String, text: String }
+    optional { }
+    order { name, text }
+}
+
 pub(crate) fn buffer_save(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -47,6 +68,14 @@ pub(crate) fn buffer_save(
         .map_err(buffer_said)?
         .display()
         .to_string())
+}
+
+service! {
+    buffer_rename_service, "buffer_rename", "buffer",
+    call: buffer_rename,
+    required { from: String, to: String, text: String, over: bool }
+    optional { }
+    order { from, to, text, over }
 }
 
 /// Save a document under a new name, refusing to land on one already in use.
@@ -74,7 +103,6 @@ pub(crate) fn buffer_save(
 ///
 /// If either name is not a name, something is already at the new one and `over`
 /// was not set, or the personal layer will not take the write.
-#[tauri::command(async)]
 pub(crate) fn buffer_rename(
     shared: tauri::State<'_, Shared>,
     from: String,
@@ -103,6 +131,14 @@ pub(crate) fn buffer_rename(
         .to_string())
 }
 
+service! {
+    buffer_write_to_service, "buffer_write_to", "buffer",
+    call: buffer_write_to,
+    required { name: String, text: String, into: String }
+    optional { }
+    order { name, text, into }
+}
+
 /// Write the document out into a folder the reader chose.
 ///
 /// The other half of *"send to ksav and export dont let you pick a folder"*.
@@ -114,7 +150,6 @@ pub(crate) fn buffer_rename(
 /// # Errors
 ///
 /// If the folder will not take the file, or the name is not one.
-#[tauri::command(async)]
 pub(crate) fn buffer_write_to(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -154,13 +189,20 @@ pub(crate) fn buffer_write_to(
     Ok(path.display().to_string())
 }
 
+service! {
+    source_markup_service, "source_markup", "buffer",
+    call: source_markup,
+    required { from: String, from_char: usize }
+    optional { to: String, to_char: usize }
+    order { from, to, from_char, to_char }
+}
+
 /// The markup for a selection, ready to go into the buffer.
 ///
 /// **The window does not build this string.** It is `girsa-ksav`'s, the writer
 /// Ksav itself compiles — a second one written in TypeScript is precisely the
 /// drift spec.md §10.3 forbids, and it would show up as documents that differ
 /// depending on which end wrote them.
-#[tauri::command(async)]
 pub(crate) fn source_markup(
     shared: tauri::State<'_, Shared>,
     from: String,
@@ -192,12 +234,19 @@ pub(crate) fn source_markup(
     ))
 }
 
+service! {
+    buffer_to_ksav_service, "buffer_to_ksav", "buffer",
+    call: buffer_to_ksav,
+    required { name: String, text: String }
+    optional { }
+    order { name, text }
+}
+
 /// Hand the whole buffer to the real Ksav (spec.md §10.3 — *open the real Ksav
 /// editor here*).
 ///
 /// It is saved first, so what Ksav is given and what is on disk are the same
 /// words, and only offered when presence says Ksav would take it.
-#[tauri::command(async)]
 pub(crate) fn buffer_to_ksav(
     shared: tauri::State<'_, Shared>,
     name: String,

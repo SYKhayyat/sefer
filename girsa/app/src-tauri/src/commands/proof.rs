@@ -9,8 +9,15 @@ use crate::state::State;
 use crate::Shared;
 use girsa_app::view::ProofPage;
 
+service! {
+    proof_page_service, "proof_page", "proof",
+    call: proof_page,
+    required { slug: String, page: u32 }
+    optional { }
+    order { slug, page }
+}
+
 /// One page's proof level and the book's aggregate.
-#[tauri::command(async)]
 pub(crate) fn proof_page(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -22,8 +29,15 @@ pub(crate) fn proof_page(
     girsa_app::proof::page(&state.proof_levels, &slug, page, pages).map_err(|e| e.to_string())
 }
 
+service! {
+    set_proof_level_service, "set_proof_level", "proof",
+    call: set_proof_level,
+    required { slug: String, page: u32, level: u8 }
+    optional { }
+    order { slug, page, level }
+}
+
 /// Set or clear one page's proof level and hand back the page and aggregate.
-#[tauri::command(async)]
 pub(crate) fn set_proof_level(
     shared: tauri::State<'_, Shared>,
     slug: String,
