@@ -338,10 +338,17 @@ export class ShelfView {
 
   /** Read the tree again and redraw — after an edit, or after a file drop. */
   async refresh(): Promise<void> {
-    this.branches = await api.shelfTree();
-    if (!this.chosen) this.chosen = this.branches[0]?.key ?? "";
-    this.drawTree();
-    await this.drawList();
+    try {
+      this.branches = await api.shelfTree();
+      if (!this.chosen) this.chosen = this.branches[0]?.key ?? "";
+      this.drawTree();
+      await this.drawList();
+    } catch (e) {
+      // Opening the bookcase and failing to read the shelf was an unhandled
+      // rejection: the panel opened blank, or kept the previous tree, and said
+      // nothing anywhere.
+      sayTrouble(this.note, e, "read_shelf");
+    }
   }
 
   // --- the shelves ---------------------------------------------------------

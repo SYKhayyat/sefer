@@ -808,18 +808,25 @@ async function whenDropped(paths: string[]): Promise<void> {
  * nothing being read.
  */
 async function openSeferAt(slug: string, where: Where = "tab"): Promise<void> {
-  const open = tab();
-  const focused = open?.panes.find((pane) => pane.id === open.focused)?.id ?? null;
-  const goes = landing(where, focused);
-  if (goes !== "tab") {
-    await openBeside(goes.beside, [slug]);
-    return;
+  try {
+    const open = tab();
+    const focused = open?.panes.find((pane) => pane.id === open.focused)?.id ?? null;
+    const goes = landing(where, focused);
+    if (goes !== "tab") {
+      await openBeside(goes.beside, [slug]);
+      return;
+    }
+    // `＋` said *a new tab*, so it makes one — even for a sefer already open. See
+    // `Workspace::open_again`: going to the open one is right for a click on a
+    // shelf row and wrong for the one control named after making a tab.
+    await api.openTab(slug, where === "newTab");
+    await reload();
+  } catch (e) {
+    // Every caller here is a click or a picker, and none of them awaited this:
+    // a refused open was an unhandled rejection with nothing on screen.
+    const t = trouble(e, "general");
+    announce(t.said, true, t.detail);
   }
-  // `＋` said *a new tab*, so it makes one — even for a sefer already open. See
-  // `Workspace::open_again`: going to the open one is right for a click on a
-  // shelf row and wrong for the one control named after making a tab.
-  await api.openTab(slug, where === "newTab");
-  await reload();
 }
 
 async function reload(): Promise<void> {
@@ -1221,19 +1228,26 @@ async function openBeside(
   seforim: string[],
   onOpened: (pane: PaneId, slug: string) => void = () => {},
 ): Promise<void> {
-  let from = id;
-  for (const slug of seforim) {
-    const opened = await api.split(from, "vertical", slug, true);
-    if (opened === null) break;
-    // Each pane follows the sefer the reader is actually reading, not the
-    // mefaresh that happens to be beside it — `workspace::split` follows the
-    // pane it was split from, which for the second mefaresh onward is the first
-    // mefaresh. Every commentary keeps step with the daf.
-    if (from !== id) await api.setFollows(opened, id);
-    onOpened(opened, slug);
-    from = opened;
+  try {
+    let from = id;
+    for (const slug of seforim) {
+      const opened = await api.split(from, "vertical", slug, true);
+      if (opened === null) break;
+      // Each pane follows the sefer the reader is actually reading, not the
+      // mefaresh that happens to be beside it — `workspace::split` follows the
+      // pane it was split from, which for the second mefaresh onward is the first
+      // mefaresh. Every commentary keeps step with the daf.
+      if (from !== id) await api.setFollows(opened, id);
+      onOpened(opened, slug);
+      from = opened;
+    }
+    await reload();
+  } catch (e) {
+    // A split the shell refused is a sentence the reader can read, not a
+    // rejection that disappears into the picker's click handler.
+    const t = trouble(e, "general");
+    announce(t.said, true, t.detail);
   }
-  await reload();
 }
 
 /** Open several seforim as panes beside one, each at a given place (D3). */
@@ -2562,7 +2576,14 @@ async function goToMyPlace(): Promise<void> {
   const open = tab();
   const view = open ? views.get(open.focused) : undefined;
   if (!view) return;
-  if (!(await view.goToNextPlace())) announce(say("noPlaceMarked"), false);
+  try {
+    if (!(await view.goToNextPlace())) announce(say("noPlaceMarked"), false);
+  } catch (e) {
+    // A marked place that could not be located is said, not dropped out of a
+    // `void`ed shortcut handler.
+    const t = trouble(e, "follow");
+    announce(t.said, true, t.detail);
+  }
 }
 
 /**
