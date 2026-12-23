@@ -14,7 +14,7 @@
 // discovering that Ctrl+Shift+C stopped sending.
 
 import { check, ok, notOk } from "./harness.mjs";
-import { said, whatKey } from "../.tmp-test/keys.mjs";
+import { pressOf, said, whatKey } from "../.tmp-test/keys.mjs";
 import { say } from "../.tmp-test/say.mjs";
 
 function press(key, mods = {}) {
@@ -123,6 +123,14 @@ export function run() {
   // actually compute, which is the pair that has to agree.
   const spellings = SHIPPED.map(([spelled]) => spelled);
   check("no two shortcuts spell the same", new Set(spellings).size, spellings.length);
+
+  // Ctrl++ is Ctrl+= on a reader's fingers: the browser reports the plus
+  // spelling with Shift held on a US keyboard (`Shift` and `=`), and keeping
+  // that turned it into an unbound `Ctrl+Shift+=`.
+  const plus = pressOf(press("+", { ctrlKey: true, shiftKey: true }));
+  check("Ctrl++ is the larger-text key and not Ctrl+Shift+=", whatKey({ "Ctrl+=": "bigger" }, plus), "bigger");
+  check("and it spells the way the table does", said(plus), "Ctrl+=");
+  check("a plain key is left exactly as it came", pressOf(press("f", { ctrlKey: true })), press("f", { ctrlKey: true }));
 
   // Ctrl+Shift+L is the lane, and it is a fix: the lane button's tooltip said
   // Ctrl+L, which the links panel already had — so the tooltip named a key that

@@ -54,3 +54,19 @@ export function said(event: Pressed): string {
 export function whatKey(bindings: Record<string, string>, event: Pressed): string | null {
   return bindings[said(event)] ?? null;
 }
+
+/**
+ * The press as the table spells it, where the keyboard has two keys for one
+ * combination.
+ *
+ * `Ctrl++` and `Ctrl+=` are one binding to a reader, and the browser reports the
+ * plus spelling with `shiftKey` set (Shift and `=` on a US keyboard). Keeping
+ * that Shift turned it into `Ctrl+Shift+=`, which no table holds — so the
+ * larger-text key worked from the main row and not from `+`. Normalising here,
+ * once, rather than in the handler, keeps the rule beside the spelling it is
+ * about.
+ */
+export function pressOf(event: Pressed): Pressed {
+  if (event.key !== "+") return event;
+  return { ...event, key: "=", shiftKey: false };
+}

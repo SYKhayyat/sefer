@@ -80,7 +80,7 @@ import { route, type Caret, type Held, type Panel } from "./panel.ts";
 import { presenceSaid } from "./presence.ts";
 import { Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
-import { whatKey, type Pressed } from "./keys.ts";
+import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
 import { closeOthersOrder, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
@@ -3168,7 +3168,7 @@ function shortcut(event: KeyboardEvent): void {
   // two tooltips could both claim Ctrl+L with only one of them wired.
   // `Ctrl++` and `Ctrl+=` are the same key to a reader and different keys to a
   // keyboard, so one is spelled as the other before the table is asked.
-  const pressed = event.key === "+" ? { ...asPressed(event), key: "=" } : asPressed(event);
+  const pressed = pressOf(asPressed(event));
   const did = whatKey(state?.keys ?? {}, pressed);
 
   // Whoever has the keyboard gets it first. One table, in `panel.ts`, rather
