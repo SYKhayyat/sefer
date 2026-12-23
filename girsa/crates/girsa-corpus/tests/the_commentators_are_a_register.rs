@@ -238,6 +238,108 @@ fn two_spellings_of_one_name_are_one_row_and_two_men_stay_two() {
 }
 
 #[test]
+fn a_person_can_be_asked_by_the_english_name_the_catalogue_gives_them() {
+    // The acceptance names him in English — *given "Rashi"*. The join key stays
+    // the normalized Hebrew author string; the English stem is an answer only
+    // when every one of his works agrees on it and only one person carries it.
+    let works = vec![
+        commentary(
+            "rashi-on-berakhot",
+            "רש\"י על ברכות",
+            "Rashi on Berakhot",
+            "רש״י",
+            &["bavli/berakhot"],
+        ),
+        commentary(
+            "rashi-on-shabbat",
+            "רש\"י על שבת",
+            "Rashi on Shabbat",
+            "רש״י",
+            &["bavli/shabbat"],
+        ),
+        Work {
+            source: Source::Otzaria,
+            ..commentary(
+                "ramban-on-genesis",
+                "רמב\"ן על בראשית",
+                "Ramban on Genesis",
+                "רמב״ן",
+                &["torah/genesis"],
+            )
+        },
+    ];
+    let register = Register::of(&works);
+    let rashi = register.find("רש״י").expect("the Hebrew name");
+    assert_eq!(
+        register.find("Rashi").map(|person| &person.key),
+        Some(&rashi.key),
+        "the English name is the same man"
+    );
+    assert_eq!(
+        register.find("rashi").map(|person| &person.key),
+        Some(&rashi.key),
+        "ASCII case is folded by the same normalizer"
+    );
+    assert_eq!(
+        register.find("Ramban").map(|person| &person.key),
+        register.find("רמב״ן").map(|person| &person.key)
+    );
+    let ramban = register.find("Ramban").expect("the Ramban");
+    assert_eq!(ramban.works[0].source, Source::Otzaria);
+    assert_eq!(rashi.works[0].source, Source::Sefaria);
+
+    // Two people the catalogue names the same way in English are not guessed
+    // between: the Hebrew key is still the identity, and English is not one.
+    let collision = Register::of(&[
+        commentary(
+            "first-on-berakhot",
+            "ראשון על ברכות",
+            "Rashi on Berakhot",
+            "ראשון",
+            &["bavli/berakhot"],
+        ),
+        commentary(
+            "second-on-berakhot",
+            "שני על ברכות",
+            "Rashi on Berakhot",
+            "שני",
+            &["bavli/berakhot"],
+        ),
+    ]);
+    assert!(collision.find("Rashi").is_none());
+    assert!(collision.find("ראשון").is_some());
+}
+
+#[test]
+fn an_english_title_that_doubts_its_author_carries_the_doubt_as_written() {
+    // The corpus writes the qualifier in an English title too, and the
+    // attribution is a field whether the title that carries it is Hebrew or
+    // English. The phrase in the table is `attributed to`, followed by a space
+    // and the name, and neither is trimmed off the words as written.
+    let work = Work {
+        he_title: "שו\"ת הרשב\"א".to_string(),
+        en_title: "Responsa of the Rashba attributed to the Ramban".to_string(),
+        ..commentary(
+            "teshuvot-harashba",
+            "שו\"ת הרשב\"א",
+            "Responsa of the Rashba",
+            "רשב\"א",
+            &["bavli/berakhot"],
+        )
+    };
+    let register = Register::of(&[work]);
+    let rashba = register.find("רשב\"א").expect("the Rashba");
+    assert!(rashba.is_doubted());
+    assert_eq!(
+        rashba.works[0].attribution,
+        Attribution::Doubted {
+            said: "attributed to the Ramban".to_string(),
+            to: Some("the Ramban".to_string()),
+        }
+    );
+}
+
+#[test]
 fn a_name_the_corpus_does_not_hold_is_an_answer_and_not_an_empty_profile() {
     let works = vec![commentary(
         "rashi-on-berakhot",
