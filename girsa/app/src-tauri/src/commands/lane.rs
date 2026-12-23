@@ -147,7 +147,17 @@ pub(crate) fn lane_ask(
     // other cannot call one sefer by two names.
     let names = girsa_app::Names::new(&shelf, timeline.as_ref(), language, cite);
     let answer = lane.ask(&names, &text, &scoped, limit.unwrap_or(girsa_lane::MOST));
-    Ok(LaneAnswer {
+    Ok(lane_answer(&answer))
+}
+
+/// The lane's answer as the window draws it — one builder, two callers.
+///
+/// `lane_ask` draws a lane answer on its own, and `find` with pick semantic or
+/// hybrid draws the very same group beside the regular one (#19). Two
+/// builders of one view would be two drawings of the same six fields, and the
+/// field one of them forgot would be visible on only one screen.
+pub(crate) fn lane_answer(answer: &girsa_nearby::adjacent::Answer) -> LaneAnswer {
+    LaneAnswer {
         label: answer.label,
         measured: answer.measured,
         near: answer
@@ -159,12 +169,12 @@ pub(crate) fn lane_ask(
                 nearness: near.nearness,
             })
             .collect(),
-        coverage: answer.coverage,
-        refused: answer.refused,
+        coverage: answer.coverage.clone(),
+        refused: answer.refused.clone(),
         asking: answer.asking,
         shortlisted: answer.shortlisted,
-        unresolved: answer.unresolved,
-    })
+        unresolved: answer.unresolved.clone(),
+    }
 }
 
 /// Turn the lane on or off, and point it at a model.

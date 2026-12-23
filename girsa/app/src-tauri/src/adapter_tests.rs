@@ -1154,7 +1154,7 @@ fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
     let (app, _) = fixture_app("arranged-totals", true);
     let shared = app.state::<Shared>().clone();
 
-    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1)
+    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1, None)
         .expect("the fixture index answers");
     let json = serde_json::to_value(&page).expect("the page serializes");
     let sefer = json["facets"]["sefer"].as_array().expect("facets");
@@ -1189,6 +1189,93 @@ fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
             "the group count for {slug} is the whole result set's count"
         );
     }
+}
+
+#[test]
+fn a_search_can_be_regular_semantic_or_hybrid_and_never_one_list() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("search-pick", true);
+    let shared = app.state::<Shared>().clone();
+
+    // Regular is the default: what a window that does not send `pick` gets.
+    let regular =
+        crate::commands::search::find(shared.clone(), "מאימתי קורין".to_string(), 1, None)
+            .expect("the fixture index answers");
+    let regular = serde_json::to_value(&regular).expect("the page serializes");
+    assert_eq!(regular["picked"], serde_json::json!("regular"));
+    assert!(regular["semantic"].is_null(), "{regular}");
+    assert!(regular["fell_back"].is_null(), "{regular}");
+
+    // Semantic: the lane's group and no lexical hit at all.
+    let semantic = crate::commands::search::find(
+        shared.clone(),
+        "מאימתי קורין".to_string(),
+        1,
+        Some("semantic".to_string()),
+    )
+    .expect("a semantic search is an answer even when the lane is off");
+    let semantic = serde_json::to_value(&semantic).expect("the page serializes");
+    assert_eq!(semantic["picked"], serde_json::json!("semantic"));
+    assert_eq!(
+        semantic["hits"],
+        serde_json::json!([]),
+        "a semantic search returned lexical hits: {semantic}"
+    );
+    assert_eq!(semantic["total"], serde_json::json!(0));
+    let group = &semantic["semantic"];
+    assert!(
+        group["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("off"),
+        "an off lane is a refusal with a reason: {semantic}"
+    );
+    assert!(group["coverage"].is_string(), "{semantic}");
+    assert!(
+        semantic["fell_back"].is_null(),
+        "a semantic refusal is a refusal, not a fallback: {semantic}"
+    );
+
+    // Hybrid: two groups, both present, the regular one the same page.
+    let hybrid = crate::commands::search::find(
+        shared.clone(),
+        "מאימתי קורין".to_string(),
+        1,
+        Some("hybrid".to_string()),
+    )
+    .expect("a hybrid search answers");
+    let hybrid = serde_json::to_value(&hybrid).expect("the page serializes");
+    assert_eq!(hybrid["picked"], serde_json::json!("hybrid"));
+    assert_eq!(hybrid["total"], regular["total"], "{hybrid}");
+    assert_eq!(hybrid["hits"], regular["hits"], "{hybrid}");
+    assert!(
+        hybrid["semantic"]["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("off"),
+        "{hybrid}"
+    );
+    assert!(
+        hybrid["fell_back"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("off"),
+        "a hybrid answer says why the semantic half did not run: {hybrid}"
+    );
+
+    // A word that is not one of the three is refused, never defaulted.
+    let said = crate::commands::search::find(
+        shared,
+        "מאימתי קורין".to_string(),
+        1,
+        Some("hybred".to_string()),
+    )
+    .refused("an unknown pick is refused");
+    assert!(
+        said.contains("hybred") && said.contains("regular"),
+        "{said}"
+    );
 }
 
 #[test]
