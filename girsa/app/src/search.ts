@@ -358,6 +358,8 @@ export class SearchView {
     this.element.hidden = true;
     this.element.classList.remove("is-docked", "is-small");
     undock("search");
+    // An answer still on its way is for a panel that is no longer showing.
+    this.draws.take();
   }
 
   /** The strip has to say what it is, and it says it in the reader's language,
@@ -533,7 +535,11 @@ export class SearchView {
     const typed = this.box.value.trim();
     if (typed === "") {
       // A cleared box is a new state, not the previous answer. Leaving the old
-      // rows standing made a zero look like a search that had not run.
+      // rows standing made a zero look like a search that had not run — and a
+      // question still in flight was still the newest ticket, so its answer
+      // landed on the cleared panel. Burning the ticket makes the clear an
+      // answer of its own.
+      this.draws.take();
       this.clearAnswer();
       await this.drawControls();
       return;
