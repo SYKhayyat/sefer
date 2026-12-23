@@ -172,8 +172,10 @@ fn a_facet_row_promises_the_number_clicking_it_gives() {
         (IN_BERAKHOT + IN_RASHI + IN_MISHNAH_BERURAH) as usize
     );
 
+    let mut checked = 0usize;
     for dimension in Dimension::ALL {
         for row in facets.rows(dimension) {
+            checked += 1;
             let narrowed = Chips {
                 scope: facets::narrow(&Scope::everything(), bar.catalogue(), dimension, row),
                 ..Chips::default()
@@ -189,6 +191,10 @@ fn a_facet_row_promises_the_number_clicking_it_gives() {
             );
         }
     }
+    assert!(
+        checked > 0,
+        "no facet row was offered, so no count was compared with a click"
+    );
 }
 
 #[test]
@@ -198,8 +204,10 @@ fn excluding_a_row_takes_away_exactly_what_it_said_it_would() {
     // a phrase usually wants the second.
     let bar = bar(true);
     let (total, facets) = ask(&bar, &Chips::default(), Paging::first());
+    let mut checked = 0usize;
     for dimension in [Dimension::Sefer, Dimension::Shelf, Dimension::Era] {
         for row in facets.rows(dimension) {
+            checked += 1;
             let without = Chips {
                 scope: facets::exclude(&Scope::everything(), bar.catalogue(), dimension, row),
                 ..Chips::default()
@@ -215,6 +223,10 @@ fn excluding_a_row_takes_away_exactly_what_it_said_it_would() {
             );
         }
     }
+    assert!(
+        checked > 0,
+        "no facet row was offered, so no exclusion was compared with a count"
+    );
 }
 
 #[test]
@@ -374,8 +386,10 @@ fn the_scope_can_only_ever_take_hits_away() {
     // visible label on it.
     let bar = bar(true);
     let (whole, facets) = ask(&bar, &Chips::default(), Paging::first());
+    let mut checked = 0usize;
     for dimension in Dimension::ALL {
         for row in facets.rows(dimension) {
+            checked += 1;
             for scope in [
                 facets::narrow(&Scope::everything(), bar.catalogue(), dimension, row),
                 facets::exclude(&Scope::everything(), bar.catalogue(), dimension, row),
@@ -397,4 +411,8 @@ fn the_scope_can_only_ever_take_hits_away() {
             }
         }
     }
+    assert!(
+        checked > 0,
+        "no facet row was offered, so no scope was ever narrowed"
+    );
 }

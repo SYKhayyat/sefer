@@ -115,7 +115,12 @@ fn every_rung_that_is_offered_can_be_priced_before_the_click() {
     // And the thing being widened is the typed query, not a reinterpretation of
     // it: the typed word survives as an alternative on every rung.
     let widened = girsa_search::ladder::Widened::new(query, Rung::ALL);
-    for position in widened.widening().positions {
+    let positions = widened.widening().positions;
+    assert!(
+        !positions.is_empty(),
+        "the widened query carried no positions, so the loop checked nothing"
+    );
+    for position in positions {
         assert_eq!(
             position.alternatives[0].shown, position.typed,
             "a rung that dropped the typed word would be a swap, not a widening"

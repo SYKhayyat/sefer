@@ -198,8 +198,10 @@ fn the_endings_are_offered_on_a_zero_with_the_count_worked_out() {
 #[test]
 fn the_count_beside_the_offer_is_what_clicking_it_produces() {
     let index = loaded();
+    let mut checked = 0usize;
     for typed in ["כתב", "ספר", "ספרים", "דבר", "שלום", "עלינו", "חי"] {
         for offer in index.offers(&Query::new(typed)).offers {
+            checked += 1;
             let found = index.search_widened(&offer.widened).expect("applied");
             assert_eq!(
                 found.total, offer.count,
@@ -208,6 +210,10 @@ fn the_count_beside_the_offer_is_what_clicking_it_produces() {
             );
         }
     }
+    assert!(
+        checked > 0,
+        "none of these queries offered a rung, so the loop compared nothing"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -308,6 +314,15 @@ fn the_two_together_cost_a_phrase_no_more_than_the_prefixes_did() {
     let without = Widened::new(query.clone(), [PREFIXES]).widening();
     let with = Widened::new(query, [PREFIXES, endings()]).widening();
     assert!(with.changes_anything());
+    assert!(
+        !without.positions.is_empty(),
+        "the prefix rung produced no positions, so the loop compared nothing"
+    );
+    assert_eq!(
+        with.positions.len(),
+        without.positions.len(),
+        "the ending rung added a position instead of riding on the prefix"
+    );
     for (a, b) in without.positions.iter().zip(&with.positions) {
         assert_eq!(
             a.alternatives.len(),

@@ -142,8 +142,10 @@ fn the_count_beside_an_offer_is_exactly_what_clicking_it_produces() {
     // says 7 and then shows 5 is worse than no chip, because it teaches the
     // reader that the numbers are decoration.
     let index = loaded();
+    let mut checked = 0usize;
     for typed in ["מלך", "כהן", "רמבם", "שו\"ע", "שבת", "קדש"] {
         for offer in index.offers(&Query::new(typed)).offers {
+            checked += 1;
             let found = index
                 .search_widened(&offer.widened)
                 .expect("the offer, applied");
@@ -154,6 +156,10 @@ fn the_count_beside_an_offer_is_exactly_what_clicking_it_produces() {
             );
         }
     }
+    assert!(
+        checked > 0,
+        "none of these queries offered a rung, so the loop compared nothing"
+    );
 }
 
 #[test]
@@ -190,12 +196,16 @@ fn an_offer_only_ever_widens() {
     // Every rung is a relaxation. A rung that dropped a line the literal query
     // found would be a different search wearing the word "more".
     let index = loaded();
+    let mut offers_seen = 0usize;
+    let mut lines_checked = 0usize;
     for typed in ["שבת", "שו\"ע", "כהן", "יתגבר"] {
         let query = Query::new(typed);
         let literal: Vec<u32> = lines(&index, &query);
         for offer in index.offers(&query).offers {
+            offers_seen += 1;
             let widened = wide_lines(&index, &offer.widened);
             for line in &literal {
+                lines_checked += 1;
                 assert!(
                     widened.contains(line),
                     "{typed:?} · {:?} lost line {line}",
@@ -204,6 +214,11 @@ fn an_offer_only_ever_widens() {
             }
         }
     }
+    assert!(offers_seen > 0, "no query offered a rung to compare");
+    assert!(
+        lines_checked > 0,
+        "no literal hit was carried into a widened answer"
+    );
 }
 
 #[test]
@@ -296,8 +311,14 @@ fn a_skeleton_hit_highlights_the_word_that_actually_matched() {
     let index = loaded();
     let widened = Widened::new(Query::new("קדש"), [Rung::Skeleton]);
     let found = index.search_widened(&widened).expect("a widened search");
+    assert!(
+        !found.hits.is_empty(),
+        "the skeleton search found nothing to mark, so the loop checked nothing"
+    );
+    let mut marked = 0usize;
     for hit in &found.hits {
         for (start, end) in found.marks(hit) {
+            marked += 1;
             let word = &hit.text[start..end];
             assert!(
                 matches_under(Match::Letters, "קדש", word),
@@ -305,6 +326,7 @@ fn a_skeleton_hit_highlights_the_word_that_actually_matched() {
             );
         }
     }
+    assert!(marked > 0, "no hit was marked at all");
 }
 
 #[test]
@@ -332,13 +354,19 @@ fn dropping_nikud_is_never_an_offer_because_it_has_already_happened() {
     // something that is already done.
     assert_eq!(Rung::Nikud.standing(), Standing::Climbed);
     let index = loaded();
+    let mut checked = 0usize;
     for typed in ["מלך", "שבת", "מֵאֵימָתַי"] {
         let offers = index.offers(&Query::new(typed));
+        checked += offers.offers.len();
         assert!(
             offers.offers.iter().all(|o| o.rung != Rung::Nikud),
             "{typed:?} was offered a rung it is already standing on"
         );
     }
+    assert!(
+        checked > 0,
+        "no query offered a rung at all, so the Nikud exclusion was never tested"
+    );
 }
 
 #[test]
@@ -380,6 +408,10 @@ fn the_rungs_are_in_the_order_the_spec_sets_out() {
 fn the_offers_come_back_in_ladder_order() {
     let index = loaded();
     let offers = index.offers(&Query::new("שו\"ע"));
+    assert!(
+        !offers.offers.is_empty(),
+        "the query offered no rungs, so the ladder order was never checked"
+    );
     let mut previous = 0usize;
     for offer in &offers.offers {
         let at = Rung::ALL
