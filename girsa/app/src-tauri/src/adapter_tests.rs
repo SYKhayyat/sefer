@@ -2672,10 +2672,8 @@ fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
         "the reader is not told the setting was not kept: {said}"
     );
 
-    let said = crate::commands::settings::set_language(
-        shared,
-        girsa_app::session::Language::English,
-    )
-    .refused("the language change was reported as saved as well");
+    let said =
+        crate::commands::settings::set_language(shared, girsa_app::session::Language::English)
+            .refused("the language change was reported as saved as well");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
 }

@@ -641,9 +641,15 @@ mod tests {
             path.join("fixes.json.unreadable").is_file(),
             "the damaged file is kept where it can still be opened"
         );
-        assert!(!path.join("fixes.json").exists(), "and it is out of the way");
+        assert!(
+            !path.join("fixes.json").exists(),
+            "and it is out of the way"
+        );
 
         words.fix(7, one_fix()).expect("writes");
-        assert!(path.join("fixes.json").is_file(), "the next correction lands");
+        assert!(
+            path.join("fixes.json").is_file(),
+            "the next correction lands"
+        );
     }
 }
