@@ -61,7 +61,9 @@ use crate::{Anchor, Direction, Edge, EdgeType, Method};
 /// chose, not a claim of magic. On the 39 Tanakh books they give about 86% of
 /// the hand-built ground-truth pairs with ~2.7k findings in ~1.2s; raising
 /// `max_df` to 50 more than doubles the findings and adds mostly stock
-/// formulas.
+/// formulas. `girsa-link-parallels --truth <file>` scores a run against a list
+/// of pairs a person judged parallel ([`recall`]), so a knob is changed
+/// against a measurement rather than a guess.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     /// Words per shingle in the candidate index. 2 catches short scriptural
@@ -162,6 +164,68 @@ impl Finding {
             source_label: String::new(),
         }
     }
+}
+
+/// How many of a person's expected parallel pairs a run found (#47).
+///
+/// A measurement of *how good the automatic detection is* needs two sides:
+/// what the run proposed, and the pairs somebody judged parallel beforehand.
+/// `expected` is the second side, one `(from, to)` pair of refs per line. A
+/// pair counts as found only when a finding names exactly those two places —
+/// in either direction, because the direction a person wrote a pair down in
+/// is not a claim about the texts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Recall {
+    /// Pairs in the expectation.
+    pub expected: usize,
+    /// Pairs some finding named.
+    pub found: usize,
+    /// The pairs no finding named, in the expectation's order.
+    pub missing: Vec<(SegmentId, SegmentId)>,
+}
+
+impl Recall {
+    /// The share of the expected pairs that were found; `0.0` when there were
+    /// none to find.
+    #[must_use]
+    pub fn share(&self) -> f32 {
+        if self.expected == 0 {
+            return 0.0;
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let found = self.found as f32;
+        #[allow(clippy::cast_precision_loss)]
+        let expected = self.expected as f32;
+        found / expected
+    }
+}
+
+/// Score `findings` against the pairs `expected` judged parallel.
+///
+/// `missing` is the useful half beside the number: a recall says how good the
+/// detector is on the whole sample, and the list of pairs nobody found says
+/// where a threshold change hurts.
+#[must_use]
+pub fn recall(findings: &[Finding], expected: &[(SegmentId, SegmentId)]) -> Recall {
+    let named: HashSet<(String, String)> = findings
+        .iter()
+        .map(|finding| (finding.from.to_string(), finding.to.to_string()))
+        .collect();
+    let mut scored = Recall {
+        expected: expected.len(),
+        ..Recall::default()
+    };
+    for (from, to) in expected {
+        let (one, two) = (from.to_string(), to.to_string());
+        let hit = named.contains(&(one.clone(), two.clone()))
+            || named.contains(&(two.clone(), one.clone()));
+        if hit {
+            scored.found += 1;
+        } else {
+            scored.missing.push((from.clone(), to.clone()));
+        }
+    }
+    scored
 }
 
 /// What went wrong reading the text the detector was pointed at.
@@ -938,6 +1002,29 @@ mod tests {
             .iter()
             .any(|e| e.method == Method::SefariaSeed && e.from.from == id("alpha", 3)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recall_counts_a_pair_either_way_round_and_names_the_missing_ones() {
+        let found = Finding {
+            from: id("alpha", 1),
+            to: id("beta", 1),
+            matched: 8,
+            coverage: 0.8,
+            longest_run: 8,
+            shared_shingles: 4,
+        };
+        let expected = vec![
+            (id("alpha", 1), id("beta", 1)),
+            (id("beta", 1), id("alpha", 1)),
+            (id("alpha", 2), id("beta", 2)),
+        ];
+        let scored = recall(std::slice::from_ref(&found), &expected);
+        assert_eq!(scored.expected, 3);
+        assert_eq!(scored.found, 2, "a pair counts written either way round");
+        assert_eq!(scored.missing, vec![(id("alpha", 2), id("beta", 2))]);
+        assert!((scored.share() - 2.0 / 3.0).abs() < f32::EPSILON);
+        assert!(recall(&[], &[]).share().abs() < f32::EPSILON);
     }
 
     #[test]
