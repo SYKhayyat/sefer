@@ -347,9 +347,18 @@ pub(crate) fn scan_mark(
         let (ink, was) = girsa_app::scanning::ink_of(&read, from_word..to_word + 1)
             .ok_or_else(|| refuse(Code::NoPage, "those words are not on this page"))?;
         let who = girsa_app::who();
+        // Through `called` and `coloured`, which mint the mark's name again
+        // over the label and the colour. Assigning the two fields directly left
+        // the id as the bare ink fingerprint, so a second highlight over the
+        // same words with a different label was the same mark and was silently
+        // swallowed.
         let mut mark = girsa_note::Mark::on_ink(at, ink, was, &who);
-        mark.label = label;
-        mark.colour = colour;
+        if let Some(label) = label.filter(|text| !text.trim().is_empty()) {
+            mark = mark.called(label);
+        }
+        if let Some(colour) = colour.filter(|text| !text.trim().is_empty()) {
+            mark = mark.coloured(colour);
+        }
         state
             .shelf_mut()?
             .marks_mut()
