@@ -13,6 +13,9 @@ authors.workspace = true
 girsa-plain.workspace = true
 girsa-corpus.workspace = true
 girsa-ref.workspace = true
+# One normalizer for the whole tree: the detector strips nikud and te'amim the
+# same way the index does, so two readings of a line cannot disagree.
+girsa-hebrew.workspace = true
 # Your judgments about the shipped graph are your own layer, written in the one
 # format the rest of it is — appended to, not rewritten per confirmed link.
 girsa-personal.workspace = true
