@@ -10,6 +10,7 @@
 // These run in node, so the two globals the helpers touch are stubbed to just
 // the parts they touch: `document.createElement` and `window.reportError`.
 
+import { readFileSync } from "node:fs";
 import { check, ok } from "./harness.mjs";
 import { button, glyph, shut, tap } from "../.tmp-test/controls.mjs";
 
@@ -144,6 +145,25 @@ export async function run() {
     await Promise.resolve();
     check("tap reports a rejection", reported.length, 4);
     ok("…and it is the tap's rejection", reported[3] === tapBoom);
+
+    // --------------------------------- Enter on Cancel must cancel the question
+    //
+    // The ask/confirm sheet takes every key in the capture phase and answered
+    // Enter itself. Focus starts on the affirmative button, but Tab reaches
+    // Cancel — and Enter there still answered yes, so a keyboard reader
+    // confirmed the reset or delete they were standing on Cancel to refuse.
+    const controls = readFileSync(new URL("../src/controls.ts", import.meta.url), "utf8");
+    const sheet = controls.slice(
+      controls.indexOf("function sheet("),
+      controls.indexOf("\n}", controls.indexOf("function sheet(")) + 2,
+    );
+    ok("the question sheet is where this guard looks", sheet.length > 0);
+    ok(
+      "a focused button answers Enter itself before the sheet does",
+      /const focused = document\.activeElement;\s*if \(focused instanceof HTMLButtonElement && card\.contains\(focused\)\) return;/u.test(
+        sheet,
+      ),
+    );
   } finally {
     globalThis.document = realDocument;
     globalThis.window = realWindow;
