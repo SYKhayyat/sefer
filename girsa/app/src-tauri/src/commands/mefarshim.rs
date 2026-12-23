@@ -251,6 +251,9 @@ pub(crate) fn mefarshim_at(
             shelf.work(&one.work).map_or_else(
                 || (one.work.clone(), one.work.clone(), one.at.address()),
                 |w| {
+                    // With the work's own schema: a commentary whose schema
+                    // branches names its chalakim in Hebrew, not by the slug.
+                    let sections = shelf.sections(&one.work);
                     (
                         w.he_title.clone(),
                         w.en_title.clone(),
@@ -258,7 +261,7 @@ pub(crate) fn mefarshim_at(
                         // build. The address a mefaresh's block carries is the
                         // same kind of thing as the one in the margin, and it
                         // goes through the same formatter.
-                        girsa_app::sending::printed_address(w, &one.at, style),
+                        girsa_app::sending::printed_address_in(w, Some(&sections), &one.at, style),
                     )
                 },
             )

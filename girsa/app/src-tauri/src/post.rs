@@ -45,9 +45,8 @@
 //! time, three of which may fail differently. There is no version of that with
 //! one direction and no reply channel.
 
-use girsa_app::sending::about;
 use girsa_app::trouble::{refuse, Code};
-use girsa_cite::{cite, CiteStyle};
+use girsa_cite::CiteStyle;
 use girsa_post::desk::{Desk, Reply};
 use girsa_post::routes;
 use girsa_post::{App, Errand};
@@ -221,14 +220,19 @@ fn quote(handle: &tauri::AppHandle, reference: &Ref, asked: &Asked, text: bool) 
         .unwrap_or(state.session.cite);
 
     let slug = reference.work_slug();
-    let work = state
-        .shelf()
-        .ok()
-        .and_then(|shelf| shelf.work(&slug).cloned());
-    let Some(work) = work else {
+    let found = state.shelf().ok().and_then(|shelf| {
+        let work = shelf.work(&slug)?.clone();
+        Some((work, shelf.sections(&slug)))
+    });
+    let Some((work, sections)) = found else {
         return Reply::refused(404, format!("{slug} is not on this shelf"));
     };
-    let display = cite(&about(&work), reference, style);
+    // Through the one formatter with the work's own schema: `/cite` and
+    // `/quote` used to print a sefer whose schema branches by its Latin chelek
+    // slug (`טור orach_chayim א' א'`), the defect the margin and the landing
+    // had already been fixed for.
+    let display =
+        girsa_app::sending::cite_of_ref_in(&work, Some(sections.as_ref()), reference, style);
 
     if !text {
         return Reply::ok(
@@ -458,7 +462,10 @@ fn where_from(handle: &tauri::AppHandle, body: &str) -> Reply {
             let display = shelf
                 .as_ref()
                 .and_then(|s| s.work(&candidate.work))
-                .map_or_else(String::new, |work| cite(&about(work), &reference, style));
+                .map_or_else(String::new, |work| {
+                    let sections = shelf.as_ref().map(|s| s.sections(&candidate.work));
+                    girsa_app::sending::cite_of_ref_in(work, sections.as_deref(), &reference, style)
+                });
             serde_json::json!({
                 "id": candidate.id.to_string(),
                 "ref": reference.to_string(),
