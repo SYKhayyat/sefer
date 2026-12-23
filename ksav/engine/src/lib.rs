@@ -72,9 +72,11 @@ pub use geometry::{
     auto_notes_region_cm, auto_notes_region_cm_on, auto_notes_region_cm_sheet, paper_css,
     paper_size_cm, paper_width_cm_typst, PAPERS,
 };
+pub use lang::prelude::{assemble_source, main_source, span_line, PRELUDE_PATH};
+// The package roots are native-only, with the file system they read.
+#[cfg(not(target_arch = "wasm32"))]
 pub use lang::prelude::{
-    assemble_source, local_packages_root, main_source, package_resolvers, packages_root,
-    set_local_packages_root, span_line, PRELUDE_PATH,
+    local_packages_root, package_resolvers, packages_root, set_local_packages_root,
 };
 pub use layout::{
     compile, compile_companion, compile_doc, compile_doc_with, compile_parts, compile_with,

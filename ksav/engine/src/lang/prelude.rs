@@ -675,6 +675,11 @@ pub fn assemble_source(body: &str, cfg: &DocConfig) -> String {
 /// The resolver is built directly rather than through `with_file_system_resolver`
 /// so that its root *is* the package directory: a document cannot reach anything
 /// else on the disk through it.
+///
+/// Native only, with everything below that names a package directory. The wasm
+/// build has no disk to read a package from, and `tools/builds.mjs`'s wasm fence
+/// refuses a file-system name in a module compiled for the browser.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn packages_root() -> std::path::PathBuf {
     // Beside the executable for a shipped build, and in the crate for tests and
     // for `cargo run --example`. Both are checked because the same binary is used
@@ -719,6 +724,7 @@ pub fn packages_root() -> std::path::PathBuf {
 ///
 /// `None` — the ordinary state — means the shipped [`packages_root`] only, and
 /// a document's `@local/` imports fail the way any unresolvable import does.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) static LOCAL_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 
 /// Point `@local` at `dir`, once, at startup.
@@ -733,6 +739,7 @@ pub(crate) static LOCAL_ROOT: std::sync::OnceLock<std::path::PathBuf> = std::syn
 /// first one set rather than being allowed to change it. An absent or
 /// non-directory leaves the process on the bundled root, which is the state that
 /// needs no configuration.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn set_local_packages_root(dir: &std::path::Path) -> std::path::PathBuf {
     if !dir.is_dir() {
         // Not an error. Nobody has added a package, and a missing directory is
@@ -751,6 +758,7 @@ pub fn set_local_packages_root(dir: &std::path::Path) -> std::path::PathBuf {
 /// Deliberately separate from [`packages_root`]: that one is a constant baked in
 /// at build time, this one is a decision the shell makes once at startup. Both
 /// are read-only roots a document cannot escape.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn local_packages_root() -> Option<&'static std::path::Path> {
     LOCAL_ROOT.get().map(std::path::PathBuf::as_path)
 }
@@ -762,6 +770,11 @@ pub fn local_packages_root() -> Option<&'static std::path::Path> {
 /// package root and both serves `@ns/name:ver` out of it **and** scopes
 /// `.local_package_root` to it, so a second root needs its own resolver — and
 /// the bundled one goes first so a user directory can never shadow what ships.
+///
+/// Native only: the browser build registers no file system resolver, because a
+/// wasm module cannot read one and a document there carries its images and
+/// fonts in the request.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn package_resolvers() -> Vec<typst_as_lib::file_resolver::FileSystemResolver> {
     let bundled = typst_as_lib::file_resolver::FileSystemResolver::new(packages_root())
         .local_package_root(packages_root());

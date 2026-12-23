@@ -1,0 +1,70 @@
+# The combined build: the library and the pen in one process.
+#
+# This is the third of the three builds the merge plan names — `girsa-only`
+# (`girsa/app/src-tauri`), `ksav-only` (`ksav/app/src-tauri`, `ksav/engine`,
+# `ksav/wasm`) and this one. It is a crate of its own rather than a feature on
+# either application for the reason the boundaries are real: a `girsa-only`
+# build must be unable to link Typst and a `ksav-only` build must be unable to
+# link the library's corpus, search, lane or link crates, and the only way a
+# dependency graph keeps that promise is if neither application names the other.
+# `tools/builds.mjs` reads the three trees with `cargo tree` and refuses a leak.
+#
+# The window is not here yet: step 4 of the merge plan (`2026-12-22-merge-plan.md`)
+# gives the combined build one Tauri shell and one frontend. What is here is the
+# part before the window — both engines linked into one binary, and a test that
+# runs them with no corpus installed and hears the library say so.
+#
+# The two sides are optional features, defaulting to both, so the combined
+# shell can be assembled from the same manifest and a one-sided tool never pays
+# for the other engine.
+
+[package]
+name = "both"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The combined build: Girsa's library and Ksav's pen in one process"
+
+[features]
+default = ["library", "pen"]
+# The Girsa side: the reading workspace and the whole library engine behind it.
+library = [
+    "dep:girsa-app",
+    "dep:girsa-corpus",
+    "dep:girsa-search",
+    "dep:girsa-lane",
+    "dep:girsa-link",
+    "dep:girsa-nearby",
+    "dep:girsa-desk",
+    "dep:girsa-mcp",
+    "dep:girsa-export",
+]
+# The Ksav side: the Typst engine, its fonts and its markup.
+pen = ["dep:ksav-engine"]
+
+[dependencies]
+# Path dependencies into the two existing workspaces, whose own manifests
+# inherit `workspace = true` from `girsa/Cargo.toml`. Cargo resolves a path
+# dependency through the package's own workspace root, so the version pins in
+# `girsa/Cargo.toml` and the shared crates' `=0.5.6` pins still apply here.
+girsa-app = { path = "../girsa/crates/girsa-app", optional = true }
+girsa-corpus = { path = "../girsa/crates/girsa-corpus", optional = true }
+girsa-search = { path = "../girsa/crates/girsa-search", optional = true }
+girsa-lane = { path = "../girsa/crates/girsa-lane", optional = true }
+girsa-link = { path = "../girsa/crates/girsa-link", optional = true }
+girsa-nearby = { path = "../girsa/crates/girsa-nearby", optional = true }
+girsa-desk = { path = "../girsa/crates/girsa-desk", optional = true }
+girsa-mcp = { path = "../girsa/crates/girsa-mcp", optional = true }
+girsa-export = { path = "../girsa/crates/girsa-export", optional = true }
+ksav-engine = { path = "../ksav/engine", optional = true }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The combined crate owns no hot loop of its own; the Typst compiler and
+# Girsa's workspace are dependencies and are compiled once, cached, and laid out
+# at the profiles the two applications already chose for them.
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
