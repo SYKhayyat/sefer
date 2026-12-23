@@ -572,7 +572,8 @@ fn every_documented_command_names_the_crate_that_has_it() {
         if shown.contains("/tests/") {
             continue;
         }
-        let body = std::fs::read_to_string(&source).unwrap_or_default();
+        let body = std::fs::read_to_string(&source)
+            .unwrap_or_else(|e| panic!("{} reads: {e}", source.display()));
         for line in body.lines() {
             let Some(at) = line.find("cargo run -p ") else {
                 continue;

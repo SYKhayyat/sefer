@@ -60,7 +60,8 @@ fn sources(root: &Path) -> Vec<(String, String)> {
                 }
                 stack.push(path);
             } else if path.extension().is_some_and(|x| x == "rs") {
-                let body = std::fs::read_to_string(&path).unwrap_or_default();
+                let body = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("{} reads: {e}", path.display()));
                 let named = path
                     .strip_prefix(root)
                     .unwrap_or(&path)
