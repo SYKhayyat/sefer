@@ -1094,8 +1094,8 @@
     {
       "name": "A library unpacked from another archive is not taken for this one",
       "source": "tools/build-a-shelf.mjs",
-      "find": "    if (standing?.sha256 && standing.sha256 === archive.sha256) {",
-      "replace": "    if (standing?.sha256) {",
+      "find": "    } else if (standing?.sha256 && standing.sha256 === archive.sha256) {",
+      "replace": "    } else if (standing?.sha256) {",
       "test": {
         "file": "crates/girsa-app/tests/an_update_that_stopped_says_so_and_the_shelf_still_reads.rs",
         "fn": "a_newer_archive_is_unpacked_in_place_of_the_library_the_older_one_left",
@@ -1146,8 +1146,8 @@
     {
       "name": "A mekor in a line's words is live only where a link of the line lands in it",
       "source": "crates/girsa-app/src/quoted.rs",
-      "find": "            if stored.from.work() != slug || !inside(stored.from.path(), &spelled) {",
-      "replace": "            if stored.from.work() != slug {",
+      "find": "        if stored.from.work() != slug || !inside(stored.from.path(), &spelled) {",
+      "replace": "        if stored.from.work() != slug {",
       "test": {
         "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
         "fn": "a_mekor_no_link_stands_behind_stays_plain_text",
@@ -1159,8 +1159,8 @@
     {
       "name": "A mekor is held against the name its link was written with",
       "source": "crates/girsa-app/src/quoted.rs",
-      "find": "            let stored = stored_far_end(link);",
-      "replace": "            let stored = &link.other;",
+      "find": "        let stored = stored_far_end(link);",
+      "replace": "        let stored = &link.other;",
       "test": {
         "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
         "fn": "a_quoted_seif_pushed_down_is_followed_and_said_to_have_moved",
@@ -1172,8 +1172,8 @@
     {
       "name": "A place that left the address the words spell is said to have moved",
       "source": "crates/girsa-app/src/quoted.rs",
-      "find": "                moved: !link.gone && !inside(link.other.from.path(), &spelled),",
-      "replace": "                moved: false,",
+      "find": "            moved: !link.gone && !inside(link.other.from.path(), &spelled),",
+      "replace": "            moved: false,",
       "test": {
         "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
         "fn": "a_quoted_seif_pushed_down_is_followed_and_said_to_have_moved",
@@ -1198,8 +1198,8 @@
     {
       "name": "A link the reader rejected is not put back on the words",
       "source": "crates/girsa-app/src/quoted.rs",
-      "find": "            if link.repaired.rejected {",
-      "replace": "            if false {",
+      "find": "        // A link the reader rejected is not a statement any more.\n        if link.repaired.rejected {\n            continue;\n        }\n        let stored",
+      "replace": "        // A link the reader rejected is not a statement any more.\n        if false {\n            continue;\n        }\n        let stored",
       "test": {
         "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
         "fn": "a_link_the_reader_rejected_holds_nothing",

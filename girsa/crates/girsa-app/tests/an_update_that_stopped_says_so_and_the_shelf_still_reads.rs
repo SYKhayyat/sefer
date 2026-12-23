@@ -1208,61 +1208,64 @@ fn a_refresh_brings_the_newer_release_through_every_step() {
     let tag = "library-links-2-newer";
     let answer = the_answer_for(&place, tag, &newer_archive);
     let out = place.build_answered_from(&answer, &["--refresh-otzaria"]);
-    let said = said(&out);
+    let printed = said(&out);
 
-    assert!(out.status.success(), "the refresh did not finish:\n{said}");
     assert!(
-        said.contains("a newer release") && said.contains(tag) && said.contains(&newer),
-        "it does not say which release and which sha256 it is taking:\n{said}"
+        out.status.success(),
+        "the refresh did not finish:\n{printed}"
+    );
+    assert!(
+        printed.contains("a newer release") && printed.contains(tag) && printed.contains(&newer),
+        "it does not say which release and which sha256 it is taking:\n{printed}"
     );
     assert_eq!(
         place.sefer("first.txt").as_deref(),
         Some("as it is now"),
-        "{said}"
+        "{printed}"
     );
     assert_eq!(
         place.sefer("only-in-the-newer-one.txt").as_deref(),
         Some("added since"),
-        "{said}"
+        "{printed}"
     );
     assert_eq!(
         place.sefer("only-in-the-older-one.txt"),
         None,
-        "a sefer the newer release does not hold was left in the library:\n{said}"
+        "a sefer the newer release does not hold was left in the library:\n{printed}"
     );
     assert_eq!(
         place.ran(),
         all_five(),
-        "the library changed and a step done for the older one was called done:\n{said}"
+        "the library changed and a step done for the older one was called done:\n{printed}"
     );
     let record = fs::read_to_string(place.libraries().join("otzaria_latest.zip.done")).unwrap();
     assert!(
         record.contains(&newer) && record.contains(tag) && !record.contains(&older),
-        "the archive record is not of the newer release:\n{record}\n{said}"
+        "the archive record is not of the newer release:\n{record}\n{printed}"
     );
     let tree = fs::read_to_string(place.libraries().join("otzaria_latest.done")).unwrap();
     assert!(
         tree.contains(&newer),
-        "the library is not recorded as the newer archive's:\n{tree}\n{said}"
+        "the library is not recorded as the newer archive's:\n{tree}\n{printed}"
     );
     let declared = fs::read_to_string(place.tree().join("library.json")).unwrap();
     assert!(
         declared.contains(tag),
-        "the unpacked library does not name the release it came from:\n{declared}\n{said}"
+        "the unpacked library does not name the release it came from:\n{declared}\n{printed}"
     );
 
     // Asked once more with nothing newer, it asks for no archive and runs no
     // step: the comparison that saved the download is the provenance's sha256.
     let out = place.build_answered_from(&answer, &["--refresh-otzaria"]);
-    let said = said(&out);
-    assert!(out.status.success(), "{said}");
+    let again = said(&out);
+    assert!(out.status.success(), "{again}");
     assert!(
-        said.contains("already the newest") && !said.contains("GET "),
-        "a refresh over the library it just unpacked fetched the archive again:\n{said}"
+        again.contains("already the newest") && !again.contains("GET "),
+        "a refresh over the library it just unpacked fetched the archive again:\n{again}"
     );
     assert!(
         place.ran().is_empty(),
-        "a refresh over the library it just unpacked ran a step:\n{said}"
+        "a refresh over the library it just unpacked ran a step:\n{again}"
     );
 }
 

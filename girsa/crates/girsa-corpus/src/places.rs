@@ -99,10 +99,15 @@ pub enum Refused {
         longitude: f64,
     },
     #[error(
-        "{FILE} has two places for one name, {first} and {second}, and nothing here \
-         chooses between them"
+        "{FILE} has two places for one name, {first} at {first_place} and {second} at \
+         {second_place}, and nothing here chooses between them"
     )]
-    Twice { first: String, second: String },
+    Twice {
+        first: String,
+        first_place: String,
+        second: String,
+        second_place: String,
+    },
 }
 
 #[derive(serde::Deserialize)]
@@ -190,7 +195,9 @@ impl Places {
             if let Some(already) = by_key.get(&key) {
                 return Err(Refused::Twice {
                     first: already.name.clone(),
+                    first_place: already.place.clone(),
                     second: name,
+                    second_place: place,
                 });
             }
             by_key.insert(
