@@ -656,6 +656,9 @@ export class PaneView {
   /** Set while a following pane is being moved, so its own scroll handler does
    * not report the move back and start the two panes chasing each other. */
   private quiet = false;
+  /** The timer that ends the hush — one, replaced on every hush, so an earlier
+   * move's timer cannot unquiet a later move still settling. */
+  private quietTimer: number | null = null;
   /** The frame a coalesced scroll is waiting for, or `null`. */
   private pending: number | null = null;
   /** Headings the reader has folded, by [`headingKey`]. */
@@ -1651,7 +1654,7 @@ export class PaneView {
 
     const target = this.body.querySelector<HTMLElement>(`[data-id="${cssEscape(ids[0])}"]`);
     if (!target) return;
-    this.quiet = true;
+    this.hush();
     const row = this.rowOf(ids[0] ?? "");
     if (row) this.body.scrollTop = row.top - 8;
     else {
@@ -1665,8 +1668,21 @@ export class PaneView {
       this.reportTimer = null;
     }
     if (mark) this.highlight(ids);
-    // One frame is not enough on a long list; the scroll event lands after.
-    window.setTimeout(() => {
+  }
+
+  /**
+   * Do not report the next scroll events as the reader's own move.
+   *
+   * The browser's scroll event lands after this call. Clearing the previous
+   * timer first is what makes two moves in quick succession — Enter on two
+   * find results, or a jump landing while the last one settles — stay quiet for
+   * the whole of the second one instead of the first timer letting its echo out.
+   */
+  private hush(): void {
+    this.quiet = true;
+    if (this.quietTimer !== null) window.clearTimeout(this.quietTimer);
+    this.quietTimer = window.setTimeout(() => {
+      this.quietTimer = null;
       this.quiet = false;
     }, 120);
   }
@@ -1885,16 +1901,13 @@ export class PaneView {
     const words = line?.querySelector<HTMLElement>(".line-text");
     if (!line || !words) return null;
 
-    this.quiet = true;
+    this.hush();
     const row = this.rowOf(id);
     if (row) this.body.scrollTop = row.top - 8;
     else {
       this.body.scrollTop +=
         line.getBoundingClientRect().top - this.body.getBoundingClientRect().top - 8;
     }
-    window.setTimeout(() => {
-      this.quiet = false;
-    }, 120);
 
     // A range over the characters themselves, so the mark is on the word and
     // not on the line — and so its rectangle is where the box opens.

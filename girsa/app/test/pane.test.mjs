@@ -506,4 +506,17 @@ export async function run() {
   const goTo = goToAt >= 0 && goToEnd > goToAt ? pane.slice(goToAt, goToEnd) : "";
   ok("pane's goToId is where this guard looks", goTo.length > 0);
   ok("the jump awaits the load it needs and does not retry three times", goTo.includes("await this.load(") && !goTo.includes("tries < 3"));
+
+  // --- two moves in a row stay quiet for the whole of the second ------------
+  //
+  // Both `scrollTo` and `markWord` armed an independent 120ms timer. A second
+  // move inside that window let the first timer drop the hush early, so the
+  // browser's scroll event was reported as the reader's own move and dragged
+  // the following columns after a jump they should have sat still for.
+  ok("a hush replaces the timer before it", pane.includes("private hush(): void {"));
+  ok("and both programmatic moves go through it", (pane.match(/this\.hush\(\);/g) ?? []).length >= 2);
+  const hushAt = pane.indexOf("private hush(): void {");
+  const hushEnd = pane.indexOf("  private highlight(", hushAt);
+  const hush = hushAt >= 0 && hushEnd > hushAt ? pane.slice(hushAt, hushEnd) : "";
+  ok("which clears the timer still running", hush.includes("window.clearTimeout(this.quietTimer)"));
 }
