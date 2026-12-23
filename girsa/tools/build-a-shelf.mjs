@@ -81,6 +81,21 @@
 // hand: `otzaria_latest.zip` and the `otzaria_release_provenance.json`
 // published beside it. The archive is held to that provenance before anything
 // is copied and again after the copy; no request is made.
+//
+// # Verified before and after, and keyed by content
+//
+// The archive is checked before it is unpacked (each entry's length and
+// CRC32) and the tree the extractor wrote is checked against the archive's
+// central directory after it is unpacked, before it takes the library's name.
+// The tree is then hashed as **logical content** — every file's path, length
+// and sha256 in a fixed order, `library.json` left out — and that hash is
+// recorded in `otzaria_latest.done` and `library.json`. Every later run
+// measures the tree on disk against it, and a step's marker names the content
+// hash as well as the archive: a release that republishes the same seforim
+// under a new tag runs no step again. When an update replaces a library the
+// difference between the two trees is written out as
+// `otzaria_latest.delta.json` — added, changed and removed files with the
+// sha256 on each side — because the release publishes no patch to apply.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -99,7 +114,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -422,6 +437,133 @@ function* chunksAt(fd, start, length) {
 }
 
 /**
+ * The central directory of a zip archive, entry by entry, with where each
+ * entry's bytes start. Shared by the check on the archive (before it is
+ * unpacked) and the check on the unpacked tree (after), so the two read one
+ * archive the one way.
+ *
+ * Entries that are directories, encrypted, or stored with a method this does
+ * not decode are left out: the extractor is left to them, and neither check
+ * claims anything about them. A truncated archive has no central directory to
+ * read and fails here.
+ */
+function zipEntries(fd, size) {
+  const tail = Math.min(size, 65557);
+  const end = readAt(fd, size - tail, tail);
+  let eocd = -1;
+  for (let at = tail - 22; at >= 0; at -= 1) {
+    if (end.readUInt32LE(at) === 0x06054b50) {
+      eocd = at;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("there is no end-of-central-directory record");
+  let total = end.readUInt16LE(eocd + 10);
+  let directorySize = end.readUInt32LE(eocd + 12);
+  let directoryStart = end.readUInt32LE(eocd + 16);
+  if (total === 0xffff || directorySize === 0xffffffff || directoryStart === 0xffffffff) {
+    const locator = eocd - 20;
+    if (locator < 0 || end.readUInt32LE(locator) !== 0x07064b50) {
+      throw new Error("the zip64 end-of-central-directory locator is missing");
+    }
+    const at = Number(end.readBigUInt64LE(locator + 8));
+    const zip64 = readAt(fd, at, 56);
+    if (zip64.readUInt32LE(0) !== 0x06064b50) {
+      throw new Error("the zip64 end-of-central-directory record is missing");
+    }
+    total = Number(zip64.readBigUInt64LE(32));
+    directorySize = Number(zip64.readBigUInt64LE(40));
+    directoryStart = Number(zip64.readBigUInt64LE(48));
+  }
+  if (directoryStart + directorySize > size) {
+    throw new Error("the central directory is not all there");
+  }
+  const directory = readAt(fd, directoryStart, directorySize);
+  const found = [];
+  let at = 0;
+  for (let n = 0; n < total; n += 1) {
+    if (at + 46 > directory.length || directory.readUInt32LE(at) !== 0x02014b50) {
+      throw new Error(`central directory entry ${n + 1} is not there`);
+    }
+    const flags = directory.readUInt16LE(at + 8);
+    const method = directory.readUInt16LE(at + 10);
+    const checksum = directory.readUInt32LE(at + 16);
+    let compressed = directory.readUInt32LE(at + 20);
+    let uncompressedSize = directory.readUInt32LE(at + 24);
+    const nameLength = directory.readUInt16LE(at + 28);
+    const extraLength = directory.readUInt16LE(at + 30);
+    const commentLength = directory.readUInt16LE(at + 32);
+    let local = directory.readUInt32LE(at + 42);
+    const nameStart = at + 46;
+    const extraStart = nameStart + nameLength;
+    const extraEnd = extraStart + extraLength;
+    const next = extraEnd + commentLength;
+    if (next > directory.length) {
+      throw new Error(`central directory entry ${n + 1} is not all there`);
+    }
+    const name = directory.toString("utf8", nameStart, extraStart);
+    // The zip64 extended information field names only the values whose
+    // central-directory slot is the sentinel, in this fixed order:
+    // uncompressed size, compressed size, local-header offset, disk number.
+    // A field that is not a sentinel is absent from the extra field, not a
+    // zero placeholder, so what is read depends on which slots are 0xffffffff.
+    if (compressed === 0xffffffff || uncompressedSize === 0xffffffff || local === 0xffffffff) {
+      let extra = extraStart;
+      let extended = false;
+      while (extra + 4 <= extraEnd) {
+        const id = directory.readUInt16LE(extra);
+        const length = directory.readUInt16LE(extra + 2);
+        const fieldStart = extra + 4;
+        const fieldEnd = fieldStart + length;
+        if (fieldEnd > extraEnd) {
+          throw new Error(`${name}: its extra field runs past the central directory`);
+        }
+        if (id === 0x0001) {
+          let field = fieldStart;
+          if (uncompressedSize === 0xffffffff) {
+            if (field + 8 > fieldEnd) {
+              throw new Error(`${name}: the zip64 extra field is too short`);
+            }
+            uncompressedSize = Number(directory.readBigUInt64LE(field));
+            field += 8;
+          }
+          if (compressed === 0xffffffff) {
+            if (field + 8 > fieldEnd) {
+              throw new Error(`${name}: the zip64 extra field is too short`);
+            }
+            compressed = Number(directory.readBigUInt64LE(field));
+            field += 8;
+          }
+          if (local === 0xffffffff) {
+            if (field + 8 > fieldEnd) {
+              throw new Error(`${name}: the zip64 extra field is too short`);
+            }
+            local = Number(directory.readBigUInt64LE(field));
+            field += 8;
+          }
+          extended = true;
+          break;
+        }
+        extra = fieldEnd;
+      }
+      if (!extended) throw new Error(`${name}: there is no zip64 extra field`);
+    }
+    at = next;
+    if (name.endsWith("/") || (flags & 1) !== 0) continue;
+    if (method !== 0 && method !== 8) continue;
+    if (local + 30 > size) throw new Error(`${name}: there is no local header`);
+    const header = readAt(fd, local, 30);
+    if (header.readUInt32LE(0) !== 0x04034b50) {
+      throw new Error(`${name}: there is no local header`);
+    }
+    const dataStart = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
+    if (dataStart + compressed > size) throw new Error(`${name}: ends past the end of the file`);
+    found.push({ name, method, checksum, compressed, uncompressedSize, dataStart });
+  }
+  return found;
+}
+
+/**
  * Hold a zip archive to the CRC32 it records for each entry.
  *
  * The archive's sha256 says which bytes arrived whole; it does not say the
@@ -444,115 +586,8 @@ async function verifyZip(archive) {
   const fd = openSync(archive, "r");
   try {
     const size = statSync(archive).size;
-    const tail = Math.min(size, 65557);
-    const end = readAt(fd, size - tail, tail);
-    let eocd = -1;
-    for (let at = tail - 22; at >= 0; at -= 1) {
-      if (end.readUInt32LE(at) === 0x06054b50) {
-        eocd = at;
-        break;
-      }
-    }
-    if (eocd < 0) throw new Error("there is no end-of-central-directory record");
-    let total = end.readUInt16LE(eocd + 10);
-    let directorySize = end.readUInt32LE(eocd + 12);
-    let directoryStart = end.readUInt32LE(eocd + 16);
-    if (total === 0xffff || directorySize === 0xffffffff || directoryStart === 0xffffffff) {
-      const locator = eocd - 20;
-      if (locator < 0 || end.readUInt32LE(locator) !== 0x07064b50) {
-        throw new Error("the zip64 end-of-central-directory locator is missing");
-      }
-      const at = Number(end.readBigUInt64LE(locator + 8));
-      const zip64 = readAt(fd, at, 56);
-      if (zip64.readUInt32LE(0) !== 0x06064b50) {
-        throw new Error("the zip64 end-of-central-directory record is missing");
-      }
-      total = Number(zip64.readBigUInt64LE(32));
-      directorySize = Number(zip64.readBigUInt64LE(40));
-      directoryStart = Number(zip64.readBigUInt64LE(48));
-    }
-    if (directoryStart + directorySize > size) {
-      throw new Error("the central directory is not all there");
-    }
-    const directory = readAt(fd, directoryStart, directorySize);
-    let at = 0;
-    for (let n = 0; n < total; n += 1) {
-      if (at + 46 > directory.length || directory.readUInt32LE(at) !== 0x02014b50) {
-        throw new Error(`central directory entry ${n + 1} is not there`);
-      }
-      const flags = directory.readUInt16LE(at + 8);
-      const method = directory.readUInt16LE(at + 10);
-      const checksum = directory.readUInt32LE(at + 16);
-      let compressed = directory.readUInt32LE(at + 20);
-      let uncompressedSize = directory.readUInt32LE(at + 24);
-      const nameLength = directory.readUInt16LE(at + 28);
-      const extraLength = directory.readUInt16LE(at + 30);
-      const commentLength = directory.readUInt16LE(at + 32);
-      let local = directory.readUInt32LE(at + 42);
-      const nameStart = at + 46;
-      const extraStart = nameStart + nameLength;
-      const extraEnd = extraStart + extraLength;
-      const next = extraEnd + commentLength;
-      if (next > directory.length) {
-        throw new Error(`central directory entry ${n + 1} is not all there`);
-      }
-      const name = directory.toString("utf8", nameStart, extraStart);
-      // The zip64 extended information field names only the values whose
-      // central-directory slot is the sentinel, in this fixed order:
-      // uncompressed size, compressed size, local-header offset, disk number.
-      // A field that is not a sentinel is absent from the extra field, not a
-      // zero placeholder, so what is read depends on which slots are 0xffffffff.
-      if (compressed === 0xffffffff || uncompressedSize === 0xffffffff || local === 0xffffffff) {
-        let extra = extraStart;
-        let found = false;
-        while (extra + 4 <= extraEnd) {
-          const id = directory.readUInt16LE(extra);
-          const length = directory.readUInt16LE(extra + 2);
-          const fieldStart = extra + 4;
-          const fieldEnd = fieldStart + length;
-          if (fieldEnd > extraEnd) {
-            throw new Error(`${name}: its extra field runs past the central directory`);
-          }
-          if (id === 0x0001) {
-            let field = fieldStart;
-            if (uncompressedSize === 0xffffffff) {
-              if (field + 8 > fieldEnd) {
-                throw new Error(`${name}: the zip64 extra field is too short`);
-              }
-              uncompressedSize = Number(directory.readBigUInt64LE(field));
-              field += 8;
-            }
-            if (compressed === 0xffffffff) {
-              if (field + 8 > fieldEnd) {
-                throw new Error(`${name}: the zip64 extra field is too short`);
-              }
-              compressed = Number(directory.readBigUInt64LE(field));
-              field += 8;
-            }
-            if (local === 0xffffffff) {
-              if (field + 8 > fieldEnd) {
-                throw new Error(`${name}: the zip64 extra field is too short`);
-              }
-              local = Number(directory.readBigUInt64LE(field));
-              field += 8;
-            }
-            found = true;
-            break;
-          }
-          extra = fieldEnd;
-        }
-        if (!found) throw new Error(`${name}: there is no zip64 extra field`);
-      }
-      at = next;
-      if (name.endsWith("/") || (flags & 1) !== 0) continue;
-      if (method !== 0 && method !== 8) continue;
-      if (local + 30 > size) throw new Error(`${name}: there is no local header`);
-      const header = readAt(fd, local, 30);
-      if (header.readUInt32LE(0) !== 0x04034b50) {
-        throw new Error(`${name}: there is no local header`);
-      }
-      const dataStart = local + 30 + header.readUInt16LE(26) + header.readUInt16LE(28);
-      if (dataStart + compressed > size) throw new Error(`${name}: ends past the end of the file`);
+    const entries = zipEntries(fd, size);
+    for (const { name, method, checksum, compressed, uncompressedSize, dataStart } of entries) {
       let unpackedBytes = 0;
       let digest = 0;
       if (method === 0) {
@@ -586,6 +621,166 @@ async function verifyZip(archive) {
   } finally {
     closeSync(fd);
   }
+}
+
+/** What is in one unpacked file: how many bytes and what CRC32. */
+async function crcOf(path) {
+  let bytes = 0;
+  let digest = 0;
+  for await (const chunk of createReadStream(path)) {
+    bytes += chunk.length;
+    digest = zlibCrc32(chunk, digest);
+  }
+  return { bytes, digest };
+}
+
+/**
+ * Hold the tree the extractor wrote to the archive it was unpacked from.
+ *
+ * `verifyZip` says the archive's bytes are whole; it does not say the
+ * extractor wrote all of them. The central directory names every file with
+ * its length and its CRC32, so the tree on disk is measured against that
+ * before it can take the library's name: an extractor that exited 0 over a
+ * short, missing or altered file is refused here, while the library that was
+ * there still stands.
+ *
+ * Every entry that names a file has to be there, inside the tree, with the
+ * length and the checksum the archive gives it. Nothing here trusts the
+ * extractor's exit code or the file's own header.
+ */
+async function verifyUnpacked(archive, into) {
+  const fd = openSync(archive, "r");
+  let entries;
+  try {
+    entries = zipEntries(fd, statSync(archive).size);
+  } finally {
+    closeSync(fd);
+  }
+  const root = resolve(into);
+  let checked = 0;
+  for (const entry of entries) {
+    const parts = entry.name.replace(/\\/g, "/").split("/");
+    if (parts.some((part) => part === ".." || part === "." || part === "")) {
+      throw new Error(`${entry.name}: a path that leaves the tree is not unpacked to`);
+    }
+    const path = resolve(root, ...parts);
+    if (path !== root && !path.startsWith(root + sep)) {
+      throw new Error(`${entry.name}: a path that leaves the tree is not unpacked to`);
+    }
+    if (!existsSync(path) || !statSync(path).isFile()) {
+      throw new Error(`${entry.name}: the archive holds it and the unpacked tree does not`);
+    }
+    const found = await crcOf(path);
+    if (found.bytes !== entry.uncompressedSize) {
+      throw new Error(
+        `${entry.name}: the unpacked file is ${found.bytes} bytes, and the archive says ` +
+          `${entry.uncompressedSize}`,
+      );
+    }
+    if (found.digest !== entry.checksum) {
+      throw new Error(`${entry.name}: the unpacked file is not the bytes the archive holds`);
+    }
+    checked += 1;
+  }
+  return checked;
+}
+
+/**
+ * A library tree's logical content hash: every file's path, length and
+ * sha256, in a fixed order, hashed together.
+ *
+ * This is the "what is actually here", as against a version number or the
+ * sha256 of the archive it once arrived in. The same tree always hashes the
+ * same way whatever order the archive listed its entries, and a single byte
+ * changed in a single sefer changes it. `library.json` is left out: the tool
+ * writes that declaration itself, after the tree is unpacked, and the hash is
+ * of what the release published.
+ *
+ * Returned with the file list so a later update can say which files changed
+ * between two libraries without reading either one twice.
+ */
+async function libraryContent(root) {
+  const top = resolve(root);
+  if (!existsSync(top) || !statSync(top).isDirectory()) {
+    throw new Error(`${top} is not a directory, so it has no content to hash`);
+  }
+  const files = [];
+  const walk = (relative) => {
+    const dir = relative ? join(top, ...relative.split("/")) : top;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const under = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) {
+        throw new Error(
+          `${join(dir, entry.name)} is a link; a library's files are its own and ` +
+            `a link has nothing here to hash`,
+        );
+      }
+      if (entry.isDirectory()) walk(under);
+      else if (entry.isFile()) {
+        if (under === "library.json") continue;
+        files.push(under);
+      }
+    }
+  };
+  walk("");
+  files.sort((a, b) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8")));
+  const aggregate = createHash("sha256");
+  const each = new Map();
+  let bytes = 0;
+  for (const relative of files) {
+    const path = join(top, ...relative.split("/"));
+    const hash = createHash("sha256");
+    let size = 0;
+    for await (const chunk of createReadStream(path)) {
+      size += chunk.length;
+      hash.update(chunk);
+    }
+    const sha256 = hash.digest("hex");
+    aggregate.update(`${relative}\0${size}\0${sha256}\n`);
+    each.set(relative, { sha256, bytes: size });
+    bytes += size;
+  }
+  return { sha256: aggregate.digest("hex"), files: files.length, bytes, each };
+}
+
+/**
+ * What one library has that the one before it did not: by file, with the
+ * sha256 on each side. The release publishes the whole archive and no patch,
+ * so the download is whole; this is the delta that *can* be computed locally,
+ * and it is written beside the library so an update says what changed.
+ */
+function deltaOf(before, after) {
+  const added = [];
+  const changed = [];
+  const removed = [];
+  for (const [path, now] of after.each) {
+    const was = before.each.get(path);
+    if (!was) {
+      added.push({ path, sha256: now.sha256, bytes: now.bytes });
+    } else if (was.sha256 !== now.sha256) {
+      changed.push({
+        path,
+        sha256: now.sha256,
+        bytes: now.bytes,
+        before: was.sha256,
+        was: was.bytes,
+      });
+    }
+  }
+  for (const [path, was] of before.each) {
+    if (!after.each.has(path)) removed.push({ path, sha256: was.sha256, bytes: was.bytes });
+  }
+  const byPath = (a, b) =>
+    Buffer.compare(Buffer.from(a.path, "utf8"), Buffer.from(b.path, "utf8"));
+  added.sort(byPath);
+  changed.sort(byPath);
+  removed.sort(byPath);
+  return {
+    added,
+    changed,
+    removed,
+    unchanged: after.each.size - added.length - changed.length,
+  };
 }
 
 /**
@@ -841,8 +1036,20 @@ function recorded(marker) {
     return { lacks: `${name} records only a length (${text} bytes), from before hashes were kept` };
   }
   try {
-    const { bytes, sha256 } = JSON.parse(text);
-    if (/^[0-9a-f]{64}$/.test(sha256)) return { bytes, sha256 };
+    const { bytes, sha256, content } = JSON.parse(text);
+    if (/^[0-9a-f]{64}$/.test(sha256)) {
+      // A tree's record also names the logical content hash of what was
+      // unpacked (`libraryContent`). A record written before that was kept
+      // holds the archive's hash and no content hash, and says so by null.
+      const logical =
+        content &&
+        typeof content === "object" &&
+        typeof content.sha256 === "string" &&
+        /^[0-9a-f]{64}$/.test(content.sha256)
+          ? { sha256: content.sha256, files: content.files, bytes: content.bytes }
+          : null;
+      return { bytes, sha256, content: logical };
+    }
     return { lacks: `${name} has no sha256 in it` };
   } catch {
     return { lacks: `${name} does not say what was verified` };
@@ -950,7 +1157,7 @@ function libraryIn(tree) {
  * unpacking that fails takes what it unpacked with it and leaves the library
  * that was there, record and all.
  */
-function declareUnpacked(tree, source) {
+function declareUnpacked(tree, source, content = null) {
   const root = libraryIn(tree) ?? tree;
   const path = join(root, "library.json");
   if (existsSync(path)) return;
@@ -959,19 +1166,57 @@ function declareUnpacked(tree, source) {
     : source?.url;
   const version = { edition: "Otzaria" };
   if (provenance) version.provenance = provenance;
+  // The logical content hash travels with the library, not only in the
+  // record beside it: a declaration that says what edition and source a
+  // tree is can say what tree it is too.
+  if (content) version.content = `sha256:${content}`;
   writeFileSync(path, `${JSON.stringify(version, null, 2)}\n`);
 }
 
-async function unpackBeside(zip, tree, sha256, source = null) {
+/**
+ * Unpack the archive beside the library's place, check it, and only then give
+ * it the library's name.
+ *
+ * The check after the extractor is the half that was missing: the archive's
+ * checksums are verified before it is trusted, and the tree the extractor
+ * wrote is now held to the archive's own central directory (every file, its
+ * length, its CRC32) before anything is renamed. `before` is the library that
+ * stands, when there is one: the content hash of the new tree is compared
+ * with it and the difference written out as a delta record, so what an update
+ * changed is a file somebody can read rather than a thing to guess at.
+ *
+ * Returns the new tree's content hash (`libraryContent`), so the caller can
+ * key the step markers on the content and not only on the archive.
+ */
+async function unpackBeside(zip, tree, sha256, source = null, before = null) {
   const arriving = `${tree}.arriving`;
   const record = `${tree}.done`;
   console.log(`   unpacking beside ${tree}, which takes that name when it is whole`);
-  if (dryRun) return;
+  if (dryRun) return null;
+  let content;
+  let delta = null;
   rmSync(arriving, { recursive: true, force: true });
   try {
     await unzip(zip, arriving);
     if (!libraryIn(arriving)) {
       throw new Error(`${zip} unpacked, and there is no ${SEFORIM}/ in what came out of it.`);
+    }
+    const checked = await verifyUnpacked(zip, arriving);
+    console.log(
+      `   the unpacked tree is what the archive holds — ${checked} files, length and CRC32`,
+    );
+    content = await libraryContent(libraryIn(arriving));
+    console.log(
+      `   the library's content: sha256 ${content.sha256} — ${content.files} files, ` +
+        `${(content.bytes / 1048576).toFixed(1)} MB`,
+    );
+    if (before) {
+      delta = deltaOf(before.content, content);
+      console.log(
+        `   the delta from the library that stood: ${delta.added.length} added, ` +
+          `${delta.changed.length} changed, ${delta.removed.length} removed, ` +
+          `${delta.unchanged} unchanged`,
+      );
     }
   } catch (error) {
     rmSync(arriving, { recursive: true, force: true });
@@ -986,9 +1231,35 @@ async function unpackBeside(zip, tree, sha256, source = null) {
   rmSync(record, { force: true });
   rmSync(tree, { recursive: true, force: true });
   renameSync(arriving, tree);
-  declareUnpacked(tree, source);
-  const made = { sha256, from: basename(zip), at: new Date().toISOString() };
+  declareUnpacked(tree, source, content.sha256);
+  const made = {
+    sha256,
+    from: basename(zip),
+    at: new Date().toISOString(),
+    content: { sha256: content.sha256, files: content.files, bytes: content.bytes },
+  };
   writeFileSync(record, `${JSON.stringify(made)}\n`);
+  // The delta is written once the new tree is in its place, so a run that
+  // stopped before the swap never leaves a delta describing a library that
+  // never stood here.
+  if (before && delta) {
+    const written = {
+      from: { archive: before.sha256, content: before.content.sha256 },
+      to: { archive: sha256, content: content.sha256 },
+      at: new Date().toISOString(),
+      counts: {
+        added: delta.added.length,
+        changed: delta.changed.length,
+        removed: delta.removed.length,
+        unchanged: delta.unchanged,
+      },
+      added: delta.added,
+      changed: delta.changed,
+      removed: delta.removed,
+    };
+    writeFileSync(`${tree}.delta.json`, `${JSON.stringify(written, null, 2)}\n`);
+  }
+  return content;
 }
 
 /**
@@ -1023,37 +1294,61 @@ let archiveSource = null;
 /** The libraries this run has, as a marker names them. Set once they are settled. */
 let library = UNRECORDED;
 
+/**
+ * The logical content hash of the library this run has, when it has one: the
+ * hash of the tree on disk, not of the archive it arrived in. A step whose
+ * marker names the same content was done for the same seforim, even when a
+ * release republished them under a new archive.
+ */
+let libraryContentHash = null;
+
 /** What a marker says, or null when there is none. A date alone names no library. */
 function marked(path) {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, "utf8").trim();
   try {
     const said = JSON.parse(text);
-    if (typeof said.library === "string") return { at: said.at, library: said.library };
+    if (typeof said.library === "string") {
+      return {
+        at: said.at,
+        library: said.library,
+        content: typeof said.content === "string" ? said.content : null,
+      };
+    }
   } catch {
     // A date, from before a marker said which library.
   }
-  return { at: text, library: null };
+  return { at: text, library: null, content: null };
 }
 
 function mark(path) {
   mkdirSync(markers, { recursive: true });
-  writeFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), library })}\n`);
+  writeFileSync(
+    path,
+    `${JSON.stringify({ at: new Date().toISOString(), library, content: libraryContentHash })}\n`,
+  );
 }
 
+/** Two markers are of the same library when they name the same content, or else the same library name. */
+const sameLibrary = (one, other) =>
+  (one.content !== null && other.content !== null && one.content === other.content) ||
+  one.library === other.library;
+
 /**
- * Was this marker written for the library this run has? One that names no
- * library is taken at its word only where this run has nothing to compare it
- * with either, which is what it always was for a library given by its path.
+ * Was this marker written for the library this run has? One that names the
+ * same logical content is of this library whatever archive it arrived in; one
+ * that names no library is taken at its word only where this run has nothing
+ * to compare it with either.
  */
 const isForThis = (marker) =>
+  (marker.content !== null && libraryContentHash !== null && marker.content === libraryContentHash) ||
   marker.library === library || (marker.library === null && library === UNRECORDED);
 
 /** A step is done when it finished for this library and has not begun again since. */
 function isDone(step) {
   const was = marked(doneAt(step));
   const begun = marked(begunAt(step));
-  return Boolean(was) && isForThis(was) && (!begun || begun.library === was.library);
+  return Boolean(was) && isForThis(was) && (!begun || sameLibrary(begun, was));
 }
 
 const forWhich = (marker) =>
@@ -1161,6 +1456,10 @@ async function main() {
   // Which library each one is, as far as anything recorded says.
   const origins = [];
   let otzaria = value("--otzaria");
+  // The content hash of the one library this run has, when it has one. A step
+  // marker names it, so steps are keyed by the seforim and not only by the
+  // archive they once arrived in.
+  let knownContent = null;
   if (otzaria) {
     otzaria = resolve(otzaria);
     if (!built(join(otzaria, SEFORIM))) {
@@ -1169,9 +1468,25 @@ async function main() {
     }
     console.log(`   using ${otzaria}`);
     // A tree this tool unpacked has a record beside it of the archive it came
-    // from. Any other tree is a library by its path and nothing else.
+    // from. Any other tree is a library by its path and nothing else — and a
+    // library given by its path has no archive to hold it to, so what is here
+    // is hashed and named by its content.
     const came = recorded(`${otzaria}.done`);
-    origins.push(came.sha256 ? `sha256 ${came.sha256}` : UNRECORDED);
+    const content = await libraryContent(otzaria);
+    knownContent = content;
+    console.log(
+      `   the library's content: sha256 ${content.sha256} — ${content.files} files, ` +
+        `${(content.bytes / 1048576).toFixed(1)} MB`,
+    );
+    if (came.content && came.content.sha256 !== content.sha256) {
+      throw new Error(
+        `${otzaria} is not the library its record says it is, so it was not used.\n` +
+          `   expected:  content sha256 ${came.content.sha256}, recorded in ${basename(`${otzaria}.done`)}\n` +
+          `   on disk:   content sha256 ${content.sha256}\n` +
+          `Nothing was built from it.`,
+      );
+    }
+    origins.push(came.sha256 ? `sha256 ${came.sha256}` : `content sha256 ${content.sha256}`);
   } else if (bundleDir || refreshing || has("--download-otzaria")) {
     const tree = join(librariesDir, "otzaria_latest");
     const zip = join(librariesDir, "otzaria_latest.zip");
@@ -1393,6 +1708,30 @@ async function main() {
       }
     }
 
+    // A tree that stands is held to the content hash recorded for it, and not
+    // only to the archive it came from: a file edited after the unpacking is
+    // a tree that is not the library the record names, and the shelf is not
+    // built from it. `libraryContent` only reads, so `--dry-run` says the
+    // same thing a run would.
+    let standingContent = null;
+    if (standing?.content && libraryIn(tree)) {
+      standingContent = await libraryContent(libraryIn(tree));
+      if (standingContent.sha256 !== standing.content.sha256) {
+        throw new Error(
+          `${tree} is not the library that was unpacked into it, so nothing was built from it.\n` +
+            `   expected:  content sha256 ${standing.content.sha256}` +
+            `${Number.isSafeInteger(standing.content.files) ? `, ${standing.content.files} files` : ""}, recorded in ${basename(`${tree}.done`)}\n` +
+            `   on disk:   content sha256 ${standingContent.sha256}, ${standingContent.files} files\n` +
+            `Delete ${basename(`${tree}.done`)} to have the archive unpacked again, or pass\n` +
+            `--otzaria if a different tree is wanted.`,
+        );
+      }
+      console.log(
+        `   the library on disk is the content recorded for it\n` +
+          `   (content sha256 ${standingContent.sha256}, ${standingContent.files} files)`,
+      );
+    }
+
     if (replace) {
       if (standing?.sha256 && standing.sha256 !== from) {
         console.log(
@@ -1405,7 +1744,22 @@ async function main() {
             `   (${standing.lacks}), so it is unpacked again`,
         );
       }
-      await unpackBeside(zip, tree, from, archiveSource);
+      const unpacked = await unpackBeside(
+        zip,
+        tree,
+        from,
+        archiveSource,
+        standingContent ? { sha256: standing.sha256, content: standingContent } : null,
+      );
+      if (unpacked) knownContent = unpacked;
+    } else {
+      knownContent = standingContent;
+      if (standing && !standing.content) {
+        console.log(
+          `   ${tree} has no content hash recorded for it, so the tree on disk was not verified\n` +
+            `   (${standing.lacks ?? "its record holds no content hash"})`,
+        );
+      }
     }
     otzaria = libraryIn(tree) ?? tree;
     if (from) origins.push(`sha256 ${from}`);
@@ -1463,10 +1817,12 @@ async function main() {
     if (!dryRun) {
       libraries.length = 0;
       libraries.push(union);
+      knownContent = null;
     }
   }
 
   library = origins.join(" + ");
+  if (libraries.length === 1 && knownContent) libraryContentHash = knownContent.sha256;
   sayWhereItStands();
 
   // Onto permanent ids.
@@ -1512,7 +1868,7 @@ Done. Point Girsa at it:
 Girsa looks there first, then beside the executable, then two levels up.`);
 }
 
-export { settleLfs, unzip, verifyZip };
+export { settleLfs, unzip, verifyZip, verifyUnpacked, libraryContent, deltaOf };
 
 if (isMain) {
   main().catch((error) => {

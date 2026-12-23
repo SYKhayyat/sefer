@@ -162,6 +162,30 @@ refuses an archive with no provenance beside it rather than trusting it for
 having arrived on a stick. Neither flag replaces the Girsa application; only
 the library is updated here.
 
+**Verified before and after.** The archive is held to the provenance before
+anything is unpacked (every entry's length and CRC32, read from the archive's
+own central directory), and the tree the extractor wrote is held to that
+same directory after it is unpacked and before it takes the library's name:
+every file the archive names has to be there, inside the tree, with the
+length and CRC32 the archive records. The unpacked tree is then hashed as
+**logical content** — every file's path, length and sha256, in a fixed order,
+`library.json` left out — and that `content` hash is written into
+`otzaria_latest.done` and `library.json`. Every later run measures the tree on
+disk against it before building anything from it, and each step marker names
+the content hash as well as the archive, so a step done for the same seforim
+is not run again just because a release republished them under a new archive
+tag. A tree that is not the content the record says is refused, with both
+hashes named. A library given by `--otzaria <path>` is hashed the same way and
+named by its content when it has no archive record.
+
+**The delta, computed where the patch is not published.** There is no patch
+DB to apply: the release ships the whole archive. What can be known locally is
+what changed, so an update that replaces a library writes
+`otzaria_latest.delta.json` beside it — the `from` and `to` archive and
+content hashes, the counts, and one row per added, changed or removed file with
+the sha256 on each side — and prints the counts. An archive that unpacks to
+exactly the content already standing changes nothing and re-runs no step.
+
 | asset | size | what Girsa does with it |
 |---|---|---|
 | `otzaria_latest.zip` | ~1.30 GB | **taken** — the whole `.txt` tree, metadata and `links/` |

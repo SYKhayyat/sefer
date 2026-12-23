@@ -358,25 +358,46 @@ not as work to pick up.
   was watched red with its guard broken by hand; neither has a mutation-table
   row. What answers is not a server, so no connection, redirect or TLS is
   under them, and nothing yet fetches a newer archive over an older one.
-  **Left, of the three**: *delta*, nothing compares a release with what is
-  here short of fetching all 1.28 GB of it, because the release publishes no
-  hash; *daily*, nothing runs on a schedule, and a newer archive is asked for
-  by removing the old one and its unpacked library by hand; *offline*, an
-  archive carried in by hand has no recorded hash and is refused, on purpose,
-  since taking the hash of whatever is there is the check this issue removed.
-  **Not verified**: the five steps in that file are stand-ins that only say
-  they ran, except `girsa-companions`, so what each real step leaves when it
-  is stopped inside its own writing is that step's to hold. The importer
-  writes every file beside and renames it. The link importer still rewrites
-  its shards in place, but now invalidates every derived cache before the
-  first shard is touched, so a stop leaves the incoming half unknown and no
-  built marker over half-written shards (F19, `95681f30`); the shelf build's
-  `.started` marker still names an unfinished links step. A library given by
-  `--otzaria <path>` and OtzarLib's clone have no recorded hash, so a change
-  to either is still not seen. The window does not say a shelf is between
-  two libraries. Nothing was downloaded, so the path that brings a newer
-  archive to the disk was not run, and none of it has run on a real library
-  or on Windows.
+  **`--refresh-otzaria`, `--otzaria-bundle` and the offline updater** landed
+  22 December (`e75434e8`, `b131256e`, `1b587493`, `07b55eda`): the button asks
+  the release API once, compares the provenance's sha256 with the library's and
+  downloads only when they differ; a bundle is held to the provenance carried
+  beside it before and after the copy and fetches nothing;
+  `tools/offline-update.mjs` is that path as one command; `girsa-update`
+  verifies a signed app update against the compiled-in key. The daily cadence
+  and the asset table are in `docs/the-libraries.md`.
+  **Content hash and delta** landed 23 December. After the extractor runs the
+  unpacked tree is held to the archive's own central directory — every file,
+  its length and its CRC32 — before it takes the library's name, then hashed as
+  logical content (path, length and sha256 of every file in a fixed order,
+  `library.json` left out) and that hash written into `otzaria_latest.done` and
+  `library.json`. Every later run measures the tree on disk against it and
+  refuses one that is not the content the record names. A step marker names
+  the content hash too, so a release that republishes the same seforim under a
+  new archive runs no step again. An update that replaces a library writes
+  `otzaria_latest.delta.json` — the `from`/`to` archive and content hashes,
+  counts, and one row per added, changed or removed file with the sha256 on
+  each side — because the release publishes no patch to apply. A library given
+  by `--otzaria <path>` is hashed the same way and named by its content.
+  Held by three tests written into
+  `an_update_that_stopped_says_so_and_the_shelf_still_reads.rs` (the changed
+  tree is refused, the delta names the three files, a repackaged archive
+  re-runs no step) and the node check of `verifyUnpacked`; written and
+  formatted, **not run** here.
+  **Left**: the window has no *refresh library* affordance and does not say a
+  shelf is between two libraries (described in the report for the design pass);
+  the release publishes no patch, so the download is whole and the delta is
+  computed locally; nothing runs on a schedule (§14 allows none); OtzarLib's
+  clone has no recorded hash. **Not verified**: the five steps in that file are
+  stand-ins that only say they ran, except `girsa-companions`, so what each
+  real step leaves when it is stopped inside its own writing is that step's to
+  hold. The importer writes every file beside and renames it. The link importer
+  still rewrites its shards in place, but invalidates every derived cache
+  before the first shard is touched, so a stop leaves the incoming half unknown
+  and no built marker over half-written shards (F19, `95681f30`); the shelf
+  build's `.started` marker still names an unfinished links step. None of it
+  has run on a real library or on Windows, and the app-update path is unrun for
+  want of a compiled key.
 
 - [~] #45 the sources a commentary quotes, as live references. The issue is
   five things: the quoted references of a unit kept as a property of it, the

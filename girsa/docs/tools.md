@@ -54,7 +54,12 @@ library's, and downloads only when they differ; it is a flag somebody passes
 and nothing runs on a schedule (§14). `--otzaria-bundle <folder>` takes an
 `otzaria_latest.zip` and its `otzaria_release_provenance.json` from a folder
 brought by hand, verifies the archive against that provenance, and fetches
-nothing. `tools/offline-update.mjs <usb-folder> <corpus>` is the offline one as
+nothing. In every path the unpacked tree is held to the archive's own central
+directory after the extractor runs, hashed as logical content, recorded in
+`otzaria_latest.done` and `library.json`, and measured against that hash on
+every later run; an update from another library writes
+`otzaria_latest.delta.json` saying which files changed.
+`tools/offline-update.mjs <usb-folder> <corpus>` is the offline one as
 a single command. Neither replaces the Girsa application; see
 [`the-libraries.md`](the-libraries.md#the-assets-a-release-publishes).
 
