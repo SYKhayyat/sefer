@@ -246,14 +246,24 @@ fn bits(text: &str) -> Vec<Bit> {
             i = end + 1;
 
             let closing = tag.starts_with('/');
+            let self_closing = tag.trim_end().ends_with('/');
             let name = tag
                 .trim_start_matches('/')
                 .split([' ', '\t', '\n'])
                 .next()
                 .unwrap_or("")
+                .trim_end_matches('/')
                 .to_ascii_lowercase();
             if name == "br" {
                 out.push(Bit::Break);
+                continue;
+            }
+            // `<b/>` is an empty element, not an opening one: let it through as
+            // an opening tag and every word after it is bold. `<br/>` was
+            // already handled above, and the trailing slash is why it used to
+            // be none of the five things this parser knows — the break was
+            // dropped and the two lines ran together.
+            if self_closing {
                 continue;
             }
             let Some(marks) = style_of(&name) else {
@@ -804,6 +814,31 @@ mod tests {
                 ("break", String::new()),
                 ("plain", "שני".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_self_closing_break_is_a_break_and_an_empty_tag_is_not_an_opening_one() {
+        // `<br/>` is what other tools write where Sefaria writes `<br>`, and the
+        // trailing slash left its name as `br/` — not one of the tags this
+        // parser knew, so the break was dropped and the two lines were drawn
+        // run together. And `<b/>` is empty: taking it for an opening tag made
+        // every word after it bold.
+        for line in ["ראשון<br/>שני", "ראשון<br />שני"] {
+            assert_eq!(
+                shown(line),
+                [
+                    ("plain", "ראשון".to_string()),
+                    ("break", String::new()),
+                    ("plain", "שני".to_string()),
+                ],
+                "{line}"
+            );
+        }
+        assert_eq!(
+            shown("<b/>אבג"),
+            [("plain", "אבג".to_string())],
+            "an empty bold element bolds nothing"
         );
     }
 
