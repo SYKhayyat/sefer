@@ -167,7 +167,7 @@ fn the_variants_lane_and_the_notes_lane_are_two_lanes() {
     assert_eq!(lanes.notes.len(), 1);
     assert_eq!(lanes.notes[0].title, "fake note title");
     assert!(lanes.notes[0].note.starts_with("note/"));
-    assert_eq!(lanes.notes[0].on, [at.clone()]);
+    assert_eq!(lanes.notes[0].on.as_slice(), std::slice::from_ref(&at));
 
     // Two lanes and not one list: the note is in `notes` only, the variant is
     // in `variants` only.

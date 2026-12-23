@@ -25,6 +25,10 @@ fn the_book_page_and_the_print_header_take_the_records_own_credits() {
     let personal = scratch("record");
     let shelf =
         Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+    assert!(
+        !shelf.works().is_empty(),
+        "the fixture shelf has seforim on it before anything is asserted about one"
+    );
     let sefer = shelf.read("bavli/berakhot").expect("the sefer opens");
     let about = book_about(&shelf, &sefer, None);
     let credit = |of: &str| {

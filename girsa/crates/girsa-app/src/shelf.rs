@@ -2290,6 +2290,7 @@ mod duplicate_tests {
             "bytes"
         ));
         let _ = std::fs::remove_dir_all(&personal);
+        std::fs::create_dir_all(&personal).expect("a folder for my seforim");
         let mut shelf =
             Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
         let words = "first paragraph\n\nsecond line\n";

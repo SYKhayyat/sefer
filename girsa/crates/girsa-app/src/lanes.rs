@@ -207,7 +207,7 @@ pub fn note_rows(notes: &girsa_note::Notes, standing: &Standing) -> Vec<NoteRow>
             on: note
                 .on
                 .iter()
-                .filter(|on| standing.named_by(*on))
+                .filter(|on| standing.named_by(on))
                 .cloned()
                 .collect(),
         })
@@ -350,7 +350,7 @@ impl Languages {
     /// Whether a language is hidden.
     #[must_use]
     pub fn is_hidden(&self, code: &str) -> bool {
-        translation::code_of(code).is_some_and(|code| self.hidden.iter().any(|held| *held == code))
+        translation::code_of(code).is_some_and(|code| self.hidden.contains(&code))
     }
 
     /// Whether a language is drawn beside the text: side by side is on, the
@@ -363,10 +363,10 @@ impl Languages {
         let Some(code) = translation::code_of(code) else {
             return false;
         };
-        if self.hidden.iter().any(|held| *held == code) {
+        if self.hidden.contains(&code) {
             return false;
         }
-        self.chosen.iter().any(|held| *held == code)
+        self.chosen.contains(&code)
     }
 
     /// The languages drawn beside the text, in the reader's order.
@@ -523,7 +523,7 @@ pub fn add_language(
     let code = known_language(root, code)?;
     let mut next = languages.clone();
     next.hidden.retain(|held| *held != code);
-    if !next.chosen.iter().any(|held| *held == code) {
+    if !next.chosen.contains(&code) {
         next.chosen.push(code);
     }
     next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
@@ -548,7 +548,7 @@ pub fn remove_language(
         return Ok(false);
     };
     let mut next = languages.clone();
-    let had = next.chosen.iter().any(|held| *held == code);
+    let had = next.chosen.contains(&code);
     if had {
         next.chosen.retain(|held| *held != code);
         next.hidden.retain(|held| *held != code);
@@ -574,7 +574,7 @@ pub fn hide_language(
 ) -> Result<(), String> {
     let code = known_language(root, code)?;
     let mut next = languages.clone();
-    if !next.hidden.iter().any(|held| *held == code) {
+    if !next.hidden.contains(&code) {
         next.hidden.push(code);
     }
     next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
@@ -597,7 +597,7 @@ pub fn unhide_language(
         return Ok(false);
     };
     let mut next = languages.clone();
-    let had = next.hidden.iter().any(|held| *held == code);
+    let had = next.hidden.contains(&code);
     if had {
         next.hidden.retain(|held| *held != code);
         next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;

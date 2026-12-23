@@ -112,9 +112,7 @@ impl ProofLevels {
 /// rather than a guessed badge.
 #[must_use]
 pub fn badge(shelf: &Shelf, levels: &ProofLevels, slug: &str) -> Option<ProofBook> {
-    if levels.at(slug).is_none() {
-        return None;
-    }
+    levels.at(slug)?;
     let work = shelf.work(slug)?;
     if !crate::scanning::is_scan(work) {
         return None;

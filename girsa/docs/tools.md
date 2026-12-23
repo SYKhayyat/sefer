@@ -177,7 +177,7 @@ you do run it.
 And the one that finds parallels by their own words rather than by a citation:
 
 ```sh
-cargo run -p girsa-link --bin girsa-link-parallels corpus --all --write
+cargo run -p girsa-link --bin girsa-link-parallels corpus --work bavli/berakhot --personal personal --write
 ```
 
 `girsa-link-parallels` reads the seforim named by `--all`, `--work` or
