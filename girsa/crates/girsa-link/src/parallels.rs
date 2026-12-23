@@ -57,8 +57,11 @@ use crate::{Anchor, Direction, Edge, EdgeType, Method};
 /// How the detector looks for parallels.
 ///
 /// Every field is deliberately a knob: the measurement in the issue's report
-/// tried several values and the defaults below are one point on that grid, not
-/// a claim of magic.
+/// tried several values and the defaults below are the operating point it
+/// chose, not a claim of magic. On the 39 Tanakh books they give about 86% of
+/// the hand-built ground-truth pairs with ~2.7k findings in ~1.2s; raising
+/// `max_df` to 50 more than doubles the findings and adds mostly stock
+/// formulas.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     /// Words per shingle in the candidate index. 2 catches short scriptural
@@ -91,10 +94,10 @@ impl Default for Options {
             shingle: 2,
             min_shingles: 2,
             min_matched: 4,
-            min_coverage: 0.3,
+            min_coverage: 0.4,
             min_words: 4,
             max_words: 600,
-            max_df: 50,
+            max_df: 4,
             same_work: true,
             neighbours: 2,
         }
