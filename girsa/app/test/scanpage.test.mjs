@@ -4,6 +4,7 @@ import {
   aspectRatio,
   MAX_RENDER_WIDTH,
   MIN_RENDER_WIDTH,
+  pageTurn,
   quantizedWidth,
   spreadPair,
   WIDTH_STEP,
@@ -31,6 +32,14 @@ export function run() {
   check("a spread shows the current page and the next", spreadPair(3, 10, true), [3, 4]);
   check("the last page of a spread has no dangling second page", spreadPair(10, 10, true), [10]);
 
+  // --- a page turns leftward, and not while a box has the arrows -------------
+  check("ArrowLeft turns forward, the way a Hebrew book opens", pageTurn("ArrowLeft"), 1);
+  check("PageDown turns forward too", pageTurn("PageDown"), 1);
+  check("ArrowRight turns back", pageTurn("ArrowRight"), -1);
+  check("PageUp turns back", pageTurn("PageUp"), -1);
+  check("any other key turns nothing", pageTurn("ArrowUp"), 0);
+  check("a letter turns nothing", pageTurn("a"), 0);
+
   // --- the page-turn buttons read right-to-left ------------------------------
   //
   // A Hebrew book turns forward to the left, and the body's arrow keys already
@@ -50,5 +59,14 @@ export function run() {
   ok(
     "and the two sit either side of the page box, right for back and left for forward",
     /bar\.append\(\s*previous,\s*this\.pageBox,\s*next,/u.test(scan),
+  );
+
+  ok(
+    "the scan's key handler leaves the arrow keys to a box being typed in",
+    /target\.closest\("input, textarea, select, \[contenteditable='true'\]"\)/u.test(scan),
+  );
+  ok(
+    "and uses the one page-turn rule the tests hold",
+    /const by = pageTurn\(event\.key\);\s*if \(by !== 0\) void this\.turn\(by\);/.test(scan),
   );
 }

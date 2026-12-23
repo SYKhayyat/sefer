@@ -39,7 +39,7 @@ import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
 import { fill, say } from "./say.ts";
 import { proofMarks } from "./proof.ts";
 import { pageText, regionText } from "./scantext.ts";
-import { aspectRatio, quantizedWidth, spreadPair } from "./scanpage.ts";
+import { aspectRatio, pageTurn, quantizedWidth, spreadPair } from "./scanpage.ts";
 
 /**
  * pdf.js, loaded the first time a scan is opened and not before.
@@ -254,8 +254,18 @@ export class ScanView {
     this.body.addEventListener("pointerdown", () => this.onFocus(this.id));
     this.body.addEventListener("focus", () => this.onFocus(this.id));
     this.body.addEventListener("keydown", (event) => {
-      if (event.key === "ArrowLeft" || event.key === "PageDown") void this.turn(1);
-      if (event.key === "ArrowRight" || event.key === "PageUp") void this.turn(-1);
+      // The correction box is appended inside this body. Arrow keys in it are
+      // the caret's: turning the page under a reader editing a word took the
+      // box away and left the word half corrected.
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest("input, textarea, select, [contenteditable='true']")
+      ) {
+        return;
+      }
+      const by = pageTurn(event.key);
+      if (by !== 0) void this.turn(by);
     });
   }
 

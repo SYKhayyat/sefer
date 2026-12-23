@@ -30,3 +30,15 @@ export function spreadPair(page: number, pages: number, spread: boolean): number
   if (!spread) return [page];
   return page + 1 <= pages ? [page, page + 1] : [page];
 }
+
+/**
+ * Which way a key turns a page: forward is leftward in a Hebrew sefer.
+ *
+ * `0` is *that key is not a page turn* — including every arrow pressed inside a
+ * correction box, where the arrow keys belong to the caret.
+ */
+export function pageTurn(key: string): -1 | 0 | 1 {
+  if (key === "ArrowLeft" || key === "PageDown") return 1;
+  if (key === "ArrowRight" || key === "PageUp") return -1;
+  return 0;
+}
