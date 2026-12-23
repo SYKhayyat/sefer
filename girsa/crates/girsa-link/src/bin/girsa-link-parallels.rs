@@ -11,7 +11,9 @@
 //! `--write` it also rewrites the `edges.jsonl` shards of the selected works:
 //! shipped/drawn rows are preserved byte-for-byte and any machine-found row
 //! the reader touched in the personal layer is kept, so re-running the
-//! detector never erases a rejection, retype, reanchor or pin.
+//! detector never erases a rejection, retype, reanchor or pin. With `--truth
+//! <file>` it also scores the run against pairs a person judged parallel and
+//! prints the recall and the pairs it missed.
 
 // A tool that prints a report. The library it calls does not print.
 #![allow(clippy::print_stderr, clippy::print_stdout)]
@@ -21,14 +23,16 @@ use std::process::ExitCode;
 use std::str::FromStr;
 use std::time::Instant;
 
+use girsa_corpus::segment::SegmentId;
 use girsa_link::parallels::{self, Options};
 use girsa_plain::argv::{self, Argv};
 
-const USAGE: &str =
-    "usage: girsa-link-parallels <corpus> (--all | --work <slug>... | --works-file <path>)
-       [--write] [--personal <dir>] [--shingle N] [--min-shingles N]
-       [--min-matched N] [--coverage F] [--min-words N] [--max-words N]
-       [--max-df N] [--neighbours N] [--cross-work-only]
+const USAGE: &str = "usage: girsa-link-parallels <corpus>
+       (--all | --work <slug>... | --works-file <path>)
+       [--write] [--personal <dir>] [--truth <file>]
+       [--shingle N] [--min-shingles N] [--min-matched N] [--coverage F]
+       [--min-words N] [--max-words N] [--max-df N] [--neighbours N]
+       [--cross-work-only]
 
   Finds passages that share enough words to be offered as machine-found
   parallels. Text is normalized (nikud, te'amim and markup stripped; final
@@ -40,7 +44,10 @@ const USAGE: &str =
   --write           write findings into <corpus>/links/<slug>/edges.jsonl as
                     method machine-found, preserving shipped rows and any
                     machine row the reader repaired
-  --personal <dir>  the reader's layer, read to find repaired machine rows";
+  --personal <dir>  the reader's layer, read to find repaired machine rows
+  --truth <file>    score the run against pairs a person judged parallel, one
+                    `from<TAB>to` of girsa segment ids per line, and print how
+                    many were found and which were missed";
 
 fn number<T: FromStr + Copy>(args: &Argv, name: &str, default: T) -> Result<T, ExitCode> {
     match args.number::<T>(name) {
@@ -51,6 +58,37 @@ fn number<T: FromStr + Copy>(args: &Argv, name: &str, default: T) -> Result<T, E
             Err(argv::refuse(USAGE))
         }
     }
+}
+
+/// Read the pairs a person judged parallel, one `from<TAB>to` per line.
+///
+/// Blank lines and lines opening with `#` are skipped. Each side is a girsa
+/// segment id; a line that is not two of them names the line it is on.
+fn read_truth(path: &str) -> Result<Vec<(SegmentId, SegmentId)>, String> {
+    let body = std::fs::read_to_string(path).map_err(|error| format!("reading {path}: {error}"))?;
+    let mut pairs = Vec::new();
+    for (at, line) in body.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let cells: Vec<&str> = line.split('\t').map(str::trim).collect();
+        if cells.len() != 2 {
+            return Err(format!(
+                "{path}:{}: expected `from<TAB>to`, got {} columns",
+                at + 1,
+                cells.len()
+            ));
+        }
+        let from: SegmentId = cells[0]
+            .parse()
+            .map_err(|error| format!("{path}:{}: {error}", at + 1))?;
+        let to: SegmentId = cells[1]
+            .parse()
+            .map_err(|error| format!("{path}:{}: {error}", at + 1))?;
+        pairs.push((from, to));
+    }
+    Ok(pairs)
 }
 
 fn main() -> ExitCode {
@@ -65,6 +103,7 @@ fn main() -> ExitCode {
             "--work",
             "--works-file",
             "--personal",
+            "--truth",
             "--shingle",
             "--min-shingles",
             "--min-matched",
@@ -88,6 +127,17 @@ fn main() -> ExitCode {
         eprintln!("no works tree at {}", root.join("works").display());
         return ExitCode::FAILURE;
     }
+
+    let truth: Option<Vec<(SegmentId, SegmentId)>> = match args.value("--truth") {
+        Some(path) => match read_truth(path) {
+            Ok(pairs) => Some(pairs),
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
 
     let defaults = Options::default();
     let options = Options {
@@ -191,6 +241,19 @@ fn main() -> ExitCode {
         loaded.as_secs_f64(),
         found_in.as_secs_f64()
     );
+
+    if let Some(expected) = &truth {
+        let scored = parallels::recall(&found, expected);
+        eprintln!(
+            "truth: expected={} found={} recall={:.1}%",
+            scored.expected,
+            scored.found,
+            scored.share() * 100.0
+        );
+        for (from, to) in &scored.missing {
+            eprintln!("missing\t{from}\t{to}");
+        }
+    }
 
     if args.switch("--write") {
         let personal = args.value("--personal").map(PathBuf::from);

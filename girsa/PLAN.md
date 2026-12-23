@@ -290,51 +290,81 @@ not as work to pick up.
   run; and the dictionary tests were written on a branch that was not built
   here.
 
-- [~] #47 two places somebody called parallel, side by side. **The relation
-  was in the tree and nothing produces it**: `parallel-to` is an edge kind with
-  provenance, the repair layer corrects it like any other link, both ends are
-  re-resolved, and the shipped `girsa` lens shows it. No importer makes one
-  (`EdgeType::from_sefaria` types a row as commentary, quotation, paraphrase
-  or `references`), and nothing here reads two texts and decides they echo
-  each other, so a parallel today is a link the reader drew or retyped.
-  **The comparison landed** (`girsa_app::parallels`, MCP `parallels` and
-  `compare`): given two refs it answers both places as they stand today, with
-  their words and whose claim joins them, only when the graph holds a
-  `parallel-to` link between the two that the reader has not rejected.
-  Otherwise it refuses and says which it was: nothing joins them, links join
-  them and none says parallel (naming what they do say), the claim is
-  rejected, a place is gone, or both refs are one place now.
-  **Never on the words**: the first line of Berakhot and the first mishnah
-  share four words in a row and an untyped link, and are refused; the same two
-  places open once somebody says parallel, and are refused again when that is
-  taken back.
-  **A comparison is its pair of refs**: asked again after upstream folded one
-  place into its neighbour and pushed the other down a se'if, it opens where
-  the words are and says each ref has moved. A place upstream deleted is
-  refused by name, and the se'if now standing at its address is not compared
-  in its place. The graph is asked from both places, so the answer is the same
-  on a shelf whose landing index was never built.
-  On the window's model a comparison is a tab of two columns, neither
+- [~] #47 two places somebody called parallel, side by side. **The relation,
+  the detector and the comparison are in the tree.** `parallel-to` is an edge
+  kind with provenance; `Method::MachineFound` (`"machine-found"`, confidence
+  0.4, never curated fact until a person confirms it) is the provenance an
+  algorithmic finding writes; the repair layer corrects a parallel like any
+  other link (reject, retype, reanchor, pin) and the correction survives a
+  re-run; both ends re-resolve through the redirect table, and the shipped
+  `girsa` lens shows it. No importer makes one (`EdgeType::from_sefaria` types
+  a row as commentary, quotation, paraphrase or `references`); the detector
+  does.
+  **The detector** (`girsa_link::parallels`, CLI `girsa-link-parallels`):
+  passage words are normalized through `girsa_hebrew` (markup, nikud, te'amim
+  and editorial markers out; final letters folded; common prefixes peeled and
+  internal ו/י folded as the cheap ktiv tolerance). Candidates are 2-word
+  shingles over an inverted index, with a document-frequency cap that drops a
+  stock shingle completely — including the copies seen before the cap was
+  crossed — and verification is a word-level LCS plus longest contiguous run
+  needing `min_matched` and `min_coverage`. Findings become `parallel-to` /
+  `machine-found` rows written into the from-work's shard by `--write`;
+  `write_findings` passes shipped and drawn rows through byte-for-byte and
+  keeps any machine row named in the reader's personal layer even when a re-run
+  no longer proposes it, so a rejection, retype, reanchor or pin is never
+  erased. A finding a shipped or drawn edge already names is skipped rather
+  than doubled.
+  **Measured** on the 39 Tanakh books (23,206 passages) at the defaults
+  (shingle 2, min_shingles 2, min_matched 4, coverage 0.4, min_words 4,
+  max_words 600, max_df 4): 2,697 findings in 1.79 s and 48 MB, keeping 226 of
+  262 hand-built ground-truth pairs (86.3%); 82 of 100 hand-checked findings
+  were judged real (sample A 34/40, B 24/30, C 24/30); `mishnah in talmud`
+  quotations in a six-tractate sample were found 79/79. It misses paraphrase,
+  short quotes and stock formulas by construction; the run loses 2/13 of the
+  Shemot 20 / Devarim 5 block (20:8/5:12 and 20:11/5:15) and finds nothing for
+  Shemot 20:1, whose words appear in no parallel verse — the issue's own
+  acceptance pair (Shemot 20:1 / Devarim 5:4) is not a verbal echo and needs an
+  editorial claim. `girsa-link-parallels --truth <file>` scores any run against
+  a list of pairs a person judged parallel (`parallels::recall`), printing the
+  recall and the missed pairs, so a threshold is changed against a measurement.
+  **The comparison** (`girsa_app::parallels`, MCP `parallels` and `compare`):
+  given two refs it answers both places as they stand today, with their words
+  and whose claim joins them, only when the graph holds a `parallel-to` link
+  between the two that the reader has not rejected. Otherwise it refuses and
+  says which it was: nothing joins them, links join them and none says parallel
+  (naming what they do say), the claim is rejected, a place is gone, or both
+  refs are one place now. **Never on the words**: the first line of Berakhot
+  and the first mishnah share four words in a row and an untyped link, and are
+  refused; the same two places open once somebody says parallel, and are
+  refused again when that is taken back. **A comparison is its pair of refs**:
+  asked again after upstream folded one place into its neighbour and pushed the
+  other down a se'if, it opens where the words are and says each ref has moved.
+  A place upstream deleted is refused by name, and the se'if now standing at
+  its address is not compared in its place. The graph is asked from both
+  places, so the answer is the same on a shelf whose landing index was never
+  built. On the window's model a comparison is a tab of two columns, neither
   following the other (`Compared::seat`).
-  Held by `shared_words_are_not_a_parallel.rs`, sixteen tests, where the shelf
-  that changes under a claim is imported twice by the test; over the wire by
+  Held by `shared_words_are_not_a_parallel.rs`, eighteen tests, where the shelf
+  that changes under a claim is imported twice by the test and the end-to-end
+  test runs the detector, writes the machine-found row, sees the lane offer it
+  on the source place, opens the comparison from both directions, rejects it,
+  re-runs the detector to see the rejection kept, undoes it and follows both
+  places through a re-segmentation; over the wire by
   `two_places_are_compared_over_the_wire_only_once_somebody_says_parallel`;
-  and by nine mutation-table rows, the seven new ones each broken by hand and
-  seen red. A drawn claim the reader rejects is refused as `Rejected` from both
+  in the detector by its unit tests in `girsa-link/src/parallels.rs`; and by
+  nine mutation-table rows, the seven new ones each broken by hand and seen
+  red. A drawn claim the reader rejects is refused as `Rejected` from both
   directions, the lane drops it, and undrawing it leaves the rejection standing
   (`a_drawn_parallel_the_reader_rejects_...`, 18 December); F22's fix in
   `Repairs::drawn` is what makes every record on a drawn pair replay.
-  **Left, and why the box is not ticked**: no parallel is generated. The issue
-  asks for our own echo detection, which needs a corpus and a judged sample to
-  measure false parallels against, and its acceptance pair, Shemot 20:1 and
-  Devarim 5:4, is not a verbal echo, so it needs an editorial claim or a
-  ruling; `Method` has no value for a claim an algorithm made. The window
-  cannot ask for a comparison: `seat` has no shell command and no button,
-  which waits on #38. The pair in the Source Packet is a field on a
-  cross-repository contract, STOP AND ASK (BUILDER.md §0.1).
-  **Not verified**: a real shelf, where one place can carry many claims and a
-  claim can be a run of segments; the Tauri window.
-
+  **Left, and why the box is not ticked**: the window cannot ask for a
+  comparison or show the machine-found badge: `seat` has no shell command and
+  no button, which waits on #38 (BUILDER.md §0.1); the pair in the Source
+  Packet is a field on a cross-repository contract, which waits on #64, STOP
+  AND ASK. The measurement's ground-truth file was not kept in the tree;
+  `--truth` takes one. **Not verified**: a real shelf, where one place can
+  carry many claims and a claim can be a run of segments; the Tauri window;
+  the `--truth` scoring and the end-to-end test were written but not run here.
 - [~] #21 hash-verified library updates: what is built is what makes an update
   safe to stop, and nothing yet goes looking for one. The issue asks for three
   things over a hash check: *delta, daily, offline*.
