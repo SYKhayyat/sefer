@@ -1713,7 +1713,15 @@ impl ReaderSession {
             .and_then(serde_json::Value::as_str)
             .map(str::to_string);
         let change_theme = canonical.theme != self.last.theme || existing_theme.is_none();
-        if existing_theme.is_none() {
+        // Only make a new `look` object when there is not one already. A Girsa
+        // session written before `theme` existed — or one whose look carries
+        // only `line_height` and the like — is still an object; replacing it
+        // with an empty one to add a theme threw away every other field the
+        // reader had stored there.
+        if !root
+            .get("look")
+            .is_some_and(serde_json::Value::is_object)
+        {
             root.insert(
                 "look".to_string(),
                 serde_json::Value::Object(serde_json::Map::new()),
@@ -2318,6 +2326,23 @@ mod boot_tests {
         let value: serde_json::Value =
             serde_json::from_str(&session.to_json().expect("serializes")).expect("valid JSON");
         assert_eq!(value["look"]["theme"], "dark", "a changed theme is written");
+    }
+
+    #[test]
+    fn a_look_block_without_a_theme_keeps_its_other_fields_when_one_is_written() {
+        let text = r#"{"look": {"line_height": 200, "font": "David"}}"#;
+        let mut session = ReaderSession::from_session_json(text).expect("a session reads");
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.theme, Theme::Light);
+        session.apply(snapshot).expect("applies");
+        let value: serde_json::Value =
+            serde_json::from_str(&session.to_json().expect("serializes")).expect("valid JSON");
+        assert_eq!(
+            value["look"]["line_height"], 200,
+            "Ksav's save must not wipe Girsa's look fields"
+        );
+        assert_eq!(value["look"]["font"], "David");
+        assert_eq!(value["look"]["theme"], "light");
     }
 
     #[test]
