@@ -1487,6 +1487,15 @@ export interface ModelOffer {
 /** Where the lane stands. Three states, drawn as three states. */
 export interface LaneState {
   state: "off" | "adrift" | "on";
+  /** The reader turned the lane on. */
+  enabled: boolean;
+  /** A model is loaded and can answer right now. */
+  available: boolean;
+  /** Whether any vector for the selection is on disk for this model; null
+   *  when the lane is not available and nothing was counted. */
+  vectors_persisted: boolean | null;
+  /** Seforim whose vectors were made by another model and need a full reindex. */
+  needs_full_reindex: string[];
   /** The header line. Null when the lane is off — there is no lane to be
    * partial about, so there is nothing to say. */
   said: string | null;
@@ -2018,7 +2027,8 @@ export const api = {
   scanGap: () => call<Gap | null>(svc.scan_gap()),
 
   // --- searching (W14) ----------------------------------------------------
-  find: (query: string, page: number) => call<Found>("find", { query, page }),
+  find: (query: string, page: number, pick?: "regular" | "semantic" | "hybrid") =>
+    call<Found>("find", { query, page, pick }),
   findChip: (chip: string, key: string) => call<void>("find_chip", { chip, key }),
   /** Click an offer: apply one rung, and say in the header that it was applied
    * (spec.md §9.6). Nothing is applied until this is called. */
@@ -2540,6 +2550,12 @@ export interface Found {
    * with nothing attached. */
   refused: string | null;
   landing: Landing | null;
+  /** Which search the reader picked. */
+  picked: "regular" | "semantic" | "hybrid";
+  /** The semantic lane's own group, on semantic and hybrid searches. */
+  semantic: LaneAnswer | null;
+  /** Why a hybrid answer is the regular group alone. */
+  fell_back: string | null;
 }
 
 /** Files dropped on the window, as they arrive from the shell. */
