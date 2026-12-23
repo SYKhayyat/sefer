@@ -167,7 +167,14 @@ with a document-frequency cap so a stock formula is not a parallel, and a floor
 below which a short quote is not found. `--write` stores what it finds as
 machine-found links beside the existing graph, keeping any rejection the
 reader already recorded on a pair, so a rebuild never silently brings a rejected
-parallel back. Without `--write` it only reports.
+parallel back. Without `--write` it only reports. `--truth <file>` scores a run
+against pairs a person judged parallel — one `girsa:` segment id on each side of
+a tab — and prints how many were found and which were missed, so a threshold is
+changed against a measurement rather than a guess. On the 39 Tanakh books the
+defaults keep 226 of 262 known parallel pairs (86.3%) in 2,697 findings, and 82
+of 100 hand-checked findings were judged real; a paraphrase or a short quote is
+not found by construction, and a pair sharing no words — Shemot 20:1 and
+Devarim 5:4 among them — needs an editorial claim rather than a detection.
 
 **`girsa-companions` used to be listed here beside it, and that was the
 mistake.** These two are not the same kind of thing: one is a retrofit for an
