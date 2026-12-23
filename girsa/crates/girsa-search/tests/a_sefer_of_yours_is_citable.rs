@@ -70,6 +70,25 @@ fn a_sefer_you_dropped_in_can_be_cited_by_the_name_you_gave_it() {
 }
 
 #[test]
+fn the_words_behind_a_citation_into_your_own_sefer_are_read_from_your_layer() {
+    // `Citations::passage` is what a caller prints beside a resolved citation,
+    // and it read every work from the corpus root — so a citation into a sefer
+    // of the reader's own resolved, landed on a segment, and then failed to
+    // read its words back with *not on the shelf*.
+    let dir = scratch("girsa-citable-passage");
+    let root = corpus(&dir);
+    let (personal, slug) = personal_with(&dir, "חבורה על הסוגיא.txt", "ראשון\n\nשני\n\nשלישי\n");
+
+    let bar = Citations::open(&root, Some(&personal)).expect("a lexicon");
+    let landing = bar.look_up("חבורה על הסוגיא ב", &Context::default());
+    let place = landing.only().expect("one place");
+    let passage = bar.passage(place, 10).expect("the words come back");
+    assert_eq!(passage.len(), 1);
+    assert_eq!(passage[0].id.work(), slug.as_str());
+    assert_eq!(passage[0].text, "שני");
+}
+
+#[test]
 fn without_your_layer_the_same_citation_resolves_to_nothing() {
     // The other side of the same claim. `Citations::open(root, None)` is what
     // `girsa-index find` uses when no `--personal` was given, and it must not
