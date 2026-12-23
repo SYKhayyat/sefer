@@ -34,7 +34,7 @@ next reader can tell *fixed* from *forgotten*.
 | F16 | A shem typed the way the page draws it is searched for the way it was typed | open — it wants a ruling |
 | F17 | A daf typed with its amud as a second numeral opens nothing | open — it wants a ruling |
 | F18 | An abbreviation typed without its gershayim is not a name the box knows | fixed in the box, `46ba751`; not made in the lexicon, and not run on a real shelf |
-| F19 | A link import stopped part of the way leaves the old caches standing over shards it has half rewritten | fixed, `95681f30`: derived caches are invalidated before the first shard is touched; outgoing shards still rewrite in place |
+| F19 | A link import stopped part of the way leaves the old caches standing over shards it has half rewritten | fixed, `95681f30` and the atomic shard write: derived caches are invalidated before the first shard is touched, and every shard is written beside the tree and renamed in at the end |
 | F20 | The tools archive a release ships cannot build a shelf by the documented steps | fixed, `95681f30`: CI packs `girsa-companions` and a test holds the packed list to the shelf steps |
 | F21 | A mekor that ends a sentence is not read | fixed, `95681f30`: trailing `.` `;` `:` are not part of the citation, and a dot that is the amud still is |
 | F22 | A pin on a link the reader drew is recorded and never read | fixed, `95681f30`: `Repairs::drawn` replays every record on the pair, pin included |
@@ -734,6 +734,19 @@ that began and did not finish is named by every run after it, and by
 after its first flush, leaves a shelf whose incoming half is unknown and whose
 outgoing half is the old graph or is said not to be whole; never a built
 marker over a graph it was not built from.
+
+**Fixed.** `95681f30` moved `invalidate_derived` before the first write. The
+remaining half — the shards rewriting in place — is fixed in
+`crates/girsa-link/src/shards.rs`: a mid-run flush now spills each work's batch
+into its beside-the-tree `.part` file (`girsa_corpus::beside::temp_path`) and
+only the final `flush` publishes, renaming every `.part` over its real file.
+The same rule covers `inbound.jsonl` and its landing index
+(`girsa-link-types`), the `inbound.built` marker, `touching.bits`, and
+`unsettled.jsonl`; a later import's `invalidate_derived` removes any `.part` a
+killed run left behind. Held by the tests in `shards.rs`, `store.rs`,
+`inbound.rs`, and `a_stopped_link_import_never_leaves_a_built_marker.rs`
+(including a run that spilled and stopped, leaving the old shard byte-for-byte
+whole and no built marker). Written and formatted but **not run** here.
 
 ---
 

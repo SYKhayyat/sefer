@@ -23,7 +23,6 @@
 #![allow(clippy::print_stderr, clippy::print_stdout)]
 
 use std::collections::HashMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use girsa_corpus::index::SegmentIndex;
@@ -188,6 +187,9 @@ fn main() -> std::process::ExitCode {
     );
     eprintln!("  {}", oriented.tally().said());
 
+    // The final flush spills the last buffer and publishes every shard this
+    // run wrote: each `.part` file is renamed over its shard in one step, so a
+    // run stopped any time before this leaves the old graph whole.
     if let Err(e) = writer.flush(&corpus_root) {
         eprintln!("could not write the last of the edges: {e}");
         return std::process::ExitCode::FAILURE;
@@ -215,16 +217,17 @@ fn main() -> std::process::ExitCode {
 /// reads, and until then it is a file anyone can open and count.
 fn write_unsettled(root: &Path, resolver: &Resolver<'_>) -> Result<usize, std::io::Error> {
     let unsettled = resolver.unsettled();
-    let dir = root.join("links");
-    std::fs::create_dir_all(&dir)?;
-    let mut out = std::io::BufWriter::new(std::fs::File::create(dir.join("unsettled.jsonl"))?);
+    let mut body = String::new();
     for row in &unsettled {
         let Ok(line) = serde_json::to_string(row) else {
             continue;
         };
-        writeln!(out, "{line}")?;
+        body.push_str(&line);
+        body.push('\n');
     }
-    out.flush()?;
+    // Beside and renamed in, like the shards: the queue is either the previous
+    // list or the complete new one, never a prefix of it.
+    girsa_corpus::beside::write(&root.join("links").join("unsettled.jsonl"), body)?;
     Ok(unsettled.len())
 }
 
@@ -362,7 +365,7 @@ fn import_sefaria(
             Err(e) => eprintln!("\n{}: {e}", path.display()),
         }
         if writer.buffered_bytes() > FLUSH_AT_BYTES {
-            if let Err(e) = writer.flush(corpus_root) {
+            if let Err(e) = writer.spill(corpus_root) {
                 eprintln!("\ncould not write edges: {e}");
             }
         }
@@ -434,7 +437,7 @@ fn import_otzaria(
             Err(e) => eprintln!("\n{}: {e}", path.display()),
         }
         if writer.buffered_bytes() > FLUSH_AT_BYTES {
-            if let Err(e) = writer.flush(corpus_root) {
+            if let Err(e) = writer.spill(corpus_root) {
                 eprintln!("\ncould not write edges: {e}");
             }
         }

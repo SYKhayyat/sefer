@@ -215,9 +215,6 @@ pub fn write(
     masks: &[Mask],
 ) -> std::io::Result<()> {
     let path = bits_path(root, slug);
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
     let mut body = Vec::with_capacity(MAGIC.len() + 12 + masks.len() * 2);
     body.extend_from_slice(MAGIC);
     body.extend_from_slice(&(masks.len() as u32).to_le_bytes());
@@ -225,7 +222,9 @@ pub fn write(
     for mask in masks {
         body.extend_from_slice(&mask.0.to_le_bytes());
     }
-    fs::write(&path, body)
+    // Beside and renamed in, so a walk stopped in the write leaves the previous
+    // masks whole rather than a prefix of the new ones.
+    girsa_corpus::beside::write(&path, body)
 }
 
 /// Read one work's masks, against the segments they are about to be used with.

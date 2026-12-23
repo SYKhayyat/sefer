@@ -42,6 +42,7 @@ fn an_import_that_stops_after_its_first_flush_leaves_the_incoming_half_unknown()
         work.join("edges.jsonl").is_file(),
         "fixture links are built"
     );
+    let old_edges = fs::read(work.join("edges.jsonl")).unwrap();
     fs::write(work.join("inbound.jsonl"), "{\"old\":true}\n").unwrap();
     fs::write(work.join("inbound.landing"), "old\n").unwrap();
     fs::write(work.join("touching.bits"), "old\n").unwrap();
@@ -94,6 +95,11 @@ fn an_import_that_stops_after_its_first_flush_leaves_the_incoming_half_unknown()
         !corpus.join("links/companions.jsonl").exists(),
         "old companions are gone"
     );
+    assert_eq!(
+        fs::read(work.join("edges.jsonl")).unwrap(),
+        old_edges,
+        "the old outgoing graph is still whole while the import has not published"
+    );
 
     // Release the input and let the import finish. The incoming half stays
     // unknown until girsa-link-types rebuilds it; there is never a built marker
@@ -107,5 +113,56 @@ fn an_import_that_stops_after_its_first_flush_leaves_the_incoming_half_unknown()
     assert!(status.success(), "fixture import succeeds: {status}");
     assert!(!corpus.join("links/inbound.built").exists());
     assert!(!corpus.join("links/inbound.jsonl").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_run_that_spilled_and_stopped_leaves_the_old_shards_and_no_built_marker() {
+    // The other half of F19: a run that has already spilled a batch beside the
+    // tree and then stops leaves every old `edges.jsonl` byte-for-byte whole,
+    // and the incoming cache unpublished rather than marked built.
+    let dir = scratch("link-import-spilled");
+    let corpus = dir.join("corpus");
+    copy_tree(girsa_fixture::linked().root(), &corpus);
+    let slug = "bavli/berakhot";
+    let shard = girsa_link::store::edges_path(&corpus, slug);
+    let before = fs::read(&shard).unwrap();
+    assert!(
+        !before.is_empty(),
+        "the fixture has an old shard to preserve"
+    );
+
+    let edge = girsa_link::Edge {
+        from: girsa_link::Anchor::point("girsa:bavli/berakhot/2a:1#1".parse().unwrap()),
+        to: girsa_link::Anchor::point("girsa:bavli/berakhot/2a:2#2".parse().unwrap()),
+        edge_type: girsa_link::EdgeType::CommentsOn,
+        method: girsa_link::Method::SefariaSeed,
+        direction: girsa_link::Direction::NotRecorded,
+        source_label: "commentary".into(),
+    };
+
+    let mut outgoing = girsa_link::store::Writer::default();
+    outgoing.push(&edge);
+    outgoing.spill(&corpus).expect("spills beside the shard");
+    // Stopped before the final flush: forget the writer so its Drop does not
+    // even clean up, as a killed process would not.
+    std::mem::forget(outgoing);
+    assert_eq!(
+        fs::read(&shard).unwrap(),
+        before,
+        "the old outgoing shard is whole after a spill that was never published"
+    );
+
+    // The fixture ships a built cache; the state a spill must not invent a
+    // marker over is the unbuilt one `girsa-link-import` leaves behind.
+    fs::remove_file(corpus.join("links/inbound.built")).unwrap();
+    let mut incoming = girsa_link::inbound::Writer::default();
+    incoming.push(&edge);
+    incoming.spill(&corpus).expect("spills the incoming cache");
+    std::mem::forget(incoming);
+    assert!(
+        !girsa_link::inbound::built(&corpus),
+        "a cache spilled and not published is never marked built"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

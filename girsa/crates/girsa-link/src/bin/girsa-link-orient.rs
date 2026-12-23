@@ -152,13 +152,15 @@ fn main() -> std::process::ExitCode {
             writer.push(&edge);
         }
         if writer.buffered_bytes() > 64 * 1024 * 1024 {
-            if let Err(e) = writer.flush(&staging_root) {
+            if let Err(e) = writer.spill(&staging_root) {
                 eprintln!("\ncould not write edges: {e}");
                 return std::process::ExitCode::FAILURE;
             }
         }
     }
     eprintln!();
+    // The final flush publishes every shard written to the staging tree, so
+    // the swap below finds a complete `links` directory or none at all.
     if let Err(e) = writer.flush(&staging_root) {
         eprintln!("could not write the last of the edges: {e}");
         return std::process::ExitCode::FAILURE;
