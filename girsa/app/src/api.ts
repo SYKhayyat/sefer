@@ -870,6 +870,14 @@ export interface Asked {
   ref: string;
   slug: string;
   id: string;
+  /** The characters a link's `m=` words are on the drawn page, when it named
+   *  words the landed segment says. The pane's own offsets, the same coordinate
+   *  `goToWords` takes. Absent is no mark. */
+  mark?: { from: number; to: number };
+  /** Which door a `girsa://open` link's `mode=` asked for. `beside` is a pane
+   *  next to the focused one (`openFound`'s `here`), `fresh` its own tab.
+   *  Absent is the default: the current tab. */
+  mode?: "tab" | "beside" | "fresh";
 }
 
 /** A buffer: what you are writing, and the `.ksav` file it lives in. */

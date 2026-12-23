@@ -332,9 +332,24 @@ async function main(): Promise<void> {
 
 /** Something asked for a place: Ksav over the loopback, or a `girsa://` link
  * clicked in a Word document or a compiled PDF. It arrives already turned into
- * a segment id, so this is the same landing a search result gets. */
+ * a segment id, so this is the same landing a search result gets.
+ *
+ * A deep link may also carry `?mode=` (which door) and `?m=` (the words to
+ * mark). `openFound`'s `here` is the split and its `fresh` is a new tab; the
+ * mark is the same `goToWords` the find bar uses, on the pane holding the
+ * landed segment. */
 async function whenAskedFor(landing: Asked): Promise<void> {
-  await openFound(landing.slug, landing.id);
+  const where: "tab" | "here" | "fresh" =
+    landing.mode === "beside" ? "here" : landing.mode === "fresh" ? "fresh" : "tab";
+  await openFound(landing.slug, landing.id, undefined, where);
+  const mark = landing.mark;
+  if (mark) {
+    const open = tab();
+    const pane =
+      open?.panes.find((p) => p.id === open.focused && p.slug === landing.slug) ??
+      open?.panes.find((p) => p.slug === landing.slug);
+    if (pane) await views.get(pane.id)?.goToWords(landing.id, mark.from, mark.to);
+  }
   announce(`${say("opened")} — ${landing.ref}`, false);
 }
 

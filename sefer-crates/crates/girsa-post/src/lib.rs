@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 pub mod desk;
 
 mod link;
-pub use link::{deep_link, Errand};
+pub use link::{deep_link, Errand, Mode};
 
 pub mod routes;
 
