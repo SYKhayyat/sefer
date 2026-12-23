@@ -1359,7 +1359,7 @@ fn a_bundle_that_is_not_its_provenance_is_refused_and_the_library_stands() {
     let newer = sha256_of_bytes(&place, &newer_archive);
     // The provenance is of the newer archive and the stick holds the older
     // one, which would unpack to a whole library if nobody measured it.
-    fs::write(usb.join("otzaria_latest.zip"), &the_older_archive()).unwrap();
+    fs::write(usb.join("otzaria_latest.zip"), the_older_archive()).unwrap();
     fs::write(
         usb.join("otzaria_release_provenance.json"),
         serde_json::json!({
@@ -1419,7 +1419,7 @@ fn a_bundle_without_its_provenance_is_refused_before_anything_is_used() {
 
     let usb = place.dir.join("usb");
     fs::create_dir_all(&usb).unwrap();
-    fs::write(usb.join("otzaria_latest.zip"), &the_newer_archive()).unwrap();
+    fs::write(usb.join("otzaria_latest.zip"), the_newer_archive()).unwrap();
 
     let out = place.build(&["--otzaria-bundle", usb.to_str().unwrap()]);
     let said = said(&out);
