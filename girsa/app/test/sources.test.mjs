@@ -323,4 +323,25 @@ export async function run() {
     "only the input saves on Enter; a focused button answers itself",
     /if \(event\.target !== this\.input\) return;/.test(fix),
   );
+
+  // ------------------------------ Enter on a dialogue's button is its click ---
+  //
+  // The print and date panels are hand-built dialogues with a keydown listener
+  // on the panel. Both answered Enter by running the action, so tabbing to the
+  // panel's close `×` and pressing Enter printed or converted instead of
+  // closing it.
+  check(
+    "a button in the print dialog gets its own Enter",
+    /if \(event\.target instanceof HTMLButtonElement\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*go\.click\(\);/.test(
+      main,
+    ),
+    true,
+  );
+  check(
+    "and so does a button in the date dialog",
+    /if \(event\.target instanceof HTMLButtonElement\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*run\(\);/.test(
+      main,
+    ),
+    true,
+  );
 }

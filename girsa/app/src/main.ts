@@ -401,6 +401,9 @@ function openPrintPanel(at: string, slug: string): void {
       closePrintPanel();
     }
     if (event.key === "Enter") {
+      // A focused button answers Enter itself: taking it here made Enter on
+      // Cancel print the page rather than close the panel.
+      if (event.target instanceof HTMLButtonElement) return;
       event.preventDefault();
       event.stopPropagation();
       go.click();
@@ -510,6 +513,9 @@ function openDatePanel(): void {
   panel.append(row, out, actions);
   panel.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
+      // As in the print panel: Enter on Close closes it rather than running the
+      // conversion on the way out.
+      if (event.target instanceof HTMLButtonElement) return;
       event.preventDefault();
       event.stopPropagation();
       run();
