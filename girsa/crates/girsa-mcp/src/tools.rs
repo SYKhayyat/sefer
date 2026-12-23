@@ -1288,7 +1288,7 @@ fn regular_group(
                 "hits": hits,
                 // The sentence, as it has always been here. The window takes
                 // the numbers and names instead (`girsa_search::bar::Note`).
-                "note": note.map(|note| note.said()),
+                "note": note.as_ref().map(|note| note.said()),
                 // §9.6: priced, and applied to nothing. The counts are computed
                 // from the same query a click would run.
                 "offered_and_not_applied": offers.offers.iter().map(|offer| json!({
