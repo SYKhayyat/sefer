@@ -4,12 +4,15 @@
 //! **Every word in these fixtures is invented.** No dictionary ships in this
 //! tree and nothing here invents a real gloss or expansion: the fixtures say so
 //! in their own text, and the loader is held to the shape and the provenance
-//! until a collection is chosen.
+//! until a collection is chosen. The one BDB test runs the converter over a few
+//! real public-domain entries in `tools/fixtures/bdb-aramaic.xml` — still not a
+//! dictionary in the tree, and still no gloss written by hand.
 
 // A panic in a test is a failure report.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::PathBuf;
+use std::process::Command;
 
 use serde_json::json;
 
@@ -248,4 +251,73 @@ fn a_replaced_dictionary_is_read_again_on_the_next_question() {
     // the last edition the process saw.
     std::fs::remove_file(root.join(aramaic::FILE)).expect("the file goes");
     assert_eq!(aramaic::answer(&root, "צצצ"), Answer::NoFile);
+}
+
+#[test]
+fn the_aramaic_dictionary_built_from_bdb_is_answered_by_the_lookup() {
+    let girsa = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("the Girsa root resolves");
+    let shelf = shelf("bdb");
+    let output = shelf.join(aramaic::FILE);
+    let run = Command::new("node")
+        .arg(girsa.join("tools/build-aramaic-dictionary.mjs"))
+        .arg(girsa.join("tools/fixtures/bdb-aramaic.xml"))
+        .arg(&output)
+        .output()
+        .expect("node runs the BDB converter");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(run.status.success(), "the BDB converter failed:\n{said}");
+
+    // The Aramaic part's אֵב is "fruit"; the Hebrew part's same spelling in the
+    // fixture is "freshness" and must not have been read into this file.
+    let Answer::Told { version, entries } = aramaic::answer(&shelf, "אב") else {
+        panic!("the converted Aramaic word is in its file");
+    };
+    assert_eq!(version, "bdb-openscriptures");
+    let fruit = entries
+        .iter()
+        .find(|entry| entry.headword == "אֵב")
+        .unwrap_or_else(|| panic!("the Aramaic אֵב is in the file: {entries:?}"));
+    assert_eq!(fruit.meaning, "n.m. fruit");
+    assert_eq!(
+        fruit.source,
+        "Brown-Driver-Briggs (public domain); XML CC BY 4.0; Open Scriptures Hebrew Bible Project"
+    );
+    assert!(
+        entries.iter().all(|entry| !entry.meaning.contains("freshness")),
+        "the Hebrew part was not read: {entries:?}"
+    );
+
+    let Answer::Told { entries: senses, .. } = aramaic::answer(&shelf, "אבד") else {
+        panic!("the converted Aramaic root is in its file");
+    };
+    assert_eq!(senses.len(), 1);
+    assert_eq!(senses[0].headword, "אֲבַד");
+    assert_eq!(
+        senses[0].meaning,
+        "vb. perish Pe. they shall perish, pass away. Haph. destroy Hoph. be destroyed"
+    );
+
+    let Answer::Told { entries: father, .. } = aramaic::answer(&shelf, "אבא") else {
+        panic!("the alternate headword is in its file");
+    };
+    assert_eq!(father.len(), 1);
+    assert_eq!(father[0].meaning, "n.m. father");
+
+    // Six rows under four normalized headwords: the empty root stub was
+    // skipped rather than written with no meaning, which the loader refuses.
+    assert_eq!(
+        aramaic::answer(&shelf, "זזזז"),
+        Answer::Silent {
+            version: "bdb-openscriptures".to_string(),
+            entries: 6,
+            headwords: 4,
+        }
+    );
 }

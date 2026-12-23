@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A few entries copied from OpenScriptures' BrownDriverBriggs.xml as the
+  converter's fixture: two Aramaic sections and one Hebrew section. The Hebrew
+  entry spells its headword the same as the first Aramaic entry and glosses it
+  differently, so a converter that reads the whole file instead of the Aramaic
+  parts answers the wrong language. Brown-Driver-Briggs is public domain; the
+  XML is CC BY 4.0, Open Scriptures Hebrew Bible Project.
+-->
+<lexicon xsi:schemaLocation="http://openscriptures.github.com/morphhb/namespace BdbSchema.xsd"
+		 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+		 xmlns="http://openscriptures.github.com/morphhb/namespace">
+	<part id="a" title="א" xml:lang="heb">
+		<section id="a.ab">
+			<entry id="a.ab.ab" cite="full" form="false">[<w>אֵב</w>] <pos>n.[m.]</pos> <def>freshness</def>, <def>fresh green</def> (Lag B N 207 inf. <em>ibb</em>; thence concr., cf. Ar. <foreign xml:lang="ara">Arabic</foreign>; above stem &amp; mng. better than √ <w>אנב</w> (spring) cf. As. <foreign xml:lang="akk">inbu</foreign>, fruit, Aram. <w>אִנְבֵּהּ</w> (q.v.) Dl HA 65, Pr 114) <w>עֹדֶנּוּ בְאִבּוֹ</w> <def>while in its freshness</def> (i.e. <w>אָחוּ</w>, reed) <ref r="Job.8.12">Jb 8:12</ref>; concr., pl. <def>green shoots</def> <w>בְּאִבֵּי הַנַּחַל</w> <ref r="Song.6.11">Ct 6:11</ref> (∥ <w>הֲפָֽרְחָה הַגֶּפֶן הֵנֵצוּ הָרִמֹּנִֽים׃</w>).
+				<status p="1">ref</status>
+			</entry>
+		</section>
+	</part>
+	<part id="xa" title="א" xml:lang="arc">
+		<section id="xa.aa">
+			<entry id="xa.aa.aa" type="root"><w>א</w>
+				<status p="1078">new</status>
+			</entry>
+			<entry id="xa.aa.ab" form="false">
+				<w>אָב</w> v. <w src="xa.ac.aa">אבה</w>
+				<status p="1078">made</status>
+			</entry>
+			<entry id="xa.aa.ac" cite="full" form="false">[<w>אֵב</w>] n.m. <def>fruit</def>
+				<status p="1078">base</status>
+			</entry>
+		</section>
+		<section id="xa.ab">
+			<entry id="xa.ab.aa" type="root" cite="full" form="false">[<w>אֲבַד</w>] <pos>vb</pos>. <def>perish</def>
+				<sense><stem>Pe</stem>. <def>they shall perish</def>, pass away.</sense>
+				<sense><stem>Haph</stem>. <def>destroy</def></sense>
+				<sense><stem>Hoph</stem>. <def>be destroyed</def></sense>
+				<status p="1078">base</status>
+			</entry>
+		</section>
+		<section id="xa.ac">
+			<entry id="xa.ac.ab" cite="full" form="false">[<w>אַב</w>, <w>אַבָּא</w>] <pos>n.m</pos>. <def>father</def>
+				<status p="1078">base</status>
+			</entry>
+			<entry id="xa.ac.ad" cite="full"><w>אִגְּרָא</w> <pos>n.f</pos>. <def>letter-missive</def>
+				<status p="1078">base</status>
+			</entry>
+		</section>
+	</part>
+</lexicon>

@@ -124,6 +124,21 @@ sidecars and writes the `library.json`. It **refuses to place a file it has no
 rule for** — the unplaced are listed and the run exits non-zero, because that is
 a decision for a person.
 
+The Aramaic–Hebrew dictionary is the same kind of tool: OpenScriptures'
+`BrownDriverBriggs.xml` holds Hebrew and Aramaic entries in one file, and the
+`aramaic` lookup reads `aramaic.json` at the corpus root, beside `lexicon.tsv`.
+
+```sh
+node tools/build-aramaic-dictionary.mjs <BrownDriverBriggs.xml> corpus/aramaic.json
+```
+
+It takes only the `<part xml:lang="arc">` entries, writes one row per headword
+form with the entry's gloss as plain text, and puts Brown-Driver-Briggs (public
+domain), the XML's CC BY 4.0 and Open Scriptures Hebrew Bible Project in every
+row's `source`. A bare root entry with no gloss is skipped and listed in the
+report rather than written with an empty meaning; `--version <label>` names the
+edition in the file, and `--dry-run` reports without writing.
+
 **More than one is allowed**, and the order matters: a title an earlier library
 supplied is not read again from a later one, the same precedence Sefaria has
 over all of them. Name Otzaria's first, and give the same list in the same
