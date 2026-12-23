@@ -211,8 +211,13 @@ fn resolve_reading(
     // No title at all. If the reader is standing in a sefer, a bare address is
     // a citation into it — "see se'if 5".
     if let (Some(work), Some(here)) = (&context.work, &context.address) {
-        if let Some((partial, _)) = parse_span(citation, reading) {
-            return Resolution::Exact(Ref::point(work.clone(), partial.completed_against(here)));
+        if let Some((from, to)) = parse_span(citation, reading) {
+            return Resolution::Exact(match to {
+                // The range survives: the reader asked for a span, and dropping
+                // its end would open only the first place it names.
+                Some(to) => Ref::span(work.clone(), from.completed_against(here), to),
+                None => Ref::point(work.clone(), from.completed_against(here)),
+            });
         }
     }
 
@@ -932,6 +937,20 @@ mod tests {
         assert_eq!(
             r.exact().map(ToString::to_string),
             Some("girsa:shulchan-arukh/orach-chayim/121:5".into())
+        );
+    }
+
+    #[test]
+    fn a_partial_span_completed_against_the_reader_keeps_its_end() {
+        let context = Context {
+            work: Some(vec!["shulchan-arukh".into(), "orach-chayim".into()]),
+            address: Address::parse("121:3"),
+        };
+        let r = resolve_in_context(&lexicon(), "סעיף ה-ז", &context);
+        assert_eq!(
+            r.exact().map(ToString::to_string),
+            Some("girsa:shulchan-arukh/orach-chayim/121:5-6".into()),
+            "a bare range while standing in a sefer must not collapse to a point"
         );
     }
 
