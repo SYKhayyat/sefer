@@ -191,3 +191,46 @@ fn a_sefer_nobody_corrected_is_not_asked_about_twice() {
     assert_eq!(Corrections::none().count(), 0);
     assert!(!Corrections::none().touch("devarim/rambam"));
 }
+
+#[test]
+fn corrections_from_two_roots_on_one_segment_are_both_applied() {
+    // `Corrections::of` keeps every root that has a corrections file — a build
+    // is handed all of them and is not told which is the personal layer. The
+    // lookup returned on the first layer that had anything, so a correction
+    // held in the second root on a segment the first root also corrects was
+    // dropped from the index with no report: a search for the second reader's
+    // fix found nothing.
+    let one = scratch("girsa-index-two-layers-a");
+    let two = scratch("girsa-index-two-layers-b");
+    let id = at();
+    let word = |w: &str| {
+        let byte = AS_SCANNED.find(w).expect("the word is in the line");
+        let at = AS_SCANNED[..byte].chars().count();
+        at..at + w.chars().count()
+    };
+    for (dir, was, now) in [(&one, "הרבר", "הדבר"), (&two, "מצוה", "מצווה")] {
+        let (mut held, trouble) = Layer::open(dir);
+        assert!(
+            trouble.is_empty(),
+            "a fresh layer has nothing to complain of"
+        );
+        held.add(Patch::new(
+            id.clone(),
+            word(was),
+            was,
+            now,
+            Kind::Ocr,
+            "a reader",
+        ))
+        .expect("the correction is written down");
+    }
+    let (corrections, trouble) = Corrections::of(&[one, two]);
+    assert!(trouble.is_empty());
+    let reading = corrections
+        .text(&standing(&id), AS_SCANNED)
+        .expect("a segment with corrections on it reports them");
+    assert_eq!(reading.applied, 2, "both roots' corrections landed");
+    assert_eq!(reading.stale, 0);
+    assert!(reading.text.contains("הדבר"), "{}", reading.text);
+    assert!(reading.text.contains("מצווה"), "{}", reading.text);
+}
