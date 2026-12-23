@@ -20,6 +20,7 @@
 // shared between two of them, or a `below` that is false for a shelf you cannot
 // click through to, is the bug back, whatever the number says.
 
+import { readFileSync } from "node:fs";
 import { check, ok, notOk } from "./harness.mjs";
 import { countedOn, dropping, duplicateWarning, landing } from "../.tmp-test/shelf.mjs";
 
@@ -159,4 +160,25 @@ export function run() {
   // of the first tab a reader ever opens down the no-tab path.
   check("pane zero is a pane", landing("here", 0), { beside: 0 });
 
+  // --- a refused edit says so before the tree is read again ------------------
+  //
+  // `edit()` puts the refusal in `this.note` and then refreshes the tree. A
+  // refresh that ended by writing the hint over the note wiped the sentence in
+  // the same tick it appeared, so a shelf dropped inside itself did nothing
+  // and said nothing. The hint belongs to opening the panel, not to a redraw.
+  const source = readFileSync(new URL("../src/shelf.ts", import.meta.url), "utf8");
+  const at = source.indexOf("async refresh(): Promise<void> {");
+  const refresh = at >= 0 ? source.slice(at, source.indexOf("\n  }", at) + 4) : "";
+  ok("the shelf refresh is the method this guard reads", refresh.length > 0);
+  check(
+    "a refused shelf edit's sentence is not overwritten by the refresh it triggers",
+    refresh.includes("this.note.textContent ="),
+    false,
+  );
+  ok(
+    "the shelf says its hint when it opens instead",
+    /async show\(opened: Opened\): Promise<void> \{[\s\S]*?this\.note\.textContent = isShell\(\)/u.test(
+      source,
+    ),
+  );
 }

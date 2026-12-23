@@ -282,6 +282,11 @@ export class ShelfView {
   async show(opened: Opened): Promise<void> {
     this.opened = opened;
     this.element.hidden = false;
+    // Said here, when the panel opens, and not in `refresh`: a refused edit
+    // puts its sentence in this note and then refreshes the tree, and a
+    // refresh that rewrote the hint over it left the reader with a shelf that
+    // did not move and no word saying why.
+    this.note.textContent = isShell() ? say("shelfHint") : say("shelfReadOnly");
     await this.refresh();
   }
 
@@ -337,7 +342,6 @@ export class ShelfView {
     if (!this.chosen) this.chosen = this.branches[0]?.key ?? "";
     this.drawTree();
     await this.drawList();
-    this.note.textContent = isShell() ? say("shelfHint") : say("shelfReadOnly");
   }
 
   // --- the shelves ---------------------------------------------------------
