@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::shelf::ShelfError;
+use crate::shelf::{Shelf, ShelfError};
 use crate::trouble::{refuse, Code};
 use crate::view::{ProofBook, ProofPage};
 
@@ -87,6 +87,41 @@ impl ProofLevels {
     pub fn at(&self, slug: &str) -> Option<&BTreeMap<String, u8>> {
         self.of.get(slug)
     }
+
+    /// The aggregate a row carries for one work (I1): nothing when no page of
+    /// it has been marked, and the book's counts when any has.
+    ///
+    /// A scan nobody has proofed is not *0% proofed*, it is unproofed — and a
+    /// row with no badge says that without spending a dash on it.
+    #[must_use]
+    pub fn badge(&self, slug: &str, pages: usize) -> Option<ProofBook> {
+        let marked = self.at(slug)?;
+        if pages == 0 {
+            return None;
+        }
+        Some(book(Some(marked), pages))
+    }
+}
+
+/// The proof badge a shelf row, a tab or a search row carries (I1).
+///
+/// Only a scan has pages to proof, and only a scan the reader has marked has
+/// anything to say; the page count is read from the sefer (`scanning::pages_of`)
+/// only for those works, so listing a shelf does not open every scan it holds.
+/// A slug the shelf does not know, a text work, or a damaged sefer is `None`
+/// rather than a guessed badge.
+#[must_use]
+pub fn badge(shelf: &Shelf, levels: &ProofLevels, slug: &str) -> Option<ProofBook> {
+    if levels.at(slug).is_none() {
+        return None;
+    }
+    let work = shelf.work(slug)?;
+    if !crate::scanning::is_scan(work) {
+        return None;
+    }
+    let sefer = shelf.read(slug).ok()?;
+    let pages = crate::scanning::pages_of(&sefer);
+    levels.badge(slug, pages)
 }
 
 /// The aggregate for one work, ignoring levels left beyond its current pages.
@@ -259,6 +294,100 @@ mod tests {
             .to_string();
         assert_eq!(crate::trouble::named(&said), Some(Code::NoSuch));
         assert!(levels.of.is_empty());
+    }
+
+    #[test]
+    fn a_badge_is_only_for_a_work_the_reader_has_marked() {
+        let levels = ProofLevels::default();
+        assert!(levels.badge("mine/scan", 4).is_none());
+
+        let mut levels = ProofLevels::default();
+        levels.of.insert(
+            "mine/scan".to_string(),
+            BTreeMap::from([("1".to_string(), 1)]),
+        );
+        let badge = levels.badge("mine/scan", 4).expect("one page marked");
+        assert_eq!(badge.pages, 4);
+        assert_eq!(badge.checked, 1);
+        assert_eq!(badge.read, 0);
+        assert_eq!(badge.proofed, 1);
+        assert_eq!(badge.percent, 25);
+        assert!(
+            levels.badge("mine/scan", 0).is_none(),
+            "an empty sefer has no percentage to draw"
+        );
+        assert!(
+            levels.badge("mine/other", 4).is_none(),
+            "another sefer's badge is not this sefer's"
+        );
+    }
+
+    #[test]
+    fn a_shelf_badge_is_for_a_marked_scan_and_not_for_text() {
+        let personal =
+            std::env::temp_dir().join(format!("girsa-proof-{}-{}", std::process::id(), "badge"));
+        let _ = std::fs::remove_dir_all(&personal);
+        let mut shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+
+        // A level on a text work is a stale record from some other shape of
+        // the shelf; it does not make the text work a scan with pages.
+        let mut levels = ProofLevels::default();
+        levels.of.insert(
+            "bavli/berakhot".to_string(),
+            BTreeMap::from([("1".to_string(), 1)]),
+        );
+        assert!(badge(&shelf, &levels, "bavli/berakhot").is_none());
+        assert!(badge(&shelf, &levels, "no/such/sefer").is_none());
+
+        // A real two-page scan, put on the shelf through the real import path.
+        let pdf = personal.join("scan.pdf");
+        std::fs::create_dir_all(&personal).expect("a personal root");
+        std::fs::write(&pdf, two_blank_pages()).expect("a pdf");
+        let slug = shelf.add_mine(&pdf, Some("סרוק")).expect("a scan is added");
+        assert!(
+            badge(&shelf, &levels, &slug).is_none(),
+            "an unmarked scan has nothing to badge"
+        );
+        let pages = crate::scanning::pages_of(&shelf.read(&slug).expect("the scan opens"));
+        set_level(&mut levels, &personal, &slug, 1, 1, pages).expect("page one is checked");
+        let shown = badge(&shelf, &levels, &slug).expect("a marked scan has a badge");
+        assert_eq!(shown.pages, 2);
+        assert_eq!(shown.checked, 1);
+        assert_eq!(shown.percent, 50);
+        let _ = std::fs::remove_dir_all(&personal);
+    }
+
+    /// Two blank pages, hand-written: the smallest PDF the importer will take.
+    fn two_blank_pages() -> Vec<u8> {
+        use lopdf::dictionary;
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let page = |doc: &mut lopdf::Document| {
+            doc.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            })
+        };
+        let first = page(&mut doc);
+        let second = page(&mut doc);
+        doc.objects.insert(
+            pages_id,
+            lopdf::Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Count" => 2,
+                "Kids" => vec![first.into(), second.into()],
+            }),
+        );
+        let catalog = doc.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        doc.trailer.set("Root", catalog);
+        let mut out = Vec::new();
+        doc.save_to(&mut out).expect("the pdf writes");
+        out
     }
 
     #[test]

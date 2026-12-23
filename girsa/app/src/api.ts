@@ -33,6 +33,9 @@ export interface Card {
   /** Whether this sefer is a scan (W25) — which of the two reading modes it
    * opens into, and a thing a shelf row should say. */
   scan: boolean;
+  /** The proof badge for a scan the reader has marked a page of (I1), null
+   * for a text work or an unmarked scan. */
+  proof: ProofBook | null;
 }
 
 /**
@@ -2319,6 +2322,9 @@ export interface Hit extends At {
   /** The same words in the index's normal form, for comparing with what a
    * page's OCR words say (worked out in Rust). */
   marked_normalized: string[];
+  /** The proof aggregate for the scan this row belongs to (I1), null for a
+   * text work or an unmarked scan. */
+  proof: ProofBook | null;
 }
 
 /** A rung of the relaxation ladder, priced before the click (spec.md §9.6). */

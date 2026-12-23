@@ -204,6 +204,7 @@ mod tests {
             guessed,
             marked: Vec::new(),
             marked_normalized: Vec::new(),
+            proof: None,
         }
     }
 

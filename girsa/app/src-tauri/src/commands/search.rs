@@ -60,7 +60,33 @@ fn hit_row(
         guessed,
         marked: words,
         marked_normalized: normalized,
+        proof: None,
     }
+}
+
+/// Put each row's sefer's proof badge on it (I1), asking once per sefer a page
+/// of results names rather than once per row.
+///
+/// `shelf` is `None` only where there is no shelf at all, and then there is no
+/// page of results to badge either.
+fn with_proof(
+    mut hits: Vec<HitRow>,
+    shelf: Option<&Shelf>,
+    levels: &girsa_app::proof::ProofLevels,
+) -> Vec<HitRow> {
+    let mut seen: std::collections::HashMap<String, Option<girsa_app::view::ProofBook>> =
+        std::collections::HashMap::new();
+    for hit in &mut hits {
+        let slug = hit.at.work.clone();
+        let proof = seen
+            .entry(slug.clone())
+            .or_insert_with(|| {
+                shelf.and_then(|shelf| girsa_app::proof::badge(shelf, levels, &slug))
+            })
+            .clone();
+        hit.proof = proof;
+    }
+    hits
 }
 
 /// Where a row is, named. **One** of these too: a search result and a
@@ -375,6 +401,7 @@ pub(crate) fn find(
                     .map(|hit| hit_row(hit, &results.marker, names.as_ref(), pointing, shemos))
                     .collect()
             };
+            let hits = with_proof(hits, shelf.as_deref(), &state.proof_levels);
             let arranged = Arranged::of(&hits);
             FoundPage {
                 header: results.header.clone(),
@@ -647,6 +674,7 @@ pub(crate) fn find_rung(
             .map(|hit| hit_row(hit, &marker, names.as_ref(), pointing, shemos))
             .collect()
     };
+    let hits = with_proof(hits, shelf.as_deref(), &state.proof_levels);
     let arranged = Arranged::of(&hits);
     Ok(FoundPage {
         header,

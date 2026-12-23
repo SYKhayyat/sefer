@@ -259,6 +259,11 @@ pub struct Card {
     /// window has to know **before** it opens a pane which of the two reading
     /// modes it is opening — and because a shelf row for a scan should say so.
     pub scan: bool,
+    /// The proof aggregate for a scan the reader has marked at least one page
+    /// of (I1), so a shelf row or a tab can carry the badge. `None` for a text
+    /// work, for an unmarked scan, and where the caller has no personal layer
+    /// to answer from — the row then shows no badge rather than a dash.
+    pub proof: Option<ProofBook>,
 }
 
 impl Card {
@@ -275,6 +280,7 @@ impl Card {
                 .map(|code| display::era_said(code).to_string()),
             source: work.source.as_str(),
             scan: crate::is_scan(work),
+            proof: None,
         }
     }
 }
@@ -1708,6 +1714,12 @@ pub struct HitRow {
     /// folded — for comparing with a page's OCR words. Normalised here so the
     /// window has no second copy of the Hebrew rules.
     pub marked_normalized: Vec<String>,
+    /// The proof aggregate for the scan this row belongs to, when the reader
+    /// has marked at least one of its pages (I1). The badge is the **book's**,
+    /// not this page's: the page's own level is asked of `proof_page`, and a
+    /// search row that showed one page's tick beside a sefer with three
+    /// hundred unread pages would be claiming something about the sefer.
+    pub proof: Option<ProofBook>,
 }
 
 /// One shelf above the sefer a gedolah is built round — somewhere its columns

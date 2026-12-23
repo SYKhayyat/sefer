@@ -13,6 +13,18 @@ use girsa_app::taxonomy::Branch;
 use girsa_app::view::Refusal;
 use girsa_app::view::{BookView, Card, Dropped, Duplicate, ReadingRow};
 
+/// A card with the sefer's proof badge on it (I1). Only a scan the reader has
+/// marked at least one page of carries one; everything else is `None`.
+fn card_with_proof(
+    shelf: &girsa_app::shelf::Shelf,
+    levels: &girsa_app::proof::ProofLevels,
+    work: &girsa_corpus::work::Work,
+) -> Card {
+    let mut card = Card::of(work);
+    card.proof = girsa_app::proof::badge(shelf, levels, &card.slug);
+    card
+}
+
 #[tauri::command(async)]
 pub(crate) fn search(shared: tauri::State<'_, Shared>, query: String) -> Result<Vec<Card>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
@@ -20,7 +32,7 @@ pub(crate) fn search(shared: tauri::State<'_, Shared>, query: String) -> Result<
     Ok(shelf
         .search(&query, girsa_app::enough::NAMES_OFFERED)
         .into_iter()
-        .map(Card::of)
+        .map(|work| card_with_proof(&shelf, &state.proof_levels, work))
         .collect())
 }
 
@@ -38,7 +50,7 @@ pub(crate) fn recent(shared: tauri::State<'_, Shared>) -> Result<Vec<Card>, Stri
         .keys()
         .rev()
         .filter_map(|slug| shelf.work(slug))
-        .map(Card::of)
+        .map(|work| card_with_proof(&shelf, &state.proof_levels, work))
         .take(12)
         .collect())
 }
@@ -71,7 +83,11 @@ pub(crate) fn shelf_works(
 ) -> Result<Vec<Card>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
-    Ok(shelf.works_on(&key).into_iter().map(Card::of).collect())
+    Ok(shelf
+        .works_on(&key)
+        .into_iter()
+        .map(|work| card_with_proof(&shelf, &state.proof_levels, work))
+        .collect())
 }
 
 /// What these seforim are called, straight off the catalogue.
@@ -101,7 +117,7 @@ pub(crate) fn titles(
     Ok(slugs
         .iter()
         .filter_map(|slug| shelf.work(slug))
-        .map(Card::of)
+        .map(|work| card_with_proof(&shelf, &state.proof_levels, work))
         .collect())
 }
 
@@ -364,8 +380,14 @@ pub(crate) fn add_mine(
         };
         let slug = {
             let mut state = shared.lock().map_err(|_| State::poisoned())?;
+            // Cloned before the shelf guard because `shelf_mut` borrows the
+            // whole state; the proof map is the reader's small personal file
+            // and a drop is a handful of files.
+            let levels = state.proof_levels.clone();
             let mut shelf = state.shelf_mut()?;
-            let existing = shelf.looks_like_duplicate(&read.work).map(Card::of);
+            let existing = shelf
+                .looks_like_duplicate(&read.work)
+                .map(|work| card_with_proof(&shelf, &levels, work));
             let slug = shelf.took_mine(read);
             if let Some(existing) = existing {
                 duplicates.push(Duplicate {
@@ -374,7 +396,7 @@ pub(crate) fn add_mine(
                 });
             }
             if let Some(work) = shelf.work(&slug) {
-                added.push(Card::of(work));
+                added.push(card_with_proof(&shelf, &levels, work));
             }
             slug
         };
