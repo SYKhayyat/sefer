@@ -276,4 +276,23 @@ export async function run() {
     /picker\.openTab\(openTab\)/u.test(main),
     false,
   );
+
+  // --------------------------- a hit opened beside lands in the pane it opened
+  //
+  // Ctrl+Enter on a result opens it into the tab the reader is in and should
+  // land the *new* pane on the hit. It scrolled `beside` — the pane it was split
+  // from, which holds a different sefer — so the jump found no such segment and
+  // the new pane opened wherever it was last left.
+  check(
+    "a result opened here lands in the pane it opened, not the one it was split from",
+    /const landed: PaneId\[\] = \[\];\s*await openBeside\(beside, \[slug\], \(pane\) => landed\.push\(pane\)\);/.test(
+      main,
+    ),
+    true,
+  );
+  check(
+    "and does not scroll the pane it was split from to the hit",
+    /views\.get\(beside\)\?\.goTo\(\{ kind: "at", ids: \[id\] \}/u.test(main),
+    false,
+  );
 }

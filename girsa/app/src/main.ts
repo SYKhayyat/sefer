@@ -1179,7 +1179,11 @@ function mefarshimStrip(view: GedolahView): HTMLElement {
  * instead of one wide one and two slivers; and every one of them follows the
  * base, because that is what a reader means by putting them there.
  */
-async function openBeside(id: PaneId, seforim: string[]): Promise<void> {
+async function openBeside(
+  id: PaneId,
+  seforim: string[],
+  onOpened: (pane: PaneId, slug: string) => void = () => {},
+): Promise<void> {
   let from = id;
   for (const slug of seforim) {
     const opened = await api.split(from, "vertical", slug, true);
@@ -1189,6 +1193,7 @@ async function openBeside(id: PaneId, seforim: string[]): Promise<void> {
     // pane it was split from, which for the second mefaresh onward is the first
     // mefaresh. Every commentary keeps step with the daf.
     if (from !== id) await api.setFollows(opened, id);
+    onOpened(opened, slug);
     from = opened;
   }
   await reload();
@@ -1965,8 +1970,16 @@ async function openFound(
     const open = tab();
     const beside = open?.panes.find((pane) => pane.id === open.focused)?.id ?? null;
     if (beside !== null) {
-      await openBeside(beside, [slug]);
-      if (id !== null) views.get(beside)?.goTo({ kind: "at", ids: [id] }, "linked");
+      const landed: PaneId[] = [];
+      await openBeside(beside, [slug], (pane) => landed.push(pane));
+      // The **new** pane, not the one it was split from: `beside` is the pane
+      // the reader was reading, and scrolling that one to a segment id in
+      // another sefer finds nothing — the opened sefer landed wherever it was
+      // last left, and `open here` looked like it ignored the hit.
+      const target = landed[0];
+      if (id !== null && target !== undefined) {
+        views.get(target)?.goTo({ kind: "at", ids: [id] }, "linked");
+      }
       rememberReturn(before);
       return;
     }
