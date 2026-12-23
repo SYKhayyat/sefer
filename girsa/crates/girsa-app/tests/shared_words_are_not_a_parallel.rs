@@ -1,14 +1,19 @@
 //! Two places that share words are not thereby parallel (issue #47).
 //!
 //! A parallel is a claim somebody made: the corpus under a label that says
-//! so, or the reader by hand. It is an edge of kind `parallel-to`, and the
-//! shipped `girsa` lens is where a reader sees those today. Nothing in this
-//! tree reads two texts and decides they echo each other, and the triage on
-//! the issue names what happens if something starts to: *a false parallel
-//! misleads silently*.
+//! so, the reader by hand, or — since the owner's ruling on the issue — the
+//! detector in `girsa_link::parallels`, whose findings carry method
+//! `machine-found` and are never curated fact until a person confirms one. The
+//! triage on the issue names what happens if a false parallel slips through:
+//! *a false parallel misleads silently*, which is why the automatic claim has
+//! a provenance of its own, is refused as fact until somebody looks, and keeps
+//! a reader's rejection across a re-run.
 //!
 //! So this holds the refusal at the two places a parallel can come from and
-//! the one place it is shown, on a shelf where the words really are shared.
+//! the one place it is shown, on a shelf where the words really are shared,
+//! and at the bottom the machine-found claim's whole life: proposed from the
+//! words, offered on the lane, opened side by side, rejected for good, and
+//! followed through a re-segmentation once taken back.
 //! The test shelf has all three cases a detector would get wrong:
 //!
 //! * `Berakhot 2a:1` and `Mishnah Berakhot 2:1` open with the same four words
@@ -45,6 +50,7 @@ use girsa_app::{Lenses, Link, Workspace};
 use girsa_corpus::import::{ImportedWork, Previous, RawSegment, SegmentKind, Why};
 use girsa_corpus::segment::SegmentId;
 use girsa_corpus::work::{Source, Work};
+use girsa_link::parallels as detector;
 use girsa_link::repair::Verdict;
 use girsa_link::{Anchor, Edge, EdgeType, Method};
 
@@ -918,6 +924,179 @@ fn two_places_upstream_folded_into_one_are_not_compared_with_themselves() {
         parallels::compare(&shelf, &second, &third).expect_err("one place was put beside itself"),
         Refused::OnePlace(merged)
     );
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&personal);
+}
+
+/// The words of Shemot 20:2 / Devarim 5:6, unpointed: short, real, and the
+/// same in both sifrei Torah — the parallel the detector finds there.
+const SHEMOT: &str = "אנכי יהוה אלהיך אשר הוצאתיך מארץ מצרים מבית עבדים";
+
+#[test]
+fn a_parallel_the_detector_found_is_offered_and_a_rejection_survives_a_re_run() {
+    // #47 end to end: the detector reads the words (not this test), writes a
+    // `parallel-to` row of method `machine-found`, the lane offers it, the
+    // comparison opens from either direction, and a rejection the reader makes
+    // survives a second detector run. Taken back, the same pair of refs is
+    // followed through a re-segmentation of either sefer.
+    let root = scratch("detected");
+    let personal = scratch("detected-personal");
+    catalogue(&root);
+    let one = import(
+        &root,
+        ONE,
+        vec![
+            seif(1, "a first line"),
+            seif(2, "a second line"),
+            seif(3, SHEMOT),
+        ],
+    );
+    let two = import(
+        &root,
+        TWO,
+        vec![
+            seif(1, "an opening line"),
+            seif(2, "a middle line"),
+            seif(3, SHEMOT),
+        ],
+    );
+    let from = id_saying(&one, SHEMOT);
+    let to = id_saying(&two, SHEMOT);
+
+    // Detection over the passages the shelf holds, at the shipped defaults.
+    let passages: Vec<detector::Passage> = one
+        .segments
+        .iter()
+        .chain(two.segments.iter())
+        .map(|segment| detector::Passage::of_text(segment.id.clone(), &segment.text))
+        .collect();
+    let found = detector::find(&passages, &detector::Options::default());
+    assert_eq!(
+        found.len(),
+        1,
+        "the shared words are the only parallel here: {found:?}"
+    );
+    assert_eq!((&found[0].from, &found[0].to), (&from, &to));
+    let selected = [ONE.to_string(), TWO.to_string()];
+    let report = detector::write_findings(&root, Some(&personal), &selected, &found)
+        .expect("the detector writes the graph");
+    assert_eq!(
+        (report.written, report.kept, report.removed),
+        (1, 0, 0),
+        "one fresh machine-found row, nothing removed"
+    );
+
+    let mut shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    // The row is stored once, in the shard of the sefer it points from, which
+    // is the lane's outgoing half. The comparison below is asked from both
+    // ways round and reads each sefer's own shard.
+    let offered = parallels::at(&shelf, &standing(&shelf, &from)).parallels;
+    assert_eq!(
+        offered.len(),
+        1,
+        "the lane offers the detector's parallel on {from}"
+    );
+    assert_eq!(&offered[0].other.from, &to);
+    assert_eq!(offered[0].repaired.edge.method, Method::MachineFound);
+    assert!(
+        !offered[0].repaired.is_curated(),
+        "a machine finding is not curated fact until somebody looks"
+    );
+    assert!(!offered[0].repaired.mine, "not the reader's own drawing");
+    let compared =
+        parallels::compare(&shelf, &from, &to).expect("the detector's claim opens the comparison");
+    assert_eq!(compared.claim.edge.method, Method::MachineFound);
+    assert_eq!(compared.pair(), (&from, &to));
+    let mut workspace = Workspace::default();
+    let (left, right) = compared.seat(&mut workspace).expect("two columns");
+    let tab = workspace.active_tab().expect("the tab is in front");
+    assert_eq!(tab.panes.len(), 2);
+    assert_eq!(tab.pane(left).expect("left").slug.as_str(), ONE);
+    assert_eq!(tab.pane(right).expect("right").slug.as_str(), TWO);
+
+    // The reader rejects the machine-found claim: the lane drops it and the
+    // comparison says rejected, not unjoined.
+    let machine = parallels::at(&shelf, &standing(&shelf, &from)).parallels[0]
+        .repaired
+        .edge
+        .clone();
+    shelf
+        .repairs_mut()
+        .judge(&machine, Verdict::Rejected, "the test")
+        .expect("rejects");
+    assert!(
+        parallels::at(&shelf, &standing(&shelf, &from))
+            .parallels
+            .is_empty(),
+        "the lane no longer offers the rejected claim"
+    );
+    for (here, there) in [(&from, &to), (&to, &from)] {
+        assert_eq!(
+            parallels::compare(&shelf, here, there)
+                .expect_err("a rejected claim opened side by side"),
+            Refused::Rejected
+        );
+    }
+    drop(shelf);
+
+    // Running the detector again does not bring the rejected parallel back.
+    let again = detector::write_findings(&root, Some(&personal), &selected, &found)
+        .expect("the detector runs again");
+    assert_eq!(
+        (again.written, again.kept, again.removed),
+        (0, 1, 0),
+        "the row the reader judged is kept, not rewritten"
+    );
+    let mut shelf = Shelf::open(&root, &personal).expect("the shelf reopens");
+    assert_eq!(
+        parallels::compare(&shelf, &from, &to).expect_err("a rejected claim stayed rejected"),
+        Refused::Rejected
+    );
+
+    // Taken back, the claim is a comparison again -- and it is still just its
+    // pair of refs: a re-segmentation of either sefer is followed.
+    shelf
+        .repairs_mut()
+        .undo(&machine)
+        .expect("undoes the rejection");
+    assert!(parallels::compare(&shelf, &from, &to).is_ok());
+    drop(shelf);
+
+    let folded = format!("a second line {SHEMOT}");
+    let one_after = import(&root, ONE, vec![seif(1, "a first line"), seif(2, &folded)]);
+    let merged = id_saying(&one_after, &folded);
+    let two_after = import(
+        &root,
+        TWO,
+        vec![
+            seif(1, "an opening line"),
+            seif(2, "a line nobody had seen"),
+            seif(3, "a middle line"),
+            seif(4, SHEMOT),
+        ],
+    );
+    let pushed = id_saying(&two_after, SHEMOT);
+    assert_eq!(pushed.path(), ["1", "4"], "the premise: one place down");
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf reopens");
+    let followed = parallels::compare(&shelf, &from, &to)
+        .expect("the comparison follows both places through the re-segmentation");
+    assert_eq!(
+        followed.left.at, merged,
+        "the folded place is opened where its words are"
+    );
+    assert!(followed.left.moved());
+    assert_eq!(
+        followed.right.at, pushed,
+        "the pushed place is opened where it stands"
+    );
+    assert!(followed.right.moved());
+    assert_eq!(
+        followed.claim.edge.from.from, from,
+        "the row still names the place it was written on"
+    );
+    assert_eq!(followed.claim.edge.to.from, to);
 
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&personal);

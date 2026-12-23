@@ -1,7 +1,8 @@
 //! Two places side by side, because somebody said they are parallel (#47).
 //!
 //! A parallel is a claim: an edge of kind `parallel-to`, drawn by the reader,
-//! retyped by the reader, or shipped under a label that says so. This module
+//! retyped by the reader, shipped under a label that says so, or found by the
+//! detector (`girsa_link::parallels`, method `machine-found`). This module
 //! reads that claim and nothing else. It never reads the words of either
 //! place to decide anything, so two lines that open with the same four words
 //! are compared only when the graph says they are parallel.
