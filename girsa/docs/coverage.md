@@ -291,6 +291,6 @@ every run, with what they need:
   them, it does not look at them.
 * **The semantic lane on a real shelf** — needs the model weights and the
   two-library shelf.
-* **Ksav interop** — CI checks out Ksav beside this tree and catches drift; a
+* **Ksav interop** — CI runs the packet fixture check against Ksav in this repository and catches drift; a
   live pen is a machine this desk does not have.
 

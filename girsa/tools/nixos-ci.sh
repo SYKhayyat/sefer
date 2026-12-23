@@ -2,7 +2,12 @@
 #
 # Everything the `nixos` job does inside the container.
 #
-#     docker run --rm -v "$PWD:/w" -w /w nixos/nix:latest sh -eu /w/tools/nixos-ci.sh
+#     docker run --rm -v "$PWD:/w" -w /w/girsa nixos/nix:latest \
+#       sh -eu /w/girsa/tools/nixos-ci.sh
+#
+# Run from the repository root. The whole repository is mounted so
+# `../sefer-crates` resolves inside the container; Girsa is the working
+# directory beside it.
 #
 # # Why this is a file and not a line in the workflow
 #
@@ -33,7 +38,7 @@
 # Written rather than set with `git config`, because the image ships Nix and is
 # not obliged to ship a git binary — and Nix reads this through libgit2, which
 # reads the file and not the command.
-printf '[safe]\n\tdirectory = /w\n' > "$HOME/.gitconfig"
+printf '[safe]\n\tdirectory = /w\n\tdirectory = /w/girsa\n' > "$HOME/.gitconfig"
 
 # First, and on its own, so that a package renamed out of nixpkgs — which is how
 # this file will most likely break — is reported as an evaluation failure and

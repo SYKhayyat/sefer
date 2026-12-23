@@ -241,6 +241,9 @@ fn a_commentator_is_a_person_and_not_the_works_the_shelf_files_under_him() {
     );
     assert_eq!(rashi["works"][0]["attribution"]["how"], json!("stated"));
     assert_eq!(rashi["doubted"], json!(false));
+    // The English name the catalogue gives him is the same man (#46).
+    let english = tool(&mut server, "commentator", json!({"name": "Rashi"}));
+    assert_eq!(english["key"], rashi["key"], "{english}");
     // A name nobody in the corpus wrote is refused rather than answered with an
     // empty profile that reads as *this mefaresh is unknown work*.
     let refused = tool(&mut server, "commentator", json!({"name": "אבן עזרא"}));

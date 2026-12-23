@@ -7,7 +7,8 @@
 # shared-crate design exists to prevent. So the check moves here: a break shows
 # up in *this* repository's PR, not weeks later inside an app.
 #
-# Run it from anywhere. Dependents are found as sibling checkouts.
+# Run it from anywhere. Dependents are found beside this directory in the one
+# repository, or as sibling checkouts when run stand-alone.
 #
 #   tools/check-dependents.sh
 #
@@ -15,18 +16,19 @@
 #
 # # "Against the working tree" was not true, and that is the point of the file
 #
-# Ksav pins these crates by **git rev**, deliberately (see the note above the
-# girsa dependencies in `Ksav/ksav/engine/Cargo.toml`: a `path` to a sibling of
-# the checkout root meant `git clone ksav && cargo build` failed at `cargo
-# metadata`, before a compiler ran). Which means this script was building Ksav
-# against **the last pushed commit**, not against the tree it is supposed to be
-# checking. Renaming a public item here and running this went green.
+# Ksav once pinned these crates by **git rev**, deliberately (a `path` to a
+# sibling of the checkout root meant `git clone ksav && cargo build` failed at
+# `cargo metadata`, before a compiler ran). While it did, this script was
+# building Ksav against **the last pushed commit**, not against the tree it is
+# supposed to be checking. Renaming a public item here and running this went
+# green. In the one repository both applications reach this tree by path, and
+# the override below stays as a second guarantee rather than the only one.
 #
 # Two of the three dependents' worth of safety net, quietly not there — in the
 # one script whose header calls itself the whole reason the split is affordable.
 #
 # So the override goes in first. `paths` and not `[patch]`, for the reason
-# `Ksav/.cargo/config.toml.example` sets out at length: `[patch]` re-resolves and
+# `.cargo/config.toml.example` at the repository root sets out at length: `[patch]` re-resolves and
 # rewrites the lock file, `paths` substitutes sources for crates already resolved
 # and leaves it byte-identical. And it is **asserted**, not assumed: `cargo
 # metadata` is asked where each girsa crate actually came from, because an
@@ -117,13 +119,17 @@ self_test
 if [[ -f "$siblings/girsa/Cargo.toml" ]]; then
   girsa_root="$siblings/girsa"
   ksav_root="$siblings/ksav"
+  # Ksav's files sit at the merged repository root, so its engine is one level
+  # under the `ksav/` directory rather than under a nested Ksav checkout.
+  ksav_manifest="$ksav_root/engine/Cargo.toml"
 else
   girsa_root="$siblings/Girsa"
   ksav_root="$siblings/Ksav"
+  ksav_manifest="$ksav_root/ksav/engine/Cargo.toml"
 fi
 dependents=(
   "girsa:$girsa_root/Cargo.toml"
-  "ksav:$ksav_root/ksav/engine/Cargo.toml"
+  "ksav:$ksav_manifest"
 )
 
 # Where each dependent's repository root is, for the `.cargo/config.toml` that

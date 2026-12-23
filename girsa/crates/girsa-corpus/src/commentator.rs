@@ -40,7 +40,7 @@
 use std::collections::BTreeMap;
 
 use crate::era::{self, Era, When};
-use crate::work::Work;
+use crate::work::{Source, Work};
 
 /// The ways a title says *this is not straightforwardly his*, and whether the
 /// phrase names anybody.
@@ -89,6 +89,9 @@ pub struct Written {
     /// The base seforim, as the corpus declares them — read from the schema, not
     /// guessed from the title (see [`Work::commentary_on`]).
     pub on: Vec<String>,
+    /// Which corpus text this work came from — the catalogue's own provenance
+    /// field, not a fact worked out here.
+    pub source: Source,
     pub attribution: Attribution,
 }
 
@@ -177,6 +180,13 @@ pub struct Register {
     people: Vec<Commentator>,
     /// The index into [`Register::people`] for a normalized name.
     by_key: BTreeMap<String, usize>,
+    /// The index into [`Register::people`] for a normalized **English** name.
+    ///
+    /// The Hebrew key stays the join key; this only lets a reader or program
+    /// ask by the English name the catalogue prints (`Rashi`, `Ramban`) when
+    /// every work of the person agrees on one. Two people with the same English
+    /// stem are not guessed between: [`Register::find`] answers `None`.
+    by_en: BTreeMap<String, Vec<usize>>,
     /// The index into [`Register::people`] for a work's slug.
     ///
     /// The other direction of the same table, because the question *who is this
@@ -265,7 +275,8 @@ impl Register {
                     .iter()
                     .map(|base| base.slug.clone())
                     .collect(),
-                attribution: attribution_of(&work.he_title),
+                source: work.source,
+                attribution: attribution_of(&work.he_title, &work.en_title),
             });
             building.when.push(When {
                 era: work.era.as_deref().and_then(Era::from_code),
@@ -275,6 +286,7 @@ impl Register {
 
         let mut people: Vec<Commentator> = Vec::with_capacity(by_key.len());
         let mut index: BTreeMap<String, usize> = BTreeMap::new();
+        let mut by_en: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let mut by_work: BTreeMap<String, usize> = BTreeMap::new();
         for (key, building) in by_key {
             let (name, also_called) = spellings(&building.spellings);
@@ -288,9 +300,16 @@ impl Register {
                     }
                 }
             }
-            index.insert(key.clone(), people.len());
+            let at = people.len();
+            index.insert(key.clone(), at);
+            if let Some(en) = &en_name {
+                let en_key = girsa_hebrew::normalize(en);
+                if !en_key.is_empty() {
+                    by_en.entry(en_key).or_default().push(at);
+                }
+            }
             for written in &building.wrotes {
-                by_work.insert(written.slug.clone(), people.len());
+                by_work.insert(written.slug.clone(), at);
             }
             people.push(Commentator {
                 key,
@@ -324,6 +343,7 @@ impl Register {
         Self {
             people,
             by_key: index,
+            by_en,
             by_work,
             anonymous,
             anonymous_on,
@@ -370,16 +390,27 @@ impl Register {
         self.anonymous_on.get(slug).copied().unwrap_or(0)
     }
 
-    /// A person by any spelling of their name, or by their key.
+    /// A person by any spelling of their name, by their key, or by the English
+    /// name the corpus gives when every one of their works agrees on it.
     ///
     /// The query goes through the same normalizer the keys did, so the reader may
-    /// type `רמב״ם` or `רמב"ם` and both find him; nothing else is matched. `None`
-    /// is a real answer — the corpus does not name this person — and the caller
-    /// says so rather than showing an empty profile.
+    /// type `רמב״ם` or `רמב"ם` and both find him. An English answer is only given
+    /// when exactly one person carries that English stem: two people the
+    /// catalogue happens to name alike in English are not guessed between.
+    /// `None` is a real answer — the corpus does not name this person — and the
+    /// caller says so rather than showing an empty profile.
     #[must_use]
     pub fn find(&self, name: &str) -> Option<&Commentator> {
         let key = girsa_hebrew::normalize(name);
-        self.by_key.get(&key).map(|at| &self.people[*at])
+        if let Some(at) = self.by_key.get(&key) {
+            return self.people.get(*at);
+        }
+        let matches = self.by_en.get(&key)?;
+        if matches.len() == 1 {
+            matches.first().and_then(|at| self.people.get(*at))
+        } else {
+            None
+        }
     }
 
     /// The person behind a work, where the corpus names one.
@@ -507,31 +538,62 @@ pub fn en_stem(title: &str) -> Option<String> {
     (!stem.is_empty()).then(|| stem.to_string())
 }
 
-/// What a title says about who wrote it.
-fn attribution_of(title: &str) -> Attribution {
+/// What either title says about who wrote it.
+fn attribution_of(he_title: &str, en_title: &str) -> Attribution {
+    doubt_in(he_title)
+        .or_else(|| doubt_in(en_title))
+        .unwrap_or(Attribution::Stated)
+}
+
+/// A doubt written into one title, or `None` when the title states the author
+/// plainly.
+fn doubt_in(title: &str) -> Option<Attribution> {
     // The **longest** phrase that matches, not the first in the list: `מיוחס ל`
     // is a prefix of `מיוחס לו`, and choosing by order made *attributed to him*
     // into a man called `ו`.
-    let found = DOUBT
+    let (at, phrase, names) = DOUBT
         .iter()
         .filter_map(|(phrase, names)| title.find(phrase).map(|at| (at, phrase, names)))
-        .max_by_key(|(_, phrase, _)| phrase.len());
-    let Some((at, phrase, names)) = found else {
-        return Attribution::Stated;
-    };
-    let after = title[at + phrase.len()..].trim();
+        .max_by_key(|(_, phrase, _)| phrase.len())?;
+    let after = &title[at + phrase.len()..];
+    let trimmed = after.trim_start();
+    let gap = after.len() - trimmed.len();
     // The name runs while the characters look like a name. The parenthesis
     // Otzaria writes after one — `חידושי הרן (מיוחס לו) על שבת` — is not part of
-    // it.
-    let to: String = after
-        .chars()
-        .take_while(|c| c.is_alphabetic() || matches!(c, '"' | '״' | '\'' | '׳'))
-        .collect();
-    let to = to.trim().to_string();
-    Attribution::Doubted {
-        said: format!("{phrase}{to}"),
-        to: (*names && !to.is_empty()).then_some(to),
+    // it. A space is kept between words of one name (`attributed to the Ramban`)
+    // but a trailing space or one before punctuation is not.
+    let mut to = String::new();
+    let mut used = 0;
+    let mut chars = trimmed.char_indices().peekable();
+    while let Some((offset, c)) = chars.next() {
+        let name_char = c.is_alphabetic() || matches!(c, '"' | '״' | '\'' | '׳');
+        if name_char {
+            to.push(c);
+            used = offset + c.len_utf8();
+            continue;
+        }
+        if c.is_whitespace() && !to.is_empty() {
+            let next_is_name = chars.peek().is_some_and(|(_, next)| {
+                next.is_alphabetic() || matches!(next, '"' | '״' | '\'' | '׳')
+            });
+            if next_is_name {
+                to.push(' ');
+                used = offset + c.len_utf8();
+                continue;
+            }
+        }
+        break;
     }
+    let to = to.trim_end().to_string();
+    // `said` is the words as the title wrote them, spacing and all. The slice
+    // stops after the name where one was named, so a sentence after it does not
+    // become part of the qualification.
+    let end = at + phrase.len() + gap + used;
+    let said = title[at..end].trim().to_string();
+    Some(Attribution::Doubted {
+        said,
+        to: (*names && !to.is_empty()).then_some(to),
+    })
 }
 
 /// The most specific thing the corpus says about when this person lived.

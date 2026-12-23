@@ -25,11 +25,11 @@
 //
 // # What it is not
 //
-// It is not CI, and it does not try to be. CI checks out Ksav beside this
-// repository to catch drift between what Girsa writes and what the pen asserts
-// on, and that is not something a developer's machine should be doing on every
-// change. This runs what a person is supposed to run before committing, in the
-// order the rule already gives.
+// It is not CI, and it does not try to be. CI runs the packet fixture check
+// against Ksav in this repository to catch drift between what Girsa writes and
+// what the pen asserts on, and that is not something a developer's machine
+// should be doing on every change. This runs what a person is supposed to run
+// before committing, in the order the rule already gives.
 //
 // **What it does not check: the compiler.** `rust-toolchain.toml` names the
 // pin, and `rustup` reads it when it is installed; a machine whose `cargo` is

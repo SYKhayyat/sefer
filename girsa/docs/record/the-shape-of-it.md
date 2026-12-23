@@ -51,7 +51,8 @@ hundred of them, and nothing said so.
 | `girsa-fixture` | A synthetic shelf, built from source-shaped input through the real importer, so a test needs no corpus. Never published; a dev-dependency only |
 
 plus `girsa-source`, `girsa-ref`, `girsa-hebrew`, `girsa-cite`, `girsa-post`
-and `girsa-ksav` from `sefer-crates`, pinned by **commit** and fetched by cargo.
+and `girsa-ksav` from `sefer-crates/`, reached by **path** inside this
+repository.
 
 The last four rows are above `girsa-app` and not beside it, and the reason is
 the line under each of their names. `girsa-app` is *the shelf, tabs and splits*
