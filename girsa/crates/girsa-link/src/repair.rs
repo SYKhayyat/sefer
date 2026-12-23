@@ -505,8 +505,15 @@ impl Repairs {
             .count()
     }
 
-    /// Take back everything you said about one edge. `false` if you had said
-    /// nothing.
+    /// Take back what you said about one edge. `false` if you had said nothing
+    /// undoable about it.
+    ///
+    /// For an edge the corpus shipped that is every statement under its key.
+    /// For one you **drew** it is the judgement and nothing else: a `Drawn`
+    /// record is the link itself and not something said about it, so undoing a
+    /// rejection on a link you drew must not delete the link (nor a pin or
+    /// retype you put on it). Taking a drawing back is [`Repairs::undraw`]'s
+    /// job, and only its job.
     ///
     /// # Errors
     ///
@@ -517,11 +524,11 @@ impl Repairs {
 
     /// Take back a link you drew, and nothing else you said about that pair.
     ///
-    /// Narrower than [`Repairs::undo`] on purpose. `undo` takes back every
-    /// statement under a key, which is right when the key names a shipped edge
-    /// you judged. It is wrong here: a key is the pair of anchors, so a link you
-    /// drew between two places the corpus **also** joins shares its key with the
-    /// shipped edge — and undoing the drawing would silently take back your
+    /// The other half of [`Repairs::undo`]: that takes back what you said about
+    /// an edge and leaves the drawing; this takes back the drawing and leaves
+    /// everything you said. A key is the pair of anchors, so a link you drew
+    /// between two places the corpus **also** joins shares its key with the
+    /// shipped edge — and undoing the drawing must not silently take back your
     /// rejection of the shipped one too. Only [`Repair::Drawn`] records go.
     ///
     /// `false` if you had drawn nothing between them, which is a different
@@ -562,11 +569,41 @@ impl Repairs {
         let Some(held) = self.by_edge.get(edge) else {
             return Ok(false);
         };
+        // A `Drawn` record is not something said about the edge; it is the
+        // edge's existence, filed under the same key as the statements made
+        // about it. So it is never tombstoned here — `undraw` is the explicit
+        // path that takes a drawing back.
+        let drawn = held
+            .iter()
+            .any(|record| matches!(record.repair, Repair::Drawn { .. }));
+        // On a link you drew, undo is *take back the judgement*: the panel's
+        // "Undo the rejection" is the only undo a drawn row offers, and it
+        // must not also drop a pin or a retype you put on the link.
+        let taken = |record: &Record| match &record.repair {
+            Repair::Drawn { .. } => false,
+            Repair::Judged { .. } => true,
+            _ => !drawn,
+        };
         // One tombstone per statement, because the key is the pair. Taking back
         // everything said about an edge is taking back each thing said.
-        let stones: Vec<String> = held.iter().map(key_of).collect();
+        let stones: Vec<String> = held
+            .iter()
+            .filter(|record| taken(record))
+            .map(key_of)
+            .collect();
+        if stones.is_empty() {
+            // Nothing to take back: a drawing alone is not a judgement, and
+            // saying *undone* when the link remains would be a lie.
+            return Ok(false);
+        }
         self.log.took(&stones)?;
-        Ok(self.by_edge.remove(edge).is_some())
+        if let Some(held) = self.by_edge.get_mut(edge) {
+            held.retain(|record| !taken(record));
+            if held.is_empty() {
+                self.by_edge.remove(edge);
+            }
+        }
+        Ok(true)
     }
 
     /// The shipped edges with your layer over them.
