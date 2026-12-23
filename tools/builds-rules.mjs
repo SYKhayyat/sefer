@@ -26,6 +26,10 @@ export const SHARED = new Set([
   "girsa-post",
   "girsa-ref",
   "girsa-source",
+  // Merge-session's one settings/session schema, shared by Ksav's shell and
+  // Girsa's app; named `ksav-settings` so neither side mistakes it for the
+  // other application.
+  "ksav-settings",
 ]);
 
 /**
