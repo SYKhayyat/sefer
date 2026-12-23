@@ -87,6 +87,12 @@ fn lane_row(state: &State) -> Result<LaneRow, String> {
     let coverage = lane.coverage();
     let lane_state = lane.state();
     let status = lane.status();
+    // **Everything the lane names is named in the window's language, here.**
+    // `girsa-nearby` and `girsa-lane` hold the count and no session, so the
+    // names they store are the Hebrew ones; the sentence and the rows below
+    // are drawn in the window and are named by `naming::work_title`.
+    let language = state.session.language;
+    let shelf = state.shelf().ok();
     Ok(LaneRow {
         state: match &lane_state {
             girsa_lane::State::Off => "off",
@@ -98,30 +104,28 @@ fn lane_row(state: &State) -> Result<LaneRow, String> {
         vectors_persisted: status.vectors_persisted,
         needs_full_reindex: status.needs_full_reindex,
         said: lane_state.said(),
-        coverage: coverage.said(),
+        coverage: coverage.said_named(|covered| {
+            shelf.as_deref().map_or_else(
+                || covered.slug.clone(),
+                |shelf| girsa_app::naming::work_title(shelf, &covered.slug, language),
+            )
+        }),
         model: settings.model.as_ref().map(|dir| dir.display().to_string()),
         may_fetch: settings.may_fetch,
         everything: lane.lane().chosen().is_everything(),
-        chosen: {
-            // The coverage rows are named here rather than printed as the lane
-            // stored them: `girsa-nearby` has no session to ask which language
-            // the window is in, so its own title is the Hebrew one.
-            let language = state.session.language;
-            let shelf = state.shelf().ok();
-            coverage
-                .chosen
-                .iter()
-                .map(|covered| CoveredRow {
-                    slug: covered.slug.clone(),
-                    title: shelf.as_deref().map_or_else(
-                        || covered.slug.clone(),
-                        |shelf| girsa_app::naming::work_title(shelf, &covered.slug, language),
-                    ),
-                    wanted: covered.wanted,
-                    embedded: covered.embedded,
-                })
-                .collect()
-        },
+        chosen: coverage
+            .chosen
+            .iter()
+            .map(|covered| CoveredRow {
+                slug: covered.slug.clone(),
+                title: shelf.as_deref().map_or_else(
+                    || covered.slug.clone(),
+                    |shelf| girsa_app::naming::work_title(shelf, &covered.slug, language),
+                ),
+                wanted: covered.wanted,
+                embedded: covered.embedded,
+            })
+            .collect(),
         outside: coverage.outside.len(),
         other_model: coverage.other_model.clone(),
         offer: ModelOffer {

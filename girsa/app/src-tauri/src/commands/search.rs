@@ -496,12 +496,24 @@ pub(crate) fn find(
                 &state.proof_levels,
                 index.as_deref(),
             );
+            // **The sefer facet's rows are named here, in the window's
+            // language.** `girsa-search`'s catalogue holds each work's Hebrew
+            // title — it has no session to ask — so a facet column in an
+            // English window listed every sefer in Hebrew while the citation
+            // offer and the lane beside it said `Berakhot`. The rule for naming
+            // a work for the window is `naming::work_title`, and the language is
+            // known here and nowhere below.
+            let mut facets = results.facets.clone();
+            if let Some(shelf) = shelf.as_deref() {
+                for row in &mut facets.sefer {
+                    row.label = girsa_app::naming::work_title(shelf, &row.key, language);
+                }
+            }
             // The whole result set's per-sefer counts, beside this page's
             // hits: so *save these results as a folder* saves the seforim the
             // search found and not only the twenty rows on the page in hand
             // (F5). Counted by the engine over the whole set, in its order.
-            let totals: Vec<SeferTotal> = results
-                .facets
+            let totals: Vec<SeferTotal> = facets
                 .sefer
                 .iter()
                 .map(|row| SeferTotal {
@@ -519,7 +531,7 @@ pub(crate) fn find(
                 total: results.total,
                 page: page.max(1),
                 pages,
-                facets: Some(results.facets.clone()),
+                facets: Some(facets),
                 chips: chips.row(),
                 offers: offers
                     .offers

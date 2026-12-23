@@ -63,7 +63,12 @@ pub const NOTHING_YET: &str = "nothing is in the semantic lane yet";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Covered {
     pub slug: String,
-    /// What the reader calls it.
+    /// What the reader calls it — the one name this coverage was counted with.
+    ///
+    /// `girsa-lane` has no session to ask which language the window is in, so
+    /// this is the name the caller handed over, and it is the Hebrew one from
+    /// `girsa-nearby`. A surface that speaks one language prints it;
+    /// [`Coverage::said_named`] is for the window, which speaks two.
     pub title: String,
     /// Segments with words in them that the selection asks for.
     pub wanted: usize,
@@ -141,9 +146,29 @@ impl Coverage {
     /// holds no scans. A lane always has something to say about its own
     /// coverage, because *this is complete* is exactly the claim a reader is
     /// entitled to have checked rather than assumed.
+    ///
+    /// Each chosen sefer is named by [`Covered::title`], the name the coverage
+    /// was counted with. A window, which speaks two languages, names them
+    /// through [`Coverage::said_named`].
     #[must_use]
     pub fn said(&self) -> String {
-        self.clauses().joined()
+        self.said_named(|covered| covered.title.clone())
+    }
+
+    /// The sentence, with each chosen sefer named by the caller's own rule.
+    ///
+    /// The coverage is counted once, off the disk, and remembered; which of a
+    /// sefer's two names to print is the window's question and can change
+    /// without anything on the disk changing. So the naming happens here, on
+    /// the way out, rather than at the moment the coverage was counted: a
+    /// window that switched language would otherwise have to read every chosen
+    /// sefer again to say its own sentence in the other language.
+    ///
+    /// The window passes `Language::work_title` — the rule every other row it
+    /// draws is named by.
+    #[must_use]
+    pub fn said_named(&self, title: impl Fn(&Covered) -> String) -> String {
+        self.clauses_named(title).joined()
     }
 
     /// The clauses, worded here and joined nowhere.
@@ -155,6 +180,14 @@ impl Coverage {
     /// assembled.
     #[must_use]
     pub fn clauses(&self) -> Clauses {
+        self.clauses_named(|covered| covered.title.clone())
+    }
+
+    /// [`Coverage::clauses`], with the chosen seforim named by `title`.
+    ///
+    /// See [`Coverage::said_named`] for why the naming is a parameter.
+    #[must_use]
+    pub fn clauses_named(&self, title: impl Fn(&Covered) -> String) -> Clauses {
         let mut clauses = Clauses::new();
         let opening = if self.chosen.is_empty() {
             NOTHING_YET.to_string()
@@ -182,7 +215,7 @@ impl Coverage {
             let whole = self.embedded() >= self.wanted();
             format!(
                 "this lane covers {}{}",
-                self.naming(),
+                self.naming(&title),
                 if whole {
                     format!(" ({} segments)", thousands(self.embedded()))
                 } else {
@@ -216,13 +249,8 @@ impl Coverage {
     }
 
     /// The chosen seforim, named up to [`NAMED`] of them and counted after.
-    fn naming(&self) -> String {
-        let names: Vec<&str> = self
-            .chosen
-            .iter()
-            .take(NAMED)
-            .map(|c| c.title.as_str())
-            .collect();
+    fn naming(&self, title: impl Fn(&Covered) -> String) -> String {
+        let names: Vec<String> = self.chosen.iter().take(NAMED).map(title).collect();
         let rest = self.chosen.len().saturating_sub(names.len());
         let named = names.join(", ");
         if rest == 0 {
@@ -323,6 +351,38 @@ mod tests {
         let said = coverage.said();
         assert!(said.contains("and 6 more"), "{said}");
         assert_eq!(said.matches('ס').count(), 3, "three named: {said}");
+    }
+
+    #[test]
+    fn the_sentence_takes_the_naming_rule_on_the_way_out() {
+        // The coverage is counted once and remembered, and which of a sefer's
+        // two names to print is the window's question — it can change without
+        // anything on disk changing. So the naming is a rule passed in at the
+        // last moment, not part of what was stored: a window switching to
+        // English does not have to read every chosen sefer again to say its own
+        // sentence in the other language.
+        let coverage = Coverage::of(
+            [
+                covered("rishon-alef", "ראשון א", 10, 10),
+                covered("rishon-beis", "ראשון ב", 10, 10),
+            ],
+            [],
+            false,
+        );
+        assert!(coverage.said().contains("ראשון א"), "{}", coverage.said());
+        let english = coverage.said_named(|c| {
+            if c.slug == "rishon-alef" {
+                "Rishon Alef".to_string()
+            } else {
+                c.title.clone()
+            }
+        });
+        assert!(english.contains("Rishon Alef"), "{english}");
+        assert!(!english.contains("ראשון א"), "{english}");
+        // The sefer the rule did not touch is still named, and the numbers are
+        // the same numbers: one sentence, one naming rule, nothing else moved.
+        assert!(english.contains("ראשון ב"), "{english}");
+        assert!(english.contains("20 segments"), "{english}");
     }
 
     #[test]

@@ -359,6 +359,9 @@ impl Adjacency {
             }
             covered.push(Covered {
                 slug: slug.clone(),
+                // The Hebrew name, because this crate holds the count and not a
+                // session; a surface that speaks another language names them
+                // on the way out, through `Coverage::said_named`.
                 title: shelf
                     .work(&slug)
                     .map_or_else(|| slug.clone(), |work| work.he_title.clone()),
@@ -408,7 +411,14 @@ impl Adjacency {
     ) -> (Answer, Option<Unavailable>) {
         let shelf = names.shelf;
         let most = if most == 0 { MOST } else { most };
-        let coverage = self.coverage.said();
+        // **Named in the language the answer is read in.** The coverage was
+        // counted with each sefer's Hebrew name (`girsa-nearby` refreshed it
+        // with no session to ask), so the sentence that counts them — *this
+        // lane covers …* — named them in Hebrew inside an English window. The
+        // same `Names` the rows beside them are named by, for the same reason.
+        let coverage = self.coverage.said_named(|covered| {
+            girsa_app::naming::work_title(shelf, &covered.slug, names.language)
+        });
         // A fact about what was typed, so it is known before the lane is even
         // asked — and said on a refusal too. A reader whose lane is off and who
         // typed a question is about to turn it on and type the same thing.

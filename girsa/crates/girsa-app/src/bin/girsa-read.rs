@@ -29,6 +29,7 @@ use std::path::Path;
 use girsa_app::find_index;
 use girsa_app::reading::gap;
 use girsa_app::scanning::{is_scan, pages_of};
+use girsa_app::session::Language;
 use girsa_app::Shelf;
 use girsa_plain::argv::{self, Argv, Roots};
 use girsa_scan::engine::{Engine, Image, Tesseract};
@@ -172,7 +173,9 @@ fn status(shelf: &Shelf, personal: &Path, slug: Option<&str>) -> Result<(), Stri
     // The sentence itself comes from the library, so this, the results header
     // and the test cannot drift into disagreeing about a count.
     let index = find_index(shelf.root()).ok();
-    let gap = gap(shelf, personal, index.as_deref());
+    // Hebrew, like every other name this tool prints: a program is not a
+    // window and has no language setting.
+    let gap = gap(shelf, personal, index.as_deref(), Language::Hebrew);
     match gap.said() {
         Some(said) => {
             println!("{said}");

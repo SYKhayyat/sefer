@@ -450,7 +450,7 @@ pub(crate) fn scan_gap(shared: tauri::State<'_, Shared>) -> Result<Option<GapRow
     // index was built*, so a window that cannot find one has a bigger gap to
     // report, not a smaller one.
     let index = girsa_app::find_index(shelf.root()).ok();
-    let gap = girsa_app::reading::gap(&shelf, &personal, index.as_deref());
+    let gap = girsa_app::reading::gap(&shelf, &personal, index.as_deref(), state.session.language);
     // Through `Unseen` rather than `Gap::said` directly: the window's header and
     // the MCP server's `did_not_search` are one sentence with one separator, and
     // the lane clause is one argument away from belonging here too.

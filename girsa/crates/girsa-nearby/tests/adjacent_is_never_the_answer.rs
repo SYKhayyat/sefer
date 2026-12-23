@@ -360,6 +360,52 @@ fn a_lane_over_one_sefer_says_what_the_other_two_are() {
 }
 
 #[test]
+fn the_coverage_sentence_names_the_seforim_in_the_language_it_is_asked_in() {
+    // The sentence that counts the lane — *this lane covers …* — is drawn in the
+    // window, and the coverage was counted with each sefer's Hebrew name (this
+    // crate holds the count and no session). So an English window read the
+    // Hebrew name of every sefer in the lane while the rows beside it said the
+    // English one.
+    let dir = scratch("coverage-language");
+    let (shelf, root, personal) = shelf(&dir);
+    let mut lane = lane_over(
+        &root,
+        &personal,
+        &shelf,
+        Chosen::nothing().with_work("rishon-alef"),
+    );
+    lane.embed(&shelf, &mut |_, _, _| true).expect("it embeds");
+
+    // What the coverage was counted with, for a surface that speaks one
+    // language: `girsa-lane ask` and the MCP server's `coverage`.
+    assert!(
+        lane.coverage().said().contains("ראשון א"),
+        "{}",
+        lane.coverage().said()
+    );
+
+    // The answer carries the same sentence, named for the language of the
+    // `Names` it was asked with — the same rule its rows are named by.
+    let english = Names::new(
+        &shelf,
+        None,
+        girsa_app::session::Language::English,
+        girsa_app::CiteStyle::HebrewFull,
+    );
+    let answer = lane.ask(&english, "זמן צאת הכוכבים", &[], 3);
+    assert!(
+        answer.coverage.contains("rishon-alef"),
+        "the coverage sentence named the sefer in Hebrew inside an English window: {}",
+        answer.coverage
+    );
+    assert!(!answer.coverage.contains("ראשון א"), "{}", answer.coverage);
+
+    // And a Hebrew window is exactly as it was.
+    let hebrew = lane.ask(&Names::on(&shelf), "זמן צאת הכוכבים", &[], 3);
+    assert!(hebrew.coverage.contains("ראשון א"), "{}", hebrew.coverage);
+}
+
+#[test]
 fn a_half_embedded_lane_reports_both_numbers() {
     let dir = scratch("half");
     let (shelf, root, personal) = shelf(&dir);

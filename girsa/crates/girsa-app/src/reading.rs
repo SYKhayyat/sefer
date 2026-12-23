@@ -31,6 +31,7 @@ use girsa_scan::reading::Read;
 use girsa_scan::words::{Job, Words};
 
 use crate::scanning::{is_scan, pages_of};
+use crate::session::Language;
 use crate::shelf::Shelf;
 
 /// One scan, and how much of it has been read.
@@ -134,15 +135,18 @@ impl Gap {
 /// gap now depends on it, because two of the three kinds are *since the index was
 /// built* — so a caller that cannot say where the index is has to say so, rather
 /// than being handed a gap computed against nothing.
+///
+/// `language` is which of a scan's two names the list is read in: the window
+/// speaks two, and the scan list is drawn in it.
 #[must_use]
-pub fn gap(shelf: &Shelf, personal: &Path, index: Option<&Path>) -> Gap {
+pub fn gap(shelf: &Shelf, personal: &Path, index: Option<&Path>, language: Language) -> Gap {
     let slugs: Vec<String> = shelf
         .works()
         .iter()
         .filter(|work| is_scan(work))
         .map(|work| work.slug.clone())
         .collect();
-    gap_over(shelf, personal, index, &slugs)
+    gap_over(shelf, personal, index, &slugs, language)
 }
 
 /// What is not searchable among these seforim — the ones a search is scoped to.
@@ -151,8 +155,18 @@ pub fn gap(shelf: &Shelf, personal: &Path, index: Option<&Path>) -> Gap {
 /// idea of what is in scope belongs to `girsa-search` and this crate does not
 /// depend on it. Anything in the list that is not a scan is skipped, so a
 /// caller can hand over the whole scope without filtering first.
+///
+/// Each scan is named in `language`. It used to be its Hebrew title whatever
+/// the window spoke: this list is drawn in the window, and a reader in English
+/// was told which PDFs are not searchable yet by name, in Hebrew.
 #[must_use]
-pub fn gap_over(shelf: &Shelf, personal: &Path, index: Option<&Path>, slugs: &[String]) -> Gap {
+pub fn gap_over(
+    shelf: &Shelf,
+    personal: &Path,
+    index: Option<&Path>,
+    slugs: &[String],
+    language: Language,
+) -> Gap {
     let mut scans = Vec::new();
     let mut pages = 0;
     for slug in slugs {
@@ -174,7 +188,9 @@ pub fn gap_over(shelf: &Shelf, personal: &Path, index: Option<&Path>, slugs: &[S
         pages += job.remaining();
         scans.push(Scanned {
             slug: slug.clone(),
-            title: work.he_title.clone(),
+            title: language
+                .work_title(&work.he_title, &work.en_title, slug)
+                .to_string(),
             pages: total,
             read: job.done(),
         });

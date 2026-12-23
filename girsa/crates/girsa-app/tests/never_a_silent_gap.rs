@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 
 use girsa_app::reading::{gap, gap_over, Gap};
 use girsa_app::scanning::pages_of;
+use girsa_app::session::Language;
 use girsa_app::shelf::Shelf;
 use girsa_scan::reading::{Area, Fix, Read, Reader, Word};
 use girsa_scan::words::{Job, Words};
@@ -134,7 +135,7 @@ fn a_scan_half_read_is_neither_searchable_nor_absent() {
     }
 
     let index = built_index(&dir);
-    let Gap { scans, pages, .. } = gap(&shelf, &personal, Some(&index));
+    let Gap { scans, pages, .. } = gap(&shelf, &personal, Some(&index), Language::Hebrew);
     assert!(!scans.is_empty(), "a sefer with 262 unread pages is a gap");
     assert_eq!(pages, 262);
     assert_eq!(scans.len(), 1);
@@ -151,6 +152,41 @@ fn a_scan_half_read_is_neither_searchable_nor_absent() {
 }
 
 #[test]
+fn a_scan_in_the_gap_is_named_in_the_language_it_is_asked_for() {
+    // The list of what is not searchable yet is drawn in the window, and a
+    // reader in an English window was told which PDFs those are by name, in
+    // Hebrew — the one name the gap ever asked for.
+    let dir = scratch("gap-language");
+    let (shelf, _) = shelf_with_scans(&dir, 1, 4);
+    let personal = shelf.personal().to_path_buf();
+    // The scan was dropped on the shelf by its Hebrew file name, so the
+    // importer wrote that one name to both fields. A sefer with two names has
+    // both, and `en_title` is the one an English window prints.
+    let catalogue = personal.join("works/index.jsonl");
+    let body = std::fs::read_to_string(&catalogue).expect("the personal catalogue");
+    let mut written = String::new();
+    for line in body.lines().filter(|line| !line.trim().is_empty()) {
+        let mut work: girsa_corpus::work::Work = serde_json::from_str(line).expect("a work");
+        work.en_title = "Volume One".to_string();
+        written.push_str(&serde_json::to_string(&work).expect("it writes"));
+        written.push('\n');
+    }
+    std::fs::write(&catalogue, written).expect("the catalogue is written");
+    let root = shelf.root().to_path_buf();
+    let shelf = Shelf::open(&root, &personal).expect("the shelf reopens");
+
+    let index = built_index(&dir);
+    let english = gap(&shelf, &personal, Some(&index), Language::English);
+    assert_eq!(english.scans.len(), 1, "one scan, four pages unread");
+    assert_eq!(
+        english.scans[0].title, "Volume One",
+        "a scan was named in Hebrew inside an English window"
+    );
+    let hebrew = gap(&shelf, &personal, Some(&index), Language::Hebrew);
+    assert_eq!(hebrew.scans[0].title, "סריקה 1");
+}
+
+#[test]
 fn the_header_is_about_the_shelf_the_reader_is_looking_at() {
     // §9.7 says *on this shelf*, and a search scoped to one sefer must not be
     // told about scans it was never going to search.
@@ -160,9 +196,15 @@ fn the_header_is_about_the_shelf_the_reader_is_looking_at() {
 
     let index = built_index(&dir);
     assert_eq!(
-        gap_over(&shelf, &personal, Some(&index), &slugs[..1])
-            .said()
-            .as_deref(),
+        gap_over(
+            &shelf,
+            &personal,
+            Some(&index),
+            &slugs[..1],
+            Language::Hebrew
+        )
+        .said()
+        .as_deref(),
         Some("1 PDF on this shelf isn't searchable yet — 10 pages")
     );
     // A scope with no scans in it says nothing, and a slug that is not a scan
@@ -172,7 +214,8 @@ fn the_header_is_about_the_shelf_the_reader_is_looking_at() {
             &shelf,
             &personal,
             Some(&index),
-            &["bavli/berakhot".to_string()]
+            &["bavli/berakhot".to_string()],
+            Language::Hebrew,
         )
         .said()
         .is_none(),
@@ -302,7 +345,7 @@ fn blank_pdf(pages: usize) -> Vec<u8> {
 
 /// Write a note, and stamp it after the index so it is genuinely newer.
 fn super_gap(shelf: &Shelf, personal: &Path, index: &Path) -> Gap {
-    gap(shelf, personal, Some(index))
+    gap(shelf, personal, Some(index), Language::Hebrew)
 }
 
 fn write_note(personal: &Path, name: &str) {
@@ -352,7 +395,7 @@ fn a_note_written_since_the_index_was_built_is_not_searchable_and_says_so() {
 
     // Nothing written since: nothing to say.
     assert!(
-        gap_over(&shelf, &personal, Some(&index), &[])
+        gap_over(&shelf, &personal, Some(&index), &[], Language::Hebrew)
             .said()
             .is_none(),
         "a fresh index over an empty layer has no gap"
@@ -361,7 +404,7 @@ fn a_note_written_since_the_index_was_built_is_not_searchable_and_says_so() {
     // A note, written after the index was stamped.
     write_note(&personal, "בדיקה");
 
-    let said = gap_over(&shelf, &personal, Some(&index), &[])
+    let said = gap_over(&shelf, &personal, Some(&index), &[], Language::Hebrew)
         .said()
         .expect("a note written since the build is a gap");
     assert!(
@@ -371,7 +414,7 @@ fn a_note_written_since_the_index_was_built_is_not_searchable_and_says_so() {
 
     // A second one, and it counts rather than repeating itself.
     write_note(&personal, "בדיקה2");
-    let said = gap_over(&shelf, &personal, Some(&index), &[])
+    let said = gap_over(&shelf, &personal, Some(&index), &[], Language::Hebrew)
         .said()
         .expect("two notes are still a gap");
     assert!(said.contains("2 notes"), "{said}");
@@ -386,7 +429,7 @@ fn a_correction_made_since_the_index_was_built_is_reported_too() {
 
     write_correction(&personal);
 
-    let said = gap_over(&shelf, &personal, Some(&index), &[])
+    let said = gap_over(&shelf, &personal, Some(&index), &[], Language::Hebrew)
         .said()
         .expect("a correction since the build is a gap");
     assert!(
@@ -404,7 +447,7 @@ fn with_no_index_at_all_the_silence_would_be_the_worst_of_the_three() {
     let personal = shelf.personal().to_path_buf();
     write_note(&personal, "בדיקה");
 
-    let said = gap_over(&shelf, &personal, None, &[])
+    let said = gap_over(&shelf, &personal, None, &[], Language::Hebrew)
         .said()
         .expect("no index is the largest gap there is");
     assert!(
@@ -425,9 +468,15 @@ fn the_three_gaps_are_one_sentence_and_not_three_headers() {
     write_note(&personal, "חבורה");
     write_correction(&personal);
 
-    let said = gap_over(&shelf, &personal, Some(&index), &shelf_slugs(&shelf))
-        .said()
-        .expect("three gaps is a gap");
+    let said = gap_over(
+        &shelf,
+        &personal,
+        Some(&index),
+        &shelf_slugs(&shelf),
+        Language::Hebrew,
+    )
+    .said()
+    .expect("three gaps is a gap");
     assert!(said.contains("2 PDFs"), "{said}");
     assert!(said.contains("1 note"), "{said}");
     assert!(said.contains("1 correction"), "{said}");

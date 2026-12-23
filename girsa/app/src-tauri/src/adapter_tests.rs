@@ -1354,6 +1354,41 @@ fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
 }
 
 #[test]
+fn a_search_names_its_seforim_in_the_window_language() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("facets-language", true);
+    let shared = app.state::<Shared>().clone();
+    crate::commands::settings::set_language(shared.clone(), girsa_app::session::Language::English)
+        .expect("english is a language");
+
+    // `girsa-search`'s catalogue holds each work's Hebrew name — it has no
+    // session to ask — so the sefer facet and the totals beside it named every
+    // sefer in Hebrew inside an English window.
+    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1, None)
+        .expect("the fixture index answers");
+    let json = serde_json::to_value(&page).expect("the page serializes");
+    let sefer = json["facets"]["sefer"].as_array().expect("facets");
+    let row = sefer
+        .iter()
+        .find(|row| row["key"] == "bavli/berakhot")
+        .expect("ברכות answered the words");
+    assert_eq!(
+        row["label"],
+        serde_json::json!("Berakhot"),
+        "the facet named the sefer in Hebrew inside an English window: {row}"
+    );
+    // The same rows are what *save these results as a folder* saves, so the
+    // totals carry the same name — one rule, not two.
+    let works = json["arranged"]["works"].as_array().expect("works");
+    let total = works
+        .iter()
+        .find(|work| work["work"] == "bavli/berakhot")
+        .expect("the totals name every sefer the set holds");
+    assert_eq!(total["title"], serde_json::json!("Berakhot"), "{total}");
+}
+
+#[test]
 fn a_search_can_be_regular_semantic_or_hybrid_and_never_one_list() {
     use tauri::Manager;
 
@@ -1875,6 +1910,56 @@ fn the_lane_names_its_seforim_in_the_window_language() {
     let hebrew =
         crate::commands::lane::lane_titles(&shelf, &slugs, girsa_app::session::Language::Hebrew);
     assert_eq!(hebrew["bavli/berakhot"], "ברכות");
+}
+
+#[test]
+fn the_lane_coverage_sentence_names_the_chosen_seforim_in_the_window_language() {
+    use tauri::Manager;
+
+    let personal = fresh_personal("lane-coverage-language");
+    let mut state = fixture_state(&personal, false);
+    let adjacency = {
+        let shelf = state.shelf().expect("a fixture shelf");
+        let lane = girsa_lane::Lane::with(
+            &personal,
+            Arc::new(SlowEmbedder {
+                calls: Arc::new(AtomicUsize::new(0)),
+                delay: std::time::Duration::from_millis(0),
+            }),
+        );
+        let root = shelf.root().to_path_buf();
+        let mut adjacency = girsa_nearby::Adjacency::with(&root, lane, &shelf);
+        adjacency
+            .choose(
+                girsa_lane::Chosen::nothing().with_work("bavli/berakhot"),
+                &shelf,
+            )
+            .expect("the selection saves");
+        adjacency
+    };
+    state.lane = Some(Arc::new(std::sync::RwLock::new(adjacency)));
+    let app = app(state);
+    let shared = app.state::<Shared>().clone();
+
+    // What the lane counted with: the Hebrew name, which is what a surface
+    // with no language setting (`girsa-lane ask`, the MCP server) prints.
+    let hebrew = crate::commands::lane::lane_state(shared.clone()).expect("the lane row");
+    let hebrew = serde_json::to_value(&hebrew).expect("the lane row serializes");
+    let said = hebrew["coverage"].as_str().expect("a coverage sentence");
+    assert!(said.contains("ברכות"), "{said}");
+
+    // And the sentence the window draws is in the window's language: `this
+    // lane covers …` named its seforim in Hebrew inside an English window.
+    crate::commands::settings::set_language(shared.clone(), girsa_app::session::Language::English)
+        .expect("english is a language");
+    let english = crate::commands::lane::lane_state(shared).expect("the lane row");
+    let english = serde_json::to_value(&english).expect("the lane row serializes");
+    let said = english["coverage"].as_str().expect("a coverage sentence");
+    assert!(
+        said.contains("Berakhot"),
+        "the lane's coverage sentence named the sefer in Hebrew inside an English window: {said}"
+    );
+    assert!(!said.contains("ברכות"), "{said}");
 }
 
 #[test]
