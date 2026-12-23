@@ -96,6 +96,17 @@ impl Corrections {
     /// silently — and a correction that stops applying without saying so is the
     /// failure that whole type exists to prevent.
     ///
+    /// # Every layer, not the first one that says anything
+    ///
+    /// This walked the layers and returned on the first with a correction to
+    /// apply. `Corrections::of` keeps **every** root that has a corrections
+    /// file — a build is handed all of them and is not told which one is the
+    /// personal layer — so a second root's corrections on a segment the first
+    /// root also corrects were dropped from the index without a word: the
+    /// search found the first root's reading and not the second's, and the
+    /// second's stale count was never reported either. Each layer now corrects
+    /// what the one before it left, in the order they were given.
+    ///
     /// # `None` is *nothing here changes what gets indexed*
     ///
     /// Deliberately **not** `girsa_fix::Corrected::is_untouched`, which also
@@ -107,17 +118,24 @@ impl Corrections {
     /// what a query can reach.
     #[must_use]
     pub fn text(&self, at: &Standing, base: &str) -> Option<Reading> {
+        let mut text: Option<String> = None;
+        let mut applied = 0usize;
+        let mut stale = 0usize;
         for layer in &self.layers {
-            let corrected = layer.apply_at(at, base, girsa_fix::Showing::Fixed);
-            if !corrected.applied.is_empty() || !corrected.stale.is_empty() {
-                return Some(Reading {
-                    applied: corrected.applied.len(),
-                    stale: corrected.stale.len(),
-                    text: corrected.text,
-                });
+            let from = text.as_deref().unwrap_or(base);
+            let corrected = layer.apply_at(at, from, girsa_fix::Showing::Fixed);
+            if corrected.applied.is_empty() && corrected.stale.is_empty() {
+                continue;
             }
+            applied += corrected.applied.len();
+            stale += corrected.stale.len();
+            text = Some(corrected.text);
         }
-        None
+        text.map(|text| Reading {
+            applied,
+            stale,
+            text,
+        })
     }
 }
 
