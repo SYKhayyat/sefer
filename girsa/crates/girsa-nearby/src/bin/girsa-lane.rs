@@ -166,11 +166,42 @@ fn state(lane: &Adjacency) -> bool {
         None => println!("the semantic lane is off"),
         Some(said) => println!("{said}"),
     }
-    println!("{}", lane.coverage().said());
-    for slug in &lane.coverage().other_model {
-        println!("  {slug}: vectors from another model");
+    // The status contract (#19), side by side: enabled is the setting and
+    // available is whether a model is loaded; persisted is counted, and null
+    // when there is no model to count the stores against.
+    let status = lane.status();
+    println!(
+        "enabled: {}, available: {}",
+        yes_no(status.enabled),
+        yes_no(status.available)
+    );
+    match status.vectors_persisted {
+        Some(true) => println!(
+            "vectors persisted: yes ({} of {} segments)",
+            status.segments_embedded, status.segments_wanted
+        ),
+        Some(false) => println!(
+            "vectors persisted: no (0 of {} segments)",
+            status.segments_wanted
+        ),
+        None => println!("vectors persisted: not counted (no model to count against)"),
     }
+    if !status.needs_full_reindex.is_empty() {
+        println!(
+            "needs a full reindex (vectors from another model): {}",
+            status.needs_full_reindex.join(", ")
+        );
+    }
+    println!("{}", lane.coverage().said());
     true
+}
+
+fn yes_no(flag: bool) -> &'static str {
+    if flag {
+        "yes"
+    } else {
+        "no"
+    }
 }
 
 fn model(lane: &mut Adjacency, shelf: &Shelf, dir: &Path) -> bool {

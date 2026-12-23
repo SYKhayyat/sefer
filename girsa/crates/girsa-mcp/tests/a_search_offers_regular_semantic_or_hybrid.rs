@@ -242,3 +242,31 @@ fn a_pick_that_is_not_one_of_the_three_is_refused_by_name() {
         "a typo is refused naming the three, not defaulted: {why}"
     );
 }
+
+#[test]
+fn the_status_says_enabled_and_available_and_does_not_claim_vectors_it_did_not_count() {
+    let mut server = server_or_skip!();
+    handshake(&mut server);
+    let status = tool(&mut server, "lane_status", json!({}));
+    assert_eq!(status["enabled"], json!(false), "{status}");
+    assert_eq!(status["available"], json!(false), "{status}");
+    assert_eq!(status["lane"], json!("off"), "{status}");
+    assert_eq!(
+        status["vectors_persisted"],
+        json!(null),
+        "with no model nothing was counted, and false would be a claim nobody checked: {status}"
+    );
+    assert!(
+        status["needs_full_reindex"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        "{status}"
+    );
+    assert!(
+        status["coverage"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("semantic lane"),
+        "{status}"
+    );
+}

@@ -29,6 +29,6 @@ pub mod adjacent;
 pub mod pick;
 pub mod unseen;
 
-pub use adjacent::{Adjacency, Near, Unavailable};
+pub use adjacent::{Adjacency, Near, Status, Unavailable};
 pub use pick::{Answer, Pick, Request, Searcher};
 pub use unseen::Unseen;

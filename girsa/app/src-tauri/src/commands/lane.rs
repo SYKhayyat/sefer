@@ -64,12 +64,17 @@ fn lane_row(state: &State) -> Result<LaneRow, String> {
     let settings = lane.lane().settings();
     let coverage = lane.coverage();
     let lane_state = lane.state();
+    let status = lane.status();
     Ok(LaneRow {
         state: match &lane_state {
             girsa_lane::State::Off => "off",
             girsa_lane::State::Adrift(_) => "adrift",
             girsa_lane::State::On { .. } => "on",
         },
+        enabled: status.enabled,
+        available: status.available,
+        vectors_persisted: status.vectors_persisted,
+        needs_full_reindex: status.needs_full_reindex,
         said: lane_state.said(),
         coverage: coverage.said(),
         model: settings.model.as_ref().map(|dir| dir.display().to_string()),

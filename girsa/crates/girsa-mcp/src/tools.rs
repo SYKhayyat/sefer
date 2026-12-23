@@ -615,6 +615,23 @@ pub fn catalogue(writable: bool) -> Value {
             }
         },
         {
+            "name": "lane_status",
+            "title": "Where the semantic lane stands",
+            "description": "\
+    The status contract for the semantic lane (#19), and nothing else: `enabled` is \
+    whether the reader turned it on; `available` is whether a model is loaded and \
+    can answer right now (`why_not` says why not when it cannot); `vectors_persisted` \
+    says whether any vector for the selection is on disk for this model (null when \
+    the lane is not available and nothing could be counted); and `needs_full_reindex` \
+    names the seforim whose vectors were made by another model and must be reindexed \
+    before they can be read. `coverage` is the same sentence every lane answer \
+    carries. Takes no arguments.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
             "name": "seforim",
             "title": "Find a sefer",
             "description": "\
@@ -975,6 +992,7 @@ pub fn call(server: &mut Server, params: &Value) -> Response {
         "queries" => queries(server, &args),
         "who_cites" => who_cites(server, &args),
         "adjacent" => adjacent(server, &args),
+        "lane_status" => lane_status(server),
         // The writes, if the door above let them through.
         "write_note" => write_note(server, &args),
         "draw_link" => draw_link(server, &args),
@@ -2289,6 +2307,39 @@ fn adjacent(server: &Server, args: &Value) -> Result<Value, String> {
         );
     }
     Ok(group)
+}
+
+/// Where the lane stands — the status contract (#19).
+///
+/// **Enabled and available are two facts.** Enabled is the reader's setting;
+/// available is whether a model is loaded and can answer. `vectors_persisted`
+/// is null, not false, when the lane is not available: the stores are keyed on
+/// the model's fingerprint and a claim nobody counted would be worse than an
+/// admitted unknown. `needs_full_reindex` names the seforim whose vectors come
+/// from another model — skipped, and nothing added to them, until a full
+/// reindex clears them.
+fn lane_status(server: &Server) -> Result<Value, String> {
+    let status = server.lane().status();
+    let state = server.lane().state();
+    Ok(json!({
+        "enabled": status.enabled,
+        "available": status.available,
+        "why_not": status.why_not,
+        "lane": match &state {
+            girsa_lane::State::Off => "off",
+            girsa_lane::State::Adrift(_) => "on, but no model will run",
+            girsa_lane::State::On { .. } => "on",
+        },
+        "model": match &state {
+            girsa_lane::State::On { model, .. } => json!(model),
+            _ => Value::Null,
+        },
+        "vectors_persisted": status.vectors_persisted,
+        "segments_wanted": status.segments_wanted,
+        "segments_embedded": status.segments_embedded,
+        "needs_full_reindex": status.needs_full_reindex,
+        "coverage": server.lane().coverage().said(),
+    }))
 }
 
 fn seforim(server: &Server, args: &Value) -> Result<Value, String> {
