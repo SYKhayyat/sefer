@@ -97,7 +97,41 @@ export async function run() {
     for (const range of [undefined, { from: 0, to: null }]) {
       const markup = citationMarkup({ ...PLACE, range });
       notOk(`a whole place writes no תווים (${JSON.stringify(range)})`, markup.includes("תווים"));
+      notOk(`and no מילים (${JSON.stringify(range)})`, markup.includes("מילים"));
     }
+  }
+  {
+    // The words the range named ride beside the offsets, in the same spelling
+    // `girsa_ksav::mekor_with_words` writes: a correction above the quote
+    // cannot leave the offsets pointing at a plausible slice of other words.
+    const half = citationMarkup({
+      ...PLACE,
+      range: { from: 4, to: 19 },
+      was: "כארי לעמוד",
+    });
+    ok("a partial quote carries the words it named", half.includes('מילים: "כארי לעמוד"'), half);
+    ok("beside the characters it named", half.includes('תווים: "4-19"'), half);
+    const toEnd = citationMarkup({
+      ...PLACE,
+      range: { from: 4, to: null },
+      was: "כארי לעמוד",
+    });
+    ok("an open range carries them too", toEnd.includes('מילים: "כארי לעמוד"'), toEnd);
+    // A packet from before the field existed has no `was`, and says nothing.
+    const old = citationMarkup({ ...PLACE, range: { from: 4, to: 19 } });
+    notOk("no words, no מילים", old.includes("מילים"), old);
+    // The words are Girsa's string and need the one escaper.
+    const nasty = citationMarkup({
+      ...PLACE,
+      range: { from: 4, to: 19 },
+      was: 'כארי "כך" ] #שם',
+    });
+    ok("a quote in the words cannot close the string", nasty.includes('\\"כך\\"'), nasty);
+    check(
+      "still one call with the words in it",
+      (nasty.match(/#מראה_מקום/gu) ?? []).length,
+      1,
+    );
   }
 
   // ------------------------------------------------------- one producer only

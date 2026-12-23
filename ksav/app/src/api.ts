@@ -571,6 +571,15 @@ export interface Mekor {
    * one of them missing an argument.
    */
   range?: { from: number; to: number | null };
+  /**
+   * The words `range` named when the quote was made, if the library said.
+   *
+   * Written beside `תווים:` as `מילים: "…"`, so a correction above the quote
+   * cannot leave the offsets pointing at a plausible slice of different words.
+   * Absent on a whole-place citation (which names no partial range) and on a
+   * packet from before the field existed.
+   */
+  was?: string;
 }
 
 /** What Girsa says about a phrase. `total` first, because a phrase in four

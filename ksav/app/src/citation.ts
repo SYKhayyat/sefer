@@ -45,10 +45,12 @@ import { typstContent, typstString } from "./typst-escape";
  * failure `typst-escape.ts` was written for — and this call site was one of the
  * ones it never reached.
  */
-export function citationMarkup(place: Pick<Mekor, "display" | "ref" | "range">): string {
+export function citationMarkup(
+  place: Pick<Mekor, "display" | "ref" | "range" | "was">,
+): string {
   const shown = typstContent(place.display ?? "");
   return place.ref
-    ? `#מראה_מקום(מקור: ${typstString(place.ref)}${characters(place.range)})[${shown}]`
+    ? `#מראה_מקום(מקור: ${typstString(place.ref)}${characters(place.range)}${words(place.range, place.was)})[${shown}]`
     : `#מראה_מקום[${shown}]`;
 }
 
@@ -77,6 +79,21 @@ function characters(range: Mekor["range"]): string {
   const { from, to } = range;
   if (from === 0 && to == null) return "";
   return `, תווים: ${typstString(to == null ? `${from}-` : `${from}-${to}`)}`;
+}
+
+/**
+ * The named argument that carries the words the range named, or nothing.
+ *
+ * `מילים: "…"` — the same spelling `girsa_ksav::mekor_with_words` writes, so
+ * both doors into one document agree. Written only where there is a partial
+ * range to explain: a whole-place citation, and a packet from before the field
+ * existed, say nothing and stay byte-for-byte what they were.
+ */
+function words(range: Mekor["range"], was: string | undefined): string {
+  if (!range || !was) return "";
+  const { from, to } = range;
+  if (from === 0 && to == null) return "";
+  return `, מילים: ${typstString(was)}`;
 }
 
 // ---------------------------------------------------------------- what it carries
