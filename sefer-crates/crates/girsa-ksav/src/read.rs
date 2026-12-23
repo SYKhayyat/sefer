@@ -733,6 +733,13 @@ impl Reader<'_> {
                     self.at += 1;
                 }
                 ')' | ']' => {
+                    // A stray closing bracket in a value that was never opened
+                    // used to underflow `depth` and abort the process while
+                    // reading a document somebody was still typing. End the
+                    // setting and let the caller see the character.
+                    if depth == 0 {
+                        break;
+                    }
                     depth -= 1;
                     out.push(c);
                     self.at += 1;
@@ -1074,6 +1081,14 @@ mod tests {
             text: "מבוא".into()
         }));
         assert!(!blocks.is_empty());
+    }
+
+    #[test]
+    fn a_stray_closing_bracket_in_a_setting_does_not_panic() {
+        // Half-typed documents are read all the time. A `]` where a setting
+        // never opened a bracket used to underflow the nesting count.
+        assert_eq!(read("#טבלה(עמודות: 2])"), vec![]);
+        assert_eq!(read("#כותרת(רמה: 4])"), vec![]);
     }
 
     #[test]
