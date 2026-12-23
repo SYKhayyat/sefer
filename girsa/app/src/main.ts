@@ -82,7 +82,7 @@ import { Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
 import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
-import { closeOthersOrder, overflowing } from "./tabs.ts";
+import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { homeLearning, homeRecent } from "./home.ts";
 import { reportText } from "./report.ts";
@@ -923,21 +923,25 @@ async function draw(): Promise<void> {
   replaceChrome(chrome);
 
   // Panes that are no longer open go, and the ones that stayed keep their
-  // scroll position rather than being rebuilt underneath the reader.
+  // scroll position rather than being rebuilt underneath the reader — including
+  // the panes of the other tabs. A tab you are not looking at is still open,
+  // and switching back used to rebuild its seforim from their remembered line
+  // and lose the fold, the exact scroll offset and any lit find places.
+  const live = livePaneIds(state.workspace.tabs);
   for (const id of [...views.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) views.delete(id);
+    if (!live.has(id)) views.delete(id);
   }
   for (const id of [...scans.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) scans.delete(id);
+    if (!live.has(id)) scans.delete(id);
   }
   for (const id of [...reported.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) {
+    if (!live.has(id)) {
       reported.delete(id);
       movers.delete(id);
     }
   }
   for (const id of [...pickers.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) pickers.delete(id);
+    if (!live.has(id)) pickers.delete(id);
   }
 
   // **Every fresh pane's reads, started together.**
