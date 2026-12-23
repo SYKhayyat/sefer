@@ -39,6 +39,7 @@ macro_rules! service {
                 shared: tauri::State<'_, $crate::Shared>,
                 body: &str,
             ) -> Result<String, String> {
+                #[allow(unused_variables)]
                 let a: Args = $crate::services::parse_args(body)?;
                 $crate::services::answer(super::$func(shared $(, a.$ord)*))
             }
@@ -84,6 +85,7 @@ macro_rules! service {
                 _shared: tauri::State<'_, $crate::Shared>,
                 body: &str,
             ) -> Result<String, String> {
+                #[allow(unused_variables)]
                 let a: Args = $crate::services::parse_args(body)?;
                 $crate::services::answer(super::$func($(a.$ord),*))
             }
@@ -129,6 +131,7 @@ macro_rules! service {
                 _shared: tauri::State<'_, $crate::Shared>,
                 body: &str,
             ) -> Result<String, String> {
+                #[allow(unused_variables)]
                 let a: Args = $crate::services::parse_args(body)?;
                 $crate::services::write(&super::$func($(a.$ord),*))
             }

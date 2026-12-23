@@ -39,7 +39,7 @@ pub fn request(body: &str) -> Reply {
     match op {
         "boot" => {
             let stored = object.get("stored").and_then(serde_json::Value::as_str);
-            Reply::ok(boot_from_blob(stored))
+            Reply::ok(json!(boot_from_blob(stored)))
         }
         "save" => {
             let Some(settings) = object.get("settings") else {

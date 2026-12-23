@@ -1887,7 +1887,7 @@ mod tests {
     fn a_page_field_at_the_top_level_is_rescued_into_new_document() {
         let w =
             read(r#"{"theme":"dark","dir":"ltr","size_pt":13,"font":"David Libre","columns":2}"#);
-        let page = w.new_document.expect("rescued into newDocument");
+        let page = w.new_document.clone().expect("rescued into newDocument");
         assert_eq!(page.dir, Some(Direction::Ltr));
         assert_eq!(page.size_pt, Some(13.0));
         assert_eq!(page.font.as_deref(), Some("David Libre"));
@@ -1979,7 +1979,7 @@ mod tests {
                     {"id": "home", "groups": []},
                     {"id": "user:k1", "name": "  קונטרס  ", "from": ["notes", 3], "groups": "none"}
                 ]
-            }}}}"#,
+            }}}"#,
         );
         let ribbon = w.shell.ribbon.expect("a ribbon");
         assert_eq!(ribbon.version, 1);

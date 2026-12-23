@@ -274,6 +274,14 @@ pub(crate) fn mefarshim_at(
     Ok(Comments { said, others })
 }
 
+service! {
+    open_sefer_service, "open_sefer", "mefarshim",
+    call: open_sefer,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 /// Read a sefer for a pane.
 ///
 /// The nikud toggle is applied **here**, by [`girsa_app::display`], rather than
@@ -285,15 +293,6 @@ pub(crate) fn mefarshim_at(
 /// The window size is `girsa_app::view::WINDOW`, beside the `Text` it sizes —
 /// it used to live here, a policy number in the bridge with no test and no
 /// neighbour.
-
-service! {
-    open_sefer_service, "open_sefer", "mefarshim",
-    call: open_sefer,
-    required { slug: String }
-    optional { }
-    order { slug }
-}
-
 pub(crate) fn open_sefer(shared: tauri::State<'_, Shared>, slug: String) -> Result<Text, String> {
     hold(&shared, &slug)?;
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
