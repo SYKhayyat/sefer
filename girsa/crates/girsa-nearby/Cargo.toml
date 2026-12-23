@@ -23,6 +23,16 @@ girsa-note.workspace = true
 # the reading workspace instead of running through it.
 girsa-lane.workspace = true
 
+# The regular engine, for the one call that offers regular, semantic or hybrid
+# (#19). The arrow runs one way: `girsa-search` does *not* depend on this crate
+# or on `girsa-lane`, so no relaxation rung can reach a vector, and this crate
+# sits above both where the two answers can be kept apart.
+girsa-search.workspace = true
+# `girsa_search::bar::Bar::ask` takes the resolver's context, so the engine
+# layer that composes a request names its type rather than hiding it behind a
+# second wrapper.
+girsa-ref.workspace = true
+
 [dev-dependencies]
 girsa-fixture = { workspace = true, features = ["links"] }
 # The acceptance test writes a shelf's index by hand and reads the lane's state
