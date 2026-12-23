@@ -31,7 +31,10 @@ pub fn shelf_sentence(candidates: &[PathBuf]) -> String {
 /// The shelf path when there is one, and the sentence when there is not.
 pub fn shelf_at(candidates: &[PathBuf]) -> Result<PathBuf, String> {
     let looked = girsa_corpus::roots::look(candidates, girsa_corpus::roots::is_corpus);
-    looked.found.ok_or_else(|| looked.said())
+    match looked.found {
+        Some(root) => Ok(root),
+        None => Err(looked.said()),
+    }
 }
 
 /// The refusal code the window reads off a missing shelf.
