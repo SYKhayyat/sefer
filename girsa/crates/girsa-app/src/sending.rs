@@ -589,8 +589,20 @@ pub fn send(
         .enumerate()
     {
         let shown = shown(&segment.text, pointing, shemos);
-        let head = if at == 0 { from_char } else { 0 };
-        let tail = if first + at == last { to_char } else { None };
+        // The reader's offsets count no character for a `<br>`, and the plain
+        // text writes one space for it — so the ends are moved into the plain
+        // text's own count before the slice, and a highlight starting after a
+        // line break does not lose its first letter.
+        let head = if at == 0 {
+            display::plain_offset(&segment.text, pointing, from_char)
+        } else {
+            0
+        };
+        let tail = if first + at == last {
+            to_char.map(|to| display::plain_offset(&segment.text, pointing, to))
+        } else {
+            None
+        };
         let line = slice(&shown, head, tail);
         if !line.is_empty() {
             lines.push(line);
@@ -1141,6 +1153,49 @@ mod tests {
             one.packet.reference,
             "girsa:shulchan-arukh/orach-chayim/1:1"
         );
+    }
+
+    #[test]
+    fn a_quote_across_a_line_break_keeps_the_two_words_apart() {
+        // `<br>` carries no text of its own, so joining the runs' words glued
+        // the lines together in everything that reads the page flat — a quote
+        // sent to Ksav, and a contents title with a break in it.
+        let sefer = sefer(
+            "shulchan-arukh/orach-chayim",
+            "שולחן ערוך, אורח חיים",
+            &["סימן", "סעיף"],
+            &["ראשון<br>שני שלישי"],
+        );
+        let at = sefer.segments[0].id.clone();
+        let whole = send(
+            &sefer,
+            &Selection::whole(at.clone()),
+            CiteStyle::HebrewFull,
+            Pointing::Plain,
+            crate::shemos::Shemos::AsWritten,
+            None,
+        )
+        .expect("sends");
+        assert_eq!(whole.packet.text, "ראשון שני שלישי");
+
+        // And a highlight taken mid-word after the break still starts on the
+        // letter it was dragged from: the pane's count has no character for the
+        // break, the flat text has the space it wrote there.
+        let part = send(
+            &sefer,
+            &Selection {
+                from: at.clone(),
+                to: at,
+                from_char: 6,
+                to_char: Some(8),
+            },
+            CiteStyle::HebrewFull,
+            Pointing::Plain,
+            crate::shemos::Shemos::AsWritten,
+            None,
+        )
+        .expect("sends");
+        assert_eq!(part.packet.text, "ני");
     }
 
     #[test]

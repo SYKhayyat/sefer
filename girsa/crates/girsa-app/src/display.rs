@@ -613,9 +613,55 @@ fn style_of(name: &str) -> Option<Style> {
 
 /// The words of a segment with the markup taken out, for anything that wants
 /// text rather than a page.
+///
+/// **A line break is a space.** A [`Style::Break`] carries no text of its own,
+/// so joining the runs' words alone glued the two words either side of every
+/// `<br>` in the corpus into one: `<b>…</b><br>הכל שוחטין` came out as
+/// `…הכל` when a quote was sent, and a heading of the Otzaria kind with a break
+/// in it lost the break in every table of contents. A reader who sees two words
+/// on two lines is reading two words, and so is anything that reads one line
+/// for them.
 #[must_use]
 pub fn plain(text: &str) -> String {
-    runs(text).iter().map(|r| r.text.as_str()).collect()
+    let mut out = String::new();
+    for run in runs(text) {
+        if run.style == Style::Break {
+            out.push(' ');
+        } else {
+            out.push_str(&run.text);
+        }
+    }
+    out
+}
+
+/// A character offset in what the pane drew, as an offset into [`plain`].
+///
+/// The two differ by the line breaks and by nothing else. The pane draws `<br>`
+/// as a break and a DOM range counts no character for it — which is the count
+/// [`Shown`] keeps, so a highlight lands on the words it was dragged across —
+/// while [`plain`] writes that break as a space, because two words either side
+/// of it are two words. Every break before `at` is therefore one character
+/// `plain` has and the pane has not, and a slice taken off `plain` with the
+/// pane's own offsets used to land a letter early for each break above it.
+#[must_use]
+pub fn plain_offset(text: &str, pointing: Pointing, at: usize) -> usize {
+    let mut drawn = 0usize;
+    let mut breaks = 0usize;
+    for run in runs(text) {
+        if run.style == Style::Break {
+            // Strictly before the offset: a boundary sitting on the break
+            // selects neither side of it, and the slice is trimmed anyway.
+            if drawn < at {
+                breaks += 1;
+            }
+            continue;
+        }
+        drawn += run.text.chars().filter(|c| pointing.draws(*c)).count();
+        if drawn >= at {
+            break;
+        }
+    }
+    at + breaks
 }
 
 /// Whether this text has any nikud at all.
@@ -864,11 +910,15 @@ mod tests {
         // beside the word it was made on. They agree by construction — `runs`
         // and `Shown` are the same scan — and this is the assertion that keeps
         // it that way if one of them is ever rewritten.
+        //
+        // A line break is the one place the two are deliberately different, and
+        // asserted below: `plain` writes it as a space because a flat line
+        // keeps two words two words, while `Shown` counts no character for it
+        // because that is what the pane's own ranges count.
         for line in [
             "<big><strong>מאימתי</strong></big> קורין את שמע",
             "<b>משעה שהכהנים נכנסים</b> – כהנים שנטמאו",
             "בראשית <span class=\"mam-spi-pe\">פ</span> ברא",
-            "ראשון<br>שני",
             "א&nbsp;ב&thinsp;ג &amp; ד",
             "שווה < משהו",
             "בְּרֵאשִׁית בָּרָא",
@@ -884,6 +934,35 @@ mod tests {
                 );
             }
         }
+        for pointing in Pointing::ALL {
+            assert_eq!(pointed(&plain("ראשון<br>שני"), pointing), "ראשון שני");
+            assert_eq!(Shown::of("ראשון<br>שני", pointing).text(), "ראשוןשני");
+        }
+    }
+
+    #[test]
+    fn a_line_break_in_a_plain_line_is_a_space() {
+        // The break carries no text of its own, so joining the runs' words
+        // alone glued the two words either side of every `<br>` in the corpus
+        // into one — in a quote sent to Ksav and in a contents title.
+        assert_eq!(plain("ראשון<br>שני"), "ראשון שני");
+        assert_eq!(plain("ראשון<br/>שני"), "ראשון שני");
+        assert_eq!(plain("ראשון<br />שני"), "ראשון שני");
+        assert_eq!(plain("<b>כותרת</b><br>גוף"), "כותרת גוף");
+        assert_eq!(plain("בראשית ברא"), "בראשית ברא");
+
+        // And the pane's offsets move over the space that added, so a quote
+        // taken mid-word after a break still starts on the letter it was
+        // dragged from.
+        let line = "ראשון<br>שני";
+        assert_eq!(plain_offset(line, Pointing::Full, 0), 0);
+        assert_eq!(plain_offset(line, Pointing::Full, 5), 5);
+        assert_eq!(plain_offset(line, Pointing::Full, 6), 7);
+        assert_eq!(
+            plain_offset("א<b>ב</b><br>ג", Pointing::Full, 3),
+            4,
+            "and a break with markup before it is still one space"
+        );
     }
 
     #[test]

@@ -262,6 +262,18 @@ mod tests {
     }
 
     #[test]
+    fn a_heading_with_a_line_break_in_it_keeps_the_two_words_apart() {
+        // A heading segment's words are the title. A `<br>` in one is a line
+        // break and not nothing: the title is read flat, and joining the words
+        // either side of the break turned two words into one.
+        let mut heading = segment("otzaria/shabbat", &["1", "1"], 1, "הלכות<br>שבת");
+        heading.kind = SegmentKind::Heading;
+        let sefer = crate::Open::new(work("otzaria/shabbat", &["פרק", "הלכה"]), vec![heading]);
+        let toc = of(&sefer, CiteStyle::HebrewFull);
+        assert_eq!(toc[0].title.as_deref(), Some("הלכות שבת"));
+    }
+
+    #[test]
     fn a_sefer_that_holds_its_chalakim_gets_a_tree() {
         // The Tur is one work with four chalakim inside it, so its addresses
         // are three levels deep and its contents are two. A flat list of 1,708
