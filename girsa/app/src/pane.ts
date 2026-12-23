@@ -61,6 +61,55 @@ export class Navigation {
   }
 }
 
+/**
+ * One line-fetch at a time, and a caller waiting for a band another fetch is
+ * not carrying waits for its own.
+ *
+ * `load` used to hand back whatever fetch was in flight. A scroll growing the
+ * page asked for one band, a jump asked for another a moment later, and the
+ * jump was handed the scroll's promise: it was told its lines had loaded when
+ * they had never been asked for, and `goToId`'s three tries could all land in
+ * that same window and give up without the jump ever landing. Only a caller
+ * asking for the very same band joins a fetch; a different band waits its turn
+ * and then asks for itself.
+ */
+export class Loads {
+  private running: { at: number; count: number; done: Promise<void> } | null = null;
+
+  /**
+   * Run `fetch` for the band `at`..`at + count`, or join the run already going
+   * for that same band.
+   */
+  async run(at: number, count: number, fetch: () => Promise<void>): Promise<void> {
+    for (;;) {
+      const current = this.running;
+      if (current === null) {
+        // `then(fetch)` and not `fetch()` directly: the state is set before the
+        // fetch can run, so a fetch that throws cannot clear a slot it has not
+        // been given yet.
+        const done = Promise.resolve()
+          .then(fetch)
+          .finally(() => {
+            this.running = null;
+          });
+        this.running = { at, count, done };
+        return done;
+      }
+      if (current.at === at && current.count === count) {
+        return current.done;
+      }
+      // Another band is in flight. Its failure belongs to the caller waiting on
+      // it; this request has not been tried yet, so it is not this caller's to
+      // report. Wait it out, then take our turn.
+      try {
+        await current.done;
+      } catch {
+        // The other caller's answer. The window is free again.
+      }
+    }
+  }
+}
+
 /** A stretch of the sefer, as indices into `lines`. */
 export interface Drawn {
   from: number;
@@ -567,11 +616,11 @@ export class PaneView {
   private placeOf = new Map<string, number | null>();
   /** The newest destination asked for — see [`Navigation`]. */
   private readonly navigation = new Navigation();
-  /** A fetch already in flight, so a burst of scroll events asks once. */
-  private fetching: Promise<void> | null = null;
+  /** The one line fetch at a time, so a burst of scroll events asks once. */
+  private readonly loads = new Loads();
   /** Whether an extend is already waiting on that fetch.
    *
-   * `fetching` makes a burst of scroll events **one request**; this makes them
+   * `loads` makes a burst of scroll events **one request**; this makes them
    * one *append*. Without it every waiter resumes when the lines land and each
    * one appends the same three hundred lines, because they all read the same
    * unmoved `this.to`. It did not fire against the fixtures, which answer in
@@ -807,24 +856,20 @@ export class PaneView {
   /**
    * Load a stretch, once.
    *
-   * Every scroll to an edge asks; `fetching` makes a burst of them one request,
+   * Every scroll to an edge asks; [`Loads`] makes a burst of them one request,
    * because a trackpad fires scroll events faster than an IPC round trip
    * returns and twenty requests for the same three hundred lines is the shape of
-   * slow this whole change is about.
+   * slow this whole change is about. It is the **same** stretch that is one
+   * request: a jump asking for another band waits for the fetch in flight and
+   * then asks for its own, rather than being handed the answer to a question it
+   * did not ask.
    */
   private async load(from: number, count: number): Promise<void> {
-    if (this.fetching) return this.fetching;
     const at = Math.max(0, from);
-    const run = (async () => {
-      try {
-        const lines = await api.seferLines(this.slug, at, count);
-        this.take(at, lines);
-      } finally {
-        this.fetching = null;
-      }
-    })();
-    this.fetching = run;
-    return run;
+    await this.loads.run(at, count, async () => {
+      const lines = await api.seferLines(this.slug, at, count);
+      this.take(at, lines);
+    });
   }
 
   /** Put a window of lines centred on `index` into the document. */
@@ -1587,12 +1632,12 @@ export class PaneView {
     // Not in this sefer at all. Nothing to scroll to, and nothing to say here:
     // the panel that offered the link is where a bad link is reported.
     if (at === null) return;
-    // An extend fetch may already be in flight for a different edge; wait for
-    // it, then ask for the destination's own window if it did not carry it.
-    for (let tries = 0; tries < 3 && !this.byId.has(id); tries += 1) {
-      await this.load(Math.max(0, at - WINDOW / 2), WINDOW);
-      if (!this.navigation.current(ticket)) return;
-    }
+    // The stretch this jump needs. `load` waits its turn behind a scroll's own
+    // fetch and then asks for this band, so what comes back is the load the
+    // jump was waiting for: the three tries this used to make could all join
+    // one scroll fetch and give up without the jump ever landing.
+    await this.load(Math.max(0, at - WINDOW / 2), WINDOW);
+    if (!this.navigation.current(ticket)) return;
     if (!this.byId.has(id)) return;
     this.render(at);
     this.scrollTo([id], mark);
@@ -1931,10 +1976,8 @@ export class PaneView {
     if (!this.byId.has(id)) {
       const at = await api.seferIndexOf(this.slug, id);
       if (!this.navigation.current(ticket) || at === null) return false;
-      for (let tries = 0; tries < 3 && !this.byId.has(id); tries += 1) {
-        await this.load(Math.max(0, at - WINDOW / 2), WINDOW);
-        if (!this.navigation.current(ticket)) return false;
-      }
+      await this.load(Math.max(0, at - WINDOW / 2), WINDOW);
+      if (!this.navigation.current(ticket)) return false;
       if (!this.byId.has(id)) return false;
     }
     return this.markWord(id, fromChar, toChar) !== null;

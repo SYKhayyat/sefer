@@ -25,6 +25,7 @@ import { readFileSync } from "node:fs";
 
 import { check, ok } from "./harness.mjs";
 import {
+  Loads,
   Navigation,
   added,
   byLine,
@@ -42,7 +43,7 @@ const MISHNAH_BERURAH = 17_418;
 
 const span = (w) => w.to - w.from;
 
-export function run() {
+export async function run() {
   // ----------------------------------------- the scroll frame reads no layout
   //
   // The bug the arithmetic above exists for: `scrolled()` called
@@ -420,4 +421,89 @@ export function run() {
       extended,
     ),
   );
+
+  // --- a jump waits for the load it needs ------------------------------------
+  //
+  // `load` returned whatever fetch was in flight, so a jump asking for another
+  // band was handed the scroll's promise: it was told its lines had arrived
+  // when they had never been asked for, and `goToId`'s three tries could all
+  // land in that one window and give up without the jump landing.
+  const bandQueue = new Loads();
+  const fetched = [];
+  let letScrollGo;
+  const scrollHold = new Promise((resolve) => {
+    letScrollGo = resolve;
+  });
+  const scroll = bandQueue.run(0, 100, async () => {
+    fetched.push("scroll");
+    await scrollHold;
+  });
+  const jump = bandQueue.run(500, 100, async () => {
+    fetched.push("jump");
+  });
+  // Let the first fetch start, so what is checked is that the jump did *not*
+  // start beside it rather than that neither had begun yet.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  check("a different band does not join the fetch in flight", fetched, ["scroll"]);
+  letScrollGo();
+  await scroll;
+  await jump;
+  check("and asks for its own band once that fetch finishes", fetched, [
+    "scroll",
+    "jump",
+  ]);
+
+  // Two scrolls asking for the same band are still one request.
+  const same = new Loads();
+  let calls = 0;
+  let letGo;
+  const waiting = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  const one = same.run(10, 50, async () => {
+    calls += 1;
+    await waiting;
+  });
+  const two = same.run(10, 50, async () => {
+    calls += 1;
+  });
+  letGo();
+  await Promise.all([one, two]);
+  check("two callers asking for the same band share one fetch", calls, 1);
+
+  // A failed band does not strand the band waiting behind it.
+  const fails = new Loads();
+  const ran = [];
+  let go;
+  const blocked = new Promise((resolve) => {
+    go = resolve;
+  });
+  const failing = fails.run(0, 10, async () => {
+    ran.push("first");
+    await blocked;
+    throw new Error("no");
+  });
+  const behind = fails.run(20, 10, async () => {
+    ran.push("second");
+  });
+  go();
+  await failing.catch(() => {});
+  await behind;
+  check("a failed fetch does not stop the band waiting behind it", ran, [
+    "first",
+    "second",
+  ]);
+
+  // --- the pane's own load is the queue, and the jump waits on it ------------
+  const loadAt = pane.indexOf("private async load(");
+  const loadEnd = pane.indexOf("  /** Put a window of lines", loadAt);
+  const load = loadAt >= 0 && loadEnd > loadAt ? pane.slice(loadAt, loadEnd) : "";
+  ok("pane's load is where this guard looks", load.length > 0);
+  ok("load runs its fetch through the queue", load.includes("this.loads.run("));
+  ok("load no longer hands back whatever fetch is in flight", !load.includes("this.fetching"));
+  const goToAt = pane.indexOf("private async goToId(");
+  const goToEnd = pane.indexOf("private scrollTo(", goToAt);
+  const goTo = goToAt >= 0 && goToEnd > goToAt ? pane.slice(goToAt, goToEnd) : "";
+  ok("pane's goToId is where this guard looks", goTo.length > 0);
+  ok("the jump awaits the load it needs and does not retry three times", goTo.includes("await this.load(") && !goTo.includes("tries < 3"));
 }
