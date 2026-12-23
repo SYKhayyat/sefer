@@ -44,7 +44,9 @@
 //!   ([`Answer`]), and none of them is an empty place.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// The file's name under the corpus root.
 pub const FILE: &str = "places.json";
@@ -271,10 +273,91 @@ pub enum Answer {
     Told(Place),
 }
 
+/// What the file's metadata says about the bytes last parsed for a root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stamp {
+    path: PathBuf,
+    modified: Option<SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = std::fs::metadata(path).ok()?;
+        Some(Self {
+            path: path.to_path_buf(),
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+            #[cfg(unix)]
+            inode: {
+                use std::os::unix::fs::MetadataExt;
+                (metadata.dev(), metadata.ino())
+            },
+        })
+    }
+}
+
+/// A parsed file or refusal, tied to the stamp of the file it came from.
+struct Cached {
+    stamp: Stamp,
+    value: Result<Places, Refused>,
+}
+
+/// Process-wide cache of `places.json` by its path (#46).
+///
+/// The file is small, but a timeline or a map asking about many people in a
+/// row should not parse it every time — the same rule [`crate::biography`]
+/// keeps. The cache is invalidated by the file's metadata (modification time,
+/// length and, on Unix, inode), so replacing or rewriting the file is seen on
+/// the next call; the value is shared as a clone.
+fn cache() -> &'static Mutex<BTreeMap<PathBuf, Cached>> {
+    static CACHE: OnceLock<Mutex<BTreeMap<PathBuf, Cached>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+/// Read the file, reusing the last parse when its metadata is unchanged.
+fn read_cached(root: &Path) -> Result<Option<Places>, Refused> {
+    let path = root.join(FILE);
+    let Some(stamp) = Stamp::of(&path) else {
+        // Missing or unreadable metadata: fall through to the ordinary open so
+        // the error is the same one `Places::open` would give.
+        return Places::open(root);
+    };
+    if let Ok(guard) = cache().lock() {
+        if let Some(hit) = guard.get(&path) {
+            if hit.stamp == stamp {
+                return hit.value.clone().map(Some);
+            }
+        }
+    }
+    let value = Places::open(root);
+    let value = match value {
+        Ok(Some(file)) => Ok(file),
+        Ok(None) => return Ok(None),
+        Err(refused) => Err(refused),
+    };
+    if let Ok(mut guard) = cache().lock() {
+        guard.insert(
+            path,
+            Cached {
+                stamp,
+                value: value.clone(),
+            },
+        );
+    }
+    value.map(Some)
+}
+
 /// Ask the shelf at `root` about `name`.
+///
+/// The parsed file is cached per root and revalidated against the file's
+/// metadata on every call, so a replaced edition is read afresh while repeated
+/// questions about one unchanged file do not re-parse it.
 #[must_use]
 pub fn answer(root: &Path, name: &str) -> Answer {
-    match Places::open(root) {
+    match read_cached(root) {
         Ok(None) => Answer::NoFile,
         Err(refused) => Answer::Unread {
             why: refused.to_string(),
