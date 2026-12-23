@@ -29,6 +29,10 @@ export class WritingView {
   private readonly ksavButton: HTMLButtonElement;
   private name = "";
   private saving: number | null = null;
+  /** Saves run one after another, in the order they were asked for. Two
+   * overlapping `buffer_save` calls race on the file, and the older text can
+   * land last — losing what the reader typed after the newer save. */
+  private writing: Promise<void> = Promise.resolve();
   /** Asked for by the window when a source is wanted: the drawer does not know
    * which pane is focused, and should not. */
   private askForSource: (() => Promise<string | null>) | null = null;
@@ -224,17 +228,30 @@ export class WritingView {
     this.saving = window.setTimeout(() => void this.save(), SAVE_AFTER_MS);
   }
 
-  private async save(): Promise<void> {
-    if (!this.name || !isShell()) return;
-    try {
-      this.note.title = await api.bufferSave(this.name, this.box.value);
-      this.note.textContent = say("writingSaved");
-      clearTrouble(this.note);
-    } catch (e) {
-      // A buffer that will not save has to say so *while you are writing*, not
-      // when you come back tomorrow and find yesterday missing.
-      sayTrouble(this.note, e, "write_note");
-    }
+  private save(): Promise<void> {
+    if (!this.name || !isShell()) return Promise.resolve();
+    const name = this.name;
+    const text = this.box.value;
+    const run = async (): Promise<void> => {
+      try {
+        const path = await api.bufferSave(name, text);
+        // A stale save's answer belongs to a document the drawer has left.
+        if (this.name !== name) return;
+        this.note.title = path;
+        this.note.textContent = say("writingSaved");
+        clearTrouble(this.note);
+      } catch (e) {
+        // A buffer that will not save has to say so *while you are writing*,
+        // not when you come back tomorrow and find yesterday missing.
+        if (this.name === name) sayTrouble(this.note, e, "write_note");
+      }
+    };
+    // Chained rather than fired together: `api.bufferSave` truncates and writes
+    // the file, so two in flight can finish in the order the reader did not
+    // type. The chain keeps the disk on the newest text and keeps a failure's
+    // sentence from being overwritten by an older success.
+    this.writing = this.writing.then(run, run);
+    return this.writing;
   }
 
   /** Put the markup around the selection, or at the caret. */
