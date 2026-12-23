@@ -796,11 +796,6 @@ async function openSeferAt(slug: string, where: Where = "tab"): Promise<void> {
   await reload();
 }
 
-/** The plain click, which has always meant a tab of its own. */
-async function openTab(slug: string): Promise<void> {
-  await openSeferAt(slug, "tab");
-}
-
 async function reload(): Promise<void> {
   state = await api.state();
   // **A number, not a percentage.** `styles.css` scales every reading size with
@@ -2883,7 +2878,11 @@ async function chooseCorpus(): Promise<void> {
 }
 
 function openSomething(): void {
-  picker.openTab(openTab);
+  // The picker's own two destinations — a tab, or beside what the reader is
+  // reading — travel with the pick. Wrapping it in a one-argument helper threw
+  // the landing away, so its *open here* button and Ctrl+Enter opened a tab
+  // like every other row.
+  picker.openTab((slug, where) => void openSeferAt(slug, where));
 }
 
 /**

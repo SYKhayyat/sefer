@@ -258,4 +258,22 @@ export async function run() {
     !!owner && /export function about\(/.test(owner[1]),
     true,
   );
+
+  // ------------------------------------- the picker's landing is not thrown away
+  //
+  // `Picker.openTab` hands the chosen row's destination — `tab`, `here` or
+  // `newTab` — to its caller as a second argument, and the window's open-a-sefer
+  // door wrapped that in a one-argument function. So its ⊞ button and Ctrl+Enter
+  // silently opened a tab of their own instead of landing beside the reading.
+  const main = files.find(([f]) => f === "main.ts")?.[1] ?? "";
+  check(
+    "the open-a-sefer door hands the picker a landing that is not dropped",
+    main.includes("picker.openTab((slug, where) => void openSeferAt(slug, where));"),
+    true,
+  );
+  check(
+    "and does not wrap the picker in a one-argument opener",
+    /picker\.openTab\(openTab\)/u.test(main),
+    false,
+  );
 }
