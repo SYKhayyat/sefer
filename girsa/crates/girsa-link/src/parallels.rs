@@ -557,10 +557,7 @@ fn strip_markup(text: &str) -> String {
 /// `אפפוני` and `אפפני` agree, `כוהן` and `כהן` agree, and `שמים` does not
 /// collapse into `מים` because a four-letter word keeps its first letter.
 fn canonical(word: &str) -> String {
-    let unquoted: String = word
-        .chars()
-        .filter(|c| *c != '\'' && *c != '"')
-        .collect();
+    let unquoted: String = word.chars().filter(|c| *c != '\'' && *c != '"').collect();
     let chars: Vec<char> = unquoted.chars().collect();
     let mut start = 0usize;
     while chars.len() - start > 3 {
@@ -673,8 +670,8 @@ fn align(a: &[String], b: &[String]) -> (usize, usize) {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
-    use girsa_corpus::segment::Ordinal;
     use crate::repair::Verdict;
+    use girsa_corpus::segment::Ordinal;
 
     fn id(work: &str, n: u32) -> SegmentId {
         SegmentId::new(work, vec!["1".into()], Ordinal::root(n))
@@ -721,7 +718,10 @@ mod tests {
                 ..Options::default()
             },
         );
-        assert!(capped.is_empty(), "a formula above the cap is not a parallel: {capped:#?}");
+        assert!(
+            capped.is_empty(),
+            "a formula above the cap is not a parallel: {capped:#?}"
+        );
         let open = find(
             &passages,
             &Options {
@@ -729,7 +729,11 @@ mod tests {
                 ..Options::default()
             },
         );
-        assert_eq!(open.len(), 10, "five identical passages pair once each: {open:#?}");
+        assert_eq!(
+            open.len(),
+            10,
+            "five identical passages pair once each: {open:#?}"
+        );
     }
 
     #[test]
@@ -737,7 +741,10 @@ mod tests {
         let a = passage("bavli/a", 1, "אמר רבי אלעזר משום רבי חנינא");
         let b = passage("bavli/b", 1, "אמר רבי אלעזר בשם איש אחר");
         let found = find(&[a, b], &Options::default());
-        assert!(found.is_empty(), "a stock opening is not a parallel: {found:#?}");
+        assert!(
+            found.is_empty(),
+            "a stock opening is not a parallel: {found:#?}"
+        );
     }
 
     #[test]
@@ -771,8 +778,16 @@ mod tests {
 
     #[test]
     fn the_direction_of_a_finding_does_not_depend_on_load_order() {
-        let a = passage("alpha", 1, "ויאמר יהוה סלעי ומצודתי ומפלטי לי אלהי צורי אחסה בו");
-        let b = passage("beta", 1, "ויאמר יהוה סלעי ומצודתי ומפלטי לי אלהי צורי אחסה בו");
+        let a = passage(
+            "alpha",
+            1,
+            "ויאמר יהוה סלעי ומצודתי ומפלטי לי אלהי צורי אחסה בו",
+        );
+        let b = passage(
+            "beta",
+            1,
+            "ויאמר יהוה סלעי ומצודתי ומפלטי לי אלהי צורי אחסה בו",
+        );
         let one = find(&[a.clone(), b.clone()], &Options::default());
         let two = find(&[b, a], &Options::default());
         assert_eq!(one.len(), 1);
@@ -844,7 +859,10 @@ mod tests {
             .iter()
             .find(|r| r.edge.method == Method::MachineFound)
             .expect("the machine row");
-        assert!(judged.rejected, "the reader's rejection survived the rewrite");
+        assert!(
+            judged.rejected,
+            "the reader's rejection survived the rewrite"
+        );
 
         // Re-run with the same proposal: no duplicate row is added.
         let finding = Finding {
@@ -864,7 +882,12 @@ mod tests {
         .expect("rewrites again");
         assert_eq!(report.written, 0);
         assert_eq!(report.kept, 1);
-        assert_eq!(crate::store::read_back(&root, "alpha").expect("reads").len(), 2);
+        assert_eq!(
+            crate::store::read_back(&root, "alpha")
+                .expect("reads")
+                .len(),
+            2
+        );
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&personal);
     }
@@ -898,22 +921,22 @@ mod tests {
             longest_run: 7,
             shared_shingles: 3,
         };
-        let report = write_findings(
-            &root,
-            None,
-            &["alpha".into()],
-            &[fresh, duplicate],
-        )
-        .expect("rewrites");
+        let report =
+            write_findings(&root, None, &["alpha".into()], &[fresh, duplicate]).expect("rewrites");
         assert_eq!(report.removed, 1, "the old untouched machine row went");
         assert_eq!(report.written, 1, "the fresh one landed");
-        assert_eq!(report.skipped_existing, 1, "the shipped pair was not doubled");
+        assert_eq!(
+            report.skipped_existing, 1,
+            "the shipped pair was not doubled"
+        );
         let rows = crate::store::read_back(&root, "alpha").expect("reads");
         assert_eq!(rows.len(), 2);
-        assert!(rows.iter().any(|e| e.method == Method::MachineFound
-            && e.from.from == id("alpha", 2)));
-        assert!(rows.iter().any(|e| e.method == Method::SefariaSeed
-            && e.from.from == id("alpha", 3)));
+        assert!(rows
+            .iter()
+            .any(|e| e.method == Method::MachineFound && e.from.from == id("alpha", 2)));
+        assert!(rows
+            .iter()
+            .any(|e| e.method == Method::SefariaSeed && e.from.from == id("alpha", 3)));
         let _ = std::fs::remove_dir_all(&root);
     }
 

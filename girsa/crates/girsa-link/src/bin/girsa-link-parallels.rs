@@ -24,7 +24,8 @@ use std::time::Instant;
 use girsa_link::parallels::{self, Options};
 use girsa_plain::argv::{self, Argv};
 
-const USAGE: &str = "usage: girsa-link-parallels <corpus> (--all | --work <slug>... | --works-file <path>)
+const USAGE: &str =
+    "usage: girsa-link-parallels <corpus> (--all | --work <slug>... | --works-file <path>)
        [--write] [--personal <dir>] [--shingle N] [--min-shingles N]
        [--min-matched N] [--coverage F] [--min-words N] [--max-words N]
        [--max-df N] [--neighbours N] [--cross-work-only]
@@ -125,7 +126,11 @@ fn main() -> ExitCode {
         same_work: !args.switch("--cross-work-only"),
     };
 
-    let mut works: Vec<String> = args.every("--work").into_iter().map(str::to_string).collect();
+    let mut works: Vec<String> = args
+        .every("--work")
+        .into_iter()
+        .map(str::to_string)
+        .collect();
     if let Some(path) = args.value("--works-file") {
         match std::fs::read_to_string(path) {
             Ok(body) => works.extend(
@@ -192,11 +197,7 @@ fn main() -> ExitCode {
         match parallels::write_findings(&root, personal.as_deref(), &works, &found) {
             Ok(report) => eprintln!(
                 "wrote: works={} written={} kept={} removed={} skipped_existing={}",
-                report.works,
-                report.written,
-                report.kept,
-                report.removed,
-                report.skipped_existing
+                report.works, report.written, report.kept, report.removed, report.skipped_existing
             ),
             Err(error) => {
                 eprintln!("{error}");

@@ -24,8 +24,8 @@
 pub mod chain;
 pub mod inbound;
 pub mod orient;
-pub mod parallels;
 pub mod otzaria;
+pub mod parallels;
 pub mod repair;
 pub mod sefaria;
 pub(crate) mod shards;

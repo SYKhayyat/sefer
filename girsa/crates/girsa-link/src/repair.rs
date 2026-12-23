@@ -880,8 +880,7 @@ impl Repaired {
         !self.rejected
             && (self.confirmed
                 || self.mine
-                || (self.edge.edge_type.is_asserted()
-                    && self.edge.method != Method::MachineFound))
+                || (self.edge.edge_type.is_asserted() && self.edge.method != Method::MachineFound))
     }
 }
 
