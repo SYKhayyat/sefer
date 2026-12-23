@@ -1191,7 +1191,11 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
     out.insert("picked".to_string(), json!(answer.picked.as_str()));
     if let Some(regular) = &answer.regular {
         match regular_group(server, mode, &chips, regular) {
-            Ok(Value::Object(fields)) => out.extend(fields),
+            Ok(Value::Object(fields)) => {
+                for (key, value) in fields {
+                    out.insert(key, value);
+                }
+            }
             Ok(other) => {
                 out.insert("regular".to_string(), other);
             }
