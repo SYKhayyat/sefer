@@ -315,18 +315,12 @@ fn section_label(inner: &str) -> String {
 }
 
 /// Take the markup off, keeping the words.
+///
+/// The scan is [`crate::markup::words`]: a `<br>` in a heading is a break
+/// between two lines, and it is written as a space — dropping the tag glued the
+/// last word of one line to the first word of the next.
 fn strip_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for c in s.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.trim().to_string()
+    crate::markup::words(s)
 }
 
 #[cfg(test)]
@@ -454,5 +448,16 @@ mod tests {
             .count();
         assert_eq!(segments.len(), 4);
         assert_eq!(headings, 2);
+    }
+
+    #[test]
+    fn a_line_break_in_a_heading_is_a_space_and_not_a_glue() {
+        // A heading set over two lines with a `<br>` between them. Dropping
+        // the tag like any other glued the last word of one line to the first
+        // word of the next, and the heading named a section nobody has.
+        assert_eq!(strip_tags("<h3>סימן א<br>ראשון</h3>"), "סימן א ראשון");
+        let segments = parse("<h3>סימן א<br>ראשון</h3>\nשורה\n");
+        assert_eq!(segments[0].kind, SegmentKind::Heading);
+        assert_eq!(segments[0].text, "סימן א ראשון");
     }
 }

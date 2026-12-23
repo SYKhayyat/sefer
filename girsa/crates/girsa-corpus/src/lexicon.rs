@@ -414,18 +414,12 @@ fn strings_of(value: Option<&serde_json::Value>) -> Vec<String> {
 /// Several variants arrive wrapped in `<i>…</i>` — the transliterated ones,
 /// `<i>Shulḥan Arukh, Oraḥ Ḥayyim</i>`. Left in, the tag becomes part of the
 /// spelling and the variant matches nothing.
+///
+/// The scan is [`crate::markup::words`], which is also the one Otzaria's
+/// headings go through: it writes a `<br>` as a space instead of gluing the two
+/// words either side of it into a spelling nobody has.
 fn without_markup(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    for c in s.chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.trim().to_string()
+    crate::markup::words(s)
 }
 
 #[cfg(test)]
@@ -695,6 +689,18 @@ mod tests {
         // Byte-stable, so a regenerated lexicon diffs empty when nothing moved.
         let again = from_schemas(&dir.join("schemas")).unwrap();
         assert_eq!(built.tsv, again.tsv);
+    }
+
+    #[test]
+    fn a_line_break_in_a_title_is_a_space_and_not_a_glue() {
+        // A spelling split over two lines with a `<br>` in it. Dropping the tag
+        // like any other glued the last word of one line to the first word of
+        // the next, and the glued spelling matches nothing a reader types.
+        assert_eq!(without_markup("ראשון<br>שני"), "ראשון שני");
+        assert_eq!(without_markup("ראשון<br/>שני"), "ראשון שני");
+        assert_eq!(without_markup("<i>ראשון<br />שני</i>"), "ראשון שני");
+        // A plain tag still goes with nothing in its place.
+        assert_eq!(without_markup("<i>שולחן ערוך</i>"), "שולחן ערוך");
     }
 
     /// Two runs of one function, not two implementations of one file: the

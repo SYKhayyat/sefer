@@ -118,6 +118,10 @@ pub mod lexicon;
 // The catalogue as a list a person can open: one row per work, the catalogue's
 // own words, and a blank where it states nothing.
 pub mod listing;
+// Taking tags off a line that is not a page: a title variant and an Otzaria
+// heading. Two copies of the same scan dropped a `<br>` to nothing and glued
+// the words either side of it; one scan now, where a break is a space.
+pub mod markup;
 // A verse-to-mitzvah register with both numberings and provenance on every row (#49).
 pub mod mitzvot;
 // A permanent id that names 1.2 MB of text names a volume, not a place (B12).
