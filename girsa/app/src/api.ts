@@ -36,6 +36,11 @@ export interface Card {
   /** Whether this sefer is a scan (W25) — which of the two reading modes it
    * opens into, and a thing a shelf row should say. */
   scan: boolean;
+  /** The proof badge for a scan the reader has marked a page of (I1), null
+   * for a text work or an unmarked scan. */
+  proof: ProofBook | null;
+  /** The sefer's status column (A8): indexed, OCR partial, corrected. */
+  status: BookStatus | null;
 }
 
 /**
@@ -902,6 +907,17 @@ export interface BookLook {
   column_ch: number | null;
 }
 
+/** A sefer's status in the library list (A8) — `girsa_app::view::BookStatus`. */
+export interface BookStatus {
+  /** The search index can see its words: a text work with an index built, or
+   * a scan whose pages have all been read. */
+  indexed: boolean;
+  /** A scan with some pages read and some not. */
+  ocr_partial: boolean;
+  /** The reader has at least one correction on this work. */
+  corrected: boolean;
+}
+
 /** How much of a scan the reader has proofed (I1) — `girsa_app::view::ProofBook`. */
 export interface ProofBook {
   pages: number;
@@ -1335,6 +1351,8 @@ export interface BookView {
   look: BookLook | null;
   /** The proof aggregate for a scan (I1), null for a text work. */
   proof: ProofBook | null;
+  /** The sefer's status column (A8). */
+  status: BookStatus | null;
   credits: CreditRow[];
 }
 
@@ -2335,6 +2353,11 @@ export interface Hit extends At {
   /** The same words in the index's normal form, for comparing with what a
    * page's OCR words say (worked out in Rust). */
   marked_normalized: string[];
+  /** The proof aggregate for the scan this row belongs to (I1), null for a
+   * text work or an unmarked scan. */
+  proof: ProofBook | null;
+  /** The status of the sefer this row belongs to (A8). */
+  status: BookStatus | null;
 }
 
 /** A rung of the relaxation ladder, priced before the click (spec.md §9.6). */
@@ -2848,6 +2871,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         fonts: [],
         look: fixtureState.book_looks?.[card.slug] ?? null,
         proof: null,
+        status: null,
         credits: [{ of: "source", value: card.source }],
       } as T;
     }

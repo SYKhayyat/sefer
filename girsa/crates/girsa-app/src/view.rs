@@ -259,6 +259,14 @@ pub struct Card {
     /// window has to know **before** it opens a pane which of the two reading
     /// modes it is opening — and because a shelf row for a scan should say so.
     pub scan: bool,
+    /// The proof aggregate for a scan the reader has marked at least one page
+    /// of (I1), so a shelf row or a tab can carry the badge. `None` for a text
+    /// work, for an unmarked scan, and where the caller has no personal layer
+    /// to answer from — the row then shows no badge rather than a dash.
+    pub proof: Option<ProofBook>,
+    /// The sefer's status column (A8): indexed, OCR partial, corrected. `None`
+    /// where the caller has no shelf or personal layer to answer from.
+    pub status: Option<BookStatus>,
 }
 
 impl Card {
@@ -275,6 +283,8 @@ impl Card {
                 .map(|code| display::era_said(code).to_string()),
             source: work.source.as_str(),
             scan: crate::is_scan(work),
+            proof: None,
+            status: None,
         }
     }
 }
@@ -906,6 +916,8 @@ pub struct BookView {
     pub scan_of: Option<String>,
     /// OCR progress and status for a scan; absent for a text work.
     pub reading: Option<ReadingRow>,
+    /// The sefer's status column (A8): indexed, OCR partial, corrected.
+    pub status: Option<BookStatus>,
     pub note: String,
     /// The Hebrew font chosen for this sefer (C3), if it has one of its own.
     pub font: Option<String>,
@@ -932,6 +944,22 @@ pub struct ProofBook {
     /// percentage and the badge.
     pub proofed: usize,
     pub percent: u8,
+}
+
+/// A sefer's status in the library list (A8): whether the index can see it,
+/// whether a scan is only partly read, and whether the reader has corrected it.
+/// Three independent facts rather than one label: a corrected sefer is still
+/// indexed, and a partial scan may already have a corrected page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BookStatus {
+    /// The search index can see the sefer's words: a text work whenever an
+    /// index exists, a scan once every page has been read. False when there is
+    /// no index at all.
+    pub indexed: bool,
+    /// A scan with some pages read and some not — `girsa_app::status::of`.
+    pub ocr_partial: bool,
+    /// The reader has at least one correction on this work, text or scan page.
+    pub corrected: bool,
 }
 
 /// One page's proof state and its book's aggregate.
@@ -1708,6 +1736,15 @@ pub struct HitRow {
     /// folded — for comparing with a page's OCR words. Normalised here so the
     /// window has no second copy of the Hebrew rules.
     pub marked_normalized: Vec<String>,
+    /// The proof aggregate for the scan this row belongs to, when the reader
+    /// has marked at least one of its pages (I1). The badge is the **book's**,
+    /// not this page's: the page's own level is asked of `proof_page`, and a
+    /// search row that showed one page's tick beside a sefer with three
+    /// hundred unread pages would be claiming something about the sefer.
+    pub proof: Option<ProofBook>,
+    /// The status of the sefer this row belongs to (A8): indexed, OCR partial,
+    /// corrected. `None` where there is no shelf to answer from.
+    pub status: Option<BookStatus>,
 }
 
 /// One shelf above the sefer a gedolah is built round — somewhere its columns

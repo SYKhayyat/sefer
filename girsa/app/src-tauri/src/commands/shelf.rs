@@ -5,7 +5,7 @@
 //! anything — see the note at the top of `lib.rs` for why that rule is not
 //! negotiable.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::{make_searchable, Shared, State};
 use girsa_app::shelf::Companion;
@@ -13,14 +13,39 @@ use girsa_app::taxonomy::Branch;
 use girsa_app::view::Refusal;
 use girsa_app::view::{BookView, Card, Dropped, Duplicate, ReadingRow};
 
+/// Where the search index lives, if the window has one. `status::of` asks the
+/// same question `reading::gap` asks — no index is not *everything indexed*.
+fn index_path(state: &crate::state::State) -> Option<PathBuf> {
+    state
+        .bar
+        .as_ref()
+        .and_then(|bar| bar.index().path().map(Path::to_path_buf))
+}
+
+/// A card with the sefer's row facts on it: the proof badge (I1) and the
+/// status column (A8). Only a scan the reader has marked at least one page of
+/// carries a proof badge; everything else is `None`.
+fn card_with(
+    shelf: &girsa_app::shelf::Shelf,
+    levels: &girsa_app::proof::ProofLevels,
+    index: Option<&Path>,
+    work: &girsa_corpus::work::Work,
+) -> Card {
+    let mut card = Card::of(work);
+    card.proof = girsa_app::proof::badge(shelf, levels, &card.slug);
+    card.status = girsa_app::status::of(shelf, &card.slug, index);
+    card
+}
+
 #[tauri::command(async)]
 pub(crate) fn search(shared: tauri::State<'_, Shared>, query: String) -> Result<Vec<Card>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
+    let index = index_path(&state);
     Ok(shelf
         .search(&query, girsa_app::enough::NAMES_OFFERED)
         .into_iter()
-        .map(Card::of)
+        .map(|work| card_with(&shelf, &state.proof_levels, index.as_deref(), work))
         .collect())
 }
 
@@ -32,13 +57,14 @@ pub(crate) fn recent(shared: tauri::State<'_, Shared>) -> Result<Vec<Card>, Stri
     let Ok(shelf) = state.shelf() else {
         return Ok(Vec::new());
     };
+    let index = index_path(&state);
     Ok(state
         .session
         .positions
         .keys()
         .rev()
         .filter_map(|slug| shelf.work(slug))
-        .map(Card::of)
+        .map(|work| card_with(&shelf, &state.proof_levels, index.as_deref(), work))
         .take(12)
         .collect())
 }
@@ -71,7 +97,12 @@ pub(crate) fn shelf_works(
 ) -> Result<Vec<Card>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
-    Ok(shelf.works_on(&key).into_iter().map(Card::of).collect())
+    let index = index_path(&state);
+    Ok(shelf
+        .works_on(&key)
+        .into_iter()
+        .map(|work| card_with(&shelf, &state.proof_levels, index.as_deref(), work))
+        .collect())
 }
 
 /// What these seforim are called, straight off the catalogue.
@@ -98,10 +129,11 @@ pub(crate) fn titles(
 ) -> Result<Vec<Card>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
+    let index = index_path(&state);
     Ok(slugs
         .iter()
         .filter_map(|slug| shelf.work(slug))
-        .map(Card::of)
+        .map(|work| card_with(&shelf, &state.proof_levels, index.as_deref(), work))
         .collect())
 }
 
@@ -137,6 +169,7 @@ pub(crate) fn book_details(
         None
     };
     let shelf = state.shelf()?;
+    let index = index_path(&state);
     let mut about = girsa_app::book::book_about(&shelf, &sefer, reading);
     about.font = state.book_fonts.at(&slug).map(str::to_string);
     about.fonts = girsa_app::session::FONTS
@@ -144,6 +177,7 @@ pub(crate) fn book_details(
         .map(|family| (*family).to_string())
         .collect();
     about.look = state.book_looks.at(&slug).cloned();
+    about.status = girsa_app::status::of(&shelf, &slug, index.as_deref());
     if girsa_app::scanning::is_scan(&sefer.work) {
         let pages = girsa_app::scanning::pages_of(&sefer);
         about.proof = Some(girsa_app::proof::book(state.proof_levels.at(&slug), pages));
@@ -364,8 +398,15 @@ pub(crate) fn add_mine(
         };
         let slug = {
             let mut state = shared.lock().map_err(|_| State::poisoned())?;
+            // Cloned before the shelf guard because `shelf_mut` borrows the
+            // whole state; the proof map is the reader's small personal file
+            // and a drop is a handful of files.
+            let levels = state.proof_levels.clone();
+            let index = index_path(&state);
             let mut shelf = state.shelf_mut()?;
-            let existing = shelf.looks_like_duplicate(&read.work).map(Card::of);
+            let existing = shelf
+                .looks_like_duplicate(&read)
+                .map(|work| card_with(&shelf, &levels, index.as_deref(), work));
             let slug = shelf.took_mine(read);
             if let Some(existing) = existing {
                 duplicates.push(Duplicate {
@@ -374,7 +415,7 @@ pub(crate) fn add_mine(
                 });
             }
             if let Some(work) = shelf.work(&slug) {
-                added.push(Card::of(work));
+                added.push(card_with(&shelf, &levels, index.as_deref(), work));
             }
             slug
         };

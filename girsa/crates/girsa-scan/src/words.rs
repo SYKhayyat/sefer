@@ -283,6 +283,14 @@ impl Words {
         self.fixes.get(&page).map_or(&[], Vec::as_slice)
     }
 
+    /// How many corrections the reader has made on this scan's pages, across
+    /// every page. What a status row asks to say `corrected` (A8) without
+    /// opening each page's list.
+    #[must_use]
+    pub fn fixes_count(&self) -> usize {
+        self.fixes.values().map(Vec::len).sum()
+    }
+
     fn save_fixes(&self) -> Result<(), WordsError> {
         let Some(path) = &self.fixes_path else {
             return Ok(());
@@ -525,6 +533,7 @@ mod tests {
             again.page(7).map(|p| p.text()).as_deref(),
             Some("מאימתי קורין את שמע")
         );
+        assert_eq!(again.fixes_count(), 1);
         // The engine's own reading is untouched, which is what makes the repair
         // screen able to show what was corrected.
         assert_eq!(

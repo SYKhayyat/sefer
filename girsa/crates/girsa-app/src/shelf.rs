@@ -139,6 +139,21 @@ pub struct Shelf {
 /// it is. A re-import changes one or both.
 type Stamp = (std::time::SystemTime, u64);
 
+/// The first segment of a work that says anything, in the search's normal form
+/// — the content half of the duplicate check (A8).
+fn opening_of(segments: &[Segment]) -> String {
+    segments
+        .iter()
+        .map(|segment| girsa_hebrew::normalize(&segment.text))
+        .map(|text| {
+            text.chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+        })
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+}
+
 /// Read a file of yours into your own layer, **without a shelf**.
 ///
 /// The expensive half of [`Shelf::add_mine`], split out so that it can run with
@@ -768,11 +783,18 @@ impl Shelf {
         slug
     }
 
-    /// An existing sefer with the same normalised title as an incoming one
-    /// (G10/A8). A warning only: two catalogue entries are kept and the reader
-    /// decides; this answers *would a reader read these as one sefer*.
+    /// An existing sefer that looks like an incoming one (G10/A8): the same
+    /// normalised title, or the same file size and the same opening segment.
+    /// A warning only: two catalogue entries are kept and the reader decides;
+    /// this answers *would a reader read these as one sefer*.
+    ///
+    /// The title is the cheap half and is asked first. The content half is for
+    /// the file that was dropped under another name: the same bytes and the
+    /// same opening words are the same sefer even when the title says
+    /// otherwise. A size alone is not enough, and a work with no words (an
+    /// unread scan) is left to its title.
     #[must_use]
-    pub fn looks_like_duplicate(&self, incoming: &Work) -> Option<&Work> {
+    pub fn looks_like_duplicate(&self, incoming: &import::ImportedWork) -> Option<&Work> {
         let key = |text: &str| -> String {
             girsa_hebrew::normalize(text)
                 .to_lowercase()
@@ -780,14 +802,29 @@ impl Shelf {
                 .filter(|c| c.is_alphanumeric())
                 .collect()
         };
-        let he = key(&incoming.he_title);
-        let en = key(&incoming.en_title);
-        if he.is_empty() && en.is_empty() {
+        let he = key(&incoming.work.he_title);
+        let en = key(&incoming.work.en_title);
+        if !he.is_empty() || !en.is_empty() {
+            if let Some(work) = self.works.iter().find(|work| {
+                (!he.is_empty() && key(&work.he_title) == he)
+                    || (!en.is_empty() && key(&work.en_title) == en)
+            }) {
+                return Some(work);
+            }
+        }
+
+        let size = std::fs::metadata(&incoming.work.origin).ok()?.len();
+        let opening = opening_of(&incoming.segments);
+        if opening.is_empty() {
             return None;
         }
         self.works.iter().find(|work| {
-            (!he.is_empty() && key(&work.he_title) == he)
-                || (!en.is_empty() && key(&work.en_title) == en)
+            if std::fs::metadata(&work.origin).ok().map(|m| m.len()) != Some(size) {
+                return false;
+            }
+            import::read_back(self.root_of(work), &work.slug)
+                .ok()
+                .is_some_and(|read| opening_of(&read.segments) == opening)
         })
     }
 
@@ -2231,6 +2268,7 @@ mod duplicate_tests {
         let mut incoming = tests::work("mine/twin");
         incoming.he_title = "  בְּרָכוֹת! ".to_string();
         incoming.en_title = "Berakhot".to_string();
+        let incoming = import::ImportedWork::assemble(incoming, Vec::new());
         assert_eq!(
             shelf
                 .looks_like_duplicate(&incoming)
@@ -2240,6 +2278,47 @@ mod duplicate_tests {
         let mut distinct = tests::work("mine/other");
         distinct.he_title = "ספר אחר לגמרי".to_string();
         distinct.en_title = "Something Else".to_string();
+        let distinct = import::ImportedWork::assemble(distinct, Vec::new());
         assert!(shelf.looks_like_duplicate(&distinct).is_none());
+    }
+
+    #[test]
+    fn the_same_file_under_another_name_is_still_the_same_sefer() {
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-duplicate-{}-{}",
+            std::process::id(),
+            "bytes"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let mut shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+        let words = "first paragraph\n\nsecond line\n";
+        let one = personal.join("one.txt");
+        std::fs::write(&one, words).expect("a file");
+        let first = shelf.add_mine(&one, Some("ספר א")).expect("added");
+
+        // The same bytes under another file name and another title.
+        let two = personal.join("two.txt");
+        std::fs::write(&two, words).expect("a second file");
+        let incoming = read_mine(&personal, &two, Some("שם אחר")).expect("read");
+        assert_eq!(
+            shelf
+                .looks_like_duplicate(&incoming)
+                .map(|w| w.slug.as_str()),
+            Some(first.as_str()),
+            "same size and same opening segment"
+        );
+
+        // The same size with a different opening is not a duplicate.
+        let other = personal.join("other.txt");
+        let other_words = "other paragraph\n\nsecond line\n";
+        assert_eq!(words.len(), other_words.len(), "the size matches");
+        std::fs::write(&other, other_words).expect("another file");
+        let differing = read_mine(&personal, &other, Some("ספר ג")).expect("read");
+        assert!(
+            shelf.looks_like_duplicate(&differing).is_none(),
+            "a different opening is not the same sefer"
+        );
+        let _ = std::fs::remove_dir_all(&personal);
     }
 }

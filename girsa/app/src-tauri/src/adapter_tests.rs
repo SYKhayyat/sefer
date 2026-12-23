@@ -1573,6 +1573,30 @@ fn book_details_answers_the_identity_credits_and_counts_from_the_record() {
 }
 
 #[test]
+fn a_shelf_row_and_the_book_page_carry_the_sefer_status() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("status", true);
+    let shared = built.state::<Shared>().clone();
+    let slug = "bavli/berakhot";
+    let cards = crate::commands::shelf::titles(shared.clone(), vec![slug.to_string()])
+        .expect("the tab titles answer");
+    let card = cards
+        .iter()
+        .find(|card| card.slug == slug)
+        .expect("the sefer is named");
+    let row_status = card.status.expect("a shelf row carries the status column");
+    assert!(row_status.indexed, "the fixture has a built index");
+    assert!(!row_status.ocr_partial, "a text work is not a scan");
+    assert!(!row_status.corrected);
+
+    let book = crate::commands::shelf::book_details(shared, slug.to_string())
+        .expect("the book page opens");
+    assert_eq!(book.status, Some(row_status));
+    assert!(book.proof.is_none(), "a text work has no scan proof");
+}
+
+#[test]
 fn book_note_is_kept_in_the_personal_layer_and_comes_back_with_the_page() {
     use tauri::Manager;
 

@@ -196,6 +196,7 @@ pub fn book_about(shelf: &Shelf, sefer: &Open, reading: Option<ReadingRow>) -> B
         paged: scan.as_ref().is_some_and(girsa_scan::Scan::is_paged),
         scan_of: scan.and_then(|scan| scan.paging().of().map(ToString::to_string)),
         reading,
+        status: None,
         note: shelf.book_note(slug).to_string(),
         font: None,
         fonts: Vec::new(),
