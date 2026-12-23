@@ -128,7 +128,7 @@ pub fn where_marked(
             continue;
         };
         let shown = Shown::of(&segment.text, pointing);
-        let folded = fold(shown.text());
+        let folded = fold_shown(&shown);
         let address = crate::sending::printed_address_in(
             &sefer.work,
             Some(sefer.sections()),
@@ -199,7 +199,7 @@ pub fn find(
         // would report an offset the pane cannot highlight.
         let said = crate::shemos::written(&segment.text, shemos);
         let shown = Shown::of(&said, pointing);
-        let folded = fold(shown.text());
+        let folded = fold_shown(&shown);
         // One fact about the segment, not about a hit in it — computed on the
         // first hit that needs it and shared by the rest, which is what
         // [`where_marked`] does outright.
@@ -263,7 +263,7 @@ pub fn marked_in(
     let segment = sefer.segments.get(at)?;
     let said = crate::shemos::written(&segment.text, shemos);
     let shown = Shown::of(&said, pointing);
-    let folded = fold(shown.text());
+    let folded = fold_shown(&shown);
     let hit = *folded.every(&wanted).first()?;
     let (Some(&from), Some(&last)) = (folded.at.get(hit), folded.at.get(hit + wanted.len() - 1))
     else {
@@ -410,11 +410,39 @@ pub fn written_at(
     Some(Shown::of(&slice, Pointing::Full).text().to_string())
 }
 
+/// What the pane drew, folded the way a person types it — with a line break
+/// read as a space.
+///
+/// # Why the search text is not the drawn text
+///
+/// [`Shown::text`] is the pane's own count: a `<br>` is a break between two
+/// lines and carries no character of it — which is what a highlight is
+/// anchored by and what a correction is counted in. So `<b>…</b><br>הכל` read
+/// as one glued word, and a phrase whose two words stand either side of a break
+/// was not found at all when typed with a space between them, though a reader
+/// reads two words on two lines and [`crate::display::plain`] writes that break
+/// as a space for the same reason.
+///
+/// So the fold reads [`Shown::spaced`], where a break is one space, and the map
+/// back is that method's second half: [`Folded::at`] is in **the pane's own
+/// offsets**, so a hit highlights the letters the reader sees and nothing an
+/// offset is anchored to moves.
+fn fold_shown(shown: &Shown) -> Folded {
+    let (spaced, at) = shown.spaced();
+    let mut folded = fold(&spaced);
+    for index in &mut folded.at {
+        *index = at.get(*index).copied().unwrap_or(*index);
+    }
+    folded
+}
+
 /// A piece of text folded to what a person types, with the way back.
 struct Folded {
     /// The folded characters.
     chars: Vec<char>,
-    /// Per folded character, which character of the text it came from.
+    /// Per folded character, which character of the text it came from — an
+    /// offset into what was folded, which for [`fold_shown`]'s input is an
+    /// offset into what the pane drew.
     at: Vec<usize>,
 }
 
@@ -497,8 +525,13 @@ mod tests {
     }
 
     fn found(query: &str) -> Vec<(usize, usize, usize)> {
+        found_in(&sefer(), query)
+    }
+
+    /// Every place `query` is found in one sefer, as (line, from, to).
+    fn found_in(sefer: &Open, query: &str) -> Vec<(usize, usize, usize)> {
         find(
-            &sefer(),
+            sefer,
             query,
             Pointing::Full,
             Shemos::AsWritten,
@@ -545,6 +578,103 @@ mod tests {
                 .collect();
             assert_eq!(bare, "שהחינו", "{words}");
         }
+    }
+
+    #[test]
+    fn a_phrase_across_a_line_break_is_found_and_highlights_the_letters_the_pane_drew() {
+        // `<br>` is a break between two lines and no character of what the pane
+        // drew, so the two words either side of it read as one glued word and a
+        // phrase typed with a space between them was not found at all.
+        let sefer = crate::pretend::sefer(
+            "breaks",
+            "ספר",
+            &["סימן", "סעיף"],
+            &["ראשון<br>שני", "שלישי"],
+        );
+        let hits = find(
+            &sefer,
+            "ראשון שני",
+            Pointing::Full,
+            Shemos::AsWritten,
+            CiteStyle::HebrewFull,
+        );
+        assert_eq!(
+            hits.places.len(),
+            1,
+            "the phrase across the break was not found"
+        );
+        let place = &hits.places[0];
+        let shown = Shown::of(&sefer.segments[0].text, Pointing::Full);
+        assert_eq!(shown.text(), "ראשוןשני");
+        // The offsets are the pane's own: the break is no character, so the
+        // highlight covers both words and nothing moved.
+        assert_eq!((place.from, place.to), (0, 8));
+        let marked: String = shown
+            .text()
+            .chars()
+            .skip(place.from)
+            .take(place.to - place.from)
+            .collect();
+        assert_eq!(marked, "ראשוןשני");
+    }
+
+    #[test]
+    fn a_word_after_a_line_break_is_at_the_offset_the_pane_draws_it_at() {
+        // The break adds a space to what is searched and no character to what
+        // the pane drew, so a match past it must come back one offset per break
+        // earlier than where it was looked for.
+        let sefer = crate::pretend::sefer("breaks-after", "ספר", &["סימן", "סעיף"], &["א<br>ב ג"]);
+        let shown = Shown::of(&sefer.segments[0].text, Pointing::Full);
+        assert_eq!(shown.text(), "אב ג");
+        assert_eq!(found_in(&sefer, "ב"), vec![(0, 1, 2)]);
+        assert_eq!(found_in(&sefer, "ג"), vec![(0, 3, 4)]);
+        // And a phrase across the break still covers both words.
+        assert_eq!(found_in(&sefer, "א ב"), vec![(0, 0, 2)]);
+    }
+
+    #[test]
+    fn what_the_engine_marked_across_a_line_break_lands_on_the_pane_offsets() {
+        let sefer =
+            crate::pretend::sefer("breaks-marked", "ספר", &["סימן", "סעיף"], &["ראשון<br>שני"]);
+        let id = sefer.segments[0].id.clone();
+        let across = where_marked(
+            &sefer,
+            &[(id.clone(), vec!["ראשון שני".to_string()])],
+            Pointing::Full,
+            CiteStyle::HebrewFull,
+        );
+        assert_eq!(
+            across.places.len(),
+            1,
+            "a phrase across a break was marked nowhere"
+        );
+        assert_eq!((across.places[0].from, across.places[0].to), (0, 8));
+
+        // The word after the break, at the offset the pane draws it at.
+        let after = where_marked(
+            &sefer,
+            &[(id.clone(), vec!["שני".to_string()])],
+            Pointing::Full,
+            CiteStyle::HebrewFull,
+        );
+        assert_eq!(
+            (after.places[0].from, after.places[0].to),
+            (5, 8),
+            "the break moved the offset of the word after it"
+        );
+
+        // A link's `m=` phrase is located with the same fold Ctrl+F uses, so it
+        // reads a break the same way.
+        let link = marked_in(
+            &sefer,
+            &id,
+            "ראשון שני",
+            Pointing::Full,
+            Shemos::AsWritten,
+            CiteStyle::HebrewFull,
+        )
+        .expect("the line says the phrase, across the break");
+        assert_eq!((link.from, link.to), (0, 8));
     }
 
     #[test]

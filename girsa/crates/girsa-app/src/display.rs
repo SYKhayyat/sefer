@@ -128,6 +128,11 @@ pub struct Shown {
     /// Per character of `text`, the half-open span of base characters it came
     /// from. An entity is several base characters and one shown one.
     from: Vec<(usize, usize)>,
+    /// Where a `<br>` falls in `text`, counted the way this struct counts:
+    /// the number of characters drawn before the break. A break is **no**
+    /// character here, which is what the pane's own ranges count; see
+    /// [`Shown::spaced`] for the other reading of the same line.
+    breaks: Vec<usize>,
 }
 
 impl Shown {
@@ -136,17 +141,64 @@ impl Shown {
     pub fn of(text: &str, pointing: Pointing) -> Self {
         let mut shown = String::new();
         let mut from = Vec::new();
+        let mut breaks = Vec::new();
         for bit in bits(text) {
-            let Bit::Letter { ch, at, len, .. } = bit else {
-                continue;
-            };
-            if !pointing.draws(ch) {
-                continue;
+            match bit {
+                Bit::Break => breaks.push(from.len()),
+                Bit::Letter { ch, at, len, .. } => {
+                    if !pointing.draws(ch) {
+                        continue;
+                    }
+                    shown.push(ch);
+                    from.push((at, at + len));
+                }
             }
-            shown.push(ch);
-            from.push((at, at + len));
         }
-        Self { text: shown, from }
+        Self {
+            text: shown,
+            from,
+            breaks,
+        }
+    }
+
+    /// The drawn text with every line break written as **one space**, and the
+    /// offset in [`Shown::text`] that each of its characters stands at.
+    ///
+    /// [`Shown::text`] is the pane's own count: a `<br>` is a break between two
+    /// lines and carries no character of it, which is what a highlight is
+    /// anchored by. A reader, though, reads two words on two lines — [`plain`]
+    /// writes that break as a space for the same reason — so a phrase whose two
+    /// words stand either side of a break read as one glued word, and a find
+    /// typed with a space between them found nothing.
+    ///
+    /// Nothing about the pane's own offsets moves: the second half of the
+    /// answer is the way back. A break's space stands at the offset of the
+    /// character after it (and at the end of the line for a break after the
+    /// last letter), so a match found over this string still highlights the
+    /// letters the reader sees and a correction is still anchored where it was
+    /// made.
+    #[must_use]
+    pub fn spaced(&self) -> (String, Vec<usize>) {
+        let mut text = String::with_capacity(self.text.len());
+        let mut at = Vec::with_capacity(self.from.len());
+        let mut breaks = self.breaks.iter().copied().peekable();
+        for (index, ch) in self.text.chars().enumerate() {
+            // A break at offset `index` stands before the character drawn at
+            // `index`, so it is written first.
+            while breaks.peek().is_some_and(|&break_at| break_at <= index) {
+                text.push(' ');
+                at.push(index);
+                breaks.next();
+            }
+            text.push(ch);
+            at.push(index);
+        }
+        // A break after the last letter: the space still stands, at the end.
+        for _ in breaks {
+            text.push(' ');
+            at.push(self.from.len());
+        }
+        (text, at)
     }
 
     /// The words, as drawn.
@@ -937,6 +989,11 @@ mod tests {
         for pointing in Pointing::ALL {
             assert_eq!(pointed(&plain("ראשון<br>שני"), pointing), "ראשון שני");
             assert_eq!(Shown::of("ראשון<br>שני", pointing).text(), "ראשוןשני");
+            // `spaced` is the reading that agrees with `plain` — a break is one
+            // space in both — and carries the way back to the count above.
+            let (spaced, at) = Shown::of("ראשון<br>שני", pointing).spaced();
+            assert_eq!(spaced, pointed(&plain("ראשון<br>שני"), pointing));
+            assert_eq!(at.len(), spaced.chars().count());
         }
     }
 
@@ -962,6 +1019,49 @@ mod tests {
             plain_offset("א<b>ב</b><br>ג", Pointing::Full, 3),
             4,
             "and a break with markup before it is still one space"
+        );
+    }
+
+    #[test]
+    fn a_break_is_a_space_to_a_finder_and_still_no_character_to_the_pane() {
+        // The two readings `spaced` exists to hold together. What the pane drew
+        // counts no character for a `<br>` — a highlight is anchored by that
+        // count — and what a finder reads has two words either side of it, the
+        // way `plain` already writes them.
+        let shown = Shown::of("ראשון<br>שני", Pointing::Full);
+        assert_eq!(shown.text(), "ראשוןשני");
+        let (spaced, at) = shown.spaced();
+        assert_eq!(spaced, "ראשון שני");
+        assert_eq!(
+            at,
+            vec![0, 1, 2, 3, 4, 5, 5, 6, 7],
+            "the break's space stands where the second word is drawn"
+        );
+
+        // Markup around the break, and pointing that is not drawn, do not move
+        // it: the break is counted in characters the pane drew.
+        let (spaced, at) = Shown::of("אָ<b>ב</b><br>ג", Pointing::Plain).spaced();
+        assert_eq!(spaced, "אב ג");
+        assert_eq!(at, vec![0, 1, 2, 2]);
+
+        // Two breaks in a row are two spaces at one offset; a break before
+        // anything drawn or after everything drawn still stands where it is.
+        let (spaced, at) = Shown::of("א<br><br>ב", Pointing::Full).spaced();
+        assert_eq!(spaced, "א  ב");
+        assert_eq!(at, vec![0, 1, 1, 1]);
+        assert_eq!(
+            Shown::of("<br>א", Pointing::Full).spaced(),
+            (" א".to_string(), vec![0, 0])
+        );
+        assert_eq!(
+            Shown::of("א<br>", Pointing::Full).spaced(),
+            ("א ".to_string(), vec![0, 1])
+        );
+        // And a line with no break at all is the drawn text, character for
+        // character.
+        assert_eq!(
+            Shown::of("אבג", Pointing::Full).spaced(),
+            ("אבג".to_string(), vec![0, 1, 2])
         );
     }
 
