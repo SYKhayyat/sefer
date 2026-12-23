@@ -4,10 +4,13 @@
 // the window's language and a source made into a name.
 
 import { check } from "./harness.mjs";
-import { creditLabel, creditValue } from "../.tmp-test/bookview.mjs";
+import { SaveQueue, creditLabel, creditValue } from "../.tmp-test/bookview.mjs";
 import { say, speakInterface } from "../.tmp-test/say.mjs";
 
-export function run() {
+/** Let every queued microtask run, and one turn of the event loop. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+export async function run() {
   speakInterface("hebrew");
   check("a source credit has a label", creditLabel("source"), say("bookCreditSource"));
   check("an edition credit has a label", creditLabel("edition"), say("bookCreditEdition"));
@@ -46,4 +49,78 @@ export function run() {
   check("the source name switches too", creditValue({ of: "source", value: "sefaria" }), "Sefaria");
   check("an edition does not get translated", creditValue({ of: "edition", value: "Vilna" }), "Vilna");
   speakInterface("hebrew");
+
+  // --- a second edit while a save is in flight is queued, not dropped --------
+  //
+  // `BookView`'s three saves (font, look, note) shared one `saving` flag and
+  // returned at it, so a reader who changed the font and then the paper while
+  // the first save was in flight lost the paper without a word. The queue runs
+  // one save at a time and keeps the latest value of each field.
+  const queue = new SaveQueue();
+  const ran = [];
+  let release;
+  const inFlight = new Promise((resolve) => {
+    release = resolve;
+  });
+  queue.push("font:b", async () => {
+    ran.push("font:1");
+    await inFlight;
+  });
+  queue.push("font:b", async () => {
+    ran.push("font:2");
+  });
+  queue.push("look:b", async () => {
+    ran.push("look:1");
+  });
+  queue.push("font:b", async () => {
+    ran.push("font:3");
+  });
+  check("one save runs and the edits wait their turn", ran, ["font:1"]);
+  release();
+  await settled();
+  check(
+    "the waiting edits run once the first finishes, latest per field only",
+    ran,
+    ["font:1", "font:3", "look:1"],
+  );
+
+  // Two fields, two seforim: a later edit does not overtake an earlier one from
+  // another field, and a queued edit for another sefer still goes.
+  const ordered = new SaveQueue();
+  const order = [];
+  let letGo;
+  const held = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  ordered.push("note:a", async () => {
+    order.push("note:a");
+    await held;
+  });
+  ordered.push("note:b", async () => {
+    order.push("note:b");
+  });
+  ordered.push("note:a", async () => {
+    order.push("note:a2");
+  });
+  letGo();
+  await settled();
+  check("each field's latest edit is saved, in the order queued", order, ["note:a", "note:b", "note:a2"]);
+
+  // A save that throws past its own handling does not strand the queue.
+  const fails = new SaveQueue();
+  const after = [];
+  const previous = console.error;
+  console.error = () => {};
+  try {
+    fails.push("bad", async () => {
+      throw new Error("no");
+    });
+    fails.push("good", async () => {
+      after.push("good");
+    });
+    await settled();
+  } finally {
+    console.error = previous;
+  }
+  check("an edit behind a failed save still runs", after, ["good"]);
 }

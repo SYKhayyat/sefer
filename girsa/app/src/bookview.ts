@@ -69,13 +69,61 @@ function rows(target: HTMLElement, facts: Array<HTMLElement | null>): void {
   for (const fact of facts) if (fact) target.append(fact);
 }
 
+/**
+ * One save at a time, and nothing dropped.
+ *
+ * The three edits on a sefer's page — its font, its paper and width, its own
+ * note — all write the same record, so they run one after another. A bare flag
+ * said only *a save is in flight* and the next edit returned at it: a reader
+ * who changed the font and then the paper while the first round trip was open
+ * was shown `bookSaving` and then saved, and the paper was never sent.
+ *
+ * A later edit to the same field replaces the one waiting for that field, so
+ * the last value the reader chose is the one that goes.
+ */
+export class SaveQueue {
+  private readonly waiting = new Map<string, () => Promise<void>>();
+  private running = false;
+
+  /** Queue `save` under `key`, replacing any waiting save for the same key. */
+  push(key: string, save: () => Promise<void>): void {
+    this.waiting.set(key, save);
+    void this.drain();
+  }
+
+  private async drain(): Promise<void> {
+    if (this.running) return;
+    this.running = true;
+    try {
+      while (this.waiting.size > 0) {
+        // Map keeps insertion order, so an edit queued later does not overtake
+        // one queued before it.
+        const next = this.waiting.entries().next();
+        if (next.done) break;
+        const [key, save] = next.value;
+        this.waiting.delete(key);
+        try {
+          await save();
+        } catch (error) {
+          // Each save reports its own failure in its own words. This is the
+          // floor: a throw that got past it must not strand the edits waiting
+          // behind it.
+          console.error(error);
+        }
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+}
+
 export class BookView {
   readonly element: HTMLElement;
   private readonly body: HTMLElement;
   private readonly note: HTMLElement;
   private readonly draws = new Latest();
+  private readonly saves = new SaveQueue();
   private slug: string | null = null;
-  private saving = false;
   private changedBook: () => void = () => {};
 
   get isOpen(): boolean {
@@ -296,7 +344,7 @@ export class BookView {
       value: book.note,
     });
     const save = button(say("bookNoteSave"), say("bookNoteSave"), () =>
-      this.saveNote(input, book.work.slug),
+      this.saveNote(input.value, book.work.slug),
     );
     own.append(input, save);
     body.append(own);
@@ -304,56 +352,50 @@ export class BookView {
     this.body.replaceChildren(body);
   }
 
-  private async saveFont(slug: string, font: string): Promise<void> {
-    if (this.saving) return;
-    this.saving = true;
-    this.note.textContent = say("bookSaving");
-    clearTrouble(this.note);
-    try {
-      const saved = await api.setBookFont(slug, font || null);
-      if (this.slug !== slug) return;
-      this.draw(saved);
-      this.note.textContent = say("bookFontSaved");
-      this.changedBook();
-    } catch (e) {
-      sayTrouble(this.note, e, "book");
-    } finally {
-      this.saving = false;
-    }
+  private saveFont(slug: string, font: string): void {
+    this.saves.push(`font:${slug}`, async () => {
+      this.note.textContent = say("bookSaving");
+      clearTrouble(this.note);
+      try {
+        const saved = await api.setBookFont(slug, font || null);
+        if (this.slug !== slug) return;
+        this.draw(saved);
+        this.note.textContent = say("bookFontSaved");
+        this.changedBook();
+      } catch (e) {
+        sayTrouble(this.note, e, "book");
+      }
+    });
   }
 
-  private async saveLook(slug: string, paper: string | null, columnCh: number | null): Promise<void> {
-    if (this.saving) return;
-    this.saving = true;
-    this.note.textContent = say("bookSaving");
-    clearTrouble(this.note);
-    try {
-      const saved = await api.setBookLook(slug, paper, columnCh);
-      if (this.slug !== slug) return;
-      this.draw(saved);
-      this.note.textContent = say("bookLookSaved");
-      this.changedBook();
-    } catch (e) {
-      sayTrouble(this.note, e, "book");
-    } finally {
-      this.saving = false;
-    }
+  private saveLook(slug: string, paper: string | null, columnCh: number | null): void {
+    this.saves.push(`look:${slug}`, async () => {
+      this.note.textContent = say("bookSaving");
+      clearTrouble(this.note);
+      try {
+        const saved = await api.setBookLook(slug, paper, columnCh);
+        if (this.slug !== slug) return;
+        this.draw(saved);
+        this.note.textContent = say("bookLookSaved");
+        this.changedBook();
+      } catch (e) {
+        sayTrouble(this.note, e, "book");
+      }
+    });
   }
 
-  private async saveNote(input: HTMLTextAreaElement, slug: string): Promise<void> {
-    if (this.saving) return;
-    this.saving = true;
-    this.note.textContent = say("bookSaving");
-    clearTrouble(this.note);
-    try {
-      const saved = await api.bookNote(slug, input.value);
-      if (this.slug !== slug) return;
-      this.draw(saved);
-      this.note.textContent = say("bookNoteSaved");
-    } catch (e) {
-      sayTrouble(this.note, e, "book");
-    } finally {
-      this.saving = false;
-    }
+  private saveNote(value: string, slug: string): void {
+    this.saves.push(`note:${slug}`, async () => {
+      this.note.textContent = say("bookSaving");
+      clearTrouble(this.note);
+      try {
+        const saved = await api.bookNote(slug, value);
+        if (this.slug !== slug) return;
+        this.draw(saved);
+        this.note.textContent = say("bookNoteSaved");
+      } catch (e) {
+        sayTrouble(this.note, e, "book");
+      }
+    });
   }
 }
