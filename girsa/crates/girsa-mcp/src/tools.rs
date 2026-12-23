@@ -39,6 +39,8 @@ use serde_json::{json, Value};
 
 use girsa_corpus::segment::SegmentId;
 use girsa_link::chain::{self, Direction, Found, Graph, Limits};
+use girsa_nearby::adjacent::Unavailable;
+use girsa_nearby::{Pick, Request as SearchRequest, Searcher};
 use girsa_search::bar::Answer;
 use girsa_search::chips::Chips;
 use girsa_search::index::Paging;
@@ -122,7 +124,13 @@ pub fn catalogue(writable: bool) -> Value {
     misspelled: one letter a word is forgiven — one that sounds like another, or \
     two the wrong way round — and the note says how many hits that added. Pass \
     `folder` to look in one of your folders only, the same narrowing the window's \
-    scope panel makes: `scope` on the answer says where the search looked.",
+    scope panel makes: `scope` on the answer says where the search looked. \
+    Pass pick='semantic' or pick='hybrid' to ask the embedding lane (spec.md §9.9) \
+    as well. The three choices are never blended: `hits` is always the lexical \
+    group and `semantic` is always the lane's group, drawn under its `these_are` \
+    label with its own `coverage` sentence; pick='semantic' returns no lexical \
+    hits at all, and a hybrid answer whose lane cannot run keeps its regular \
+    group, carries the lane's `refused` sentence, and says why in `fell_back`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -131,6 +139,13 @@ pub fn catalogue(writable: bool) -> Value {
                         "type": "string",
                         "enum": ["torat-emet", "smart", "mistyped", "regex"],
                         "description": "Default torat-emet: literal, nothing expanded or guessed."
+                    },
+                    "pick": {
+                        "type": "string",
+                        "enum": ["regular", "semantic", "hybrid"],
+                        "description": "Which search: regular (default) is the literal engine only; \
+    semantic is the embedding lane only and returns no lexical hits; hybrid runs both and keeps \
+    the regular group in `hits` and the semantic group in `semantic`, never merged."
                     },
                     "sefer": {"type": "string", "description": "A work slug, to search inside one sefer."},
                     "folder": {
@@ -1064,6 +1079,15 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
         Some("regex") => Mode::Regex,
         Some(other) => return Err(format!("no such mode: {other}")),
     };
+    // The owner's decision for #19: every search offers regular, semantic or
+    // hybrid, and the two groups are never blended. Default regular, so a
+    // caller that does not know about the lane gets exactly what it got before.
+    let pick = match args.get("pick").and_then(Value::as_str) {
+        None => Pick::Regular,
+        Some(word) => Pick::named(word).ok_or_else(|| {
+            format!("no such pick: {word} — pick one of regular, semantic, hybrid")
+        })?,
+    };
     let limit = limit_of(args);
     let mut chips = Chips {
         mode,
@@ -1131,7 +1155,83 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
         work: Some(chips.scope.works().into_iter().collect::<Vec<String>>()),
         address: None,
     };
-    match server.bar.ask(&query, &chips, paging, &context) {
+    // One join over both engines, so the two halves read the sigils once
+    // (`Chips::read`) and the scope chip the lexical half uses narrows the
+    // semantic half to the same seforim. `most` is the same `limit`: the
+    // regular page and the semantic group are both "the top of this search".
+    let request = SearchRequest {
+        pick,
+        text: &query,
+        chips: &chips,
+        paging,
+        context: &context,
+        most: limit,
+    };
+    let answer = Searcher::new(server.bar(), server.lane(), server.names()).ask(&request);
+
+    let mut out = serde_json::Map::new();
+    out.insert("picked".to_string(), json!(answer.picked.as_str()));
+    if let Some(regular) = &answer.regular {
+        match regular_group(server, mode, &chips, regular) {
+            Ok(Value::Object(fields)) => out.extend(fields),
+            Ok(other) => {
+                out.insert("regular".to_string(), other);
+            }
+            Err(why) => {
+                if answer.picked == Pick::Regular {
+                    // A regular-only search keeps the old refusal shape: a tool
+                    // error with the reason, not a shorter list.
+                    return Err(why);
+                }
+                // In a hybrid answer the regular half can be refused on its
+                // own (a pattern that will not compile, a citation with no
+                // lexicon) while the lane still answered. Neither half is
+                // dropped and neither is passed off as the other.
+                out.insert(
+                    "refused".to_string(),
+                    json!(format!("the regular half was refused: {why}")),
+                );
+            }
+        }
+    }
+    if let Some(semantic) = &answer.semantic {
+        let mut group = semantic_group(server, semantic);
+        if let Some(why) = &answer.unavailable {
+            group["unavailable"] = unavailable(why);
+        }
+        out.insert("semantic".to_string(), group);
+    }
+    // Only a hybrid answer has a fallback: a semantic-only refusal is a
+    // refusal, not a fallback, and its `unavailable` is on the semantic group.
+    out.insert(
+        "fell_back".to_string(),
+        answer.fell_back().map_or(Value::Null, unavailable),
+    );
+    // One sentence for what this answer could not see, with the lane clause in
+    // it exactly when the lane was consulted (girsa_nearby::Unseen).
+    out.insert(
+        "did_not_search".to_string(),
+        json!(
+            girsa_nearby::Unseen::over_layer(server.unindexed(), answer.lane_coverage.clone())
+                .said()
+        ),
+    );
+    Ok(Value::Object(out))
+}
+
+/// The **regular** group of a search, in the shape `search` has always returned.
+///
+/// Its own function because `search` now builds up to two groups and the
+/// regular one must be byte-for-byte what a caller got before `pick` existed:
+/// every lexical field is top-level, and nothing from the lane is ever put
+/// here.
+fn regular_group(
+    server: &Server,
+    mode: Mode,
+    chips: &Chips,
+    answer: &Answer,
+) -> Result<Value, String> {
+    match answer {
         Answer::Segments {
             results,
             offers,
@@ -1167,18 +1267,6 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
                 "total": results.total,
                 "showing": hits.len(),
                 "not_shown": results.total.saturating_sub(hits.len()),
-                // What this search could not see (B7). The window's results header
-                // has said it since B7; a program is entitled to the same sentence,
-                // and more so — a `total` of zero over an index that has never seen
-                // your notes reads to an agent as *this is not in the library*, and
-                // an agent cannot ask a follow-up question about it.
-                //
-                // Composed by `girsa_nearby::Unseen` rather than by calling
-                // `Unindexed::said` here, which is what this line used to do: the
-                // layer clauses were the only ones this answer carried, and the
-                // one thing a caller could not learn from `did_not_search` was
-                // that there is another thing it did not search.
-                "did_not_search": girsa_nearby::Unseen::over_layer(server.unindexed(), None).said(),
                 "hits": hits,
                 // The sentence, as it has always been here. The window takes
                 // the numbers and names instead (`girsa_search::bar::Note`).
@@ -1206,8 +1294,77 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
             "typed": landing.typed,
             "places": landing.places.iter().map(|place| named(server, &place.run.first)).collect::<Vec<Value>>(),
         })),
-        Answer::Refused(why) => Err(why.said),
+        Answer::Refused(why) => Err(why.said.clone()),
     }
+}
+
+/// Why the semantic half could not look — as a kind, and as the sentence every
+/// surface draws.
+///
+/// A program that has to decide something (whether the semantic group is a
+/// ranking or a refusal) can branch on `kind` instead of reading English out
+/// of `said`, and the two cannot drift apart because both come from the one
+/// `Unavailable` the engine kept (`girsa_nearby::adjacent::Unavailable`).
+fn unavailable(why: &Unavailable) -> Value {
+    let kind = match why {
+        Unavailable::Off => "off",
+        Unavailable::Adrift(_) => "no_model",
+        Unavailable::NothingChosen => "nothing_chosen",
+        Unavailable::NothingInScope => "nothing_in_scope",
+        Unavailable::Failed(_) => "failed",
+    };
+    json!({"kind": kind, "said": why.said()})
+}
+
+/// The **semantic** group of a search, as the `adjacent` tool draws it.
+///
+/// Its own function and its own key (`semantic` in a search answer), so the
+/// two groups of a hybrid search cannot be read as one list: the rows here
+/// are the lane's `Near`s, under the lane's label, with the lane's coverage
+/// and refusal sentences. No lexical hit ever enters it.
+fn semantic_group(server: &Server, answer: &girsa_nearby::adjacent::Answer) -> Value {
+    let state = server.lane.state();
+    let found: Vec<Value> = answer
+        .near
+        .iter()
+        .map(|near| {
+            let mut row = named(server, near.id());
+            row["text"] = json!(near.text);
+            row["nearness"] = json!(near.nearness);
+            row
+        })
+        .collect();
+    json!({
+        // First key, and the same wording the window draws.
+        "these_are": answer.label,
+        "measured": answer.measured,
+        "lane": match &state {
+            girsa_lane::State::Off => "off",
+            girsa_lane::State::Adrift(_) => "on, but no model will run",
+            girsa_lane::State::On { .. } => "on",
+        },
+        "model": match &state {
+            girsa_lane::State::On { model, .. } => json!(model),
+            _ => Value::Null,
+        },
+        // Said whether or not anything was found. A partial lane that reads as a
+        // complete one is what §9.9 exists to prevent.
+        "coverage": answer.coverage,
+        "refused": answer.refused,
+        // Null when every store was read whole. An agent that ranks these and
+        // reports the top one is owed the same disclaimer the window draws.
+        // The specific caveat where the general one is not enough. An agent
+        // that asked a question is exactly the caller most likely to read ten
+        // plausible rows as an answer.
+        "reads_as_a_question": answer.asking,
+        "ranked_from_a_shortlist": answer.shortlisted,
+        // Null when every hit resolved. An agent that reports "showing 6" as
+        // the answer to a request for ten is making the same mistake the
+        // silent drop invited.
+        "could_not_open": answer.unresolved,
+        "showing": found.len(),
+        "adjacent": found,
+    })
 }
 
 fn read(server: &Server, args: &Value) -> Result<Value, String> {
@@ -2106,32 +2263,11 @@ fn adjacent(server: &Server, args: &Value) -> Result<Value, String> {
         .unwrap_or_default();
 
     let answer = server.lane.ask(&server.names(), &text, &scoped, limit);
-    let state = server.lane.state();
-    let found: Vec<Value> = answer
-        .near
-        .iter()
-        .map(|near| {
-            let mut row = named(server, near.id());
-            row["text"] = json!(near.text);
-            row["nearness"] = json!(near.nearness);
-            row
-        })
-        .collect();
-    Ok(json!({
-        // First key, and the same wording the window draws.
-        "these_are": answer.label,
-        "lane": match &state {
-            girsa_lane::State::Off => "off",
-            girsa_lane::State::Adrift(_) => "on, but no model will run",
-            girsa_lane::State::On { .. } => "on",
-        },
-        "model": match &state {
-            girsa_lane::State::On { model, .. } => json!(model),
-            _ => Value::Null,
-        },
-        // Said whether or not anything was found. A partial lane that reads as a
-        // complete one is what §9.9 exists to prevent.
-        "coverage": answer.coverage,
+    // The group's fields are built in one place now (`semantic_group`), because
+    // `search` with pick='semantic' or pick='hybrid' draws the very same group
+    // and two builders of one answer would be two wordings of it.
+    let mut group = semantic_group(server, &answer);
+    if let Some(object) = group.as_object_mut() {
         // The same field `search` carries, and for the same reason. An adjacency
         // answer was the one answer in this server that said what the *lane* had
         // not covered and nothing about what your own layer holds that no lane
@@ -2139,27 +2275,20 @@ fn adjacent(server: &Server, args: &Value) -> Result<Value, String> {
         // `adjacent` exactly the way it was invisible to `search`, and only
         // `search` said so. Carries the coverage clause too, which is what makes
         // this the whole sentence rather than a second subset of it.
-        "did_not_search": girsa_nearby::Unseen::over_layer(
-            server.unindexed(),
-            Some(server.lane().coverage().clone()),
-        )
-        .said(),
-        "refused": answer.refused,
-        // Null when every store was read whole. An agent that ranks these and
-        // reports the top one is owed the same disclaimer the window draws.
-        // The specific caveat where the general one is not enough. An agent
-        // that asked a question is exactly the caller most likely to read ten
-        // plausible rows as an answer.
-        "reads_as_a_question": answer.asking,
-        "ranked_from_a_shortlist": answer.shortlisted,
-        // Null when every hit resolved. An agent that reports "showing 6" as
-        // the answer to a request for ten is making the same mistake the
-        // silent drop invited.
-        "could_not_open": answer.unresolved,
-        "showing": found.len(),
-        "adjacent": found,
-        "not_the_places_these_words_appear": "for that, call `search` — it is literal",
-    }))
+        object.insert(
+            "did_not_search".to_string(),
+            json!(girsa_nearby::Unseen::over_layer(
+                server.unindexed(),
+                Some(server.lane().coverage().clone()),
+            )
+            .said()),
+        );
+        object.insert(
+            "not_the_places_these_words_appear".to_string(),
+            json!("for that, call `search` — it is literal"),
+        );
+    }
+    Ok(group)
 }
 
 fn seforim(server: &Server, args: &Value) -> Result<Value, String> {

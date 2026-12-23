@@ -850,8 +850,9 @@ fn the_semantic_lane_is_its_own_tool_and_discloses_its_coverage() {
     assert!(told.contains("ADJACENT"), "{told}");
     assert!(told.contains("coverage"), "{told}");
     assert!(told.contains("does not pasken"), "{told}");
-    // And `search` is still the literal one. A caller must not be able to reach
-    // the lane through it.
+    // And `search` still defaults to the literal one. The lane is reached only
+    // by picking it (`pick`: regular / semantic / hybrid, #19), and even then
+    // its rows are in their own group and never in `hits`.
     let search = tools
         .iter()
         .find(|tool| tool["name"] == json!("search"))
