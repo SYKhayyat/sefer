@@ -451,7 +451,14 @@ export class ScopePanel {
   private async lookUp(): Promise<void> {
     const query = this.box.value.trim();
     if (query === "") {
+      // Forgetting the query forgets its rows too: `lastFound` is what `draw()`
+      // puts back under the box after any tick or scope edit, so keeping it
+      // brought the old answers back under an empty box. And a search still in
+      // flight is burned — otherwise the slower answer landed after the clear
+      // and put them back itself.
+      this.lastFound = [];
       this.found.replaceChildren();
+      this.searches.take();
       return;
     }
     // Behind `Latest`, like every other per-keystroke ask in this window.

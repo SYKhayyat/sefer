@@ -13,6 +13,7 @@
 // `refresh()` reads again, and a success clears the trouble sentence the tree
 // was showing.
 
+import { readFileSync } from "node:fs";
 import { check, notOk, ok } from "./harness.mjs";
 import { folded, folderKey, folderSeforim } from "../.tmp-test/scopeview.mjs";
 import { sayIn } from "../.tmp-test/say.mjs";
@@ -96,4 +97,19 @@ export async function run() {
   };
   check("a folder's scope row counts distinct seforim", folderSeforim(folder), 2);
 
+  // --- clearing the name box clears its answers, in flight or remembered ------
+  //
+  // `lastFound` is redrawn after every tick or scope edit, and `searches` is a
+  // Latest ticket. Clearing the box emptied the list but neither the remembered
+  // rows nor the ticket, so the old answers came back — immediately on the next
+  // tick, or when a slower search for the cleared words landed later.
+  const source = readFileSync(new URL("../src/scopeview.ts", import.meta.url), "utf8");
+  const at = source.indexOf("private async lookUp(): Promise<void> {");
+  const lookUp = at >= 0 ? source.slice(at, source.indexOf("\n  }", at) + 4) : "";
+  ok("the scope's name lookup is where this guard looks", lookUp.length > 0);
+  ok("clearing the box forgets the rows it found", /this\.lastFound = \[\];/.test(lookUp));
+  ok(
+    "and burns a search still in flight for the cleared words",
+    /this\.searches\.take\(\);/.test(lookUp),
+  );
 }
