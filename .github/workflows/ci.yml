@@ -451,6 +451,12 @@ jobs:
         working-directory: ./ksav
         run: node tools/wasmbuild.mjs
 
+      # The browser module's own import and export names: no WASI/file-system
+      # import, and nothing named Girsa. `tools/builds.mjs --self-test` proves
+      # the reader goes red on a module that has one.
+      - name: The wasm module keeps its boundary
+        run: node tools/builds.mjs --wasm-binary ksav/wasm/pkg/ksav_wasm_bg.wasm
+
       - name: Install
         working-directory: ./ksav/app
         run: npm ci
@@ -1178,3 +1184,32 @@ jobs:
       - name: Build and test every dependent against this tree
         working-directory: sefer-crates
         run: bash tools/check-dependents.sh
+
+  # ── the three builds' fences, from the merge plan's step 2 ───────────────────
+  #
+  # `tools/builds.mjs` reads each build's dependency graph with `cargo tree`:
+  # girsa-only links no Typst or fonts, ksav-only no Girsa application crate,
+  # wasm no Girsa application crate and no file-system name in its own source,
+  # and `both` links both engines. The step before it breaks every rule on
+  # purpose and demands a red, so a fence whose failure has never been seen
+  # cannot pass by examining nothing. The combined crate's own test runs it with
+  # no corpus installed and hears the library say so.
+  builds:
+    name: the three builds
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./both -> target"
+          cache-on-failure: true
+      - name: The build fences and their self-test
+        run: |
+          node tools/builds.mjs --self-test
+          node tools/builds.mjs
+      - name: The combined build runs with no corpus and says so
+        run: cargo test --manifest-path both/Cargo.toml --test no_corpus

@@ -606,17 +606,33 @@ fn missing_package(raw: &str) -> Option<String> {
 /// package under `@local` and mistyped a name should be shown both directories'
 /// contents, otherwise the list answers a question they did not ask.
 pub fn bundled_packages() -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    collect_packages(&crate::packages_root(), &mut out);
-    if let Some(local) = crate::local_packages_root() {
-        collect_packages(local, &mut out);
+    // The browser build has no package directory to walk: its world is the
+    // request it was handed, and the wasm build names no file system at all.
+    // An empty list is the honest answer there and it is also what the failed
+    // `read_dir` returned before this was gated — see `tools/builds.mjs`'s wasm
+    // fence, which refuses `std::fs` in a module this target compiles.
+    #[cfg(target_arch = "wasm32")]
+    {
+        Vec::new()
     }
-    out.sort();
-    out.dedup();
-    out
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut out: Vec<String> = Vec::new();
+        collect_packages(&crate::packages_root(), &mut out);
+        if let Some(local) = crate::local_packages_root() {
+            collect_packages(local, &mut out);
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 /// Every `ns/name/version/typst.toml` under `root`, as `@ns:name:version`.
+///
+/// Native only, with the package roots it walks: a browser tab has no package
+/// directory and no `std::fs` to read one with.
+#[cfg(not(target_arch = "wasm32"))]
 fn collect_packages(root: &std::path::Path, out: &mut Vec<String>) {
     let Ok(namespaces) = std::fs::read_dir(root) else {
         return;

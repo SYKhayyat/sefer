@@ -36,9 +36,11 @@ use crate::lang::commands::{
     bundled_italic_families, calls_with_name, families_with_italic, first_italic,
 };
 use crate::lang::prelude::{
-    assemble_source, grow_inline_reserve, inline_reserve_cm_sheet, main_source, package_resolvers,
-    prelude_source,
+    assemble_source, grow_inline_reserve, inline_reserve_cm_sheet, main_source, prelude_source,
 };
+// Native only, with the package roots it reads: the browser build has no disk.
+#[cfg(not(target_arch = "wasm32"))]
+use crate::lang::prelude::package_resolvers;
 use crate::{
     bodystream, named_arg, notemarks, page_ranges_for_export, pagelines, pagesvg, pagetext, parse,
     parse_page_spec, refusal_diagnostic, spec_refusal_diagnostic, spec_refusals_of, DocConfig,
@@ -196,8 +198,11 @@ pub(crate) fn engine_for(
     // carries with it can be shadowed by one. A `@local` root, if the shell set
     // one at startup, is a second resolver after it — see `package_resolvers`,
     // which is where the confinement argument lives.
-    for resolver in package_resolvers() {
-        builder = builder.add_file_resolver(resolver);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        for resolver in package_resolvers() {
+            builder = builder.add_file_resolver(resolver);
+        }
     }
     // Keep Typst's memoization cache alive across compiles instead of throwing it
     // away after each one. `typst-as-lib` defaults `comemo_evict_max_age` to
