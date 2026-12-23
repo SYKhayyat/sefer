@@ -191,6 +191,20 @@ What is kept is `personal/mefarshim.json` — yours, with no copy upstream, move
 aside rather than written over if it will not read. Which tabs were opened that
 way is the session's, with the rest of the workspace.
 
+**A set can also be chosen from the shelf's list.** `gedolah::available` groups
+the seforim the shelf places on a base into one `Class` per commentator, in
+printed order, and `gedolah::choose` keeps a chosen set of those keys for a
+shelf — a class with nothing on the current sefer included, named from another
+sefer the shelf has of his. The file is written before memory moves; columns of
+newly chosen classes that are missing are opened, and no column is shut. That
+is the list the register (#46) makes possible where keeping could previously
+only freeze the columns already open. Nothing in the window calls it yet.
+
+`gedolah::kept_profiles` lists every shelf that actually keeps classes, with
+its title and classes, for a surface that forgets one without a strip open.
+An empty entry in a hand-edited file is not a kept shelf — `Profiles::keeps`
+is the one answer — in the list, in `nearest` and in the view.
+
 **The word.** The issue says *desk*. That is taken: `Session::desks` are the
 arrangements a reader names, `שולחנות` in the window. So the code says
 `gedolah`, after the Mikraos Gedolos, and the window says *קבועים למדף* · *kept
@@ -206,8 +220,8 @@ for the shelf*.
   the Taz is kept as `דוד הלוי סגל` where the catalogue writes that. A reader
   thinks *the Taz*.
 - **A shelf with something kept can only be forgotten from a tab that shows
-  the strip** — a sefer with a mefaresh open beside it. There is no list of
-  every shelf that keeps something.
+  the strip** — a sefer with a mefaresh open beside it. The engine has the list
+  (`gedolah::kept_profiles`) but no surface shows it yet.
 - **The issue's fifth item is not touched**: nikud, te'amim, theme and fonts
   were already settings of the window; they are not settings of one tab.
 - **None of it has been opened in the shell.** The decisions are held by

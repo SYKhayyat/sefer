@@ -713,3 +713,260 @@ fn a_layer_that_will_not_take_the_write_keeps_nothing_and_says_so() {
     );
     assert_eq!(workspace.active_tab().unwrap().gedolah, None);
 }
+
+#[test]
+fn an_empty_profile_entry_is_not_shown_as_a_kept_shelf_or_a_kept_tab() {
+    let personal = personal("empty-view");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let mut building = Workspace::default();
+    let key = keep_by_hand(
+        &mut building,
+        &shelf,
+        &mut profiles,
+        YOREH_DEAH,
+        &[SHACH],
+        0,
+    );
+
+    let mut workspace = Workspace::default();
+    open(&mut workspace, &shelf, &profiles, YOREH_DEAH);
+    // What a hand edit or an older writer can leave behind under a shelf.
+    profiles.of.insert(key.clone(), Vec::new());
+
+    let view = GedolahView::of(workspace.active_tab().unwrap(), &shelf, &profiles)
+        .expect("the tab is still a gedolah");
+    assert_eq!(
+        view.kept.as_ref().map(|kept| kept.kept),
+        Some(false),
+        "a shelf with an empty entry is not a shelf that keeps classes"
+    );
+    let row = view
+        .shelves
+        .iter()
+        .find(|row| row.key == key)
+        .expect("the shelf the tab was opened from is above it");
+    assert!(!row.kept);
+    assert!(
+        gedolah::kept_profiles(&shelf, &profiles).is_empty(),
+        "and there is no kept profile to list"
+    );
+}
+
+#[test]
+fn every_shelf_that_keeps_classes_is_listed_with_its_title_and_classes() {
+    let personal = personal("kept-list");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let mut building = Workspace::default();
+    let shas = gedolah::shelves_above(&shelf, GEMARA)
+        .last()
+        .unwrap()
+        .clone();
+    let tanakh = gedolah::shelves_above(&shelf, CHUMASH)
+        .last()
+        .unwrap()
+        .clone();
+    assert_ne!(shas, tanakh);
+    for (base, columns, key) in [
+        (GEMARA, &[RASHI, TOSAFOT][..], &shas),
+        (CHUMASH, &["rashi-on-genesis"][..], &tanakh),
+    ] {
+        let pane = building.open(base, None);
+        for slug in columns {
+            beside(&mut building, pane, slug);
+        }
+        gedolah::keep(&mut building, &shelf, &mut profiles, key).expect("kept");
+    }
+    profiles.of.insert("שלך-9".to_string(), Vec::new());
+
+    let listed = gedolah::kept_profiles(&shelf, &profiles);
+    let keys: Vec<&str> = listed.iter().map(|row| row.key.as_str()).collect();
+    let mut expected = vec![shas.as_str(), tanakh.as_str()];
+    expected.sort_unstable();
+    assert_eq!(
+        keys, expected,
+        "in shelf key order, and only shelves that keep"
+    );
+    for row in &listed {
+        assert!(!row.title.is_empty(), "{} is named", row.key);
+    }
+    let row = |key: &str| {
+        listed
+            .iter()
+            .find(|row| row.key == key)
+            .expect("a listed shelf")
+    };
+    assert_eq!(
+        row(&shas).classes.len(),
+        2,
+        "the Shas profile keeps Rashi and Tosafot"
+    );
+    assert_eq!(
+        row(&tanakh).classes.len(),
+        1,
+        "the Tanakh profile keeps Rashi"
+    );
+    assert_eq!(row(&tanakh).classes[0].en_name.as_deref(), Some("Rashi"));
+}
+
+#[test]
+fn the_classes_a_sefer_offers_are_one_per_commentator_with_all_his_seforim_here() {
+    let personal = personal("available");
+    let shelf = shelf(&personal);
+    let offered = gedolah::available(&shelf, YOREH_DEAH);
+    let shach = girsa_hebrew::normalize("שבתי כהן");
+    let taz = girsa_hebrew::normalize("דוד הלוי סגל");
+    let by = |key: &str| {
+        offered
+            .iter()
+            .find(|class| class.key == key)
+            .unwrap_or_else(|| panic!("{key} is offered on Yoreh De'ah"))
+    };
+    assert_eq!(by(&shach).works, [SHACH]);
+    assert_eq!(by(&shach).name, "שבתי כהן");
+    assert_eq!(by(&taz).works, [TAZ_YD]);
+    assert_eq!(by(&taz).name, "דוד הלוי סגל");
+
+    // One class per commentator, and every named mefaresh on this sefer in
+    // exactly one of them.
+    let mut keys: Vec<&str> = offered.iter().map(|class| class.key.as_str()).collect();
+    let before = keys.len();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), before, "no commentator is two classes");
+    assert!(offered.iter().all(|class| !class.works.is_empty()));
+    let mut works: Vec<&str> = offered
+        .iter()
+        .flat_map(|class| class.works.iter().map(String::as_str))
+        .collect();
+    works.sort_unstable();
+    let mut standing: Vec<&str> = gedolah::standing_on(&shelf, YOREH_DEAH)
+        .iter()
+        .filter(|work| work.author.is_some())
+        .map(|work| work.slug.as_str())
+        .collect();
+    standing.sort_unstable();
+    assert_eq!(works, standing);
+}
+
+#[test]
+fn a_reader_can_choose_classes_from_the_shelfs_list_and_a_missing_one_stays_a_class() {
+    let personal = personal("choose-list");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let shach = girsa_hebrew::normalize("שבתי כהן");
+    let taz = girsa_hebrew::normalize("דוד הלוי סגל");
+
+    // Standing on Orach Chayim, which has the Taz and no Shach.
+    let mut workspace = Workspace::default();
+    let base = workspace.open(ORACH_CHAYIM, None);
+    let key = gedolah::shelves_above(&shelf, ORACH_CHAYIM)[0].clone();
+    let chosen = gedolah::choose(
+        &mut workspace,
+        &shelf,
+        &mut profiles,
+        &key,
+        &[shach.clone(), taz.clone()],
+    )
+    .expect("classes chosen");
+    assert_eq!(chosen.len(), 2);
+    assert_eq!(chosen[0].key, shach);
+    assert!(
+        chosen[0].works.is_empty(),
+        "the Shach has nothing on Orach Chayim"
+    );
+    assert_eq!(chosen[0].name, "שבתי כהן");
+    assert_eq!(chosen[1].works, [TAZ_OC]);
+
+    // The profile is written and read back with both classes, the absent one
+    // included, and the tab is a gedolah of them.
+    let (back, trouble) = Profiles::load(&personal);
+    assert_eq!(trouble, None);
+    assert_eq!(back, profiles);
+    assert_eq!(profiles.of[&key].len(), 2);
+    assert_eq!(profiles.of[&key][0].class, shach);
+    let tab = workspace.active_tab().unwrap();
+    let gedolah = tab.gedolah.as_ref().expect("the tab is a gedolah");
+    assert_eq!((gedolah.base, gedolah.shelf.as_str()), (base, key.as_str()));
+    assert_eq!(tab.standing(&gedolah.classes[0]), Standing::Absent);
+    assert_eq!(tab.standing(&gedolah.classes[1]), Standing::Open);
+    assert_eq!(columns(&workspace), [ORACH_CHAYIM, TAZ_OC]);
+
+    // Choosing only the Shach now keeps only the Shach — and does not shut the
+    // Taz column a reader may still be reading.
+    let again = gedolah::choose(
+        &mut workspace,
+        &shelf,
+        &mut profiles,
+        &key,
+        &[shach.clone()],
+    )
+    .expect("chosen again");
+    assert_eq!(again.len(), 1);
+    assert_eq!(profiles.of[&key].len(), 1);
+    assert_eq!(profiles.of[&key][0].class, shach);
+    assert_eq!(
+        columns(&workspace),
+        [ORACH_CHAYIM, TAZ_OC],
+        "unchoosing a class shuts no column"
+    );
+}
+
+#[test]
+fn choosing_classes_refuses_a_wrong_shelf_an_unknown_class_and_a_layer_that_will_not_take_it() {
+    let personal = personal("choose-refuse");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let mut workspace = Workspace::default();
+    workspace.open(ORACH_CHAYIM, None);
+    let key = gedolah::shelves_above(&shelf, ORACH_CHAYIM)[0].clone();
+    let taz = girsa_hebrew::normalize("דוד הלוי סגל");
+
+    let said = gedolah::choose(&mut workspace, &shelf, &mut profiles, &key, &[])
+        .expect_err("nothing chosen");
+    assert!(said.starts_with("nothing-to-keep:"), "{said}");
+
+    let said = gedolah::choose(
+        &mut workspace,
+        &shelf,
+        &mut profiles,
+        &key,
+        &["no-such-commentator".to_string()],
+    )
+    .expect_err("unknown class");
+    assert!(said.starts_with("no-such:"), "{said}");
+
+    let tanakh = gedolah::shelves_above(&shelf, CHUMASH)
+        .last()
+        .unwrap()
+        .clone();
+    let said = gedolah::choose(
+        &mut workspace,
+        &shelf,
+        &mut profiles,
+        &tanakh,
+        std::slice::from_ref(&taz),
+    )
+    .expect_err("wrong shelf");
+    assert!(said.starts_with("no-such:"), "{said}");
+    assert_eq!(profiles, Profiles::default(), "and nothing was written");
+
+    // A directory where the file should be: the write cannot land.
+    std::fs::create_dir_all(gedolah::path_in(&personal)).unwrap();
+    let said = gedolah::choose(
+        &mut workspace,
+        &shelf,
+        &mut profiles,
+        &key,
+        std::slice::from_ref(&taz),
+    )
+    .expect_err("read-only");
+    assert!(said.starts_with("read-only:"), "{said}");
+    assert_eq!(
+        profiles,
+        Profiles::default(),
+        "nothing kept in memory either"
+    );
+    assert_eq!(workspace.active_tab().unwrap().gedolah, None);
+}

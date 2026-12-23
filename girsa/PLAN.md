@@ -165,6 +165,10 @@ not as work to pick up.
   column with nothing on *this line* stays put and dims.
   A tab keeps its own copy of what it was opened with, and a sefer already open
   is gone to rather than re-opened with columns the reader shut.
+  The engine can also offer the classes a base carries (`gedolah::available`)
+  and keep a chosen set from that list (`gedolah::choose`), including a class
+  with nothing on this sefer, and list every shelf that keeps classes
+  (`gedolah::kept_profiles`); no window surface calls either yet.
   Four mutation-table rows, each broken by hand and seen red; the window half
   is held in a browser against a pretend shell, and seven of those checks go
   red with the strip and the pane broken.
