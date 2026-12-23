@@ -69,8 +69,7 @@ pub(crate) fn set_look(
     // which is what B27 is about.
     state.session.look = look;
     state.session.sane();
-    state.save();
-    Ok(())
+    state.try_save()
 }
 
 /// Rebind one shortcut, or put it back (B13).
@@ -97,7 +96,7 @@ pub(crate) fn bind_key(
             format!("{to} is not a key combination"),
         ));
     }
-    state.save();
+    state.try_save()?;
     let bound = girsa_app::keys::Bound::of(&state.session.keys);
     Ok(girsa_app::keys::ACTIONS
         .iter()
@@ -134,8 +133,7 @@ pub(crate) fn set_language(
 ) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.language = language;
-    state.save();
-    Ok(())
+    state.try_save()
 }
 
 /// What language the **window** speaks — as against what the seforim are called.
@@ -153,8 +151,7 @@ pub(crate) fn set_interface(
 ) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.interface = language;
-    state.save();
-    Ok(())
+    state.try_save()
 }
 
 #[tauri::command(async)]
@@ -166,8 +163,7 @@ pub(crate) fn set_text_size(shared: tauri::State<'_, Shared>, percent: u16) -> R
     // window and again in the command."*
     state.session.text_size = percent;
     state.session.sane();
-    state.save();
-    Ok(())
+    state.try_save()
 }
 
 /// The same, for the mefarshim beside the daf.
@@ -187,6 +183,5 @@ pub(crate) fn set_mefarshim_size(
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.mefarshim_size = percent;
     state.session.sane();
-    state.save();
-    Ok(())
+    state.try_save()
 }
