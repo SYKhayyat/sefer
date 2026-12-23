@@ -316,7 +316,12 @@ impl Bar {
     /// `None` when there is no lexicon, which is a shelf that has not been
     /// imported — and Citation mode then refuses **with the reason** rather
     /// than resolving nothing and looking like an empty library.
-    fn citations(&self) -> Option<&Citations> {
+    ///
+    /// Public because the search box is not the only asker: the loopback's
+    /// `/resolve` errand resolves a typed reference with this same resolver, so
+    /// *which place is this* has one answer and not two.
+    #[must_use]
+    pub fn citations(&self) -> Option<&Citations> {
         self.citations
             .get_or_init(|| Citations::open(&self.root, self.personal.as_deref()).ok())
             .as_ref()

@@ -64,9 +64,10 @@ use std::sync::{Arc, Mutex};
 use girsa_corpus::import::{self, Segment};
 use girsa_corpus::index::{Run, WorkSegments};
 use girsa_corpus::sections::Sections;
+use girsa_corpus::work::Work;
 use girsa_ref::lexicon::Lexicon;
 use girsa_ref::resolve::{resolve_in_context, resolve_labels_as_names, Context, Resolution};
-use girsa_ref::{Level, Ref};
+use girsa_ref::{Address, Level, Ref};
 
 /// How many spellings are offered when nothing resolved.
 ///
@@ -184,6 +185,39 @@ impl Landing {
             n => format!("{} could be {n} places", self.typed),
         }
     }
+}
+
+/// An address with no title around it — `2a`, `ב.`, `1:2` — when the line is
+/// exactly that and nothing else.
+///
+/// Every level has to be numbered: a single word is an address level to
+/// [`girsa_ref::Address::parse`] because it may be a section's name, and a bare
+/// word is a search for a word and not a question about a place.
+fn bare_address(typed: &str) -> Option<Address> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed.split_whitespace().count() != 1 {
+        return None;
+    }
+    let address = Address::parse(typed)?;
+    address
+        .levels()
+        .iter()
+        .all(Level::is_numbered)
+        .then_some(address)
+}
+
+/// The works a root's catalogue lists, in the order they were written.
+///
+/// A root with no catalogue is no works rather than an error: the list this
+/// feeds is the choices offered beside a real answer ([`Citations::look_up`]),
+/// and a shelf that cannot say what is on it has still answered the citation.
+fn works_under(root: &Path) -> Vec<Work> {
+    let Ok(body) = std::fs::read_to_string(root.join("works/index.jsonl")) else {
+        return Vec::new();
+    };
+    body.lines()
+        .filter_map(|line| serde_json::from_str::<Work>(line).ok())
+        .collect()
 }
 
 /// The citation bar: a lexicon, and the shelf to check it against.
@@ -409,6 +443,51 @@ impl Citations {
             .take(limit)
             .cloned()
             .collect())
+    }
+
+    /// The works a bare daf could be in — *2a* asks *which masechet?*
+    ///
+    /// Empty unless the line is an address and nothing else: `2a` or `ב.` is a
+    /// daf with no sefer named, while `ברכות ב א` names one and has already
+    /// been resolved by [`Citations::look_up`]. Then, as the daf that was typed,
+    /// every work on the shelf whose schema says its address begins with a daf.
+    ///
+    /// **Whether that daf exists in each work is not asked here.** Reading every
+    /// masechet's segment index to answer *which masechet* would be a wait
+    /// nobody has agreed to, and a work offered that lacks the daf is refused
+    /// when it is chosen — with *the sefer is here and the address is not*,
+    /// never opened at the nearest thing.
+    ///
+    /// Commentaries are left out: a bare daf is a masechet, and a mefaresh is
+    /// read beside one whose name is already a candidate.
+    #[must_use]
+    pub fn bare_daf(&self, typed: &str) -> Vec<Ref> {
+        let Some(address) = bare_address(typed) else {
+            return Vec::new();
+        };
+        let Some(first) = address.levels().first() else {
+            return Vec::new();
+        };
+        if girsa_ref::daf::parse(first.as_str()).is_none() {
+            return Vec::new();
+        }
+        let mut works = works_under(&self.root);
+        if let Some(personal) = &self.personal {
+            works.extend(works_under(personal));
+        }
+        works
+            .iter()
+            .filter(|work| work.commentary_on.is_empty())
+            .filter(|work| {
+                work.he_sections
+                    .first()
+                    .is_some_and(|name| name.as_str() == "דף")
+            })
+            .map(|work| {
+                let path: Vec<String> = work.slug.split('/').map(str::to_string).collect();
+                Ref::point(path, address.clone())
+            })
+            .collect()
     }
 
     /// One work's addresses, read back once.
