@@ -210,7 +210,10 @@ export class YoursView {
           return await this.drawFixes();
       }
     } catch (e) {
-      sayTrouble(this.note, e);
+      // A failure from a draw a newer one has already replaced is as stale as
+      // a result: it wrote its error sentence over the drawer the reader had
+      // just switched to.
+      if (this.live?.current()) sayTrouble(this.note, e);
     }
   }
 

@@ -344,4 +344,17 @@ export async function run() {
     ),
     true,
   );
+
+  // ------------------------- a dead drawer's failure does not paint over the new
+  //
+  // The own-layer drawer takes a ticket per draw and its row helpers honour it,
+  // but its `catch` wrote the error sentence straight into the note — so a slow
+  // drawer that failed after the reader switched tabs put its refusal over the
+  // tab that had loaded fine.
+  const yours = files.find(([f]) => f === "yoursview.ts")?.[1] ?? "";
+  ok("the own-layer drawer is where this guard looks", yours.length > 0);
+  ok(
+    "its failure is shown only while that draw still owns the drawer",
+    /if \(this\.live\?\.current\(\)\) sayTrouble\(this\.note, e\);/.test(yours),
+  );
 }
