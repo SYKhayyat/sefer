@@ -1162,6 +1162,30 @@ export interface CommentatorDoubt {
   to: string | null;
 }
 
+/** What the shelf's `biographies.json` says of one person (#52) —
+ * `girsa_corpus::biography::Answer`. Four states, and none of the three
+ * nothings is an empty text. */
+export type BiographyAnswer =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | { state: "silent"; version: string; people: number }
+  | { state: "told"; name: string; text: string; source: string; version: string };
+
+/** Where one person was, from `places.json` (#46) — `girsa_corpus::places::Answer`.
+ * `coordinates` is absent unless the file gave both. */
+export type PlaceAnswer =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | { state: "silent"; version: string; people: number }
+  | {
+      state: "told";
+      name: string;
+      place: string;
+      coordinates?: { latitude: number; longitude: number };
+      source: string;
+      version: string;
+    };
+
 /** One commentator in the timeline (#46) — `view::CommentatorRow`. */
 export interface CommentatorRow {
   key: string;
@@ -1173,6 +1197,10 @@ export interface CommentatorRow {
   works: number;
   on: CommentatorOn[];
   doubted: CommentatorDoubt[];
+  /** What is written of him, with the source and edition (#52). */
+  biography: BiographyAnswer;
+  /** Where the file places him, coordinates optional (#46). */
+  place: PlaceAnswer;
 }
 
 /** The register, in chronological order, as the timeline panel draws it (#46) —

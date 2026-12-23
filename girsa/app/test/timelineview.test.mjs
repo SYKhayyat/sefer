@@ -28,6 +28,8 @@ function row(extra = {}) {
       { slug: "torah/genesis", he_title: "בראשית", en_title: "Genesis" },
     ],
     doubted: [],
+    biography: { state: "no_file" },
+    place: { state: "no_file" },
     ...extra,
   };
 }
