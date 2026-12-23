@@ -1815,7 +1815,7 @@ impl GedolahView {
         let row = |key: &str| GedolahShelf {
             key: key.to_string(),
             title: crate::taxonomy::shelf_title(key, shelf.arrangement(), shelf.shipped()),
-            kept: profiles.of.contains_key(key),
+            kept: profiles.keeps(key),
         };
         let mut classes: Vec<GedolahClass> = tab
             .gedolah

@@ -713,3 +713,99 @@ fn a_layer_that_will_not_take_the_write_keeps_nothing_and_says_so() {
     );
     assert_eq!(workspace.active_tab().unwrap().gedolah, None);
 }
+
+#[test]
+fn an_empty_profile_entry_is_not_shown_as_a_kept_shelf_or_a_kept_tab() {
+    let personal = personal("empty-view");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let mut building = Workspace::default();
+    let key = keep_by_hand(
+        &mut building,
+        &shelf,
+        &mut profiles,
+        YOREH_DEAH,
+        &[SHACH],
+        0,
+    );
+
+    let mut workspace = Workspace::default();
+    open(&mut workspace, &shelf, &profiles, YOREH_DEAH);
+    // What a hand edit or an older writer can leave behind under a shelf.
+    profiles.of.insert(key.clone(), Vec::new());
+
+    let view = GedolahView::of(workspace.active_tab().unwrap(), &shelf, &profiles)
+        .expect("the tab is still a gedolah");
+    assert_eq!(
+        view.kept.as_ref().map(|kept| kept.kept),
+        Some(false),
+        "a shelf with an empty entry is not a shelf that keeps classes"
+    );
+    let row = view
+        .shelves
+        .iter()
+        .find(|row| row.key == key)
+        .expect("the shelf the tab was opened from is above it");
+    assert!(!row.kept);
+    assert!(
+        gedolah::kept_profiles(&shelf, &profiles).is_empty(),
+        "and there is no kept profile to list"
+    );
+}
+
+#[test]
+fn every_shelf_that_keeps_classes_is_listed_with_its_title_and_classes() {
+    let personal = personal("kept-list");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let mut building = Workspace::default();
+    let shas = gedolah::shelves_above(&shelf, GEMARA)
+        .last()
+        .unwrap()
+        .clone();
+    let tanakh = gedolah::shelves_above(&shelf, CHUMASH)
+        .last()
+        .unwrap()
+        .clone();
+    assert_ne!(shas, tanakh);
+    for (base, columns, key) in [
+        (GEMARA, &[RASHI, TOSAFOT][..], &shas),
+        (CHUMASH, &["rashi-on-genesis"][..], &tanakh),
+    ] {
+        let pane = building.open(base, None);
+        for slug in columns {
+            beside(&mut building, pane, slug);
+        }
+        gedolah::keep(&mut building, &shelf, &mut profiles, key).expect("kept");
+    }
+    profiles.of.insert("שלך-9".to_string(), Vec::new());
+
+    let listed = gedolah::kept_profiles(&shelf, &profiles);
+    let keys: Vec<&str> = listed.iter().map(|row| row.key.as_str()).collect();
+    let mut expected = vec![shas.as_str(), tanakh.as_str()];
+    expected.sort_unstable();
+    assert_eq!(
+        keys, expected,
+        "in shelf key order, and only shelves that keep"
+    );
+    for row in &listed {
+        assert!(!row.title.is_empty(), "{} is named", row.key);
+    }
+    let row = |key: &str| {
+        listed
+            .iter()
+            .find(|row| row.key == key)
+            .expect("a listed shelf")
+    };
+    assert_eq!(
+        row(&shas).classes.len(),
+        2,
+        "the Shas profile keeps Rashi and Tosafot"
+    );
+    assert_eq!(
+        row(&tanakh).classes.len(),
+        1,
+        "the Tanakh profile keeps Rashi"
+    );
+    assert_eq!(row(&tanakh).classes[0].en_name.as_deref(), Some("Rashi"));
+}

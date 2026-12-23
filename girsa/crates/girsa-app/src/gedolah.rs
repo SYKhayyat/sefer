@@ -83,6 +83,16 @@ pub struct Profiles {
     pub of: BTreeMap<String, Vec<Kept>>,
 }
 
+/// One shelf that keeps classes, with what it keeps — a row of the list every
+/// profile can be seen and forgotten from without a tab showing a strip open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct KeptProfile {
+    pub key: String,
+    /// What the bookcase calls it, by [`crate::taxonomy::shelf_title`].
+    pub title: String,
+    pub classes: Vec<Kept>,
+}
+
 /// Where they live under a personal layer.
 #[must_use]
 pub fn path_in(personal: &Path) -> PathBuf {
@@ -153,9 +163,22 @@ impl Profiles {
         }
     }
 
-    /// Stop keeping anything for a shelf. Answers whether there was anything.
+    /// Stop keeping anything for a shelf. Answers whether there was anything
+    /// kept — an empty entry left by a hand edit or an older writer is removed
+    /// and does not count as something kept.
     pub fn forget(&mut self, shelf: &str) -> bool {
-        self.of.remove(shelf).is_some()
+        self.of.remove(shelf).is_some_and(|kept| !kept.is_empty())
+    }
+
+    /// Whether this shelf actually keeps any classes.
+    ///
+    /// An empty entry in a hand-edited file is not a shelf that kept none; it
+    /// is no entry at all, which is why [`Self::nearest`] and
+    /// [`Self::kept_shelves`] both skip it. A surface that reads the map
+    /// directly needs the same answer, and this is it.
+    #[must_use]
+    pub fn keeps(&self, shelf: &str) -> bool {
+        self.of.get(shelf).is_some_and(|kept| !kept.is_empty())
     }
 
     /// The classes that apply on a sefer whose shelves, nearest first, are
@@ -189,6 +212,25 @@ impl Profiles {
             .map(|(key, _)| key.as_str())
             .collect()
     }
+}
+
+/// Every shelf that keeps classes, with its title and what it keeps, in shelf
+/// key order — the engine's answer to *list every profile*.
+///
+/// [`Profiles::kept_shelves`] gives the keys; a surface that forgets a shelf
+/// without having its sefer open needs the title and the classes too, and both
+/// are worked out here rather than in the window.
+#[must_use]
+pub fn kept_profiles(shelf: &Shelf, profiles: &Profiles) -> Vec<KeptProfile> {
+    profiles
+        .kept_shelves()
+        .into_iter()
+        .map(|key| KeptProfile {
+            key: key.to_string(),
+            title: crate::taxonomy::shelf_title(key, shelf.arrangement(), shelf.shipped()),
+            classes: profiles.of.get(key).cloned().unwrap_or_default(),
+        })
+        .collect()
 }
 
 /// The shelves a sefer stands on, nearest first: its own, then each one that
@@ -561,6 +603,20 @@ mod tests {
         assert_eq!(shelf, "Talmud/Bavli");
         assert_eq!(classes, [kept("rashi")]);
         assert_eq!(profiles.kept_shelves(), ["Talmud/Bavli"]);
+    }
+
+    #[test]
+    fn an_empty_entry_is_not_a_shelf_that_keeps_anything() {
+        let mut profiles = Profiles::default();
+        profiles.of.insert("Tanakh".to_string(), Vec::new());
+        assert!(!profiles.keeps("Tanakh"));
+        assert!(!profiles.keeps("Talmud/Bavli"));
+        assert_eq!(profiles.kept_shelves(), Vec::<&str>::new());
+        assert!(!profiles.forget("Tanakh"), "an empty entry is nothing kept");
+        assert!(
+            !profiles.of.contains_key("Tanakh"),
+            "and forgetting removes the empty entry"
+        );
     }
 
     #[test]
