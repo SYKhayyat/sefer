@@ -270,6 +270,8 @@ pub(crate) fn link_repair(
                 .ok_or_else(|| refuse(Code::NoSuch, format!("no such link type: {name}")))?;
             repairs.retype_named(&edge, edge_type, &who)
         }
+        // Takes back what was said about the edge; on a link the reader drew
+        // it leaves the drawing standing (`undraw` is the separate path).
         "undo" => {
             return repairs
                 .undo_named(&edge)

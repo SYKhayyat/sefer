@@ -140,7 +140,7 @@ impl Row {
 ///
 /// # Running it twice
 ///
-/// A run is bounded by the buffer, not by the graph: `flush` is called many
+/// A run is bounded by the buffer, not by the graph: `spill` is called many
 /// times per import, so a shard is written to more than once and cannot simply
 /// be truncated each time. But a **new** `Writer` is a new run, and appending to
 /// what the last run left would silently double every edge — a link graph twice
@@ -149,6 +149,13 @@ impl Row {
 /// So each shard is truncated the first time *this* writer touches it and
 /// appended to afterwards. Re-running the import is then the same as running it
 /// once, which is what "a command someone else can run" has to mean.
+///
+/// # A stopped run leaves the old shards standing (F19)
+///
+/// Every shard is written to a `.part` file beside it and moved over the real
+/// `edges.jsonl` only when [`Writer::flush`] publishes, so a run stopped after
+/// any number of spills leaves the old graph whole under its own names. See
+/// [`crate::shards`].
 #[derive(Debug, Default)]
 pub struct Writer {
     /// The buffer, the count and the truncate-once flag — which
@@ -182,14 +189,28 @@ impl Writer {
         self.shards.buffered_bytes()
     }
 
-    /// Write everything held to disk and forget it.
+    /// Write everything held into each work's `.part` file beside its shard,
+    /// leaving every real shard as it was.
+    ///
+    /// Call this between batches during a run, and [`Writer::flush`] once at
+    /// the end to move the finished shards into place.
+    ///
+    /// # Errors
+    ///
+    /// If a `.part` file cannot be created or written to.
+    pub fn spill(&mut self, root: &Path) -> Result<(), std::io::Error> {
+        self.shards.spill(root, edges_path)
+    }
+
+    /// Publish every shard this run has written, atomically replacing the old
+    /// file with the new one and spilling whatever is still buffered first.
     ///
     /// The first flush that touches a work **replaces** that work's shard; every
     /// flush after it in the same run appends. See the note on [`Writer`].
     ///
     /// # Errors
     ///
-    /// If a shard cannot be created or written to.
+    /// If a `.part` file cannot be created or written to, or a rename fails.
     pub fn flush(&mut self, root: &Path) -> Result<(), std::io::Error> {
         self.shards.flush(root, edges_path)
     }
@@ -540,6 +561,33 @@ mod tests {
             back.len(),
             2,
             "the second run replaced the first, and its own two flushes both landed"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_run_stopped_after_a_spill_leaves_the_old_shard_whole() {
+        // F19 at the writer's own door: a mid-run spill writes beside the
+        // shard, so a run that dies before its final flush leaves the graph a
+        // reader was reading as it was.
+        let dir = std::env::temp_dir().join("girsa-link-store-spill");
+        let _ = fs::remove_dir_all(&dir);
+
+        let mut old = Writer::default();
+        old.push(&edge());
+        old.flush(&dir).expect("the old graph is written");
+        let path = edges_path(&dir, "mishnah/berakhot");
+        let before = fs::read(&path).expect("reads the old shard");
+
+        let mut stopped = Writer::default();
+        stopped.push(&edge());
+        stopped.spill(&dir).expect("spills beside the shard");
+        // No flush: this is the stopped run.
+        drop(stopped);
+        assert_eq!(
+            fs::read(&path).expect("reads the shard"),
+            before,
+            "a spill must not replace the shard under its own name"
         );
         let _ = fs::remove_dir_all(&dir);
     }

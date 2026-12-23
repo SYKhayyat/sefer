@@ -211,6 +211,72 @@ fn a_link_you_draw_shows_up_beside_the_shipped_ones() {
 }
 
 #[test]
+fn undoing_the_rejection_of_a_link_i_drew_leaves_it_on_the_line() {
+    // The panel's "Undo the rejection" on a drawn link calls `undo_named`.
+    // That must take back the verdict and leave the drawn link standing;
+    // undrawing is a separate, explicit path.
+    let root = corpus();
+    let mut shelf = Shelf::open(root, &scratch("drawn-rejected")).expect("the shelf opens");
+    let at = first_mishnah(&shelf);
+    let elsewhere = shelf
+        .read(RAMBAM)
+        .expect("the Rambam is on the shelf")
+        .segments
+        .first()
+        .map(|s| s.id.clone())
+        .expect("it has segments");
+    let from = girsa_link::Anchor::point(at.clone());
+    let to = girsa_link::Anchor::point(elsewhere);
+    shelf
+        .repairs_mut()
+        .draw(from.clone(), to.clone(), EdgeType::Codifies, "the test")
+        .expect("draws");
+
+    let name = girsa_app::touching(&shelf, shelf.repairs(), &standing(&shelf, &at))
+        .links
+        .into_iter()
+        .find(|link| link.repaired.mine)
+        .map(|link| girsa_link::repair::name_of(&link.repaired.edge))
+        .expect("the drawn link is on the line");
+    shelf
+        .repairs_mut()
+        .judge_named(&name, Verdict::Rejected, "the test")
+        .expect("rejects the drawn link");
+    assert!(
+        girsa_app::touching(&shelf, shelf.repairs(), &standing(&shelf, &at))
+            .links
+            .iter()
+            .find(|link| link.repaired.mine)
+            .is_some_and(|link| link.repaired.rejected),
+        "the premise: the drawn link is rejected"
+    );
+
+    assert!(
+        shelf.repairs_mut().undo_named(&name).expect("undoes"),
+        "the rejection is taken back"
+    );
+    let touching = girsa_app::touching(&shelf, shelf.repairs(), &standing(&shelf, &at));
+    let mine = touching
+        .links
+        .iter()
+        .find(|link| link.repaired.mine)
+        .expect("the drawn link is still there after undoing the rejection");
+    assert!(!mine.repaired.rejected);
+    assert_eq!(mine.repaired.edge.to, to);
+    assert_eq!(mine.repaired.edge.from, from);
+
+    // Undrawing is what removes it.
+    assert!(shelf.repairs_mut().undraw(&from, &to).expect("undraws"));
+    assert!(
+        girsa_app::touching(&shelf, shelf.repairs(), &standing(&shelf, &at))
+            .links
+            .iter()
+            .all(|link| !link.repaired.mine),
+        "and the drawing is gone"
+    );
+}
+
+#[test]
 fn a_pin_on_a_link_the_reader_drew_survives_reopening_the_shelf() {
     // F22. Draw a link, pin it on words of the line, open the shelf again. The
     // row's span is those words, and `touching_words` asked about other words

@@ -175,7 +175,7 @@ fn main() -> std::process::ExitCode {
         }
         done += 1;
         if inbound.buffered_bytes() >= FLUSH_BYTES {
-            if let Err(e) = inbound.flush(&root) {
+            if let Err(e) = inbound.spill(&root) {
                 eprintln!("cannot write: {e}");
                 return std::process::ExitCode::FAILURE;
             }
@@ -184,6 +184,10 @@ fn main() -> std::process::ExitCode {
             eprint!("\r  {done}/{} shards, {edges} edges", shards.len());
         }
     }
+    // The final flush publishes every `.part` cache file over its old one and
+    // only then writes `inbound.built`, so a run stopped anywhere above leaves
+    // the old cache (if any) and its marker untouched rather than a short one
+    // marked built.
     if let Err(e) = inbound.flush(&root) {
         eprintln!("cannot write: {e}");
         return std::process::ExitCode::FAILURE;

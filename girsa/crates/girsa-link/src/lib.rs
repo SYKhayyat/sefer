@@ -116,6 +116,18 @@ pub fn invalidate_derived(root: &Path) -> std::io::Result<Invalidated> {
                     std::fs::remove_file(&path)?;
                     said.masks += 1;
                 }
+                // A run stopped between its first spill and its publish leaves
+                // its beside files here. They were never the graph; take them
+                // with the caches the run invalidated.
+                Some(
+                    "edges.jsonl.part"
+                    | "inbound.jsonl.part"
+                    | "inbound.landing.part"
+                    | "touching.bits.part"
+                    | "unsettled.jsonl.part",
+                ) => {
+                    std::fs::remove_file(&path)?;
+                }
                 _ => {}
             }
         }
@@ -611,6 +623,9 @@ mod tests {
         let other = links.join("mishnah-berurah");
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("touching.bits"), "x\n").unwrap();
+        // A stopped run's beside file is removed with the caches it was
+        // written against.
+        std::fs::write(work.join("edges.jsonl.part"), "x\n").unwrap();
         std::fs::write(links.join("inbound.built"), "GENERATED\n").unwrap();
         std::fs::write(links.join("companions.jsonl"), "# table\n").unwrap();
         std::fs::write(links.join("unsettled.jsonl"), "{\"q\":1}\n").unwrap();
@@ -629,6 +644,7 @@ mod tests {
         );
         assert!(!work.join("inbound.jsonl").exists());
         assert!(!work.join("inbound.landing").exists());
+        assert!(!work.join("edges.jsonl.part").exists());
         assert!(!other.join("touching.bits").exists());
         assert!(!links.join("inbound.built").exists());
         assert!(!links.join("companions.jsonl").exists());
