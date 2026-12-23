@@ -16,12 +16,10 @@ use girsa_app::view::{
     AtRow, ConcordanceRow, HitRow, LandingRow, NearMissRow, OfferRow, PlaceRow, SaidRow,
     UnpricedRow,
 };
-use girsa_note::Member;
 use girsa_search::bar::{Answer, Bar};
 use girsa_search::chips::{Chip, Chips};
 use girsa_search::facets::{self, Dimension, Facets, Row};
 use girsa_search::index::{Paging, SearchIndex};
-use girsa_search::scope::Asked;
 use serde::Serialize;
 
 use crate::{Shared, State};
@@ -911,37 +909,23 @@ pub(crate) fn find_scope_folder(
         } else {
             folder.title.clone()
         };
-        let key = format!("folder:{}", folder.name);
-        let slugs: Vec<String> = {
+        // The rule — which members are seforim, which are not on the shelf
+        // and what a tick or an untick does to the scope — is
+        // `girsa_search::scope::Scope::with_folder`, the same one the MCP
+        // `search` tool narrows by, so the two surfaces cannot disagree.
+        let scope = {
             let shelf = state.shelf()?;
-            folder
-                .members
-                .iter()
-                .filter_map(|member| match member {
-                    Member::Work(slug) => Some(slug.clone()),
-                    Member::Place(at) => Some(at.work().to_string()),
-                    Member::Query(_) => None,
-                })
-                .filter(|slug| shelf.work(slug).is_some())
-                .collect()
+            state
+                .chips
+                .scope
+                .clone()
+                .with_folder(&folder, &title, on, |slug| shelf.work(slug).is_some())
         };
-        if slugs.is_empty() {
+        let Some(scope) = scope else {
             return Err(refuse(
                 Code::NoSuch,
                 format!("folder {name} has no seforim on the shelf"),
             ));
-        }
-        let asked = Asked::Which;
-        let mut scope = state.chips.scope.clone();
-        let was_in = scope.holds(asked, &key);
-        let was_out = scope.refuses(asked, &key);
-        scope.drop_key(asked, &key);
-        let picked = scope.any_picked(asked);
-        scope = match (on, was_in, was_out, picked) {
-            (true, _, true, false) => scope,
-            (true, ..) => scope.only_by(asked, &key, slugs, &title),
-            (false, true, ..) => scope,
-            (false, ..) => scope.without_by(asked, &key, slugs, &title),
         };
         state.chips.scope = scope;
     }

@@ -33,6 +33,52 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use girsa_link::EdgeType;
 
+/// The scope key of a folder row: `folder:<name>` (F4).
+///
+/// One function for the spelling, so the ticked row, the step it puts in and
+/// the untick that takes it back cannot disagree — the window's own
+/// `folderKey` and the `find_scope_folder` command both spell it this way.
+#[must_use]
+pub fn folder_key(name: &str) -> String {
+    format!("folder:{name}")
+}
+
+/// The seforim one of the reader's folders names, for narrowing a search to it
+/// (F4, G5).
+///
+/// A folder holds three kinds of member and only two of them are a sefer: a
+/// whole sefer (`work:`) is kept, a place is reduced to the sefer it stands in,
+/// and a saved query is not a sefer and not a scope. Only seforim **on the
+/// shelf** are returned — a slug the shelf does not know would narrow the
+/// search to nothing and read as a scope with an answer of zero. The order is
+/// the folder's own (a chaburah is a sequence) with a sefer named twice
+/// returned once.
+///
+/// `None` when the folder names no sefer on the shelf: there is no step to make.
+#[must_use]
+pub fn folder_seforim(
+    folder: &girsa_note::Collection,
+    on_shelf: impl Fn(&str) -> bool,
+) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for member in &folder.members {
+        let slug = match member {
+            girsa_note::Member::Work(slug) => slug.clone(),
+            girsa_note::Member::Place(at) => at.work().to_string(),
+            girsa_note::Member::Query(_) => continue,
+        };
+        if !on_shelf(&slug) || out.iter().any(|kept| kept == &slug) {
+            continue;
+        }
+        out.push(slug);
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
 /// Which question a step answers.
 ///
 /// # Why a step has to know this
@@ -339,6 +385,51 @@ impl Scope {
         grouped.into_values().collect()
     }
 
+    /// Narrow to the seforim one of the reader's folders names, or take that
+    /// narrowing back (F4, G5): *search this folder*.
+    ///
+    /// `on` is what the box reads after the click, not what was clicked — the
+    /// same contract [`Scope::only_by`]'s callers use for a shelf row:
+    ///
+    /// - ticking narrows to the seforim [`folder_seforim`] finds, under
+    ///   `title` (the folder's own name for the row);
+    /// - unticking a ticked folder drops the step it put in, and only that
+    ///   step;
+    /// - unticking a folder that was only ruled out, with nothing else picked,
+    ///   brings the whole shelf back in;
+    /// - unticking it with other seforim picked rules this folder out.
+    ///
+    /// The step answers [`Asked::Which`] and is keyed by [`folder_key`], so a
+    /// folder narrows the same question a shelf or sefer row does and unticking
+    /// the row takes back this step and no other.
+    ///
+    /// `None` when the folder names no sefer on the shelf: a step that admits
+    /// nothing would turn every search after it into `0 found` under a
+    /// reasonable-looking chip. The caller says so; this does not add a clause.
+    #[must_use]
+    pub fn with_folder(
+        self,
+        folder: &girsa_note::Collection,
+        title: &str,
+        on: bool,
+        on_shelf: impl Fn(&str) -> bool,
+    ) -> Option<Self> {
+        let key = folder_key(&folder.name);
+        let asked = Asked::Which;
+        let slugs = folder_seforim(folder, on_shelf)?;
+        let was_in = self.holds(asked, &key);
+        let was_out = self.refuses(asked, &key);
+        let mut scope = self;
+        scope.drop_key(asked, &key);
+        let picked = scope.any_picked(asked);
+        Some(match (on, was_in, was_out, picked) {
+            (true, _, true, false) => scope,
+            (true, ..) => scope.only_by(asked, &key, slugs, title),
+            (false, true, ..) => scope,
+            (false, ..) => scope.without_by(asked, &key, slugs, title),
+        })
+    }
+
     /// The seforim this scope actually admits — the clauses, intersected.
     ///
     /// What a caller needs when it has to *read* the seforim rather than search
@@ -568,6 +659,88 @@ mod tests {
         // chip that looked reasonable.
         let scope = Scope::everything().only(Vec::new(), "מדף ריק");
         assert!(scope.is_everything());
+    }
+
+    /// A folder with a sefer, a place, a saved query and a stale slug in it.
+    fn folder_of(reader: &str) -> girsa_note::Collection {
+        use girsa_corpus::segment::{Ordinal, SegmentId};
+        use girsa_note::Member;
+        let mut folder = girsa_note::Collection::new("thursday", reader);
+        folder.put(Member::Work("a".to_string()));
+        folder.put(Member::Place(SegmentId::new(
+            "b".to_string(),
+            vec!["1".to_string()],
+            Ordinal::root(1),
+        )));
+        folder.put(Member::Query("מאימתי".to_string()));
+        folder.put(Member::Work("not-on-this-shelf".to_string()));
+        folder.put(Member::Work("a".to_string()));
+        folder
+    }
+
+    #[test]
+    fn a_folder_names_its_seforim_and_a_place_is_the_sefer_it_stands_in() {
+        // F4, G5. A folder is a list of seforim for a search scope: a place is
+        // the sefer it stands in, a saved query is not a sefer, a slug the
+        // shelf does not know is not a scope (it would narrow to nothing) and
+        // a sefer put in twice is one step.
+        let folder = folder_of("לימוד");
+        let named = folder_seforim(&folder, |slug| matches!(slug, "a" | "b"));
+        assert_eq!(named, Some(vec!["a".to_string(), "b".to_string()]));
+        assert_eq!(folder_key("thursday"), "folder:thursday");
+        // A folder that names nothing on the shelf is no step at all.
+        let empty = girsa_note::Collection::new("empty", "ריק");
+        assert_eq!(folder_seforim(&empty, |_| true), None);
+        assert_eq!(folder_seforim(&folder_of("x"), |_| false), None);
+    }
+
+    #[test]
+    fn ticking_a_folder_narrows_to_it_and_unticking_takes_that_step_back() {
+        let folder = folder_of("לימוד");
+        let on_shelf = |slug: &str| matches!(slug, "a" | "b");
+        let scope = Scope::everything()
+            .with_folder(&folder, "לימוד", true, on_shelf)
+            .expect("the folder narrows the scope");
+        assert_eq!(scope.describe(), "לימוד");
+        assert!(scope.holds(Asked::Which, "folder:thursday"));
+        assert_eq!(
+            scope.works().into_iter().collect::<Vec<_>>(),
+            ["a", "b"],
+            "the seforim the folder names, and only those on the shelf"
+        );
+
+        // A second folder (or a shelf) answers the same question, so the two
+        // are an *or* and not an intersection.
+        let mut other = girsa_note::Collection::new("sunday", "יום א");
+        other.put(girsa_note::Member::Work("c".to_string()));
+        let both = scope
+            .clone()
+            .with_folder(&other, "יום א", true, |slug| {
+                matches!(slug, "a" | "b" | "c")
+            })
+            .expect("a second folder adds to the same question");
+        assert_eq!(
+            both.works().into_iter().collect::<Vec<_>>(),
+            ["a", "b", "c"]
+        );
+
+        // Unticking the folder row drops the folder's step and leaves the other
+        // in place.
+        let unticked = both
+            .with_folder(&folder, "לימוד", false, on_shelf)
+            .expect("the folder is still there to untick");
+        assert!(!unticked.holds(Asked::Which, "folder:thursday"));
+        assert_eq!(
+            unticked.works().into_iter().collect::<Vec<_>>(),
+            ["c"],
+            "the other folder's step survives"
+        );
+
+        // A folder that names no sefer on the shelf makes no step.
+        let stale = girsa_note::Collection::new("stale", "לא קיים");
+        assert!(Scope::everything()
+            .with_folder(&stale, "לא קיים", true, |_| false)
+            .is_none());
     }
 
     #[test]

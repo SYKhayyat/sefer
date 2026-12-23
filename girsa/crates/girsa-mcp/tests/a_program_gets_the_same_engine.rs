@@ -721,6 +721,77 @@ fn a_link_that_only_says_connected_somehow_says_so_on_the_row() {
 }
 
 #[test]
+fn a_search_can_be_scoped_to_one_of_the_readers_folders() {
+    // F4, G5. The scope panel in the window lists the reader's folders and
+    // ticking one narrows the search to the seforim it names. A program gets the
+    // same narrowing through `folder`, by the same engine rule, and the answer
+    // says where it looked rather than only what it found.
+    let personal =
+        std::env::temp_dir().join(format!("girsa-mcp-folder-scope-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&personal);
+    std::fs::create_dir_all(&personal).expect("a personal layer");
+    let (mut collections, _) = girsa_note::Collections::open(&personal);
+    let mut folder = girsa_note::Collection::new("mishnah", "משנה");
+    folder.put(girsa_note::Member::Work("mishnah-berakhot".to_string()));
+    // A saved query is not a sefer and must not widen or narrow anything.
+    folder.put(girsa_note::Member::Query("מאימתי".to_string()));
+    collections
+        .save(folder)
+        .expect("the folder is in the layer");
+    let mut server = Server::open(shelf().root(), &personal, shelf().index())
+        .expect("the server opens over a layer with a folder in it");
+    handshake(&mut server);
+
+    let everywhere = tool(
+        &mut server,
+        "search",
+        json!({"query": "מאימתי קורין", "limit": 20}),
+    );
+    let shelf_total = everywhere["total"].as_u64().expect("a total");
+    assert!(shelf_total > 1, "the words are in more than one sefer");
+    assert_eq!(
+        everywhere["scope"],
+        json!(""),
+        "the whole shelf is the default and says so with nothing"
+    );
+
+    let scoped = tool(
+        &mut server,
+        "search",
+        json!({"query": "מאימתי קורין", "folder": "mishnah", "limit": 20}),
+    );
+    assert_eq!(
+        scoped["scope"],
+        json!("משנה"),
+        "the answer says where the search looked"
+    );
+    let total = scoped["total"].as_u64().expect("a total");
+    assert!(total > 0, "the folder's sefer says these words");
+    assert!(
+        total < shelf_total,
+        "a folder narrows the search: {total} against {shelf_total}"
+    );
+    for hit in scoped["hits"].as_array().expect("hits") {
+        assert_eq!(hit["sefer"], json!("mishnah-berakhot"));
+    }
+
+    // A folder that is not there is refused by name — never searched over the
+    // whole shelf with nothing said.
+    let missing = tool(
+        &mut server,
+        "search",
+        json!({"query": "מאימתי קורין", "folder": "no-such"}),
+    );
+    assert!(
+        missing["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("no-such"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn the_commentary_pinned_first_for_a_sefer_comes_first_for_a_program_too() {
     // D4. The pin is a preference in the reader's own layer, and the window's
     // panel already moves that sefer to the front. A program asking `links`

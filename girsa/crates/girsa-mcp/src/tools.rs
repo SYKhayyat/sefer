@@ -120,7 +120,9 @@ pub fn catalogue(writable: bool) -> Value {
     computed — nothing is applied. Pass mode='smart' to let the engine widen, and \
     it will tell you that it did. Pass mode='mistyped' when a word may be \
     misspelled: one letter a word is forgiven — one that sounds like another, or \
-    two the wrong way round — and the note says how many hits that added.",
+    two the wrong way round — and the note says how many hits that added. Pass \
+    `folder` to look in one of your folders only, the same narrowing the window's \
+    scope panel makes: `scope` on the answer says where the search looked.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -131,6 +133,12 @@ pub fn catalogue(writable: bool) -> Value {
                         "description": "Default torat-emet: literal, nothing expanded or guessed."
                     },
                     "sefer": {"type": "string", "description": "A work slug, to search inside one sefer."},
+                    "folder": {
+                        "type": "string",
+                        "description": "One of your folders, by name: search only the seforim it names \
+    (a place counts as its sefer, a saved query is not a sefer, and a slug not on the shelf is \
+    left out). The same narrowing the window's scope panel makes; `scope` on the answer repeats it."
+                    },
                     "tag": {
                         "type": "string",
                         "description": "One of your own tags, to search only what you tagged with it.     Corpus seforim carry no tags; this narrows to your notes."
@@ -1019,6 +1027,33 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
         }
     }
 
+    // Scope the search to one of the reader's folders (F4, G5): *search this
+    // folder*, through the same engine rule the window's scope panel uses
+    // (`Scope::with_folder`). A folder that is not there, or that names no
+    // sefer on the shelf, is refused by name — never searched over the whole
+    // shelf with nothing said.
+    if let Some(name) = args.get("folder").and_then(Value::as_str) {
+        let folder = server
+            .shelf
+            .collections()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("no such folder: {name}"))?;
+        let title = if folder.title.trim().is_empty() {
+            folder.name.clone()
+        } else {
+            folder.title.clone()
+        };
+        let scope = chips
+            .scope
+            .clone()
+            .with_folder(&folder, &title, true, |slug| {
+                server.shelf.work(slug).is_some()
+            })
+            .ok_or_else(|| format!("folder {name} has no seforim on the shelf"))?;
+        chips.scope = scope;
+    }
+
     let paging = Paging {
         from: 0,
         size: limit,
@@ -1061,6 +1096,9 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
                     _ => "regex",
                 },
                 "searched_for": results.header,
+                // F4: where the search looked, said on the answer as it is on
+                // the window's scope chip. Empty when the whole shelf was in.
+                "scope": chips.scope.describe(),
                 "total": results.total,
                 "showing": hits.len(),
                 "not_shown": results.total.saturating_sub(hits.len()),
@@ -1099,6 +1137,7 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
         }
         Answer::Cited(landing) => Ok(json!({
             "mode": "citation",
+            "scope": chips.scope.describe(),
             "typed": landing.typed,
             "places": landing.places.iter().map(|place| named(server, &place.run.first)).collect::<Vec<Value>>(),
         })),
