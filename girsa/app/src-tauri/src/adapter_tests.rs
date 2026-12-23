@@ -818,6 +818,114 @@ fn a_reference_opened_by_hand_lands_on_a_segment_and_is_ksav_presence_answers() 
     ));
 }
 
+/// The three optional parameters of a `girsa://open` link, resolved against
+/// the corpus.
+///
+/// `index` picks the segment the address names, `m` marks words in it (and
+/// picks the segment when no index does), and an index past the end is refused
+/// rather than rounded. `mode` is carried, not interpreted, here.
+#[test]
+fn a_deep_link_index_and_mark_land_where_the_corpus_says_they_do() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("deep-link-params", false);
+    let shared = app.state::<Shared>().clone();
+    let reference: girsa_ref::Ref = "girsa:bavli/berakhot/2a".parse().expect("a daf ref");
+    let mut state = shared.lock().expect("the state");
+
+    // No parameters: the first segment the address names, unmarked.
+    let first = crate::post::land(&mut state, &reference, crate::post::Opening::default())
+        .expect("daf 2a is on the fixture shelf");
+    assert!(
+        first.id.starts_with("girsa:bavli/berakhot/2a:1"),
+        "{}",
+        first.id
+    );
+    assert!(first.mark.is_none());
+    assert!(first.mode.is_none());
+
+    // `index=1`: the second segment the address names.
+    let second = crate::post::land(
+        &mut state,
+        &reference,
+        crate::post::Opening {
+            index: Some(1),
+            mark: None,
+            mode: None,
+        },
+    )
+    .expect("daf 2a has a second segment");
+    assert!(
+        second.id.starts_with("girsa:bavli/berakhot/2a:2"),
+        "{}",
+        second.id
+    );
+
+    // `index=99` is refused, not rounded to the last segment.
+    let said = crate::post::land(
+        &mut state,
+        &reference,
+        crate::post::Opening {
+            index: Some(99),
+            mark: None,
+            mode: None,
+        },
+    )
+    .refused("an index past the end of the address is not a place");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
+    assert!(said.contains("index 99"), "{said}");
+
+    // `m=` without an index lands on the line that says the words and marks
+    // them in the pane's drawn offsets.
+    let marked = crate::post::land(
+        &mut state,
+        &reference,
+        crate::post::Opening {
+            index: None,
+            mark: Some("עד חצות"),
+            mode: None,
+        },
+    )
+    .expect("the phrase is in the fixture daf");
+    assert!(
+        marked.id.starts_with("girsa:bavli/berakhot/2a:4"),
+        "the mark picks the line it is on: {}",
+        marked.id
+    );
+    let mark = marked.mark.expect("the phrase is marked");
+    assert!(mark.from < mark.to, "an empty span is not a mark");
+
+    // With an index, the mark is looked for only there: the phrase is on line
+    // four, so line one lands unmarked rather than on another line.
+    let wrong_line = crate::post::land(
+        &mut state,
+        &reference,
+        crate::post::Opening {
+            index: Some(0),
+            mark: Some("עד חצות"),
+            mode: None,
+        },
+    )
+    .expect("line one is still a place");
+    assert!(wrong_line.id.starts_with("girsa:bavli/berakhot/2a:1"));
+    assert!(wrong_line.mark.is_none());
+
+    // `mode` is passed through to the window as the door it asked for.
+    let beside = crate::post::land(
+        &mut state,
+        &reference,
+        crate::post::Opening {
+            index: None,
+            mark: None,
+            mode: Some(girsa_post::Mode::Beside),
+        },
+    )
+    .expect("2a is still a place");
+    assert_eq!(beside.mode, Some(girsa_post::Mode::Beside));
+    let json = serde_json::to_string(&beside).expect("a landing serializes");
+    assert!(json.contains(r#""mode":"beside""#), "{json}");
+}
+
 #[test]
 fn a_link_drawn_by_hand_lands_and_a_bad_reanchor_end_is_refused() {
     use tauri::Manager;

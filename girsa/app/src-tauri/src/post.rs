@@ -50,7 +50,7 @@ use girsa_app::trouble::{refuse, Code};
 use girsa_cite::{cite, CiteStyle};
 use girsa_post::desk::{Desk, Reply};
 use girsa_post::routes;
-use girsa_post::{App, Errand};
+use girsa_post::{App, Errand, Mode};
 use girsa_ref::Ref;
 use serde::Deserialize;
 use tauri::{Emitter, Manager};
@@ -63,7 +63,7 @@ pub const OPEN_EVENT: &str = "girsa://open";
 /// And the one for *put this in the search and open it*.
 pub const SEARCH_EVENT: &str = "girsa://search";
 
-/// Where a ref lands: the sefer, and the first segment its address names.
+/// Where a ref lands: the sefer, and the segment its address names.
 ///
 /// **One resolution with two doors.** A `girsa://` link clicked in another
 /// application comes in through [`show`]; a citation clicked in your own
@@ -77,23 +77,120 @@ pub(crate) struct Landing {
     pub(crate) reference: String,
     pub(crate) slug: String,
     pub(crate) id: String,
+    /// Where a link's `m=` words are on the drawn page, when it named words
+    /// the landed segment says. Absent when there was no mark to find.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mark: Option<Mark>,
+    /// Which door the link's `mode=` asked for. Absent is the first tab.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) mode: Option<Mode>,
+}
+
+/// The characters a deep link asked to be marked, in the pane's own offsets.
+///
+/// Characters of the drawn line, the same coordinate a find's `Found` carries
+/// and `PaneView::goToWords` takes — not byte offsets into the segment on disk.
+#[derive(serde::Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+}
+
+/// What a `girsa://open` link asked for beyond the ref itself.
+///
+/// The three parameters `girsa_post::deep_link` reads off the URL. `Default`
+/// is every one of them absent, which is exactly what `cite_open` asks for.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Opening<'a> {
+    pub(crate) index: Option<usize>,
+    pub(crate) mark: Option<&'a str>,
+    pub(crate) mode: Option<Mode>,
 }
 
 /// Turn a ref into a place, or say why it is not one.
 pub(crate) fn landing(state: &mut crate::State, reference: &Ref) -> Result<Landing, String> {
+    land(state, reference, Opening::default())
+}
+
+/// Turn a ref — and the optional parameters of a `girsa://open` link — into a
+/// place, or say why it is not one.
+///
+/// # What each parameter decides
+///
+/// `index` picks which of the segments the address names to land on, zero-based
+/// in reading order. An index past the end is refused rather than rounded to the
+/// last segment: the link asked for a place that is not there.
+///
+/// `m` is the words to mark. With an `index`, they are looked for only in that
+/// segment; without one they pick the first segment the address names that says
+/// them, so a link to a whole daf and a phrase inside it lands on the line the
+/// phrase is on. A phrase no segment says leaves the landing unmarked — it
+/// never moves the place and never refuses a ref that is right.
+///
+/// `mode` changes nothing about the place; it is carried to the window, which
+/// decides which tab or pane the landing takes.
+pub(crate) fn land(
+    state: &mut crate::State,
+    reference: &Ref,
+    opening: Opening<'_>,
+) -> Result<Landing, String> {
     let slug = reference.work_slug();
-    let sefer = state.sefer(&slug)?;
-    let at = sefer.at(reference.from());
-    let first = at.first().ok_or_else(|| {
-        refuse(
+    // Read before the sefer is held: `sefer` borrows the state for the whole
+    // rest of this function, and the page's pointing and shemos are the same
+    // state's.
+    let pointing = state.session.pointing;
+    let shemos = state.session.shemos;
+    let style = state.session.cite;
+    // `held` rather than `sefer`: the handle is an `Arc`, so reading the sefer
+    // and its `at` does not keep the state borrowed.
+    let sefer = state.held(&slug)?;
+    let named = sefer.at(reference.from());
+    if named.is_empty() {
+        return Err(refuse(
             Code::NoSuch,
             format!("{slug} is on the shelf and has no {}", reference.from()),
-        )
-    })?;
+        ));
+    }
+    let mut chosen = match opening.index {
+        Some(i) if i < named.len() => i,
+        Some(i) => {
+            return Err(refuse(
+                Code::NoSuch,
+                format!(
+                    "{slug} {} names {} segment{}, and index {i} is not one of them",
+                    reference.from(),
+                    named.len(),
+                    if named.len() == 1 { "" } else { "s" },
+                ),
+            ));
+        }
+        None => 0,
+    };
+    let mut mark = None;
+    if let Some(phrase) = opening.mark {
+        let found = if opening.index.is_none() {
+            named.iter().enumerate().find_map(|(i, id)| {
+                girsa_app::inside::marked_in(&sefer, id, phrase, pointing, shemos, style)
+                    .map(|place| (i, place))
+            })
+        } else {
+            girsa_app::inside::marked_in(&sefer, &named[chosen], phrase, pointing, shemos, style)
+                .map(|place| (chosen, place))
+        };
+        if let Some((i, place)) = found {
+            chosen = i;
+            mark = Some(Mark {
+                from: place.from,
+                to: place.to,
+            });
+        }
+    }
     Ok(Landing {
         reference: reference.to_string(),
         slug,
-        id: first.to_string(),
+        id: named[chosen].to_string(),
+        mark,
+        mode: opening.mode,
     })
 }
 
@@ -165,7 +262,7 @@ fn answer(handle: &tauri::AppHandle, path: &str, body: &str) -> Reply {
     };
 
     match path {
-        "/open" => show(handle, &reference),
+        "/open" => show(handle, &reference, Opening::default()),
         "/cite" => quote(handle, &reference, &asked, false),
         "/quote" => quote(handle, &reference, &asked, true),
         other => Reply::refused(404, format!("no such errand: {other}")),
@@ -178,12 +275,12 @@ fn answer(handle: &tauri::AppHandle, path: &str, body: &str) -> Reply {
 /// because that is a question about the corpus: which segments an address
 /// names is decided by the same index the link graph was built with, and a
 /// second answer computed in TypeScript would disagree with it eventually.
-fn show(handle: &tauri::AppHandle, reference: &Ref) -> Reply {
+fn show(handle: &tauri::AppHandle, reference: &Ref, opening: Opening<'_>) -> Reply {
     let shared = handle.state::<Shared>();
     let Ok(mut state) = shared.lock() else {
         return Reply::refused(500, "the library is busy");
     };
-    let place = match landing(&mut state, reference) {
+    let place = match land(&mut state, reference, opening) {
         Ok(place) => place,
         Err(e) => return Reply::refused(404, e),
     };
@@ -604,9 +701,22 @@ fn document(handle: &tauri::AppHandle, body: &str) -> Reply {
 /// page on the machine.
 pub fn opened_url(handle: &tauri::AppHandle, url: &str) {
     match girsa_post::deep_link(App::Girsa, url) {
-        Some(Errand::Open { reference }) => {
+        Some(Errand::Open {
+            reference,
+            index,
+            mark,
+            mode,
+        }) => {
             if let Ok(reference) = reference.parse::<Ref>() {
-                show(handle, &reference);
+                show(
+                    handle,
+                    &reference,
+                    Opening {
+                        index,
+                        mark: mark.as_deref(),
+                        mode,
+                    },
+                );
             }
         }
         Some(Errand::Search { phrase }) => show_phrase(handle, &phrase),
