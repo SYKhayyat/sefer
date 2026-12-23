@@ -5,7 +5,7 @@
 //! anything — see the note at the top of `lib.rs` for why that rule is not
 //! negotiable.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use girsa_app::display;
@@ -61,30 +61,41 @@ fn hit_row(
         marked: words,
         marked_normalized: normalized,
         proof: None,
+        status: None,
     }
 }
 
-/// Put each row's sefer's proof badge on it (I1), asking once per sefer a page
-/// of results names rather than once per row.
+/// What a page of search rows carries about the sefer each row belongs to:
+/// the proof badge (I1) and the status column (A8). Asked once per sefer a
+/// page names rather than once per row.
 ///
 /// `shelf` is `None` only where there is no shelf at all, and then there is no
 /// page of results to badge either.
-fn with_proof(
+fn with_row_facts(
     mut hits: Vec<HitRow>,
     shelf: Option<&Shelf>,
     levels: &girsa_app::proof::ProofLevels,
+    index: Option<&Path>,
 ) -> Vec<HitRow> {
-    let mut seen: std::collections::HashMap<String, Option<girsa_app::view::ProofBook>> =
-        std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<
+        String,
+        (
+            Option<girsa_app::view::ProofBook>,
+            Option<girsa_app::view::BookStatus>,
+        ),
+    > = std::collections::HashMap::new();
     for hit in &mut hits {
         let slug = hit.at.work.clone();
-        let proof = seen
+        let facts = seen
             .entry(slug.clone())
             .or_insert_with(|| {
-                shelf.and_then(|shelf| girsa_app::proof::badge(shelf, levels, &slug))
+                let proof = shelf.and_then(|shelf| girsa_app::proof::badge(shelf, levels, &slug));
+                let status = shelf.and_then(|shelf| girsa_app::status::of(shelf, &slug, index));
+                (proof, status)
             })
             .clone();
-        hit.proof = proof;
+        hit.proof = facts.0;
+        hit.status = facts.1;
     }
     hits
 }
@@ -376,6 +387,10 @@ pub(crate) fn find(
     let shemos = state.session.shemos;
     // How a place is printed, from the reader's own setting.
     let style = state.session.cite;
+    let index = state
+        .bar
+        .as_ref()
+        .and_then(|bar| bar.index().path().map(Path::to_path_buf));
     // **One shelf guard for the whole of the drawing**, taken here and handed
     // to both `names` and `landing_row`. Two `state.shelf()` calls alive on one
     // thread is a read-read reentry on a non-reentrant lock.
@@ -401,7 +416,12 @@ pub(crate) fn find(
                     .map(|hit| hit_row(hit, &results.marker, names.as_ref(), pointing, shemos))
                     .collect()
             };
-            let hits = with_proof(hits, shelf.as_deref(), &state.proof_levels);
+            let hits = with_row_facts(
+                hits,
+                shelf.as_deref(),
+                &state.proof_levels,
+                index.as_deref(),
+            );
             let arranged = Arranged::of(&hits);
             FoundPage {
                 header: results.header.clone(),
@@ -663,6 +683,10 @@ pub(crate) fn find_rung(
         || girsa_search::bar::Marker::Literal(found.asked.clone()),
         |widening| girsa_search::bar::Marker::Widened(Box::new(widening)),
     );
+    let index = state
+        .bar
+        .as_ref()
+        .and_then(|bar| bar.index().path().map(Path::to_path_buf));
     let shelf = state.shelf().ok();
     let names = shelf.as_ref().map(|shelf| state.names(shelf));
     let hits: Vec<HitRow> = if found.total == 0 {
@@ -674,7 +698,12 @@ pub(crate) fn find_rung(
             .map(|hit| hit_row(hit, &marker, names.as_ref(), pointing, shemos))
             .collect()
     };
-    let hits = with_proof(hits, shelf.as_deref(), &state.proof_levels);
+    let hits = with_row_facts(
+        hits,
+        shelf.as_deref(),
+        &state.proof_levels,
+        index.as_deref(),
+    );
     let arranged = Arranged::of(&hits);
     Ok(FoundPage {
         header,
