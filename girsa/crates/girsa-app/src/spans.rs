@@ -123,27 +123,28 @@ pub fn dibur_span(
     pointing: Pointing,
 ) -> Option<std::ops::Range<usize>> {
     let drawn = Shown::of(base, pointing);
-    // The line is tokenized **once for every candidate**, not once per
-    // candidate: a comment offers several (`diburim`), the candidates are what
-    // vary, and the line they are looked for in does not.
-    let line = girsa_hebrew::tokenize(drawn.text());
+    // The line is read **once for every candidate**, not once per candidate: a
+    // comment offers several (`diburim`), the candidates are what vary, and the
+    // line they are looked for in does not. The words come from
+    // [`Shown::for_each_word`], so a `<br>` in the base is a space between two
+    // words and not a glue, and each word carries the span it stands on in the
+    // characters the pane drew.
+    let mut line: Vec<(String, usize, usize)> = Vec::new();
+    drawn.for_each_word(|word, from, to| line.push((word.to_string(), from, to)));
     // The candidates in order, and the first one that is **in this line exactly
     // once** wins. A candidate that is not there is not evidence of anything,
     // so it costs a lookup and nothing else.
     diburim(commentary)
         .into_iter()
-        .find_map(|words| span_of(&drawn, &line, &words))
+        .find_map(|words| span_of(&line, &words))
 }
 
 /// The one place a phrase sits in an already-tokenized line, or nowhere.
 ///
 /// Matched word by word through [`girsa_hebrew::tokenize`], because the two
-/// texts do not agree about nikud and may not agree about spacing either.
-fn span_of(
-    drawn: &Shown,
-    line: &[girsa_hebrew::Token],
-    phrase: &str,
-) -> Option<std::ops::Range<usize>> {
+/// texts do not agree about nikud and may not agree about spacing either. The
+/// line's spans are already the pane's characters, so the answer is too.
+fn span_of(line: &[(String, usize, usize)], phrase: &str) -> Option<std::ops::Range<usize>> {
     let wanted: Vec<String> = girsa_hebrew::tokenize(phrase)
         .into_iter()
         .map(|token| token.text)
@@ -157,7 +158,7 @@ fn span_of(
         let matches = line[start..start + wanted.len()]
             .iter()
             .zip(&wanted)
-            .all(|(token, word)| token.text == *word);
+            .all(|(token, word)| token.0 == *word);
         if !matches {
             continue;
         }
@@ -165,12 +166,9 @@ fn span_of(
             // Twice. Two candidate spans and no way to choose — so neither.
             return None;
         }
-        found = Some((line[start].start, line[start + wanted.len() - 1].end));
+        found = Some((line[start].1, line[start + wanted.len() - 1].2));
     }
-    let (from, to) = found?;
-    // `tokenize` counts bytes; everything the window is told counts characters.
-    let text = drawn.text();
-    Some(text.get(..from)?.chars().count()..text.get(..to)?.chars().count())
+    found.map(|(from, to)| from..to)
 }
 
 /// Where a named commentary attaches to this segment, from the anchors mined at
@@ -456,6 +454,35 @@ mod tests {
     fn words_that_are_not_in_the_base_segment_give_nothing() {
         let elsewhere = "<b>מאימתי קורין בשחרית</b> – פירוש";
         assert_eq!(dibur_span(MISHNAH, elsewhere, Pointing::Full), None);
+    }
+
+    #[test]
+    fn a_dibur_hamatchil_across_a_line_break_is_found_and_spans_both_words() {
+        // The line is tokenized for the words it says, and a `<br>` is a space
+        // between two words to a reader: tokenizing `Shown::text` read `ראשון`
+        // and `שני` as one word, so the dibur hamatchil was not found at all.
+        let base = "ראשון<br>שני שלישי";
+        let rashi = "<b>ראשון שני</b> – פירוש";
+        let drawn = Shown::of(base, Pointing::Plain);
+        assert_eq!(drawn.text(), "ראשוןשני שלישי");
+        let span = dibur_span(base, rashi, Pointing::Plain)
+            .expect("the words either side of the break are in the line");
+        assert_eq!(span, 0..8);
+        let lit: String = drawn
+            .text()
+            .chars()
+            .skip(span.start)
+            .take(span.end - span.start)
+            .collect();
+        assert_eq!(lit, "ראשוןשני", "the span covers the letters the pane drew");
+
+        // And the words after the break are at the offset the pane draws them
+        // at, not one character earlier for each break above them.
+        let after = "<b>שני שלישי</b> – פירוש";
+        assert_eq!(
+            dibur_span("א<br>שני שלישי", after, Pointing::Plain),
+            Some(1..10)
+        );
     }
 }
 
