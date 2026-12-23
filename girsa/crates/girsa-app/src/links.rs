@@ -54,6 +54,19 @@ pub struct Link {
     /// The same sefer's other name, so the window can print whichever the reader
     /// asked for (W41) without going back to the shelf per row.
     pub en_title: String,
+    /// What kind of book speaks at the other end (D2, E3).
+    ///
+    /// Read off the work's own taxonomy — [`girsa_corpus::taxonomy::class_of`]
+    /// — and never stored on an edge or tagged per link: a link says *how* two
+    /// places are joined (`EdgeType`), and this says *what kind of sefer* the
+    /// far end is, which is a fact about the sefer and the same on every edge
+    /// that lands in it. A far end the shelf does not know is `other`.
+    ///
+    /// It is carried here rather than worked out by each caller because every
+    /// surface that lists links asks the same question — the window's panel,
+    /// the MCP `links` tool — and two places asking the shelf separately is how
+    /// two answers to it get invented.
+    pub class: &'static str,
     pub address: String,
     /// Which words of **the segment you are standing on** this link is about
     /// (spec.md §8.4, W24), as characters of the text the pane drew.
@@ -501,6 +514,7 @@ fn link(shelf: &Shelf, far: &mut FarEnds, repaired: Repaired, outgoing: bool) ->
     let named = shelf.work(&work);
     let he_title = named.map_or_else(|| work.clone(), |w| w.he_title.clone());
     let en_title = named.map_or_else(|| work.clone(), |w| w.en_title.clone());
+    let class = named.map_or("other", girsa_corpus::taxonomy::class_of);
     Link {
         // **Through the one formatter**, like the margin of a line and like a
         // chain hop. This was `SegmentId::address()` — the id's own spelling of
@@ -534,6 +548,7 @@ fn link(shelf: &Shelf, far: &mut FarEnds, repaired: Repaired, outgoing: bool) ->
         work,
         he_title,
         en_title,
+        class,
         outgoing,
         repaired,
         span: None,
@@ -631,6 +646,61 @@ mod tests {
             commentary_first(&EdgeType::ParallelTo),
             commentary_first(&EdgeType::References)
         );
+    }
+
+    /// A work with the categories the corpus would file it under.
+    fn classed(slug: &str, categories: &[&str]) -> girsa_corpus::work::Work {
+        let mut work = crate::shelf::tests::work(slug);
+        work.categories = categories.iter().map(|c| (*c).to_string()).collect();
+        work
+    }
+
+    #[test]
+    fn a_link_carries_the_class_of_the_book_at_the_other_end() {
+        // D2, E3. The class is derived from the far work's own taxonomy and not
+        // stored on the edge: an edge says *how* two places are joined, and
+        // *what kind of sefer is speaking* is a fact about the sefer, the same
+        // on every edge that lands in it.
+        let mut rashi = classed(
+            "bavli/rashi-on-berakhot",
+            &["Talmud", "Bavli", "Rishonim on Talmud"],
+        );
+        rashi.commentary_on = vec![girsa_corpus::work::BaseText {
+            slug: "mishnah/berakhot".into(),
+            mapping: girsa_corpus::work::Mapping::ManyToOne,
+        }];
+        let shelf = crate::shelf::tests::shelf_of(
+            vec![
+                classed("mishnah/berakhot", &["Mishnah", "Seder Zeraim"]),
+                rashi,
+                classed("onkelos", &["Tanakh", "Targum"]),
+                classed(
+                    "shulchan-arukh/orach-chayim",
+                    &["Halakhah", "Shulchan Arukh"],
+                ),
+            ],
+            &crate::shelf::tests::scratch("girsa-links-class"),
+        );
+        let repairs = Repairs::nowhere();
+        let here = id("mishnah/berakhot", 1);
+        let class_of_edge_to = |work: &str| {
+            let edge = Edge {
+                from: Anchor::point(here.clone()),
+                to: Anchor::point(id(work, 1)),
+                edge_type: EdgeType::CommentsOn,
+                method: Method::SefariaSeed,
+                direction: girsa_link::Direction::NotRecorded,
+                source_label: "commentary".into(),
+            };
+            let repaired = repairs.apply(vec![edge]).remove(0);
+            link(&shelf, &mut FarEnds::default(), repaired, true).class
+        };
+        assert_eq!(class_of_edge_to("bavli/rashi-on-berakhot"), "mefarshim");
+        assert_eq!(class_of_edge_to("onkelos"), "targum");
+        assert_eq!(class_of_edge_to("shulchan-arukh/orach-chayim"), "halacha");
+        // An end the shelf has never heard of is `other`, not dropped and not
+        // guessed at.
+        assert_eq!(class_of_edge_to("nowhere/sefer"), "other");
     }
 
     #[test]

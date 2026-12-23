@@ -663,6 +663,14 @@ fn a_link_that_only_says_connected_somehow_says_so_on_the_row() {
         // commentary from a corpus shrug without asking a second question.
         assert!(link["type"].is_string());
         assert!(link["asserts_something"].is_boolean());
+        // …and what kind of book speaks at the other end (D2, E3), from the
+        // work's own taxonomy: one of the classes the engine names, never a
+        // word this surface made up.
+        let class = link["class"].as_str().expect("a link row says its class");
+        assert!(
+            girsa_corpus::taxonomy::CLASSES.contains(&class),
+            "{class} is not one of the corpus classes"
+        );
         // And which way it points, said rather than priced into a number the
         // caller cannot read (F1). The fixture's commentary edges were
         // oriented by declaration; at least one row here says so.

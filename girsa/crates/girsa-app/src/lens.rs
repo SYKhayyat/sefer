@@ -247,6 +247,9 @@ mod tests {
             he_title: "שולחן ערוך".into(),
             // Both names, because W41 lets the window print either.
             en_title: "Shulchan Arukh, Orach Chayim".into(),
+            // What kind of book the far end is (D2, E3): read off the work's
+            // taxonomy by `links::link` and never stored on the edge.
+            class: "halacha",
             address: "1".into(),
             span: None,
             gone: false,

@@ -1568,6 +1568,9 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
                 row["address"] = json!("");
             }
             row["type"] = json!(link.repaired.edge.edge_type.as_str());
+            // What kind of book speaks at this end (D2, E3), read off the work's
+            // own taxonomy — the same value the window's panel groups by.
+            row["class"] = json!(link.class);
             row["the_corpus_said"] = json!(link.repaired.edge.source_label);
             row["asserts_something"] = json!(link.repaired.edge.edge_type.is_asserted());
             row["outgoing"] = json!(link.outgoing);

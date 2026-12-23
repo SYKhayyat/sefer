@@ -108,11 +108,16 @@ pub(crate) fn links(
         links: links
             .iter()
             .map(|l| {
-                let class = shelf
-                    .work(&l.work)
-                    .map(girsa_corpus::taxonomy::class_of)
-                    .unwrap_or("other");
-                LinkRow::of(l, language, first_words(&state, l, pointing, shemos), class)
+                // The class travels on the link itself (E3): it is derived from
+                // the far work's taxonomy once, in `girsa_app::links::link`, so
+                // the panel and the MCP `links` tool cannot disagree about what
+                // kind of book is speaking.
+                LinkRow::of(
+                    l,
+                    language,
+                    first_words(&state, l, pointing, shemos),
+                    l.class,
+                )
             })
             .collect(),
         incoming_unknown: touching.incoming_unknown,
