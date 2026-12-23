@@ -704,8 +704,8 @@
     {
       "name": "The nearest shelf with anything kept decides",
       "source": "crates/girsa-app/src/gedolah.rs",
-      "find": "            .iter()\n            .find_map(|key| self.of.get(key)",
-      "replace": "            .iter()\n            .rev()\n            .find_map(|key| self.of.get(key)",
+      "find": "        above.iter().find_map(|key| {",
+      "replace": "        above.iter().rev().find_map(|key| {",
       "test": {
         "file": "crates/girsa-app/src/gedolah.rs",
         "fn": "the_nearest_shelf_with_anything_kept_is_the_one_that_applies",

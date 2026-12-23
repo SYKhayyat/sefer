@@ -421,11 +421,26 @@ const SHELL = `(() => {
   window.asked = [];
   window.shell = {};
   window.__TAURI_INTERNALS__ = {
-    invoke: async (cmd, args) => {
-      window.asked.push({ cmd, args });
-      const answer = window.shell[cmd];
-      if (!answer) throw new Error("no-such: the pretend shell has no " + cmd);
-      return answer(args ?? {});
+    async invoke(cmd, args) {
+      let name = cmd;
+      let body = args ?? {};
+      // A command on the service registry travels as one girsa_call with its
+      // own name and JSON arguments; the check still asks by the command's name.
+      if (cmd === "girsa_call") {
+        name = String(body.name ?? "");
+        const input = body.input;
+        try {
+          body = typeof input === "string" && input ? JSON.parse(input) : {};
+        } catch {
+          body = {};
+        }
+      }
+      window.asked.push({ cmd: name, args: body });
+      const answer = window.shell[name];
+      if (!answer) throw new Error("no-such: the pretend shell has no " + name);
+      const got = answer(body);
+      // The registry's one transport hands back the answer as JSON text.
+      return cmd === "girsa_call" ? JSON.stringify(got) : got;
     },
   };
 })()`;

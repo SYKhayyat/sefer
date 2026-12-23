@@ -60,14 +60,14 @@ runs.
 |---|---|---|
 | girsa-plain | plaintext reading and normalization | unit tests in the crate |
 | girsa-personal | the personal layer: append-only logs, tombstones, compaction, six stores | unit tests in the crate, including M2/M3 |
-| girsa-corpus | import, continuity, sections, taxonomy, work, redirects | **12**<!--=integration-girsa-corpus--> integration files, including the re-import invariants |
+| girsa-corpus | import, continuity, sections, taxonomy, work, redirects | **14**<!--=integration-girsa-corpus--> integration files, including the re-import invariants |
 | girsa-search | the index, citation, facets, the widening ladder, proximity, the concordance | **23**<!--=integration-girsa-search--> integration files |
 | girsa-link | the link graph, inbound caches, repair | **6**<!--=integration-girsa-link--> integration files |
 | girsa-fix | corrections and their application | unit tests and **3**<!--=integration-girsa-fix--> integration files |
 | girsa-note | notes, marks, saved queries, two people's layers | **1**<!--=integration-girsa-note--> integration file and unit tests |
 | girsa-scan | OCR, paging schemes, anchors, the daf a page is | **3**<!--=integration-girsa-scan--> integration files and unit tests |
 | girsa-lane | the semantic lane: vectors, signatures, coverage | unit tests in the crate, plus **1**<!--=integration-girsa-lane--> integration file |
-| girsa-app | the library the shell calls: sending, held, workspace, gedolah, luach, arrangement, session | **43**<!--=integration-girsa-app--> integration files, including the gates that read the whole tree |
+| girsa-app | the library the shell calls: sending, held, workspace, gedolah, luach, arrangement, session | **45**<!--=integration-girsa-app--> integration files, including the gates that read the whole tree |
 | girsa-export | fixed seforim out to text and word files | **2**<!--=integration-girsa-export--> integration files |
 | girsa-nearby | adjacency, what you have not seen, and the regular/semantic/hybrid search | **2**<!--=integration-girsa-nearby--> integration files and unit tests |
 | girsa-desk | the desk: sessions, refreshing, citing, documents | unit tests in the crate, plus **1**<!--=integration-girsa-desk--> integration file |
@@ -213,7 +213,7 @@ first ones written that way rather than the last.
   finding-12 fixes; the network half cannot be exercised without the libraries.
 * **girsa-nearby** — the smallest crate in the tree and the least swept:
   **2**<!--=integration-girsa-nearby--> integration files and the unseen unit tests.
-* **app/src-tauri** — **12,436**<!--=shell-lines--> lines of shell commands held by
+* **app/src-tauri** — **12,711**<!--=shell-lines--> lines of shell commands held by
   clippy, fmt, the wire tests, the **27**<!--=rules--> source-reading checks and
   `adapter_tests.rs`'s commands driven against the fixture shelf. Measured on
   every run by `node tools/commands.mjs`, in three registers that are each

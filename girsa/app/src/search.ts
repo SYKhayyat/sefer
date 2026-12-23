@@ -847,8 +847,8 @@ export class SearchView {
    * Save the seforim in this result set as a folder (F5).
    *
    * The button is one click; the form only asks for a name, defaulting to the
-   * query. The folder is made by `folder_edit` if it is not there yet, and
-   * each distinct sefer is put in it once.
+   * query. The folder is made by `folder_hold` in one write if it is not there
+   * yet, and each distinct sefer is put in it once.
    */
   private saveResults(found: Found): void {
     const box = document.createElement("div");
@@ -879,9 +879,11 @@ export class SearchView {
           }
           go.disabled = true;
           try {
-            for (const one of works) {
-              await api.folderEdit(folder, "put", `work:${one.work}`, one.title);
-            }
+            await api.folderHold(
+              folder,
+              works.map((one) => one.work),
+              folder,
+            );
             status.textContent = fill("savedFolder", { name: folder, count: works.length });
             cancel.remove();
             go.remove();

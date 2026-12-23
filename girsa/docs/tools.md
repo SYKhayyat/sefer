@@ -1,6 +1,6 @@
 # Every command this repository can be told to run
 
-Girsa is a window, and behind it are **17**<!--=bins--> binaries and
+Girsa is a window, and behind it are **18**<!--=bins--> binaries and
 **17**<!--=examples--> examples: the ones that build the corpus, the ones that
 read the same data on a terminal so a feature can be checked without a window,
 and the ones that measure a claim somebody made in prose.
@@ -153,6 +153,21 @@ shelf built by the list above does not need it — it exists for a store written
 before that, where re-reading 672 MB of CSV to fix a resolved field would take
 an hour to arrive at the same place. Rebuild `girsa-link-types` afterwards if
 you do run it.
+
+And the one that finds parallels by their own words rather than by a citation:
+
+```sh
+cargo run -p girsa-link --bin girsa-link-parallels corpus --all --write
+```
+
+`girsa-link-parallels` reads the seforim named by `--all`, `--work` or
+`--works-file` (with `--personal` for where the reader's layer lives) and looks
+for passages that repeat one another's words: a shared run of word shingles,
+with a document-frequency cap so a stock formula is not a parallel, and a floor
+below which a short quote is not found. `--write` stores what it finds as
+machine-found links beside the existing graph, keeping any rejection the
+reader already recorded on a pair, so a rebuild never silently brings a rejected
+parallel back. Without `--write` it only reports.
 
 **`girsa-companions` used to be listed here beside it, and that was the
 mistake.** These two are not the same kind of thing: one is a retrofit for an
