@@ -194,6 +194,17 @@ pub struct SourcePacket {
     /// where nobody knows what was highlighted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
+
+    /// The characters `from..to` named, so a range that has rotted can be found
+    /// again. `None` on a packet written before this field existed.
+    ///
+    /// The range is a fact about the text at the moment it was quoted; the
+    /// words are what let a later text be asked *are these still the words this
+    /// quote is about* — see `girsa_corpus::span::locate`. Kept beside `range`
+    /// rather than inside it because `Range` is a pair of offsets and stays
+    /// small and `Copy`; the words are optional and belong to the same moment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
 }
 
 fn default_lang() -> String {
@@ -232,11 +243,21 @@ impl SourcePacket {
     /// Build a packet for the current schema.
     #[must_use]
     pub fn new(reference: &Ref, display: impl Into<String>, text: impl Into<String>) -> Self {
+        let text = text.into();
         Self {
             schema: PACKET_SCHEMA_VERSION,
             reference: reference.to_string(),
             display: display.into(),
-            text: text.into(),
+            // The words travel beside the range as well as in `text`: a
+            // document can regenerate its quote body and still hold the
+            // citation, and the words are what say which characters the range
+            // named when the offsets no longer do.
+            was: if text.is_empty() {
+                None
+            } else {
+                Some(text.clone())
+            },
+            text,
             nikud: false,
             lang: default_lang(),
             version: Version::default(),
@@ -446,6 +467,26 @@ mod tests {
         let old = r#"{"schema":1,"ref":"girsa:tur/1","display":"טור א'","text":"…"}"#;
         let packet = SourcePacket::from_json(old).expect("it reads");
         assert_eq!(packet.range, None);
+        assert_eq!(packet.was, None);
+    }
+
+    #[test]
+    fn the_words_a_range_named_travel_beside_it_and_survive_the_wire() {
+        let reference: Ref = "girsa:tur/1".parse().expect("a ref");
+        let sent = SourcePacket::part(
+            &reference,
+            "טור א'",
+            "כארי לעמוד",
+            Range {
+                from: 4,
+                to: Some(17),
+            },
+        );
+        assert_eq!(sent.was.as_deref(), Some("כארי לעמוד"));
+        let back =
+            SourcePacket::from_json(&sent.to_json().expect("serializes")).expect("deserializes");
+        assert_eq!(back.was.as_deref(), Some("כארי לעמוד"));
+        assert_eq!(back.range, sent.range);
     }
 
     #[test]

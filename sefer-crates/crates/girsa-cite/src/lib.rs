@@ -197,11 +197,14 @@ fn address(sefer: &Sefer, address: &Address, style: CiteStyle) -> String {
         && levels.iter().all(Level::is_numbered);
 
     let mut out = String::new();
+    let mut after_daf = false;
     for (depth, level) in levels.iter().enumerate() {
         let text = written(level, style);
+        let is_daf = daf::to_hebrew(level.as_str()).is_some();
         if out.is_empty() {
             out.push_str(&section_word(sefer, depth, words));
             out.push_str(&text);
+            after_daf = is_daf;
             continue;
         }
         match style {
@@ -212,11 +215,12 @@ fn address(sefer: &Sefer, address: &Address, style: CiteStyle) -> String {
             // follows it but a space. Elsewhere the comma is what keeps
             // `קכ"א ג'` from reading as one number.
             CiteStyle::HebrewShort => {
-                out.push_str(if ends_a_daf(&out) { " " } else { ", " });
+                out.push_str(if after_daf { " " } else { ", " });
             }
         }
         out.push_str(&section_word(sefer, depth, words));
         out.push_str(&text);
+        after_daf = is_daf;
     }
     out
 }
@@ -250,11 +254,6 @@ fn written(level: &Level, style: CiteStyle) -> String {
             }
         }
     }
-}
-
-/// Whether what has been printed so far ends in a daf's own mark.
-fn ends_a_daf(printed: &str) -> bool {
-    printed.ends_with('.') || printed.ends_with(':')
 }
 
 #[cfg(test)]
@@ -344,6 +343,30 @@ mod tests {
             ),
             "ברכות לג: ט'"
         );
+    }
+
+    #[test]
+    fn a_named_level_that_ends_in_a_daf_mark_does_not_get_a_daf_s_spacing() {
+        // The space after a daf is the daf's own mark, not merely a full stop
+        // or a colon at the end of whatever was printed before. A named level
+        // can end in either character; the flag says which kind of level it
+        // was, rather than reading punctuation back off the output.
+        let path = vec!["bavli".to_string(), "berakhot".to_string()];
+        for name in ["Introduction.", "Introduction:"] {
+            let place = Ref::point(
+                path.clone(),
+                Address::new(vec![
+                    Level::canonical("2a"),
+                    Level::canonical(name),
+                    Level::number(3),
+                ]),
+            );
+            assert_eq!(
+                cite(&berakhot(), &place, CiteStyle::HebrewShort),
+                format!("ברכות ב. {name}, ג'"),
+                "{name}"
+            );
+        }
     }
 
     #[test]

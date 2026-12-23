@@ -71,10 +71,11 @@ pub fn to_ksav(packet: &SourcePacket, placement: CitationPlacement) -> String {
         out.push_str(&quote_block(&packet.text));
     }
     match placement {
-        CitationPlacement::Mekor => out.push_str(&mekor(
+        CitationPlacement::Mekor => out.push_str(&mekor_with_words(
             &packet.display,
             Some(&packet.reference),
             packet.range,
+            packet.was.as_deref(),
         )),
         CitationPlacement::Inline if quoting => {
             out.push(' ');
@@ -83,10 +84,11 @@ pub fn to_ksav(packet: &SourcePacket, placement: CitationPlacement) -> String {
         // With nothing in front of it there is nothing for a citation to be
         // *inline* with, and `#מקור[…]` alone is a source note floating in the
         // prose. A mareh makom is what a sefer writes here.
-        CitationPlacement::Inline => out.push_str(&mekor(
+        CitationPlacement::Inline => out.push_str(&mekor_with_words(
             &packet.display,
             Some(&packet.reference),
             packet.range,
+            packet.was.as_deref(),
         )),
     }
     if let Some(note) = &packet.note {
@@ -125,11 +127,29 @@ pub fn quote_block(text: &str) -> String {
 /// makes them all still correct.
 #[must_use]
 pub fn mekor(citation: &str, reference: Option<&str>, range: Option<Range>) -> String {
+    mekor_with_words(citation, reference, range, None)
+}
+
+/// The same, carrying the words the range named.
+///
+/// `was` is written as `מילים: "…"` beside `תווים: "…"`. The range is where
+/// the words sat when the quote was made; the words say which characters the
+/// range meant, so a correction above it cannot leave the citation pointing at
+/// a plausible slice of somebody else's text. Written only where there is a
+/// partial range to explain: a whole-place citation stays exactly as it was.
+#[must_use]
+pub fn mekor_with_words(
+    citation: &str,
+    reference: Option<&str>,
+    range: Option<Range>,
+    was: Option<&str>,
+) -> String {
     match reference {
         Some(reference) => format!(
-            "#מראה_מקום(מקור: \"{}\"{})[{}]",
+            "#מראה_מקום(מקור: \"{}\"{}{})[{}]",
             in_a_string(reference),
             characters(range),
+            words(range, was),
             escape(citation)
         ),
         None => format!("#מראה_מקום[{}]", escape(citation)),
@@ -152,7 +172,19 @@ fn characters(range: Option<Range>) -> String {
     }
 }
 
-/// One `מקור:` a document stores: the place, and which characters of it.
+/// `מילים: "…"` — the words the range named, or nothing when there is no
+/// partial range to anchor (or a packet from before the field existed).
+fn words(range: Option<Range>, was: Option<&str>) -> String {
+    match (range, was) {
+        (Some(range), Some(was)) if !range.is_all() && !was.is_empty() => {
+            format!(", מילים: \"{}\"", in_a_string(was))
+        }
+        _ => String::new(),
+    }
+}
+
+/// One `מקור:` a document stores: the place, which characters of it, and the
+/// words those characters were.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Cited {
     /// The `girsa:` ref.
@@ -164,6 +196,15 @@ pub struct Cited {
     /// citation is in a document the two have the same answer, and only the
     /// document's spelling of it survives.
     pub range: Option<Range>,
+    /// The words the range named, if the document said.
+    ///
+    /// `None` on a citation written before the field existed. That is *nobody
+    /// recorded what was quoted*, and the only honest answer is the old one:
+    /// place the range by its offsets. A citation that does carry the words
+    /// can be found again after the text moved under the offsets — and
+    /// `None` is not the same as words that are gone, which is a citation
+    /// whose range cannot be placed at all.
+    pub was: Option<String>,
 }
 
 /// Every citation the document stores, in the order they appear.
@@ -185,14 +226,50 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
             continue;
         }
         let rest = &after[close + 1..];
+        let args = call_args(rest);
         out.push(Cited {
             reference: found.to_string(),
-            // Only up to the `]` that ends this citation: the next one's
-            // argument is not this one's, and a document is a list of these.
-            range: range_in(&rest[..rest.find(']').unwrap_or(rest.len())]),
+            range: range_in(args),
+            was: words_in(args),
         });
     }
     out
+}
+
+/// The arguments of the call this `מקור:` sits in, after the ref string, up to
+/// the `)` that closes it — and never past that into the citation's body,
+/// where the words of prose could hold anything.
+fn call_args(rest: &str) -> &str {
+    let mut depth = 1usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (at, ch) in rest.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '(' => depth += 1,
+            ')' => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return &rest[..at];
+                }
+            }
+            _ => {}
+        }
+    }
+    // A malformed call with no closing paren. Still only up to the body's
+    // bracket, as before, so one broken citation cannot swallow the next one.
+    let end = rest.find(']').unwrap_or(rest.len());
+    &rest[..end]
 }
 
 /// The named argument that carries a citation's ref.
@@ -313,12 +390,8 @@ pub fn retargeted(markup: &str, mut moved: impl FnMut(&str) -> Option<String>) -
 
 /// `תווים: "4-19"` read back off the markup.
 fn range_in(args: &str) -> Option<Range> {
-    let at = args.find("תווים:")? + "תווים:".len();
-    let rest = &args[at..];
-    let open = rest.find('"')?;
-    let after = &rest[open + 1..];
-    let close = after.find('"')?;
-    let (from, to) = after[..close].split_once('-')?;
+    let value = arg_string(args, "תווים:")?;
+    let (from, to) = value.split_once('-')?;
     Some(Range {
         from: from.trim().parse().ok()?,
         // Empty is *to the end*, which is a range and not a failure to write
@@ -330,6 +403,69 @@ fn range_in(args: &str) -> Option<Range> {
     })
 }
 
+/// `מילים: "…"` read back off the markup.
+fn words_in(args: &str) -> Option<String> {
+    arg_string(args, "מילים:")
+}
+
+/// The string value of `key:` in a call's arguments, with Typst string escapes
+/// read back. Scanned outside string literals, so the words of one argument
+/// cannot be mistaken for the next argument's key.
+fn arg_string(args: &str, key: &str) -> Option<String> {
+    let mut at = 0usize;
+    let mut in_string = false;
+    while at < args.len() {
+        if !args.is_char_boundary(at) {
+            at += 1;
+            continue;
+        }
+        let Some(ch) = args[at..].chars().next() else {
+            break;
+        };
+        if in_string {
+            at += ch.len_utf8();
+            if ch == '\\' {
+                if let Some(next) = args.get(at..).and_then(|rest| rest.chars().next()) {
+                    at += next.len_utf8();
+                }
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if ch == '"' {
+            in_string = true;
+            at += ch.len_utf8();
+            continue;
+        }
+        if args[at..].starts_with(key) {
+            let rest = args[at + key.len()..].trim_start();
+            if let Some(after) = rest.strip_prefix('"') {
+                let mut out = String::new();
+                let mut chars = after.chars();
+                while let Some(c) = chars.next() {
+                    match c {
+                        '\\' => match chars.next() {
+                            Some('n') => out.push('\n'),
+                            Some('r') => out.push('\r'),
+                            Some('t') => out.push('\t'),
+                            Some('\\') => out.push('\\'),
+                            Some('"') => out.push('"'),
+                            Some(other) => out.push(other),
+                            None => out.push('\\'),
+                        },
+                        '"' => return Some(out),
+                        _ => out.push(c),
+                    }
+                }
+                return None;
+            }
+        }
+        at += ch.len_utf8();
+    }
+    None
+}
+
 /// Escaping for a Typst **string**, which is not the same as for markup.
 ///
 /// A ref carries `:` and `/` and neither matters here; what would end the
@@ -337,7 +473,11 @@ fn range_in(args: &str) -> Option<Range> {
 /// backslash. Refs contain neither today — and "today" is not a thing to rely
 /// on when the alternative is two lines.
 fn in_a_string(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
 }
 
 /// `#מקור_חי(מקור: "girsa:…")[…]` — a citation in the flow of the prose that
@@ -572,6 +712,43 @@ mod tests {
     }
 
     #[test]
+    fn the_words_a_range_named_are_written_beside_it_and_read_back() {
+        let words = "כארי \"לעמוד\"\nבבוקר";
+        let markup = mekor_with_words(
+            "שו\"ע",
+            Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+            Some(Range {
+                from: 4,
+                to: Some(19),
+            }),
+            Some(words),
+        );
+        assert!(markup.contains("מילים:"), "{markup}");
+        let cited = cited_in(&markup);
+        assert_eq!(cited.len(), 1);
+        assert_eq!(cited[0].was.as_deref(), Some(words));
+        assert_eq!(
+            cited[0].range,
+            Some(Range {
+                from: 4,
+                to: Some(19)
+            })
+        );
+    }
+
+    #[test]
+    fn a_whole_place_citation_carries_no_words_argument() {
+        let markup = mekor_with_words(
+            "שו\"ע",
+            Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+            Some(Range::all()),
+            Some("כארי"),
+        );
+        assert!(!markup.contains("מילים"), "{markup}");
+        assert!(!markup.contains("תווים"), "{markup}");
+    }
+
+    #[test]
     fn to_the_end_is_a_range_and_not_a_missing_one() {
         // `"4-"` and `"4-0"` are different documents, and reading the first as
         // the second would quote nothing at all.
@@ -623,6 +800,7 @@ mod tests {
             from: 0,
             to: Some(10),
         });
+        packet.was = Some("יתגבר כארי".into());
         let markup = to_ksav(&packet, CitationPlacement::Mekor);
         assert_eq!(
             cited_in(&markup)[0].range,
@@ -631,6 +809,7 @@ mod tests {
                 to: Some(10)
             })
         );
+        assert_eq!(cited_in(&markup)[0].was.as_deref(), Some("יתגבר כארי"));
     }
 
     #[test]

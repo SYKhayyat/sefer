@@ -115,6 +115,13 @@ pub struct Sent {
     pub html: String,
     /// The full packet. Ksav takes this one silently.
     pub packet: SourcePacket,
+    /// Something the caller has to be told about this regeneration.
+    ///
+    /// **None for an ordinary send.** A `/quote` whose stored range no longer
+    /// holds the words it named is regenerated whole and carries the reason
+    /// here, so the row is a reason rather than a plausible slice of somebody
+    /// else's text.
+    pub trouble: Option<String>,
 }
 
 impl Sent {
@@ -558,6 +565,7 @@ pub fn send(
         plain: plain_flavour(&text, &display, note.as_deref()),
         html: html_flavour(&lines, &display, &reference, note.as_deref()),
         packet,
+        trouble: None,
     })
 }
 
@@ -588,6 +596,7 @@ pub fn quote(
     sefer: &Open,
     reference: &Ref,
     range: Option<Range>,
+    was: Option<&str>,
     style: CiteStyle,
     pointing: Pointing,
     shemos: crate::shemos::Shemos,
@@ -616,20 +625,169 @@ pub fn quote(
     let Some(to) = tail.last() else {
         return Err(missing(reference.to().unwrap_or(reference.from())));
     };
-    let range = range.unwrap_or_else(Range::all);
-    send(
+    let from = from.clone();
+    let to = to.clone();
+    let mut from_char = range.map_or(0, |range| range.from);
+    let mut to_char = range.and_then(|range| range.to);
+    let mut trouble: Option<String> = None;
+
+    // A range is where the words were when the quote was made, and the text
+    // may have moved under it since — a correction above it, a corpus update.
+    // The words the packet carried are what say whether the offsets still name
+    // the quote, and `girsa_corpus::span::Anchored` is the one rule for *where
+    // are these words now*: the offsets while they still hold the words, the
+    // words if the offsets have rotted, and nothing if the words are gone or
+    // there twice. Nothing means the whole place, with a reason — never the
+    // plausible slice that happens to sit at the old offsets.
+    if let (Some(range), Some(words)) = (range, was) {
+        if !range.is_all() && !words.is_empty() {
+            if from == to {
+                let placed = shown_of(sefer, &from, pointing, shemos).and_then(|shown_text| {
+                    let letters: Vec<char> = shown_text.chars().collect();
+                    let chars = letters.len();
+                    let span = span_of(&letters, range.from, range.to);
+                    let anchored = girsa_corpus::span::Anchored::new(from.clone(), span, words);
+                    let standing = sefer.standing(&from);
+                    anchored.place(&standing, &shown_text).map(|found| {
+                        let to = if range.to.is_none() && found.span.end == chars {
+                            None
+                        } else {
+                            Some(found.span.end)
+                        };
+                        (found.span.start, to)
+                    })
+                });
+                match placed {
+                    Some((start, end)) => {
+                        from_char = start;
+                        to_char = end;
+                    }
+                    None => {
+                        from_char = 0;
+                        to_char = None;
+                        trouble = Some(WORDS_LOST.to_string());
+                    }
+                }
+            } else {
+                let old = Selection {
+                    from: from.clone(),
+                    to: to.clone(),
+                    from_char,
+                    to_char,
+                };
+                if let Ok(attempt) = send(sefer, &old, style, pointing, shemos, None) {
+                    if attempt.packet.text == words {
+                        return Ok(attempt);
+                    }
+                }
+                let placed = anchor_span_ends(sefer, &from, &to, range, words, pointing, shemos);
+                match placed {
+                    Some((start, end)) => {
+                        from_char = start;
+                        to_char = end;
+                    }
+                    None => {
+                        from_char = 0;
+                        to_char = None;
+                        trouble = Some(WORDS_LOST.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let mut sent = send(
         sefer,
         &Selection {
-            from: from.clone(),
-            to: to.clone(),
-            from_char: range.from,
-            to_char: range.to,
+            from,
+            to,
+            from_char,
+            to_char,
         },
         style,
         pointing,
         shemos,
         None,
-    )
+    )?;
+    sent.trouble = trouble;
+    Ok(sent)
+}
+
+/// What a citation whose stored words are gone — or are there twice — says in
+/// the row's `trouble`.
+const WORDS_LOST: &str = "the words this citation quoted are gone or are there more than once, so the whole place was regenerated";
+
+/// Where a span quote's two ends now are, when the words at the ends can be
+/// found again in their own segments.
+fn anchor_span_ends(
+    sefer: &Open,
+    from: &SegmentId,
+    to: &SegmentId,
+    range: Range,
+    words: &str,
+    pointing: Pointing,
+    shemos: crate::shemos::Shemos,
+) -> Option<(usize, Option<usize>)> {
+    if !words.contains('\n') {
+        return None;
+    }
+    let first_word = words.split('\n').next().unwrap_or("");
+    let last_word = words.rsplit('\n').next().unwrap_or("");
+    if first_word.is_empty() || last_word.is_empty() {
+        return None;
+    }
+    let head_text = shown_of(sefer, from, pointing, shemos)?;
+    let head_letters: Vec<char> = head_text.chars().collect();
+    let head_span = span_of(&head_letters, range.from, None);
+    let head = girsa_corpus::span::Anchored::new(from.clone(), head_span, first_word)
+        .place(&sefer.standing(from), &head_text)?;
+    let tail_text = shown_of(sefer, to, pointing, shemos)?;
+    let tail_letters: Vec<char> = tail_text.chars().collect();
+    let tail_chars = tail_letters.len();
+    let tail_span = span_of(&tail_letters, 0, range.to);
+    let tail = girsa_corpus::span::Anchored::new(to.clone(), tail_span, last_word)
+        .place(&sefer.standing(to), &tail_text)?;
+    let to_char = if range.to.is_none() && tail.span.end == tail_chars {
+        None
+    } else {
+        Some(tail.span.end)
+    };
+    Some((head.span.start, to_char))
+}
+
+/// The characters a stored range names, clamped to the text and tightened to
+/// the words `slice` actually sent.
+///
+/// Clamping is the enthusiasm rule `slice` states. The trimming is what lets
+/// `Anchored::place` believe offsets that still hold their words: `slice`
+/// trims, so a selection that caught a space at either edge names the words
+/// without it, and asking for the untrimmed span would read as rotted offsets
+/// and fall through to a search — which calls a word that occurs twice
+/// ambiguous even when the quote never moved.
+fn span_of(letters: &[char], from_char: usize, to_char: Option<usize>) -> std::ops::Range<usize> {
+    let chars = letters.len();
+    let mut start = from_char.min(chars);
+    let mut end = to_char.unwrap_or(chars).min(chars).max(start);
+    while start < end && letters[start].is_whitespace() {
+        start += 1;
+    }
+    while end > start && letters[end - 1].is_whitespace() {
+        end -= 1;
+    }
+    start..end
+}
+
+/// One segment's text as the reader was shown it, for placing a quote's words
+/// against it.
+fn shown_of(
+    sefer: &Open,
+    id: &SegmentId,
+    pointing: Pointing,
+    shemos: crate::shemos::Shemos,
+) -> Option<String> {
+    let at = sefer.position_of(id)?;
+    let segment = sefer.segments.get(at)?;
+    Some(shown(&segment.text, pointing, shemos))
 }
 
 /// A segment as it was shown: markup off, the shemos written the way the reader
@@ -751,6 +909,7 @@ mod tests {
         let refused = quote(
             &sefer,
             &elsewhere,
+            None,
             None,
             CiteStyle::HebrewFull,
             Pointing::Plain,
@@ -1098,6 +1257,7 @@ mod tests {
             &sefer,
             &reference,
             None,
+            None,
             CiteStyle::HebrewFull,
             Pointing::Plain,
             crate::shemos::Shemos::AsWritten,
@@ -1150,6 +1310,7 @@ mod tests {
             &sefer,
             &reference,
             first.packet.range,
+            first.packet.was.as_deref(),
             CiteStyle::HebrewFull,
             Pointing::Plain,
             crate::shemos::Shemos::AsWritten,
@@ -1173,6 +1334,7 @@ mod tests {
             &sefer,
             &reference,
             None,
+            None,
             CiteStyle::HebrewFull,
             Pointing::Plain,
             crate::shemos::Shemos::AsWritten,
@@ -1192,6 +1354,7 @@ mod tests {
         let again = quote(
             &sefer,
             &reference,
+            None,
             None,
             CiteStyle::HebrewFull,
             Pointing::Plain,
@@ -1213,6 +1376,7 @@ mod tests {
                 &sefer,
                 &reference,
                 None,
+                None,
                 CiteStyle::HebrewFull,
                 Pointing::Plain,
                 crate::shemos::Shemos::AsWritten
@@ -1231,6 +1395,7 @@ mod tests {
             quote(
                 &sefer,
                 &reference,
+                None,
                 None,
                 CiteStyle::HebrewFull,
                 Pointing::Plain,

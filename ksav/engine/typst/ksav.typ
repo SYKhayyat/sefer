@@ -9954,6 +9954,11 @@
 // against a corrected edition hands back the whole se'if to a writer who
 // quoted half of one.
 //
+// `מילים:` is the words `תווים:` named when the quote was made — carried beside
+// the offsets so a correction above the quote cannot leave `תווים:` pointing at
+// a plausible slice of different words. Absent on a citation written before it
+// existed, and on a whole-place citation, which names no partial range.
+//
 // It registers in the mark register (`_mk_label`) like every other collectable
 // mark, and carries its `ref` and `chars` alongside the entry — which is why
 // the register's value is a dictionary a class may add to rather than a fixed
@@ -9974,7 +9979,7 @@
 // `ברשימה: false` keeps a citation out of `#מראה_מקומות()` while leaving it a
 // footnote, which is why the registration below reads it. Without a `מקור:`
 // there is nothing to file either way, and that has not changed.
-#let מראה_מקום(body, מקור: none, תווים: none, ..opts) = {
+#let מראה_מקום(body, מקור: none, תווים: none, מילים: none, ..opts) = {
   let (own, rest) = _cfg_split(opts.named(), _mk_own_keys)
   _cfg_strict("מראה_מקום", rest)
   if מקור != none and own.at("ברשימה", default: true) != false {

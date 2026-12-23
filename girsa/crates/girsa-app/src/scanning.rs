@@ -314,5 +314,6 @@ pub fn mareh_makom(
             crate::markup::text(&display)
         ),
         packet,
+        trouble: None,
     })
 }
