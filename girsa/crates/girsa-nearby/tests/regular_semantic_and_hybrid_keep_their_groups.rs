@@ -538,3 +538,94 @@ fn a_scope_excluding_one_sefer_is_honoured_by_the_semantic_half() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// 7 · The status contract: enabled vs available, persisted vs needs reindex
+// ---------------------------------------------------------------------------
+
+/// A second model, same width, different fingerprint: every store the first
+/// one wrote was made by another model.
+struct OtherModel;
+
+impl Embedder for OtherModel {
+    fn fingerprint(&self) -> &str {
+        "topics-stub-2"
+    }
+
+    fn dims(&self) -> usize {
+        TOPICS.len() + 1
+    }
+
+    fn embed(&self, texts: &[&str]) -> Result<Vec<Embedded>, ModelError> {
+        Ok(texts
+            .iter()
+            .map(|_| {
+                let mut vector = vec![0.0f32; TOPICS.len() + 1];
+                vector[0] = 1.0;
+                Embedded {
+                    vector,
+                    truncated: false,
+                }
+            })
+            .collect())
+    }
+}
+
+#[test]
+fn the_status_separates_enabled_from_available_and_names_what_needs_a_reindex() {
+    let built = built("status");
+    let status = built.lane.status();
+    assert!(status.enabled, "the lane is on");
+    assert!(status.available, "and the model is loaded");
+    assert!(status.why_not.is_none());
+    assert_eq!(status.vectors_persisted, Some(true));
+    assert_eq!(status.segments_embedded, 7);
+    assert_eq!(status.segments_wanted, 7);
+    assert!(status.needs_full_reindex.is_empty());
+
+    // Off: neither enabled nor available, and the stores were not counted at
+    // all — `None`, not `false`, because nothing was read.
+    let off_dir = scratch("status-off");
+    let (lane, _) = Lane::open(&off_dir.join("personal"));
+    let off = Adjacency::with(&built.root, lane, &built.shelf);
+    let status = off.status();
+    assert!(!status.enabled);
+    assert!(!status.available);
+    assert!(status.why_not.is_none());
+    assert!(status.vectors_persisted.is_none());
+    assert_eq!(status.segments_wanted, 0);
+    assert_eq!(status.segments_embedded, 0);
+    assert!(status.needs_full_reindex.is_empty());
+
+    // Enabled, and the model will not load: `enabled` stays true, `available`
+    // is false, and the reason is said.
+    let adrift_dir = scratch("status-adrift");
+    let personal = adrift_dir.join("personal");
+    std::fs::create_dir_all(personal.join("lane")).expect("the lane's directory");
+    std::fs::write(
+        personal.join("lane/settings.json"),
+        r#"{"on":true,"model":"/no/such/model/here"}"#,
+    )
+    .expect("the setting");
+    let (lane, _) = Lane::open(&personal);
+    let adrift = Adjacency::with(&built.root, lane, &built.shelf);
+    let status = adrift.status();
+    assert!(status.enabled, "the setting is on");
+    assert!(!status.available, "the model will not load");
+    assert!(status.why_not.is_some(), "and the reason is said");
+    assert!(status.vectors_persisted.is_none());
+    assert!(status.needs_full_reindex.is_empty());
+
+    // The same stores under another model's fingerprint: vectors are on disk
+    // and none of them is readable, and each sefer is named as needing a full
+    // reindex.
+    let other = Lane::with(built.shelf.personal(), Arc::new(OtherModel));
+    let under_other = Adjacency::with(&built.root, other, &built.shelf);
+    let status = under_other.status();
+    assert!(status.enabled && status.available, "{status:?}");
+    assert_eq!(status.vectors_persisted, Some(false));
+    assert_eq!(status.segments_embedded, 0);
+    let mut reindex = status.needs_full_reindex.clone();
+    reindex.sort();
+    assert_eq!(reindex, ["acharon-gimmel", "rishon-alef", "rishon-beis"]);
+}

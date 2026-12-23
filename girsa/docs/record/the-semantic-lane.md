@@ -164,6 +164,33 @@ corpus fetcher gets away with per-file atomicity because its files are a few
 hundred kilobytes; one of these is 738 MB over a domestic line, and a fetcher
 that started again from zero on every dropped connection would never finish.
 
+### Regular, semantic or hybrid — offered by every search, never blended
+
+#19 gave every search the same three choices. The join is
+`girsa_nearby::pick`: `Pick::Regular` runs only the literal engine, and
+`Pick::Semantic` only the lane and returns **no lexical hits at all**;
+`Pick::Hybrid` runs both and keeps them in two fields — a
+`girsa_search::bar::Answer` and a `girsa_nearby::adjacent::Answer` — with no
+shared row type, no conversion and no merged sort. The MCP `search` tool
+takes `pick: regular|semantic|hybrid` (regular is the default) and puts the
+lane's rows in a `semantic` object with the lane's own label, coverage and
+refusal; the window's `find` command takes the same optional `pick` and
+returns `picked`, a separate `semantic` group and `fell_back`; `girsa-lane
+search --regular|--semantic|--hybrid` is the terminal's one command for all
+three. A hybrid answer whose lane cannot look keeps its regular group and
+says why in `fell_back`; a semantic-only answer the lane cannot serve is a
+refusal with a reason, never a lexical fallback in disguise.
+
+And the lane says where it stands: `Adjacency::status()` reports **enabled**
+(the reader turned it on) separately from **available** (a model is loaded and
+can answer, with `why_not` when it cannot), whether any vector for the
+selection is persisted for this model (`None`, not false, when there is no
+model to count the stores against) and which seforim **need a full reindex**
+because their vectors were made by another model. The shell's `LaneRow`, the
+MCP `lane_status` tool and `girsa-lane state` all carry that same contract,
+and lexical search and status polling stay responsive while the embedding
+job runs on its own thread with the lane cloned.
+
 ---
 
 *← [The chain](the-chain.md) · [The record](../the-record.md) · [A document of yours, with its shape](a-document-of-yours.md) →*

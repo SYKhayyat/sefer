@@ -1154,7 +1154,7 @@ fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
     let (app, _) = fixture_app("arranged-totals", true);
     let shared = app.state::<Shared>().clone();
 
-    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1)
+    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1, None)
         .expect("the fixture index answers");
     let json = serde_json::to_value(&page).expect("the page serializes");
     let sefer = json["facets"]["sefer"].as_array().expect("facets");
@@ -1189,6 +1189,93 @@ fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
             "the group count for {slug} is the whole result set's count"
         );
     }
+}
+
+#[test]
+fn a_search_can_be_regular_semantic_or_hybrid_and_never_one_list() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("search-pick", true);
+    let shared = app.state::<Shared>().clone();
+
+    // Regular is the default: what a window that does not send `pick` gets.
+    let regular =
+        crate::commands::search::find(shared.clone(), "מאימתי קורין".to_string(), 1, None)
+            .expect("the fixture index answers");
+    let regular = serde_json::to_value(&regular).expect("the page serializes");
+    assert_eq!(regular["picked"], serde_json::json!("regular"));
+    assert!(regular["semantic"].is_null(), "{regular}");
+    assert!(regular["fell_back"].is_null(), "{regular}");
+
+    // Semantic: the lane's group and no lexical hit at all.
+    let semantic = crate::commands::search::find(
+        shared.clone(),
+        "מאימתי קורין".to_string(),
+        1,
+        Some("semantic".to_string()),
+    )
+    .expect("a semantic search is an answer even when the lane is off");
+    let semantic = serde_json::to_value(&semantic).expect("the page serializes");
+    assert_eq!(semantic["picked"], serde_json::json!("semantic"));
+    assert_eq!(
+        semantic["hits"],
+        serde_json::json!([]),
+        "a semantic search returned lexical hits: {semantic}"
+    );
+    assert_eq!(semantic["total"], serde_json::json!(0));
+    let group = &semantic["semantic"];
+    assert!(
+        group["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("off"),
+        "an off lane is a refusal with a reason: {semantic}"
+    );
+    assert!(group["coverage"].is_string(), "{semantic}");
+    assert!(
+        semantic["fell_back"].is_null(),
+        "a semantic refusal is a refusal, not a fallback: {semantic}"
+    );
+
+    // Hybrid: two groups, both present, the regular one the same page.
+    let hybrid = crate::commands::search::find(
+        shared.clone(),
+        "מאימתי קורין".to_string(),
+        1,
+        Some("hybrid".to_string()),
+    )
+    .expect("a hybrid search answers");
+    let hybrid = serde_json::to_value(&hybrid).expect("the page serializes");
+    assert_eq!(hybrid["picked"], serde_json::json!("hybrid"));
+    assert_eq!(hybrid["total"], regular["total"], "{hybrid}");
+    assert_eq!(hybrid["hits"], regular["hits"], "{hybrid}");
+    assert!(
+        hybrid["semantic"]["refused"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("off"),
+        "{hybrid}"
+    );
+    assert!(
+        hybrid["fell_back"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("off"),
+        "a hybrid answer says why the semantic half did not run: {hybrid}"
+    );
+
+    // A word that is not one of the three is refused, never defaulted.
+    let said = crate::commands::search::find(
+        shared,
+        "מאימתי קורין".to_string(),
+        1,
+        Some("hybred".to_string()),
+    )
+    .refused("an unknown pick is refused");
+    assert!(
+        said.contains("hybred") && said.contains("regular"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -1498,6 +1585,78 @@ fn the_lane_embed_job_runs_on_its_own_thread_and_stops_when_told() {
             .iter()
             .any(|(event, progress)| event == "lane-embed" && progress.doing == "embed"),
         "the job never reported a batch"
+    );
+}
+
+#[test]
+fn a_search_and_the_lane_status_answer_while_the_embedding_job_is_inside_the_model() {
+    use tauri::Manager;
+
+    let personal = fresh_personal("lane-responsive");
+    let mut state = fixture_state(&personal, true);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let adjacency = {
+        let shelf = state.shelf().expect("a fixture shelf");
+        let lane = girsa_lane::Lane::with(
+            &personal,
+            Arc::new(SlowEmbedder {
+                calls: Arc::clone(&calls),
+                // Long enough that a command which waited on the model would be
+                // visibly late rather than marginally later.
+                delay: std::time::Duration::from_secs(2),
+            }),
+        );
+        let root = shelf.root().to_path_buf();
+        let mut adjacency = girsa_nearby::Adjacency::with(&root, lane, &shelf);
+        adjacency
+            .choose(girsa_lane::Chosen::everything(), &shelf)
+            .expect("the selection saves");
+        adjacency
+    };
+    state.lane = Some(Arc::new(std::sync::RwLock::new(adjacency)));
+    let app = app(state);
+    let shared = app.state::<Shared>().clone();
+    crate::commands::lane::lane_embed(shared.clone()).expect("the job starts");
+    let waited = std::time::Instant::now();
+    while calls.load(Ordering::SeqCst) == 0 && waited.elapsed() < std::time::Duration::from_secs(2)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        calls.load(Ordering::SeqCst) > 0,
+        "the job never entered the model"
+    );
+
+    // Status polling: the lane is on and available for the whole job.
+    let started = std::time::Instant::now();
+    let row = crate::commands::lane::lane_state(shared.clone()).expect("the status answers");
+    let row = serde_json::to_value(&row).expect("the lane row serializes");
+    assert_eq!(row["enabled"], serde_json::json!(true), "{row}");
+    assert_eq!(row["available"], serde_json::json!(true), "{row}");
+
+    // And a lexical search, which never touches the lane at all.
+    let page = crate::commands::search::find(shared.clone(), "מאימתי קורין".to_string(), 1, None)
+        .expect("a regular search answers while the lane embeds");
+    let page = serde_json::to_value(&page).expect("the page serializes");
+    assert!(page["total"].as_u64().unwrap_or(0) > 0, "{page}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "a command waited on the embedding job: {:?}",
+        started.elapsed()
+    );
+
+    crate::commands::lane::lane_stop(shared.clone()).expect("stop is a setting");
+    let working = {
+        let state = shared.lock().expect("the state is not poisoned");
+        Arc::clone(&state.working)
+    };
+    let waited = std::time::Instant::now();
+    while working.load(Ordering::SeqCst) && waited.elapsed() < std::time::Duration::from_secs(8) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        !working.load(Ordering::SeqCst),
+        "the job thread never let go of the claim"
     );
 }
 

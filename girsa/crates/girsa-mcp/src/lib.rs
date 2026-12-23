@@ -114,10 +114,10 @@ pub struct Server {
     bar: Bar,
     timeline: Timeline,
     /// The semantic lane (spec.md §9.9, W30) — off unless the reader turned it
-    /// on, and never merged into `search`. It is a **separate tool** here for
-    /// exactly the reason it is a separate column in the window: a program that
-    /// could get adjacent-by-meaning results out of `search` would have no way
-    /// to tell its own caller which kind of answer it had.
+    /// on. `adjacent` asks it on its own, and `search` reaches it only when the
+    /// caller picks semantic or hybrid (#19) — and even then the lane's rows
+    /// are in their own `semantic` group and never in `hits`, so a program
+    /// still cannot mistake an adjacent result for a lexical one.
     lane: girsa_nearby::Adjacency,
     /// The index root, kept so the honesty sentence can be computed **now**.
     ///

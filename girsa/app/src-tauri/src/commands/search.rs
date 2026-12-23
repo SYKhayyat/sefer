@@ -13,9 +13,10 @@ use girsa_app::results::{Arranged, SeferTotal};
 use girsa_app::shelf::Shelf;
 use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{
-    AtRow, ConcordanceRow, HitRow, LandingRow, NearMissRow, OfferRow, PlaceRow, SaidRow,
-    UnpricedRow,
+    AtRow, ConcordanceRow, HitRow, LandingRow, LaneAnswer, NearMissRow, OfferRow, PlaceRow,
+    SaidRow, UnpricedRow,
 };
+use girsa_nearby::{Pick, Request as SearchRequest, Searcher};
 use girsa_search::bar::{Answer, Bar};
 use girsa_search::chips::{Chip, Chips};
 use girsa_search::facets::{self, Dimension, Facets, Row};
@@ -285,6 +286,11 @@ pub(crate) fn concordance(
 /// What one search has to say.
 #[derive(Serialize)]
 pub(crate) struct FoundPage {
+    /// Which search the reader picked: `regular`, `semantic` or `hybrid` (#19).
+    /// The fields below follow from it: `hits` is the regular group (regular
+    /// and hybrid), `semantic` is the lane's group (semantic and hybrid), and
+    /// no row of one group is ever drawn in the other.
+    picked: &'static str,
     /// What was searched for, read off the query that ran.
     header: String,
     /// What the search did, where that is worth announcing — the kind, the
@@ -319,6 +325,16 @@ pub(crate) struct FoundPage {
     refused: Option<String>,
     /// A citation, when the mode was Citation.
     landing: Option<LandingRow>,
+    /// The **semantic** group — the lane's own answer, drawn under its own
+    /// label, with its own coverage and refusal sentences. `None` on a regular
+    /// search, which never asked the lane; present on semantic and hybrid,
+    /// *including* one the lane refused, because an empty list with no reason
+    /// is never the answer.
+    semantic: Option<LaneAnswer>,
+    /// Why a hybrid answer is the regular group alone. `None` for regular
+    /// (never asked) and for semantic (a refusal, not a fallback; its
+    /// `refused` sentence says why).
+    fell_back: Option<String>,
 }
 
 /// Search, and hand back everything the panel draws.
@@ -330,7 +346,17 @@ pub(crate) fn find(
     shared: tauri::State<'_, Shared>,
     query: String,
     page: usize,
+    pick: Option<String>,
 ) -> Result<FoundPage, String> {
+    // The owner's decision for #19: a search is regular, semantic or hybrid,
+    // and the two groups never blend. Regular is the default, so a window that
+    // does not send `pick` gets exactly what it got before.
+    let pick = match pick.as_deref() {
+        None => Pick::Regular,
+        Some(word) => Pick::named(word).ok_or_else(|| {
+            format!("no such pick: {word} — pick one of regular, semantic, hybrid")
+        })?,
+    };
     let size = girsa_app::enough::A_PAGE;
     let paging = Paging {
         from: size * page.saturating_sub(1).min(usize::MAX / size.max(1)),
@@ -343,7 +369,7 @@ pub(crate) fn find(
     // over five million segments is unbounded — and for every one of those
     // milliseconds the scroll handler beside it could not be served, in a
     // panel whose whole design is to stay open while you read.
-    let (chips, bar) = {
+    let (chips, bar, lane, shelf_handle, timeline, language, cite) = {
         let mut state = shared.lock().map_err(|_| State::poisoned())?;
         // A sigil sets a chip, and the chip stays set — that is what makes
         // typing one a way of *finding* the chips rather than a syntax beside
@@ -362,21 +388,63 @@ pub(crate) fn find(
         // and the header is empty. The engine keeps its refusal, which is the
         // right answer to a *command line* that was given no words.
         if query.trim().is_empty() {
-            return Ok(FoundPage::nothing_asked(&chips));
+            return Ok(FoundPage::nothing_asked(&chips, pick));
         }
         let Some(bar) = state.bar.clone() else {
             let why = state.no_search();
-            return Ok(FoundPage::refused(&chips, why));
+            return Ok(FoundPage::refused(&chips, why, pick, None, None));
         };
-        (chips, bar)
+        (
+            chips,
+            bar,
+            state.lane.clone(),
+            state.shelf.clone(),
+            state.timeline.clone(),
+            state.session.language,
+            state.session.cite,
+        )
     };
 
-    let answer = bar.ask(
-        &query,
-        &chips,
-        paging,
-        &girsa_ref::resolve::Context::default(),
-    );
+    let context = girsa_ref::resolve::Context::default();
+    // One search: the regular group (if the pick has one), the semantic group
+    // (if the pick has one), and why the lane could not look when it could
+    // not. A regular search touches nothing in the lane.
+    let (answer, semantic, fell_back) = if pick == Pick::Regular {
+        (Some(bar.ask(&query, &chips, paging, &context)), None, None)
+    } else {
+        let Some(lane) = lane.as_ref() else {
+            return Err(refuse(Code::NoLane, "there is no lane here"));
+        };
+        let Some(shelf_handle) = shelf_handle.as_ref() else {
+            return Err(no_shelf_to_search());
+        };
+        // Shelf, then lane: the one order (see `State::lane`). The state guard
+        // is already dropped; the shelf and the lane are each behind their own
+        // lock, so a search does not hold up the rest of the window.
+        let shelf = shelf_handle.read().map_err(|_| State::poisoned())?;
+        let lane = lane.read().map_err(|_| State::poisoned())?;
+        let names = girsa_app::Names::new(&shelf, timeline.as_ref(), language, cite);
+        let request = SearchRequest {
+            pick,
+            text: &query,
+            chips: &chips,
+            paging,
+            context: &context,
+            // The lane has no pages: the semantic group is the top of its own
+            // ranking, the same set on every regular page.
+            most: girsa_lane::MOST,
+        };
+        let asked = Searcher::new(&bar, &lane, names).ask(&request);
+        // `fell_back` is `Some` only for a hybrid answer whose lane could not
+        // look. A semantic-only refusal is a refusal, not a fallback, and its
+        // reason is on the group's own `refused`.
+        let fell_back = asked.fell_back().map(|why| why.said());
+        let semantic = asked
+            .semantic
+            .as_ref()
+            .map(crate::commands::lane::lane_answer);
+        (asked.regular, semantic, fell_back)
+    };
 
     // Back under the lock only to name what came out. A page is twenty hits;
     // this is the cheap half.
@@ -394,6 +462,14 @@ pub(crate) fn find(
     // thread is a read-read reentry on a non-reentrant lock.
     let shelf = state.shelf().ok();
     let names = shelf.as_ref().map(|shelf| state.names(shelf));
+    // Semantic-only: the lexical engine did not run, so there is no lexical
+    // page to build — and none to read as *no lexical hits* either.
+    let answer = match answer {
+        Some(answer) => answer,
+        None => {
+            return Ok(FoundPage::semantic_only(&chips, pick, semantic, fell_back));
+        }
+    };
     Ok(match answer {
         Answer::Segments {
             results,
@@ -485,6 +561,9 @@ pub(crate) fn find(
                 // taken by nothing — the resolver was the best thing in this
                 // engine and it was behind a sigil nothing taught.
                 landing: landing.map(|landing| landing_row(&landing, shelf.as_deref(), style)),
+                picked: pick.as_str(),
+                semantic,
+                fell_back,
             }
         }
         Answer::Cited(landing) => FoundPage {
@@ -503,16 +582,32 @@ pub(crate) fn find(
             instrument: None,
             refused: None,
             landing: Some(landing_row(&landing, shelf.as_deref(), style)),
+            picked: pick.as_str(),
+            semantic,
+            fell_back,
         },
-        Answer::Refused(why) => FoundPage::refused(&chips, crate::state::search_said(&why)),
+        Answer::Refused(why) => FoundPage::refused(
+            &chips,
+            crate::state::search_said(&why),
+            pick,
+            semantic,
+            fell_back,
+        ),
     })
 }
 
 impl FoundPage {
     /// A refusal is an answer, and it says why. What it never is, is a shorter
     /// list of results with nothing attached.
-    fn refused(chips: &Chips, why: String) -> Self {
+    fn refused(
+        chips: &Chips,
+        why: String,
+        pick: Pick,
+        semantic: Option<LaneAnswer>,
+        fell_back: Option<String>,
+    ) -> Self {
         Self {
+            picked: pick.as_str(),
             header: String::new(),
             note: None,
             hits: Vec::new(),
@@ -528,13 +623,24 @@ impl FoundPage {
             instrument: None,
             refused: Some(why),
             landing: None,
+            semantic,
+            fell_back,
         }
     }
 
-    /// The chip row, and no question asked. Not a refusal and not a zero — the
-    /// panel opening, which is what `find("")` is for.
-    fn nothing_asked(chips: &Chips) -> Self {
+    /// A semantic-only answer: the lane's group and no lexical page at all.
+    ///
+    /// `hits` is empty and `total` is zero because the lexical engine never
+    /// ran — `picked` and the present `semantic` group are what say so, and a
+    /// window that draws the two from this shape draws the lane alone.
+    fn semantic_only(
+        chips: &Chips,
+        pick: Pick,
+        semantic: Option<LaneAnswer>,
+        fell_back: Option<String>,
+    ) -> Self {
         Self {
+            picked: pick.as_str(),
             header: String::new(),
             note: None,
             hits: Vec::new(),
@@ -550,6 +656,33 @@ impl FoundPage {
             instrument: None,
             refused: None,
             landing: None,
+            semantic,
+            fell_back,
+        }
+    }
+
+    /// The chip row, and no question asked. Not a refusal and not a zero — the
+    /// panel opening, which is what `find("")` is for.
+    fn nothing_asked(chips: &Chips, pick: Pick) -> Self {
+        Self {
+            picked: pick.as_str(),
+            header: String::new(),
+            note: None,
+            hits: Vec::new(),
+            arranged: Arranged::default(),
+            total: 0,
+            page: 1,
+            pages: 0,
+            facets: None,
+            chips: chips.row(),
+            offers: Vec::new(),
+            mistyped: None,
+            unpriced: Vec::new(),
+            instrument: None,
+            refused: None,
+            landing: None,
+            semantic: None,
+            fell_back: None,
         }
     }
 }
@@ -665,7 +798,7 @@ pub(crate) fn find_rung(
         state.chips = chips.clone();
         let Some(bar) = state.bar.clone() else {
             let why = state.no_search();
-            return Ok(FoundPage::refused(&chips, why));
+            return Ok(FoundPage::refused(&chips, why, Pick::Regular, None, None));
         };
         (chips, text, bar)
     };
@@ -736,6 +869,9 @@ pub(crate) fn find_rung(
         instrument: None,
         refused: None,
         landing: None,
+        picked: Pick::Regular.as_str(),
+        semantic: None,
+        fell_back: None,
     })
 }
 

@@ -114,6 +114,45 @@ impl Unavailable {
     }
 }
 
+/// Where the lane stands, in the terms a caller deciding anything needs (#19):
+/// **enabled** vs **available**, and vectors **persisted** vs **needing a full
+/// reindex**.
+///
+/// `State` says off / adrift / on; a status consumer needs the two separate
+/// facts behind that. **Enabled** is the reader's setting: off means off, and
+/// with it off no model is loaded, no vector is read and nothing is indexed.
+/// **Available** is whether a model is loaded and can answer right now — an
+/// enabled lane whose model will not load is `Adrift`, unavailable with a
+/// reason rather than quietly switched off.
+///
+/// The vector half is the same distinction one layer down. `vectors_persisted`
+/// is `None` whenever the lane is not available: the stores are keyed on the
+/// model's fingerprint, so with no model there is nothing to count them
+/// against, and `false` would be a claim nobody checked. `needs_full_reindex`
+/// names the seforim whose vectors were made by another model — they are
+/// skipped, nothing is added to them, and each needs a full reindex
+/// (`girsa_lane::Run::restart`) before it can be read or added to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// The reader turned the lane on (`Settings::on`).
+    pub enabled: bool,
+    /// A model is loaded and can answer. Never true while `enabled` is false.
+    pub available: bool,
+    /// Why the lane is on and cannot run — the `State::Adrift` sentence.
+    /// `None` when off or available.
+    pub why_not: Option<String>,
+    /// Whether any vector for this selection is on disk. `None` when the lane
+    /// is not available (nothing was counted).
+    pub vectors_persisted: Option<bool>,
+    /// Segments the selection asks for.
+    pub segments_wanted: usize,
+    /// Segments that have a vector, counted from the stores on disk.
+    pub segments_embedded: usize,
+    /// Seforim whose vectors were made by another model and need a full
+    /// reindex before they can be read or added to.
+    pub needs_full_reindex: Vec<String>,
+}
+
 /// What the lane has to say.
 ///
 /// Every field is drawn: the label because the results are adjacent and must
@@ -227,6 +266,38 @@ impl Adjacency {
     #[must_use]
     pub fn coverage(&self) -> &Coverage {
         &self.coverage
+    }
+
+    /// Where the lane stands: the status contract (#19) — enabled vs
+    /// available, and vectors persisted vs needing a full reindex.
+    ///
+    /// Built from the same `State` and the same counted `Coverage` the rest of
+    /// the answer uses; it decides nothing new and caches nothing.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        let state = self.lane.state();
+        let (enabled, available, why_not) = match &state {
+            State::Off => (false, false, None),
+            State::On { .. } => (true, true, None),
+            State::Adrift(why) => (true, false, Some(why.clone())),
+        };
+        Status {
+            enabled,
+            available,
+            why_not,
+            vectors_persisted: available.then(|| self.coverage.embedded() > 0),
+            segments_wanted: if available { self.coverage.wanted() } else { 0 },
+            segments_embedded: if available {
+                self.coverage.embedded()
+            } else {
+                0
+            },
+            needs_full_reindex: if available {
+                self.coverage.other_model.clone()
+            } else {
+                Vec::new()
+            },
+        }
     }
 
     #[must_use]

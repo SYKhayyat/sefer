@@ -1477,6 +1477,20 @@ pub struct Shortcut {
 pub struct LaneRow {
     /// `off`, `adrift` or `on`. Three states, drawn as three states.
     pub state: &'static str,
+    /// The reader turned the lane on. The first half of the status contract
+    /// (#19): `enabled` is the setting and `available` is whether a model is
+    /// loaded and can answer right now.
+    pub enabled: bool,
+    /// A model is loaded and can answer. False when off or adrift.
+    pub available: bool,
+    /// Whether any vector for the selection is on disk for this model. `None`
+    /// when the lane is not available: with no model the stores cannot be
+    /// counted against a fingerprint, and false would be a claim nobody
+    /// checked.
+    pub vectors_persisted: Option<bool>,
+    /// Seforim whose vectors were made by another model — skipped and not
+    /// added to until a full reindex clears their stores.
+    pub needs_full_reindex: Vec<String>,
     /// The sentence for the header. `None` when the lane is off, which is not a
     /// line — there is no lane to be partial about.
     pub said: Option<String>,
