@@ -273,11 +273,21 @@ impl Scope {
         if step.slugs.is_empty() {
             return;
         }
-        if self
-            .steps
-            .iter()
-            .any(|held| held.exclude == step.exclude && held.slugs == step.slugs)
-        {
+        // Only a click of the *same row* is the same step. This compared the
+        // direction and the seforim alone, so a second row that named the same
+        // seforim through a different question — a sefer row and an author row
+        // covering one sefer, or a folder whose members happen to be one
+        // shelf — was dropped: the click did nothing, `holds` answered no so
+        // the row never drew as ticked, and unticking it had no step to take
+        // back. The clause it would have joined was already there, so nothing
+        // was asked differently, but the panel said one thing and the scope
+        // held another.
+        if self.steps.iter().any(|held| {
+            held.exclude == step.exclude
+                && held.asked == step.asked
+                && held.key == step.key
+                && held.slugs == step.slugs
+        }) {
             return;
         }
         self.steps.push(step);
@@ -650,6 +660,25 @@ mod tests {
             .only(["a".to_string()], "תלמוד")
             .only(["a".to_string()], "תלמוד");
         assert_eq!(scope.steps().len(), 1);
+    }
+
+    #[test]
+    fn two_rows_naming_the_same_seferim_are_two_steps() {
+        // A sefer row and an author row that cover the same one sefer are two
+        // different questions and two different rows. The dedupe compared only
+        // the direction and the seforim, so the second click vanished: the row
+        // never drew as ticked and unticking it took nothing back.
+        let mut scope = Scope::everything()
+            .only_by(Asked::Which, "sefer:a", ["a".to_string()], "a")
+            .only_by(Asked::Who, "author:rashi", ["a".to_string()], "רש״י");
+        assert_eq!(scope.steps().len(), 2, "both clicks are kept");
+        assert!(scope.holds(Asked::Which, "sefer:a"));
+        assert!(scope.holds(Asked::Who, "author:rashi"));
+        assert_eq!(scope.clauses().len(), 2, "and both questions still ask");
+
+        scope.drop_key(Asked::Who, "author:rashi");
+        assert!(!scope.holds(Asked::Who, "author:rashi"));
+        assert!(scope.holds(Asked::Which, "sefer:a"), "the other row stays");
     }
 
     #[test]
