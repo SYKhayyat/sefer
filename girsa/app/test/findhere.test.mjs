@@ -7,11 +7,14 @@
 // end of the list would land.
 
 import { check, ok, notOk } from "./harness.mjs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { dirOf } from "../tools/paths.mjs";
 import { countSaid, scopePanels, stepTo } from "../.tmp-test/findhere.mjs";
 import { whyNot } from "../.tmp-test/chips.mjs";
 import { say } from "../.tmp-test/say.mjs";
 
-export function run() {
+export async function run() {
   // --- what the count says ---------------------------------------------------
   //
   // Four states and three of them are not a number.
@@ -103,4 +106,20 @@ export function run() {
   // A row with nothing declined declines nothing, which is the search panel.
   check("the panel's row declines nothing", whyNot(undefined, "mode", "Citation"), undefined);
   check("nor does an empty table", whyNot({}, "mode", "Citation"), undefined);
+
+  // --- the bar does not outlive the pane it was over -------------------------
+  //
+  // Its panel entry is `keyboard: "all"`. Left open across a tab switch, it
+  // swallowed every reading shortcut in the new tab until Escape. `draw()` now
+  // tells it which panes are on screen, and a walk that lost its race does no
+  // painting or focusing.
+  const here = dirOf(import.meta.url);
+  const findSrc = await readFile(path.join(here, "..", "src", "findhere.ts"), "utf8");
+  const mainSrc = await readFile(path.join(here, "..", "src", "main.ts"), "utf8");
+  ok("the find bar can forget a pane that left the tab", findSrc.includes("keepTo(live: ReadonlySet<number>)"));
+  ok("and the window prunes it when it draws a tab", mainSrc.includes("findhere.keepTo("));
+  const showAt = findSrc.indexOf("private async show(): Promise<void> {");
+  const showEnd = findSrc.indexOf("  /** What the count element says", showAt);
+  const showBody = showAt >= 0 && showEnd > showAt ? findSrc.slice(showAt, showEnd) : "";
+  ok("a walk that lost its ticket does not paint or refocus", showBody.includes("if (!ticket.current() || !this.open) return;"));
 }

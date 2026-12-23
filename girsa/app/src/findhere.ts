@@ -332,6 +332,19 @@ export class FindHere {
     this.pane = null;
   }
 
+  /**
+   * The bar stands over one pane. That pane is no longer on screen — the reader
+   * switched tabs, or closed it — so the bar has to stop being "open".
+   *
+   * It was closed by nothing on a tab switch, and because its entry in the
+   * panel table is `keyboard: "all"`, it swallowed every reading shortcut in
+   * the tab the reader had just moved to until they happened to press Escape.
+   * The box went with the old chrome; the flag did not.
+   */
+  keepTo(live: ReadonlySet<number>): void {
+    if (this.pane && !live.has(this.pane.id)) this.forget(this.pane);
+  }
+
   private typed(): void {
     if (this.waiting !== null) window.clearTimeout(this.waiting);
     // Debounced, because every keystroke is a query against the index. 160ms is
@@ -445,13 +458,19 @@ export class FindHere {
   private async show(): Promise<void> {
     const place = this.places[this.at];
     if (!place || !this.pane) return;
+    // One walk at a time: another step, a new question or a close burns this
+    // ticket, so a slow jump cannot paint its marks over a closed bar or pull
+    // the reader back after the next step already landed.
+    const ticket = this.draws.take();
     const target = place.pane;
     if (target.pane !== this.pane) {
       this.pane = target.pane;
       this.attach(target.pane);
       await this.focusPane(target);
+      if (!ticket.current() || !this.open) return;
     }
     await this.pane.goToWords(place.id, place.from, place.to);
+    if (!ticket.current() || !this.open) return;
     // Which of the marks on the page is the bar's. Painted after the load, so
     // a place the walk just brought into the window gets its mark too.
     this.markAll();
