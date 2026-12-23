@@ -75,6 +75,33 @@ export interface TocWindow {
   count: number;
 }
 
+/** The slice in the document, and which list it was cut from. */
+export interface RenderedWindow extends TocWindow {
+  /** Bumped whenever `shown` is replaced, so the same slice is drawn again. */
+  list: number;
+}
+
+/**
+ * Whether the window in the document must be built again.
+ *
+ * A same-sized window of a **different list** is still a different window:
+ * filtering a table of contents to another list that fills the viewport gives
+ * the same `first` and `count`, and the old rows stayed on screen under the new
+ * count. The list version is what tells *same slice* from *same shape*.
+ */
+export function repaints(
+  last: RenderedWindow | null,
+  want: TocWindow,
+  list: number,
+): boolean {
+  return (
+    last === null ||
+    last.list !== list ||
+    last.first !== want.first ||
+    last.count !== want.count
+  );
+}
+
 /**
  * The slice of a fixed-height list that fills a viewport.
  *
@@ -224,7 +251,9 @@ export class TocView {
   private goTo: ((work: string, at: string) => Promise<void>) | null = null;
   private readonly draws = new Latest();
   /** The slice of `shown` currently in the DOM. `null` until first drawn. */
-  private renderedAt: TocWindow | null = null;
+  private renderedAt: RenderedWindow | null = null;
+  /** Bumped every time `shown` changes, so a same-shaped slice repaints. */
+  private listVersion = 0;
   /** The keystroke that has not been searched for yet. */
   private waiting: number | null = null;
 
@@ -409,6 +438,7 @@ export class TocView {
 
   private applyShown(shown: TocEntry[]): void {
     this.shown = shown;
+    this.listVersion += 1;
     this.shownIndex.clear();
     for (let i = 0; i < shown.length; i += 1) this.shownIndex.set(shown[i]!.at, i);
     this.note.textContent =
@@ -441,14 +471,8 @@ export class TocView {
    */
   private render(): void {
     const want = windowed(this.shown.length, this.list.clientHeight, firstRow(this.list.scrollTop));
-    if (
-      this.renderedAt !== null &&
-      this.renderedAt.first === want.first &&
-      this.renderedAt.count === want.count
-    ) {
-      return;
-    }
-    this.renderedAt = want;
+    if (!repaints(this.renderedAt, want, this.listVersion)) return;
+    this.renderedAt = { ...want, list: this.listVersion };
     this.fill.style.height = `${TOP_PAD + this.shown.length * ROW + BOTTOM_PAD}px`;
     const pick = (at: string): void => {
       const slug = this.slug;
