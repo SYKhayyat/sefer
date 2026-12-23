@@ -35,7 +35,7 @@ pub enum RefError {
 }
 
 /// A stable pointer to a span of one work.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ref {
     work: Vec<String>,
     from: Address,

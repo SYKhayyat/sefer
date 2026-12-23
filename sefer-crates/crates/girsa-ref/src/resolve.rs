@@ -66,7 +66,8 @@ impl Resolution {
     }
 
     fn from_candidates(mut refs: Vec<Ref>) -> Self {
-        refs.dedup_by(|a, b| a == b);
+        refs.sort();
+        refs.dedup();
         match refs.len() {
             0 => Self::Unresolved,
             1 => Self::Exact(refs.remove(0)),
@@ -905,6 +906,20 @@ mod tests {
             r.exact().is_none(),
             "an ambiguous resolution has no exact ref"
         );
+    }
+
+    #[test]
+    fn duplicate_candidates_are_dropped_even_when_they_are_not_next_to_each_other() {
+        let one: Ref = "girsa:bavli/berakhot/1:1".parse().expect("a ref");
+        let two: Ref = "girsa:bavli/shabbat/1:1".parse().expect("a ref");
+        match Resolution::from_candidates(vec![one.clone(), two.clone(), one.clone()]) {
+            Resolution::Ambiguous(candidates) => {
+                assert_eq!(candidates.len(), 2, "a repeat is one place: {candidates:?}");
+                assert!(candidates.contains(&one));
+                assert!(candidates.contains(&two));
+            }
+            other => panic!("expected a choice, got {other:?}"),
+        }
     }
 
     #[test]
