@@ -184,9 +184,10 @@ fn ends_the_sentence(text: &str, trailing: usize) -> bool {
     if matches!(last, ',' | ';') {
         return true;
     }
-    // More than one mark in a row (`.;`, `..`) is never a daf's amud.
+    // More than one mark in a row (`.;`, `..`) is never a daf's amud, so it
+    // is the sentence's and the trimmed reading is tried first.
     if trailing != 1 {
-        return false;
+        return true;
     }
     let mut words = text.split_whitespace().rev();
     let word = words.next().unwrap_or("");
@@ -345,6 +346,12 @@ mod tests {
             ),
             (
                 "Orach Chayim 1:3,",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "Orach Chayim 1:3",
+            ),
+            // More than one mark in a row is never the amud of a daf.
+            (
+                "Orach Chayim 1:3..",
                 "girsa:shulchan-arukh/orach-chayim/1:3",
                 "Orach Chayim 1:3",
             ),
