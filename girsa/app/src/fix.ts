@@ -162,6 +162,10 @@ export class FixBox {
       return;
     }
     if (event.key === "Enter") {
+      // Only the box itself saves. A button inside the box — a kind, or the
+      // revert on an existing correction — answers Enter by being clicked;
+      // taking it here saved the correction instead of reverting it.
+      if (event.target !== this.input) return;
       event.preventDefault();
       event.stopPropagation();
       const now = this.input?.value ?? "";

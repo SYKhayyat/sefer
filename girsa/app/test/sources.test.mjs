@@ -310,4 +310,17 @@ export async function run() {
     "a scan pane is told when the focus moves, as a reading pane is",
     /for \(const \[id, scan\] of scans\) scan\.setFocused\(id === pane\);/.test(focused),
   );
+
+  // ------------------------------- Enter on a button in the fix box is its own
+  //
+  // The correction box listens for Enter on the whole box, and its existing
+  // corrections carry a `revert` button inside that box. Tab to revert and
+  // press Enter saved the correction instead of reverting it, because the box
+  // intercepted the key before the focused button could answer it.
+  const fix = files.find(([f]) => f === "fix.ts")?.[1] ?? "";
+  ok("the fix box is where this guard looks", fix.length > 0);
+  ok(
+    "only the input saves on Enter; a focused button answers itself",
+    /if \(event\.target !== this\.input\) return;/.test(fix),
+  );
 }
