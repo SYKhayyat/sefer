@@ -1718,10 +1718,7 @@ impl ReaderSession {
         // only `line_height` and the like — is still an object; replacing it
         // with an empty one to add a theme threw away every other field the
         // reader had stored there.
-        if !root
-            .get("look")
-            .is_some_and(serde_json::Value::is_object)
-        {
+        if !root.get("look").is_some_and(serde_json::Value::is_object) {
             root.insert(
                 "look".to_string(),
                 serde_json::Value::Object(serde_json::Map::new()),

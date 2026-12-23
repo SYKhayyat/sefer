@@ -6,7 +6,11 @@
 //! query without the reader knowing, so the transformation and the decision to
 //! use it are separated here rather than tangled together in a query builder.
 
-use crate::{abbrev, ktiv, marks::CANONICAL_GERESH, marks::CANONICAL_GERSHAYIM, prefix};
+use crate::{
+    abbrev, ktiv,
+    marks::{is_geresh, is_gershayim},
+    prefix,
+};
 
 /// Which transformation produced a variant.
 ///
@@ -168,9 +172,13 @@ pub fn variants_with(word: &str, kinds: &[VariantKind]) -> VariantSet {
                 }
             }
             VariantKind::GershayimDropped => {
+                // Every spelling of the mark, not only the two ASCII ones:
+                // a word taken from the corpus carries U+05F3/U+05F4, and a
+                // word pasted from a word processor curly quotes. Folding only
+                // the canonical pair offered nothing for either.
                 let bare: String = word
                     .chars()
-                    .filter(|c| *c != CANONICAL_GERESH && *c != CANONICAL_GERSHAYIM)
+                    .filter(|c| !is_geresh(*c) && !is_gershayim(*c))
                     .collect();
                 set.push(kind, bare, word);
             }
@@ -254,6 +262,27 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), distinct.len());
+    }
+
+    #[test]
+    fn gershayim_written_the_way_the_corpus_writes_them_are_dropped_too() {
+        // `שו״ע` with U+05F4 and `גמ׳` with U+05F3 are how the seforim print
+        // the marks; `שו”ע` is what a word processor produces. Dropping only
+        // the ASCII pair left all of these with no offer.
+        for (written, bare) in [
+            ("שו\"ע", "שוע"),
+            ("שו״ע", "שוע"),
+            ("שו”ע", "שוע"),
+            ("גמ׳", "גמ"),
+        ] {
+            let v = variants_with(written, &[VariantKind::GershayimDropped]);
+            assert!(
+                v.forms_of_kind(VariantKind::GershayimDropped)
+                    .any(|form| form == bare),
+                "{written} offered {:?}",
+                v.iter().collect::<Vec<_>>()
+            );
+        }
     }
 
     #[test]
