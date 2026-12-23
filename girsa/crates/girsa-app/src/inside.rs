@@ -234,6 +234,55 @@ pub fn find(
     Inside { places, total }
 }
 
+/// Where `phrase` first stands inside **one** segment, on the drawn page.
+///
+/// A `girsa://open?ref=…&m=<text>` link names a place and, beside it, the words
+/// the sender was looking at. Those words are located with the same fold
+/// [`find`] uses — the pointing comes off both sides, gershayim and punctuation
+/// come off, runs of space collapse to one — so `m=` means what typing it at
+/// Ctrl+F means. The offsets are the pane's, the same coordinate [`Found`]
+/// carries, and the words are looked for in the line as the page draws it.
+///
+/// `None` when the phrase is not in that segment (or is empty). Never the
+/// nearest word: a mark on a phrase the sefer does not say would light up
+/// different words than the link named.
+#[must_use]
+pub fn marked_in(
+    sefer: &Open,
+    id: &girsa_corpus::segment::SegmentId,
+    phrase: &str,
+    pointing: Pointing,
+    shemos: Shemos,
+    style: girsa_cite::CiteStyle,
+) -> Option<Found> {
+    let wanted = fold(phrase).chars;
+    if wanted.is_empty() {
+        return None;
+    }
+    let at = sefer.position_of(id)?;
+    let segment = sefer.segments.get(at)?;
+    let said = crate::shemos::written(&segment.text, shemos);
+    let shown = Shown::of(&said, pointing);
+    let folded = fold(shown.text());
+    let hit = *folded.every(&wanted).first()?;
+    let (Some(&from), Some(&last)) = (folded.at.get(hit), folded.at.get(hit + wanted.len() - 1))
+    else {
+        return None;
+    };
+    Some(Found {
+        id: segment.id.to_string(),
+        at,
+        address: crate::sending::printed_address_in(
+            &sefer.work,
+            Some(sefer.sections()),
+            &segment.id,
+            style,
+        ),
+        from,
+        to: last + 1,
+    })
+}
+
 /// Every place in this sefer that says one **form** — a word, whole, however
 /// it is pointed (#48).
 ///
@@ -502,6 +551,52 @@ mod tests {
     fn gershayim_are_not_something_a_person_has_to_type() {
         assert_eq!(found("שוע").len(), 1);
         assert_eq!(found("שו\"ע").len(), 1);
+    }
+
+    #[test]
+    fn a_mark_lands_on_the_words_it_names_and_never_on_another_line() {
+        let sefer = sefer();
+        let id = sefer.segments[2].id.clone();
+        let marked = marked_in(
+            &sefer,
+            &id,
+            "שוע",
+            Pointing::Full,
+            Shemos::AsWritten,
+            CiteStyle::HebrewFull,
+        )
+        .expect("the third line says שו\"ע");
+        assert_eq!(marked.at, 2);
+        assert_eq!(marked.id, id.to_string());
+        let shown = Shown::of(&sefer.segments[2].text, Pointing::Full);
+        let words: String = shown
+            .text()
+            .chars()
+            .skip(marked.from)
+            .take(marked.to - marked.from)
+            .collect();
+        assert_eq!(words, "שו\"ע", "the mark covers the gershayim too");
+
+        // A phrase the segment does not say is no mark, not the nearest word.
+        assert!(marked_in(
+            &sefer,
+            &id,
+            "אין כאן",
+            Pointing::Full,
+            Shemos::AsWritten,
+            CiteStyle::HebrewFull,
+        )
+        .is_none());
+        // And a phrase that lives on another line does not mark this one.
+        assert!(marked_in(
+            &sefer,
+            &sefer.segments[0].id,
+            "שהחינו",
+            Pointing::Full,
+            Shemos::AsWritten,
+            CiteStyle::HebrewFull,
+        )
+        .is_none());
     }
 
     #[test]
