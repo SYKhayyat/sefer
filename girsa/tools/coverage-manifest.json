@@ -936,6 +936,32 @@
       "why": "#52: the version is what lets two answers about one man be told apart by the file each came from. A file without one, answered from with a blank where the edition goes, hands a program a biography that reads as sourced and cannot be traced. Held over the wire because a program is the caller that cannot ask."
     },
     {
+      "name": "A person's row in the timeline carries what is written of him with its source",
+      "source": "crates/girsa-app/src/view.rs",
+      "find": "                biography: girsa_corpus::biography::answer(root, &person.key),",
+      "replace": "                biography: girsa_corpus::biography::Answer::NoFile,",
+      "test": {
+        "file": "crates/girsa-app/tests/the_people_are_told_in_order.rs",
+        "fn": "the_timeline_row_carries_what_is_written_of_him_and_where_he_was_with_their_source",
+        "keyword": "the row did not carry the biography"
+      },
+      "crate": "girsa-app",
+      "why": "#52/#46: the window's row for a person is where the biography text and the place reach a surface. A row that answered no_file for both would draw exactly like a shelf with no files, and the reader would be told nothing is written of anyone."
+    },
+    {
+      "name": "A replaced places file is read again, not answered from the last parse",
+      "source": "crates/girsa-corpus/src/places.rs",
+      "find": "            if hit.stamp == stamp {",
+      "replace": "            if true {",
+      "test": {
+        "file": "crates/girsa-corpus/tests/places_are_optional_and_say_where_they_came_from.rs",
+        "fn": "a_replaced_places_file_is_read_again_on_the_next_question",
+        "keyword": "the next edition is read"
+      },
+      "crate": "girsa-corpus",
+      "why": "#46: the map asks about many people in a row and places::answer caches the parse by the file's metadata. A cache that never let go would answer a replaced or removed places.json from the last edition the process saw, and nothing in the answer would say it was stale."
+    },
+    {
       "name": "A link the corpus left untyped is not a parallel",
       "source": "crates/girsa-link/src/lib.rs",
       "find": "            _ => Self::References,",

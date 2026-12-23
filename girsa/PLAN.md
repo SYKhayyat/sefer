@@ -203,10 +203,17 @@ not as work to pick up.
   `the_people_are_told_in_order.rs` (Rust DTO over the fixture) and
   `timelineview.test.mjs` (names, years/era, filter, doubt line; Node only);
   the browser shim reads `/dev/commentators.json` if present and otherwise
-  shows an empty register. **Still open**: the map, which needs places the
-  corpus does not carry. **Not verified**: the size of an answer on a real
-  catalogue, there being none on the machine it was written on; the Tauri
-  window was not opened.
+  shows an empty register. **A place's answer is read once, and reaches the
+  row** (23 December): `girsa_corpus::places` has the biography's
+  metadata-stamped cache, and each `CommentatorRow` carries `biography` (#52)
+  and `place` beside the register fields — the four states each, with the
+  source and the file's edition — asked by the register's key. Held by
+  `a_replaced_places_file_is_read_again_on_the_next_question` and
+  `the_timeline_row_carries_what_is_written_of_him_and_where_he_was_with_their_source`.
+  **Still open**: the map surface in the window, which needs a `places.json`
+  the corpus does not carry and none ships. **Not verified**: the size of an
+  answer on a real catalogue, there being none on the machine it was written
+  on; the Tauri window was not opened.
 
 - [~] #52 what is written of an author, and who wrote it. **The lookup
   landed** (`girsa_corpus::biography`, and a `biography` field on MCP
@@ -222,14 +229,21 @@ not as work to pick up.
   (18 December): a standalone MCP `biography` tool asks the file by the
   register's normalized key without requiring a register entry, and reports
   `registered`; the Shulchan Arukh's author, whom `commentator` refuses, is
-  told from a test-written file. **Left, and why the box is not ticked**: no
-  biographies ship and nothing imports Otzaria's, so on every shelf today the
-  answer is `no_file`; the window does not show it. **The file is cached by
-  path**: `biography::answer` parses it once per unchanged metadata stamp and
-  re-reads it after an edit, replacement or removal, held by
-  `a_replaced_file_is_read_again_on_the_next_question`. On 18 December the
-  standalone tool and the base-text author test were carried in the working
-  tree; the ledger already said they were open.
+  told from a test-written file. **The window's own row carries it**
+  (23 December): `view::CommentatorRow` has `biography` beside the register
+  fields, by the register's key, with the same four states and the source and
+  edition every `told` carries; the TypeScript row type carries it too. Held
+  by a scratch-shelf test whose files say they are fake. **Left, and why the
+  box is not ticked**: no biographies ship, so on every shelf today the answer
+  is `no_file`. The open-data research (`research/bio/report.md`) is in
+  progress and its licence claims are unverified; Otzaria's biographies file
+  is an AGPL-3.0 compilation with an attribution term and the issue says not
+  to lift theirs, so nothing imports it. The window does not draw the text
+  yet. **The file is cached by path**: `biography::answer` parses it once per
+  unchanged metadata stamp and re-reads it after an edit, replacement or
+  removal, held by `a_replaced_file_is_read_again_on_the_next_question`. On
+  18 December the standalone tool and the base-text author test were carried
+  in the working tree; the ledger already said they were open.
   **Not verified**: the issue itself was not read (the list's one line and
   `triage.csv` were), so *versioned lookup with provenance* is this entry's
   reading of it, and the file's shape has met no real collection.

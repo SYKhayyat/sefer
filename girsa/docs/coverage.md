@@ -145,6 +145,8 @@ that is known by running it and not by reading the tree.
 | Two biographies under one name are refused, and neither is chosen | `crates/girsa-corpus/src/biography.rs` — `if let Some(already) = by_key.get(&key) {` | `two_lives_under_one_name_are_refused_and_neither_is_chosen` |
 | A biographies file that was refused is not an absent one | `crates/girsa-corpus/src/biography.rs` — `Ok(json) => Self::read(&json).map(Some),` | `no_file_a_refused_file_and_a_silent_file_are_three_answers` |
 | Words with no edition of their file are not answered from | `crates/girsa-corpus/src/biography.rs` — `stated(on_disk.version).ok_or(Refused::NoVersion)?` | `who_is_this_mefaresh_says_what_is_written_of_him_and_who_wrote_it` |
+| A person's row in the timeline carries what is written of him with its source | `crates/girsa-app/src/view.rs` — `biography: girsa_corpus::biography::answer(root, &person.key),` | `the_timeline_row_carries_what_is_written_of_him_and_where_he_was_with_their_source` |
+| A replaced places file is read again, not answered from the last parse | `crates/girsa-corpus/src/places.rs` — `if hit.stamp == stamp {` | `a_replaced_places_file_is_read_again_on_the_next_question` |
 | A link the corpus left untyped is not a parallel | `crates/girsa-link/src/lib.rs` — `_ => Self::References,` | `a_link_that_does_not_say_parallel_is_not_one_however_alike_the_words` |
 | The lens for parallels takes no weaker kind of link | `crates/girsa-app/src/lens.rs` — `&[EdgeType::Emends, EdgeType::ParallelTo],` | `the_lens_for_parallels_lets_no_weaker_link_through` |
 | A drawer that will not open is not an empty drawer | `crates/girsa-desk/src/buffer.rs` — `Err(source) => return Err(unlisted(source)),` | `a_drawer_that_will_not_open_is_not_an_empty_drawer` |
