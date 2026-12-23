@@ -12,7 +12,7 @@
 // so it is the one place that can be tested without a webview.
 
 import { check } from "./harness.mjs";
-import { intentOf, NavBox } from "../.tmp-test/navbox.mjs";
+import { intentOf, NavBox, noteFromAnswer } from "../.tmp-test/navbox.mjs";
 
 /** An answer of one shape, with only the fields the reading touches. */
 const go = { kind: "go", landing: { kind: "at", ids: ["1"] } };
@@ -118,6 +118,17 @@ export async function run() {
   });
   check("two close seforim are a choice of two", unsure.what, "which");
   check("and both lines are offered", unsure.corrected, ["kamma 2a", "metzia 3b"]);
+
+  // --- an answer said inside the box is not wiped by the null return --------
+  //
+  // The window's `onAsk` answers `null` when it has already said what happened,
+  // and for `didYouMean` / `which` it says it by calling `offer()` on the box
+  // while the ask is still running. Writing `said ?? ""` after the await
+  // replaced that question with an empty string.
+  check("a null answer leaves the box's own question in place", noteFromAnswer(true, null), null);
+  check("a sentence from the window is written into the box", noteFromAnswer(true, "here"), "here");
+  check("an empty sentence from the window can still clear the note", noteFromAnswer(true, ""), "");
+  check("a closed box writes nothing", noteFromAnswer(false, "here"), null);
 
   await offeringTheQuestion();
 }
