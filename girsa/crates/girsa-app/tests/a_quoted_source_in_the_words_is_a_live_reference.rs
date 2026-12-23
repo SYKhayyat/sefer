@@ -189,7 +189,7 @@ fn quoted(shelf: &Shelf, at: &SegmentId) -> Vec<Quoted> {
     let nth = mefaresh.position_of(at).expect("the paragraph is here");
     let text = &mefaresh.segments.get(nth).expect("a segment").text;
     let drawn = girsa_app::display::Shown::of(text, girsa_app::session::Pointing::Full);
-    in_the_words(shelf, &lexicon(), drawn.text(), &links)
+    in_the_words(shelf, &lexicon(), &drawn, &links)
 }
 
 /// The one citation the line holds, and the one place under it.
@@ -253,6 +253,48 @@ fn a_mekor_the_graph_holds_is_the_place_it_names() {
     assert!(!place.gone);
     assert!(!place.moved);
     assert_eq!(place.said, format!("{SEFER} {}", printed(&shelf, &third)));
+
+    cleared(&root, &personal);
+}
+
+#[test]
+fn a_mekor_split_by_a_line_break_is_still_found_and_its_offsets_are_the_panes() {
+    // A commentary set with a `<br>` inside the mekor's name. The pane draws
+    // `Orach` and `Chayim` back to back and a highlight counts no character
+    // for the break; read as words they are two words, not one glued word.
+    let root = scratch("across-break");
+    let personal = scratch("across-break-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let stored = "and so it is ruled (Orach<br>Chayim 1:3) for every man";
+    let quoting = the_mefaresh(&root, stored);
+    quote(&root, &quoting, &[&third]);
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    let found = quoted(&shelf, &quoting);
+    let (cited, place) = the_one(&found);
+    assert_eq!(
+        cited.words, MEKOR,
+        "the two words of the name are kept apart"
+    );
+    let drawn = girsa_app::display::Shown::of(stored, girsa_app::session::Pointing::Full);
+    assert_eq!(
+        drawn.text(),
+        "and so it is ruled (OrachChayim 1:3) for every man"
+    );
+    let on: String = drawn
+        .text()
+        .chars()
+        .skip(cited.from)
+        .take(cited.to - cited.from)
+        .collect();
+    assert_eq!(
+        on, "OrachChayim 1:3",
+        "the offsets are the pane's, where the break is no character"
+    );
+    assert_eq!(cited.says, format!("girsa:{SEFER}/1:3"));
+    assert_eq!(place.opens(), Some(&third));
 
     cleared(&root, &personal);
 }
@@ -633,7 +675,7 @@ fn a_mekor_as_a_commentary_prints_it_is_found_inside_its_brackets() {
     let drawn = girsa_app::display::Shown::of(&stored, girsa_app::session::Pointing::Full);
     assert_eq!(drawn.text(), format!("{opening} ({mekor}) {closing}"));
 
-    let found = in_the_words(&shelf, &hebrew_lexicon(), drawn.text(), &links);
+    let found = in_the_words(&shelf, &hebrew_lexicon(), &drawn, &links);
     let (cited, place) = the_one(&found);
     // The prefix letter is not part of the name, and the brackets are not part
     // of the mekor.
@@ -1170,7 +1212,7 @@ fn an_ambiguous_mekor_is_settled_when_only_one_sefer_has_the_link() {
         .expect("the paragraph is here");
     let text = &mefaresh.segments.get(nth).expect("a segment").text;
     let drawn = girsa_app::display::Shown::of(text, girsa_app::session::Pointing::Full);
-    let found = in_the_words(&shelf, &lexicon, drawn.text(), &links);
+    let found = in_the_words(&shelf, &lexicon, &drawn, &links);
     let (cited, place) = the_one(&found);
     assert_eq!(cited.words, WORDS);
     assert_eq!(cited.says, format!("girsa:{SEFER}/1:3"));

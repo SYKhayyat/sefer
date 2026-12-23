@@ -50,16 +50,19 @@ use girsa_corpus::standing::Standing;
 use girsa_link::{Anchor, EdgeType};
 use girsa_ref::{Lexicon, Ref};
 
+use crate::display::Shown;
 use crate::links::Link;
 use crate::shelf::Shelf;
 
 /// One citation in a line's words that the graph stands behind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Quoted {
-    /// Where the citation sits, in **characters** of the text that was read.
+    /// Where the citation sits, in **characters of the drawn line**
+    /// ([`crate::display::Shown`]) — the coordinate a highlight counts in.
     pub from: usize,
     pub to: usize,
-    /// Those characters.
+    /// The citation's words as a reader reads them: a line break inside one
+    /// is a space, as it is in a quote.
     pub words: String,
     /// What the words say, as a ref: the sefer and the address they spell.
     pub says: String,
@@ -167,19 +170,28 @@ fn cites(kind: EdgeType) -> bool {
     !matches!(kind, EdgeType::CommentsOn | EdgeType::ParallelTo)
 }
 
-/// The citations in `drawn` that a link of this line stands behind.
+/// The citations in `shown` that a link of this line stands behind.
 ///
-/// `drawn` is the line with its markup out, which is the text a reader sees
-/// and the one offsets are counted in everywhere else
-/// ([`crate::display::Shown`]). `links` are the links on the same line, as
+/// `shown` is the line as the pane drew it ([`crate::display::Shown`]) — the
+/// text a reader sees and the one offsets are counted in everywhere else. The
+/// words are read across a `<br>` as a space between two words
+/// ([`Shown::spaced`]), so a citation a line break splits is still a citation;
+/// the offsets handed back are mapped to `shown`'s own count, where a break is
+/// no character. `links` are the links on the same line, as
 /// [`crate::touching`] gives them.
 #[must_use]
-pub fn in_the_words(shelf: &Shelf, lexicon: &Lexicon, drawn: &str, links: &[Link]) -> Vec<Quoted> {
+pub fn in_the_words(
+    shelf: &Shelf,
+    lexicon: &Lexicon,
+    shown: &Shown,
+    links: &[Link],
+) -> Vec<Quoted> {
     if links.is_empty() {
         return Vec::new();
     }
+    let (spaced, at) = shown.spaced();
     let mut out = Vec::new();
-    for cited in crate::citing::offered(lexicon, &unbracketed(drawn)) {
+    for cited in crate::citing::offered(lexicon, &unbracketed(&spaced)) {
         // A title two seforim share is settled only when exactly one of its
         // readings has a link of this line behind it. Two readings with links
         // are still an ambiguity and stay ink (BUILDER.md rule 6).
@@ -213,17 +225,26 @@ pub fn in_the_words(shelf: &Shelf, lexicon: &Lexicon, drawn: &str, links: &[Link
         };
         // The comma after a mekor is the sentence's. The resolver reads past
         // it, so it comes back inside the range.
-        let mut words: String = drawn
+        let mut words: String = spaced
             .chars()
             .skip(cited.from)
-            .take(cited.to - cited.from)
+            .take(cited.to.saturating_sub(cited.from))
             .collect();
         while words.ends_with(',') {
             words.pop();
         }
+        let end = cited.from + words.chars().count();
+        if end <= cited.from {
+            continue;
+        }
+        // `offered` counted characters of the spaced reading, where a `<br>`
+        // is one space; map both ends back to the pane's own offsets.
+        let (Some(&from), Some(&last)) = (at.get(cited.from), at.get(end - 1)) else {
+            continue;
+        };
         out.push(Quoted {
-            from: cited.from,
-            to: cited.from + words.chars().count(),
+            from,
+            to: last + 1,
             words,
             says: reference.to_string(),
             places,
