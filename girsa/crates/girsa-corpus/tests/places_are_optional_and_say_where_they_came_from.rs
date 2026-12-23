@@ -149,3 +149,38 @@ fn a_shelf_without_the_file_is_no_file_and_a_silent_file_is_not_that() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_replaced_places_file_is_read_again_on_the_next_question() {
+    let root = scratch("cache");
+    std::fs::write(root.join(places::FILE), TWO_PEOPLE).expect("the first edition");
+    let Answer::Told(first) = places::answer(&root, "Test Person") else {
+        panic!("the first edition is read");
+    };
+    assert_eq!(first.place, "Exampleville");
+    assert_eq!(first.version, "2026-12-22");
+
+    // A second question against the same file does not change the answer.
+    let Answer::Told(again) = places::answer(&root, "Test Person") else {
+        panic!("the first edition is read again");
+    };
+    assert_eq!(again, first);
+
+    // Replacing the file must not leave the cached edition answering.
+    let next = r#"{
+        "version": "2026-12-23",
+        "source": "a fake registry for this test",
+        "people": [{"name": "Test Person", "place": "Elsewhere"}]
+    }"#;
+    std::fs::write(root.join(places::FILE), next).expect("the second edition");
+    let Answer::Told(told) = places::answer(&root, "Test Person") else {
+        panic!("the next edition is read");
+    };
+    assert_eq!(told.place, "Elsewhere");
+    assert_eq!(told.version, "2026-12-23");
+
+    // And removing it turns the answer back into *there is no file*, not the
+    // last edition the process saw.
+    std::fs::remove_file(root.join(places::FILE)).expect("the file goes");
+    assert_eq!(places::answer(&root, "Test Person"), Answer::NoFile);
+}

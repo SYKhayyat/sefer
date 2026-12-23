@@ -1910,13 +1910,17 @@ pub struct CommentatorDoubt {
     pub to: Option<String>,
 }
 
-/// One commentator in the timeline (#46): who the corpus says he is, when, and
-/// what he is on.
+/// One commentator in the timeline (#46): who the corpus says he is, when, what
+/// he is on, what is written of him (#52) and where he was (#46).
 ///
 /// The register is grouped by normalized author name in `girsa_corpus::commentator`;
 /// this is the row the window draws, in the order time puts people rather than
-/// the order the catalogue files them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// the order the catalogue files them. `biography` and `place` are the
+/// `biographies.json` and `places.json` answers for the same register key, in
+/// the same four states `commentator` gives over MCP: *no file*, *unread*,
+/// *silent* and *told* — so a surface drawing the words or the place can carry
+/// their source and edition beside them, and an absence is never an empty one.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CommentatorRow {
     pub key: String,
     pub name: String,
@@ -1929,10 +1933,14 @@ pub struct CommentatorRow {
     pub works: usize,
     pub on: Vec<CommentatorOn>,
     pub doubted: Vec<CommentatorDoubt>,
+    /// What the shelf's `biographies.json` says of him (#52).
+    pub biography: girsa_corpus::biography::Answer,
+    /// What the shelf's `places.json` says of where he was (#46).
+    pub place: girsa_corpus::places::Answer,
 }
 
 /// The register, in chronological order, as the timeline panel draws it (#46).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CommentatorsView {
     pub people: Vec<CommentatorRow>,
     /// Commentaries the corpus carries with no author, counted rather than
@@ -1974,9 +1982,14 @@ impl CommentatorsView {
     }
 
     /// Build the timeline rows from the register of what is on the shelf.
+    ///
+    /// `biography` and `place` are asked by the register's key — the same member
+    /// the MCP `commentator` joins on — so the file and the catalogue mean the
+    /// same person by it; neither is read off the other.
     #[must_use]
     pub fn of(shelf: &crate::shelf::Shelf) -> Self {
         let register = girsa_corpus::commentator::Register::of(shelf.works());
+        let root = shelf.root();
         let named = |slug: &str, fallback_he: &str| {
             if let Some(work) = shelf.work(slug) {
                 CommentatorOn {
@@ -2021,6 +2034,8 @@ impl CommentatorsView {
                         }
                     })
                     .collect(),
+                biography: girsa_corpus::biography::answer(root, &person.key),
+                place: girsa_corpus::places::answer(root, &person.key),
             })
             .collect();
         Self {
@@ -2306,6 +2321,8 @@ mod tests {
             works: 1,
             on: Vec::new(),
             doubted: Vec::new(),
+            biography: girsa_corpus::biography::Answer::NoFile,
+            place: girsa_corpus::places::Answer::NoFile,
         };
         let view = CommentatorsView {
             people: vec![
