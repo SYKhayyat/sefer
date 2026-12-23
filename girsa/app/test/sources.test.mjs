@@ -295,4 +295,19 @@ export async function run() {
     /views\.get\(beside\)\?\.goTo\(\{ kind: "at", ids: \[id\] \}/u.test(main),
     false,
   );
+
+  // ------------------------------------------- a scan pane takes the focus too
+  //
+  // `views` holds reading panes and `scans` holds photographed ones. Moving the
+  // focus walked `views` only, so a focus ring never followed the reader into a
+  // scan, nor left it when they clicked away.
+  const focused = main.slice(
+    main.indexOf("async function whenFocused("),
+    main.indexOf("function redrawTabs(", main.indexOf("async function whenFocused(")),
+  );
+  ok("the window's focus function is where this guard looks", focused.length > 0);
+  ok(
+    "a scan pane is told when the focus moves, as a reading pane is",
+    /for \(const \[id, scan\] of scans\) scan\.setFocused\(id === pane\);/.test(focused),
+  );
 }

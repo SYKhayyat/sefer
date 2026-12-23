@@ -1631,6 +1631,10 @@ async function whenFocused(pane: PaneId): Promise<void> {
   if (!open || open.focused === pane) return;
   open.focused = pane;
   for (const [id, view] of views) view.setFocused(id === pane);
+  // A scan is a pane too, and its own map: looping only `views` left a
+  // photographed daf drawn as focused after the reader had moved to the column
+  // beside it, and left it dim when they clicked back into it.
+  for (const [id, scan] of scans) scan.setFocused(id === pane);
   await api.focus(pane);
 }
 
