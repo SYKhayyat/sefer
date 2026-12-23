@@ -80,7 +80,7 @@ if [[ $write -eq 1 ]]; then
   echo "WROTE: $fixture"
   echo
   echo "The packet changed on purpose, so Ksav's fixture now says so too."
-  echo "Commit both repositories — the pen and the library disagree until you do."
+  echo "Commit both trees — the pen and the library disagree until you do."
   exit 0
 fi
 

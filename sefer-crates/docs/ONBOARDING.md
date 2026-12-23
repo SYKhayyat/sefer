@@ -40,8 +40,9 @@ bureaucracy.
 | `bash` | Only for `tools/check-dependents.sh`. Git Bash is fine on Windows; the script is tested there. |
 | ~10 GB free disk | Cargo builds are not small, and the cross-repo check builds two more applications on top. See [TROUBLESHOOTING](TROUBLESHOOTING.md#errors-that-make-no-sense-in-code-you-did-not-touch). |
 
-Sibling checkouts of Girsa and Ksav are **optional** for building these crates
-and **required** for the cross-repo check. Section 6 covers the layout.
+Girsa and Ksav are **not needed** to build these crates and **are** what the
+cross-repo check builds; they live in this repository at `../girsa` and
+`../ksav`. Section 6 covers the layout.
 
 ## 3. Build it
 

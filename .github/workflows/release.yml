@@ -127,8 +127,9 @@ jobs:
       # checked out one of the two, which meant the next tag pushed would have
       # produced no installers on any of the four targets; `ci.yml` had the same
       # hole and hit it first, and nothing had noticed because neither had ever
-      # run. The manifests now pin those crates by commit, so cargo fetches them
-      # like any other dependency. See `ksav/engine/Cargo.toml`.
+      # run. The shared crates now live at `sefer-crates/` inside this
+      # repository and the manifests reach them by path. See
+      # `ksav/engine/Cargo.toml`.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # webkit2gtk is the webview Tauri renders into on Linux; the ayatana
