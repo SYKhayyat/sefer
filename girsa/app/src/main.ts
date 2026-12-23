@@ -140,6 +140,11 @@ const reported = new Map<PaneId, string>();
  * different ones; this is the same `Latest` the other panels take.
  */
 const movers = new Map<PaneId, Latest>();
+/** One answer sequence per pane for a click's `pick`, for the same reason: two
+ * clicks in a row put two `pick` calls in flight, and the slower one landing
+ * second dragged every related column back to the line the reader had already
+ * left. */
+const pickers = new Map<PaneId, Latest>();
 /**
  * Slug → **both** of a sefer's titles, so a tab is labelled `ברכות` and not
  * `bavli/berakhot`. Filled in as seforim are opened.
@@ -916,6 +921,9 @@ async function draw(): Promise<void> {
       movers.delete(id);
     }
   }
+  for (const id of [...pickers.keys()]) {
+    if (!open.panes.some((p) => p.id === id)) pickers.delete(id);
+  }
 
   // **Every fresh pane's reads, started together.**
   //
@@ -1584,22 +1592,29 @@ async function whenMoved(pane: PaneId, at: string): Promise<void> {
     latest = new Latest();
     movers.set(pane, latest);
   }
-  await latest.run(() => api.moved(pane, at), (moves) => {
-    // How far through the leader's sefer the reader is, for the followers
-    // nothing joins to it. See `PaneView.goToFraction`: the window decides to
-    // keep two unrelated columns in step, because that is a fact about two
-    // columns and not about two seforim — which is exactly why Rust refuses to
-    // answer it.
-    const through = views.get(pane)?.fraction() ?? 0;
-    for (const move of moves) {
-      views.get(move.pane)?.goTo(move.place, move.relation);
-      if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
-      // A scan has no lines to scroll to: where it goes is a page, counted in
-      // Rust. `undefined` is *the pane stays where it is*, which is what a daf
-      // this scan does not carry has to do (W9's `NoPlace`, in a photograph).
-      scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
-    }
-  });
+  await latest.attempt(
+    () => api.moved(pane, at),
+    (moves) => {
+      // How far through the leader's sefer the reader is, for the followers
+      // nothing joins to it. See `PaneView.goToFraction`: the window decides to
+      // keep two unrelated columns in step, because that is a fact about two
+      // columns and not about two seforim — which is exactly why Rust refuses to
+      // answer it.
+      const through = views.get(pane)?.fraction() ?? 0;
+      for (const move of moves) {
+        views.get(move.pane)?.goTo(move.place, move.relation);
+        if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
+        // A scan has no lines to scroll to: where it goes is a page, counted in
+        // Rust. `undefined` is *the pane stays where it is*, which is what a daf
+        // this scan does not carry has to do (W9's `NoPlace`, in a photograph).
+        scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
+      }
+    },
+    // A refused move is said rather than thrown out of a scroll event; and a
+    // stale one — replaced by a newer scroll while it was in flight — is dropped
+    // like a stale answer.
+    (e) => announce(trouble(e, "follow").said, true),
+  );
 }
 
 /**
@@ -1619,17 +1634,23 @@ async function whenPicked(pane: PaneId, at: string): Promise<void> {
     tocview.moved(slug, views.get(pane)?.lineIndex() ?? 0);
     void linksview.follow(at);
   }
-  try {
-    const moves = await api.pick(pane, at);
-    const through = views.get(pane)?.fraction() ?? 0;
-    for (const move of moves) {
-      views.get(move.pane)?.goTo(move.place, move.relation);
-      if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
-      scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
-    }
-  } catch (e) {
-    announce(trouble(e, "follow").said, true);
+  let latest = pickers.get(pane);
+  if (!latest) {
+    latest = new Latest();
+    pickers.set(pane, latest);
   }
+  await latest.attempt(
+    () => api.pick(pane, at),
+    (moves) => {
+      const through = views.get(pane)?.fraction() ?? 0;
+      for (const move of moves) {
+        views.get(move.pane)?.goTo(move.place, move.relation);
+        if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
+        scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
+      }
+    },
+    (e) => announce(trouble(e, "follow").said, true),
+  );
 }
 
 async function whenFocused(pane: PaneId): Promise<void> {

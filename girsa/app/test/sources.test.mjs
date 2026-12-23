@@ -357,4 +357,18 @@ export async function run() {
     "its failure is shown only while that draw still owns the drawer",
     /if \(this\.live\?\.current\(\)\) sayTrouble\(this\.note, e\);/.test(yours),
   );
+
+  // ------------------------- a click's `pick` answer is newest-only and caught
+  //
+  // `moved` took a ticket and handled only its success; `pick` took neither, so
+  // two clicks in a row let the slower old answer drag the other columns back,
+  // and a refusal escaped a `void`ed call unannounced.
+  const picked = main.slice(main.indexOf("async function whenPicked("), main.indexOf("async function whenFocused("));
+  ok("the window's pick handler is where this guard looks", picked.length > 0);
+  ok("a pick takes a ticket of its own per pane", /const pickers = new Map<PaneId, Latest>\(\);/.test(main));
+  ok("and draws only if its answer is the newest", /await latest\.attempt\(\s*\(\) => api\.pick\(pane, at\),/.test(picked));
+  ok(
+    "and both moved and pick say a refusal instead of dropping it",
+    (main.match(/\(e\) => announce\(trouble\(e, "follow"\)\.said, true\),/g) ?? []).length >= 2,
+  );
 }
