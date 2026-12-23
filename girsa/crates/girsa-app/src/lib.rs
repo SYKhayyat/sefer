@@ -42,6 +42,9 @@ pub mod gedolah;
 pub mod held;
 pub mod inside;
 pub mod keys;
+// The three lanes beside a daf — textual variants, witnesses and translations
+// — kept apart (#50). Not the semantic lane: that is `girsa-lane`.
+pub mod lanes;
 pub mod lens;
 pub mod link_words;
 pub mod links;
