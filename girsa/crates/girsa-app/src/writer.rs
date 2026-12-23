@@ -1,0 +1,1620 @@
+//! The writer's preferences — Ksav's settings fields — in the one session
+//! schema.
+//!
+//! # Why here
+//!
+//! The two applications kept two stores for the same question. Girsa's is
+//! [`crate::session::Session`]: one file, clamped on load and on write, written
+//! atomically, with an unreadable file moved aside and reported. Ksav's is a
+//! `localStorage` blob (`ksav.settings`) with its own defaults, its own
+//! migrations and its clamps scattered through the features that read them
+//! (`zoom.ts`, `docs.ts`, `scrollpolicy.ts`). The merge (survey §4 step 1) keeps
+//! Girsa's store and contract and ports Ksav's fields into it, so that one Rust
+//! schema, one `sane()` and one atomic save own both.
+//!
+//! Everything in this module is that port:
+//!
+//! - [`Writer`] holds every field of Ksav's `Settings` interface, typed, with
+//!   Ksav's own `DEFAULTS` as its [`Default`];
+//! - [`Writer::sane`] is the one clamp for every number Ksav let a reader change
+//!   — the bounds the features used to apply at the point of use
+//!   (`zoom.clamp`, `docs.historyLimits`, `docs.autoInterval`, …);
+//! - [`Writer::read_ksav`] reads an existing `ksav.settings` blob field by field
+//!   with the migrations Ksav's `loadSettings` ran (`layout: "page"` →
+//!   `pageView`, top-level page fields rescued into `newDocument`, the retired
+//!   `previewSide`/`previewFrac` dropped, `shell` made whole by `readShell`),
+//!   so an existing writer's blob loads with the same effective values;
+//! - the two fields that are *the same question* on both sides are not stored
+//!   twice: Ksav's `lang` is [`crate::session::Session::interface`], Ksav's
+//!   `theme` is [`crate::session::Look::theme`], and Ksav's `keybindings` are
+//!   [`crate::session::Session::keys`]. [`crate::session::Session::from_ksav_settings`]
+//!   is the entry point that places them.
+//!
+//! The old TypeScript store is left untouched until a shell reads the boot
+//! snapshot from this schema (merge step 3's service registry): deleting
+//! `DEFAULTS`, `loadSettings`' migration or `zoom.clamp` from the live Ksav
+//! bundle before then would change behaviour in a shell that has no Rust side
+//! to ask.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+// ------------------------------------------------------------------ the words
+//
+// Every closed set of words Ksav wrote into its blob, spelled once with
+// `spelled!` so the file and the code cannot disagree.
+
+/// Where the outline, notes and marks panels sit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PanelPlacement {
+    #[default]
+    Float,
+    Pane,
+}
+girsa_corpus::spelled!(PanelPlacement {
+    Float => "float",
+    Pane => "pane",
+});
+
+/// What a plain click on a tag's opening `[` selects.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClickSelectsTag {
+    Body,
+    #[default]
+    Whole,
+}
+girsa_corpus::spelled!(ClickSelectsTag {
+    Body => "body",
+    Whole => "whole",
+});
+
+/// When the tab strip is on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TabStrip {
+    #[default]
+    Always,
+    Auto,
+    Never,
+}
+girsa_corpus::spelled!(TabStrip {
+    Always => "always",
+    Auto => "auto",
+    Never => "never",
+});
+
+/// Where a revealed spot lands in the pane it is revealed in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClickTarget {
+    #[default]
+    Match,
+    Keep,
+}
+girsa_corpus::spelled!(ClickTarget {
+    Match => "match",
+    Keep => "keep",
+});
+
+/// Which panes a panel row takes you to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutlineJump {
+    #[default]
+    Source,
+    Preview,
+    Both,
+}
+girsa_corpus::spelled!(OutlineJump {
+    Source => "source",
+    Preview => "preview",
+    Both => "both",
+});
+
+/// What happens to the arrangement you are standing in when you open a document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OpenIn {
+    Reuse,
+    NewTab,
+    #[default]
+    Current,
+}
+girsa_corpus::spelled!(OpenIn {
+    Reuse => "reuse",
+    NewTab => "newTab",
+    Current => "current",
+});
+
+/// What Backspace/Delete onto a note marker does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum NoteDelete {
+    #[default]
+    TwoStep,
+    Immediate,
+}
+girsa_corpus::spelled!(NoteDelete {
+    TwoStep => "twoStep",
+    Immediate => "immediate",
+});
+
+/// Where two linked panes line up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SyncMatch {
+    #[default]
+    Direction,
+    Top,
+    Middle,
+    Bottom,
+}
+girsa_corpus::spelled!(SyncMatch {
+    Direction => "direction",
+    Top => "top",
+    Middle => "middle",
+    Bottom => "bottom",
+});
+
+/// How the preview keeps up with the writing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PreviewDelay {
+    #[default]
+    Live,
+    Relaxed,
+    Manual,
+}
+girsa_corpus::spelled!(PreviewDelay {
+    Live => "live",
+    Relaxed => "relaxed",
+    Manual => "manual",
+});
+
+/// Which document a search reads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SearchScope {
+    #[default]
+    Source,
+    Preview,
+    Both,
+}
+girsa_corpus::spelled!(SearchScope {
+    Source => "source",
+    Preview => "preview",
+    Both => "both",
+});
+
+/// Where a note's prose sits in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteBodyHome {
+    Inline,
+    File,
+    Section,
+    Companion,
+}
+girsa_corpus::spelled!(NoteBodyHome {
+    Inline => "inline",
+    File => "file",
+    Section => "section",
+    Companion => "companion",
+});
+
+/// Modal editing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EditingMode {
+    #[default]
+    Default,
+    Vim,
+    Emacs,
+}
+girsa_corpus::spelled!(EditingMode {
+    Default => "default",
+    Vim => "vim",
+    Emacs => "emacs",
+});
+
+/// What a tab that is not on screen does about its page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TabCompile {
+    #[default]
+    Keep,
+    Idle,
+    OnSwitch,
+}
+girsa_corpus::spelled!(TabCompile {
+    Keep => "keep",
+    Idle => "idle",
+    OnSwitch => "onSwitch",
+});
+
+/// Where typewriter scrolling parks the caret line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TypewriterAnchor {
+    Upper,
+    #[default]
+    Center,
+    Lower,
+}
+girsa_corpus::spelled!(TypewriterAnchor {
+    Upper => "upper",
+    Center => "center",
+    Lower => "lower",
+});
+
+/// A document's direction, as a page setup states it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Direction {
+    #[default]
+    Rtl,
+    Ltr,
+}
+girsa_corpus::spelled!(Direction {
+    Rtl => "rtl",
+    Ltr => "ltr",
+});
+
+/// Which engine prints a document (BACKENDS.md Q1).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Engine {
+    #[default]
+    Typst,
+    Latex,
+    Context,
+}
+girsa_corpus::spelled!(Engine {
+    Typst => "typst",
+    Latex => "latex",
+    Context => "context",
+});
+
+/// What an export does with a construct its engine cannot print.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Unprintable {
+    #[default]
+    Stop,
+    Omit,
+}
+girsa_corpus::spelled!(Unprintable {
+    Stop => "stop",
+    Omit => "omit",
+});
+
+// -------------------------------------------------------------- the page setup
+
+/// The page setup a **new** document starts with (Ksav's `newDocument`).
+///
+/// Ksav's `PageSetup` is a `Partial<Pick<DocConfig, PAGE_FIELDS>>`: every field
+/// is optional, and absent means *the writer has not said* — which is why
+/// everything here is an [`Option`] and why the names are snake_case: these are
+/// the document's own field names, exactly as `DOC_DEFAULTS` spells them.
+///
+/// It is the *page setup* subset only. Ksav's `Settings` no longer extends
+/// `DocConfig`, and the fields about the person (theme, zoom, spell-check) live
+/// on [`Writer`] rather than here.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PageSetup {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_pt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dir: Option<Direction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub numbering: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub justify: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_spacing_em: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub para_spacing_em: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_line_indent_em: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_numbers: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paper: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_width_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_height_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hebrew_numbering: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_top_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_bottom_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_inner_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_outer_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gutter_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub two_sided: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_even: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub header_odd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer_even: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub footer_odd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_align: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reserve_overflow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes_region_cm: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_lines_warn: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_lines_refuse: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keywords: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_standard: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_tagged: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<Engine>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unprintable: Option<Unprintable>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prevent_orphans: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub continuous: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub separate_volume: Option<bool>,
+}
+
+// ----------------------------------------------------------------- the shell
+
+/// The ribbon's state (#233): collapsed to its tab row, what the reader added
+/// to Quick Access, and their own ribbon.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShellSettings {
+    pub collapsed: bool,
+    pub quick: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ribbon: Option<RibbonLayout>,
+}
+
+/// One button in a ribbon: which action, and whether it is on the face or
+/// behind `⋯`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RibbonItem {
+    pub action: String,
+    pub face: bool,
+}
+
+/// One group in a ribbon.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RibbonGroup {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub items: Vec<RibbonItem>,
+}
+
+/// One tab in the reader's own ribbon.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RibbonTab {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    pub groups: Vec<RibbonGroup>,
+}
+
+/// The writer's own ribbon: the tabs, and every action that existed when it was
+/// saved. There is no field naming a menu, and there must never be one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RibbonLayout {
+    pub version: u8,
+    pub tabs: Vec<RibbonTab>,
+    pub known: Vec<String>,
+}
+
+/// A remembered place on screen, in pixels from the viewport's top-left.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+// ---------------------------------------------------------------- the numbers
+
+/// The smallest zoom — half size (`zoom.ts`'s `MIN`).
+pub const SMALLEST_ZOOM: f64 = 0.5;
+/// The largest — double (`zoom.ts`'s `MAX`).
+pub const LARGEST_ZOOM: f64 = 2.0;
+/// What a zoom this file cannot read falls back to (`zoom.ts`'s `DEFAULT`).
+pub const DEFAULT_ZOOM: f64 = 1.0;
+/// The fewest restore points a document keeps (`docs.ts`'s `historyLimits`).
+pub const SMALLEST_SNAPSHOTS: i32 = 1;
+/// The most.
+pub const LARGEST_SNAPSHOTS: i32 = 500;
+/// How many snapshots a document keeps when the reader has not said.
+pub const DEFAULT_SNAPSHOTS: i32 = 50;
+/// The smallest history ceiling, in MB (`docs.ts`'s `historyLimits`).
+pub const SMALLEST_HISTORY_MB: f64 = 0.25;
+/// The largest.
+pub const LARGEST_HISTORY_MB: f64 = 200.0;
+/// The history ceiling when the reader has not said: two megabytes.
+pub const DEFAULT_HISTORY_MB: f64 = 2.0;
+/// The shortest gap between automatic snapshots, in minutes.
+pub const SMALLEST_SNAPSHOT_MINUTES: i32 = 1;
+/// The longest.
+pub const LARGEST_SNAPSHOT_MINUTES: i32 = 60;
+
+const QUICK_MAX: usize = 16;
+const NAME_MAX: usize = 80;
+
+// ------------------------------------------------------------------ the writer
+
+/// The writer's preferences: every field of Ksav's `Settings`, typed.
+///
+/// [`Default`] is written out rather than derived, one line per field, so that
+/// each default is a decision somebody made and can be read in one place —
+/// exactly the rule [`crate::session::Session`] states for its own. The values
+/// are Ksav's `DEFAULTS`, and the optional fields Ksav's blob simply omitted are
+/// given the value the feature that reads them treated *absent* as: absence and
+/// the default mean the same thing to the writer, so the schema says the default.
+///
+/// The three fields that answer a question [`Session`](crate::session::Session)
+/// already has a field for are **not** here: Ksav's `lang`, `theme` and
+/// `keybindings` are the session's `interface`, `look.theme` and `keys`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Writer {
+    /// The page setup a **new** document starts with.
+    ///
+    /// Only what differs from the shipped defaults: a writer who has never
+    /// pressed *set as default* stores nothing at all.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_document: Option<PageSetup>,
+    /// The window's arrangement, until merge step 2 moves the tree into the
+    /// session. An opaque value here on purpose: the pane tree owns its shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub panes: Option<serde_json::Value>,
+    /// The tab strip: every arrangement and which one is showing. Opaque for the
+    /// same reason `panes` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<serde_json::Value>,
+    /// The writer's named layouts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub named_layouts: Option<serde_json::Value>,
+    /// Whether the outline, notes and marks panels float over the document or
+    /// take a pane of their own.
+    pub panel_placement: PanelPlacement,
+    /// Whether the source pane is dressed as a sheet of paper.
+    pub page_view: bool,
+    /// The **preview's** zoom (the name is Ksav's: settings are stored by key).
+    pub zoom: f64,
+    /// The **source's** zoom.
+    pub source_zoom: f64,
+    /// Fit the page to the preview pane.
+    pub fit_width: bool,
+    /// The outline panel.
+    pub outline: bool,
+    /// The notes pane.
+    pub notes_pane: bool,
+    /// The marks pane.
+    pub marks_pane: bool,
+    /// The on-screen nikud bar (Ksav's toolbar, not Girsa's corpus pointing).
+    pub nikud: bool,
+    /// Bracket/word autocomplete in the editor.
+    pub autocomplete: bool,
+    /// Close a bracket when one is opened.
+    pub auto_pair_brackets: bool,
+    /// Close a quote when one is opened.
+    pub auto_pair_quotes: bool,
+    /// Draw the whitespace that is not prose.
+    pub show_whitespace: bool,
+    /// What a plain click on a tag's opening `[` selects.
+    pub click_selects_tag: ClickSelectsTag,
+    /// The indent view.
+    pub indent_view: bool,
+    /// How far to dim every line outside the caret's tag, 0–100.
+    pub dim_outside_tag: i32,
+    /// The minimap.
+    pub minimap: bool,
+    /// Paint problems and spellings in the minimap.
+    pub minimap_colors: bool,
+    /// Where the writer put the minimap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimap_at: Option<Point>,
+    /// Spaces of indent per level.
+    pub indent_amount: i32,
+    /// Bodies below this many words are left alone.
+    pub indent_min_words: i32,
+    /// Share of the pane width the indent may use, 0–100.
+    pub indent_percent: i32,
+    /// Reopen a menubar menu scrolled where it was left.
+    pub keep_menu_position: bool,
+    /// The ribbon: which shell is drawn and how.
+    pub shell: ShellSettings,
+    /// Let the context strip appear in plain prose.
+    pub prose_strip: bool,
+    /// The spell-checker.
+    pub spellcheck: bool,
+    /// Check the words inside comments and folds as well.
+    pub spellcheck_comments: bool,
+    /// Which halves of the bundled Hebrew dictionary to check against.
+    pub spell_modern_hebrew: bool,
+    /// The Torah half of the dictionary.
+    pub spell_talmudic_hebrew: bool,
+    /// When the tab strip is on screen.
+    pub tab_strip: TabStrip,
+    /// Whether two linked panes scroll together.
+    pub sync_scroll: bool,
+    /// Whether moving the caret scrolls the preview to the caret's line.
+    pub follow_caret: bool,
+    /// How long one compile may take, in seconds. `None` is *ask this build*.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compile_budget_s: Option<f64>,
+    /// Whether clicking in the source reveals that spot in the preview.
+    pub click_to_preview: bool,
+    /// Whether clicking the preview puts the caret on the word clicked.
+    pub click_to_source: bool,
+    /// Where a revealed spot lands in the pane it is revealed in.
+    pub click_target: ClickTarget,
+    /// Which panes a panel row takes you to.
+    pub outline_jump: OutlineJump,
+    /// What happens to the arrangement when a document is opened.
+    pub open_in: OpenIn,
+    /// What Backspace/Delete onto a note marker does.
+    pub note_delete: NoteDelete,
+    /// Where two linked panes line up.
+    pub sync_match: SyncMatch,
+    /// How far a pane must move before its partner follows, in pixels.
+    pub sync_dead_zone: i32,
+    /// How long after the last movement the follow settles, in milliseconds.
+    pub sync_settle_ms: i32,
+    /// Whether the settle happens at all.
+    pub sync_exact: bool,
+    /// How the preview keeps up: as you type, once you stop, or when you say.
+    pub preview_delay: PreviewDelay,
+    /// Which document a search reads.
+    pub search_scope: SearchScope,
+    /// Whether a search tells `A` from `a`.
+    pub search_case_sensitive: bool,
+    /// Whether a siman or se'if series renumbers itself when out of order.
+    pub renumber_auto: bool,
+    /// Whether an automatic renumber says that it happened.
+    pub renumber_report: bool,
+    /// Keep the deferred bodies in one block per apparatus.
+    pub defer_grouped: bool,
+    /// How many restore points one document keeps.
+    pub max_snapshots: i32,
+    /// How much room they may take, in MB. The name is Ksav's, capitals and all.
+    #[serde(rename = "maxHistoryMB")]
+    pub max_history_mb: f64,
+    /// Write back to the bound file on a timer, not only on Ctrl+S.
+    pub autosave_file: bool,
+    /// Take a snapshot on a timer, or leave the history to the writer's hand.
+    pub auto_snapshot: bool,
+    /// Minutes between automatic snapshots.
+    pub auto_snapshot_minutes: i32,
+    /// The writer's `#let` definitions, prepended at compile.
+    pub custom_commands: String,
+    /// `abbrev = expansion` per line, expanded on Tab.
+    pub snippets: String,
+    /// The name that goes on this person's review comments.
+    pub reviewer: String,
+    /// Where a note's prose sits in the file. `None` falls back to
+    /// [`Writer::defer_note_bodies`], which is the older two-answer spelling of
+    /// the same question and still read ([`Writer::body_home`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note_body_home: Option<NoteBodyHome>,
+    /// The two-answer spelling of `note_body_home`, still written and still read.
+    pub defer_note_bodies: bool,
+    /// Per destination, where that kind of note's prose is written.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub note_body_placement: BTreeMap<String, NoteBodyHome>,
+    /// Per-operation hydra key overrides.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub hydra_keys: BTreeMap<String, String>,
+    /// Recorded macros. Opaque: the macro recorder owns its shape.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub macros: Option<serde_json::Value>,
+    /// Modal editing, for the people who cannot type without it.
+    pub editing_mode: EditingMode,
+    /// What a tab that is not on screen does about its page.
+    pub tab_compile: TabCompile,
+    /// How fast the floating surfaces follow a wheel, as a multiple of native.
+    pub scroll_speed: f64,
+    /// Dim everything but the paragraph being written.
+    pub focus_mode: bool,
+    /// Keep the caret line vertically centred.
+    pub typewriter: bool,
+    /// Where typewriter scrolling parks the caret line.
+    pub typewriter_anchor: TypewriterAnchor,
+    /// Ask GitHub once a day whether there is a newer release.
+    pub check_updates: bool,
+}
+
+impl Default for Writer {
+    fn default() -> Self {
+        Self {
+            new_document: None,
+            panes: None,
+            tabs: None,
+            named_layouts: None,
+            panel_placement: PanelPlacement::Float,
+            page_view: false,
+            zoom: DEFAULT_ZOOM,
+            source_zoom: DEFAULT_ZOOM,
+            fit_width: true,
+            outline: false,
+            notes_pane: false,
+            marks_pane: false,
+            nikud: false,
+            autocomplete: true,
+            auto_pair_brackets: true,
+            auto_pair_quotes: false,
+            show_whitespace: false,
+            click_selects_tag: ClickSelectsTag::Whole,
+            indent_view: false,
+            dim_outside_tag: 55,
+            minimap: false,
+            minimap_colors: false,
+            minimap_at: None,
+            indent_amount: 2,
+            indent_min_words: 4,
+            indent_percent: 50,
+            keep_menu_position: false,
+            shell: ShellSettings::default(),
+            prose_strip: false,
+            spellcheck: true,
+            spellcheck_comments: false,
+            spell_modern_hebrew: true,
+            spell_talmudic_hebrew: true,
+            tab_strip: TabStrip::Always,
+            sync_scroll: true,
+            follow_caret: true,
+            compile_budget_s: None,
+            click_to_preview: true,
+            click_to_source: true,
+            click_target: ClickTarget::Match,
+            outline_jump: OutlineJump::Source,
+            open_in: OpenIn::Current,
+            note_delete: NoteDelete::TwoStep,
+            sync_match: SyncMatch::Direction,
+            sync_dead_zone: 6,
+            sync_settle_ms: 150,
+            sync_exact: true,
+            preview_delay: PreviewDelay::Live,
+            search_scope: SearchScope::Source,
+            search_case_sensitive: false,
+            renumber_auto: true,
+            renumber_report: true,
+            defer_grouped: false,
+            max_snapshots: DEFAULT_SNAPSHOTS,
+            max_history_mb: DEFAULT_HISTORY_MB,
+            autosave_file: true,
+            auto_snapshot: true,
+            auto_snapshot_minutes: 3,
+            custom_commands: String::new(),
+            snippets: String::new(),
+            reviewer: String::new(),
+            note_body_home: None,
+            defer_note_bodies: false,
+            note_body_placement: BTreeMap::new(),
+            hydra_keys: BTreeMap::new(),
+            macros: None,
+            editing_mode: EditingMode::Default,
+            tab_compile: TabCompile::Keep,
+            scroll_speed: 1.0,
+            focus_mode: false,
+            typewriter: false,
+            typewriter_anchor: TypewriterAnchor::Center,
+            check_updates: true,
+        }
+    }
+}
+
+impl Writer {
+    /// Where a note's prose sits, the two spellings answered once.
+    ///
+    /// `note_body_home` is the three-answer (and four, with `companion`) form
+    /// and wins; `defer_note_bodies` is the two-answer form a writer who set it
+    /// before the third answer existed still has. This is `bodyHome()` in
+    /// Ksav's `noteschooser.ts`.
+    #[must_use]
+    pub fn body_home(&self) -> NoteBodyHome {
+        self.note_body_home.unwrap_or(if self.defer_note_bodies {
+            NoteBodyHome::File
+        } else {
+            NoteBodyHome::Inline
+        })
+    }
+
+    /// Keep every number inside what the feature that reads it can mean.
+    ///
+    /// The one place, run by [`crate::session::Session::sane`] on load and on
+    /// write. Each bound is the one the feature itself applied before this
+    /// module existed — `zoom.clamp` in `zoom.ts`, `historyLimits` and
+    /// `autoInterval` in `docs.ts`, `Math.max(0, …)` in `panescroll.ts` — moved
+    /// here so a hand-edited file is clamped where it is read rather than in
+    /// every feature that reads it.
+    ///
+    /// `scroll_speed` is deliberately only checked for *usable*, not clamped to
+    /// the panel's row bounds: `wheelDistance` treats a non-finite or
+    /// non-positive speed as native (1) and uses any positive number as given,
+    /// so a stored 6 was 6 and clamping it here would change an effective value.
+    #[must_use]
+    pub fn sane(mut self) -> Self {
+        self.zoom = sane_zoom(self.zoom);
+        self.source_zoom = sane_zoom(self.source_zoom);
+        self.dim_outside_tag = self.dim_outside_tag.clamp(0, 100);
+        self.indent_amount = self.indent_amount.clamp(1, 8);
+        self.indent_min_words = self.indent_min_words.clamp(0, 40);
+        self.indent_percent = self.indent_percent.clamp(10, 90);
+        self.sync_dead_zone = self.sync_dead_zone.clamp(0, 60);
+        self.sync_settle_ms = self.sync_settle_ms.clamp(0, 2_000);
+        self.auto_snapshot_minutes = self
+            .auto_snapshot_minutes
+            .clamp(SMALLEST_SNAPSHOT_MINUTES, LARGEST_SNAPSHOT_MINUTES);
+        self.max_snapshots = self
+            .max_snapshots
+            .clamp(SMALLEST_SNAPSHOTS, LARGEST_SNAPSHOTS);
+        self.max_history_mb = sane_history_mb(self.max_history_mb);
+        self.scroll_speed = sane_scroll_speed(self.scroll_speed);
+        self.compile_budget_s = self.compile_budget_s.filter(|s| s.is_finite() && *s > 0.0);
+        self
+    }
+}
+
+/// A zoom inside half-size..double, rounded to a hundredth as `zoom.clamp` did.
+fn sane_zoom(z: f64) -> f64 {
+    if !z.is_finite() {
+        return DEFAULT_ZOOM;
+    }
+    let bounded = z.clamp(SMALLEST_ZOOM, LARGEST_ZOOM);
+    (bounded * 100.0).round() / 100.0
+}
+
+/// A history ceiling inside a quarter megabyte..200 MB.
+fn sane_history_mb(mb: f64) -> f64 {
+    if !mb.is_finite() {
+        return DEFAULT_HISTORY_MB;
+    }
+    mb.clamp(SMALLEST_HISTORY_MB, LARGEST_HISTORY_MB)
+}
+
+/// A scroll speed a wheel event can use: positive and finite, or native.
+fn sane_scroll_speed(speed: f64) -> f64 {
+    if speed.is_finite() && speed > 0.0 {
+        speed
+    } else {
+        1.0
+    }
+}
+
+// ---------------------------------------------------------- reading the blob
+
+/// A JSON object, field by field, as Ksav's `loadSettings` read it.
+type Raw = serde_json::Map<String, serde_json::Value>;
+
+/// One value as an object, if it is one.
+fn object(value: Option<&serde_json::Value>) -> Option<&Raw> {
+    value.and_then(serde_json::Value::as_object)
+}
+
+/// A stored boolean, or `None` for absent or another type.
+///
+/// Every reader below is field by field and type-checked: one hand-edited or
+/// out-of-date field costs that field and not the rest of the file. That is the
+/// rule `readShell` already stated in Ksav, and it is what keeps a wrong-typed
+/// field from turning an existing writer's whole blob into the defaults.
+fn boolean(raw: &Raw, key: &str) -> Option<bool> {
+    raw.get(key).and_then(serde_json::Value::as_bool)
+}
+
+/// A stored string, or `None` for absent or another type.
+pub(crate) fn text<'a>(raw: &'a Raw, key: &str) -> Option<&'a str> {
+    raw.get(key).and_then(serde_json::Value::as_str)
+}
+
+/// A stored number, or `None` for absent or another type.
+fn numeric(raw: &Raw, key: &str) -> Option<f64> {
+    raw.get(key).and_then(serde_json::Value::as_f64)
+}
+
+/// A stored number rounded to a whole one, kept wide so [`Writer::sane`] can
+/// clamp it rather than serde refusing the file.
+fn integral(raw: &Raw, key: &str) -> Option<i32> {
+    numeric(raw, key).map(|n| n.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32)
+}
+
+/// A stored number as a `u32`, for the page setup's `columns` and
+/// `line_numbers`.
+fn whole_u32(raw: &Raw, key: &str) -> Option<u32> {
+    numeric(raw, key).map(|n| n.round().clamp(0.0, f64::from(u32::MAX)) as u32)
+}
+
+/// An array of strings, or `None` when the value is not one.
+fn string_list(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
+    let list = value?.as_array()?;
+    let mut out = Vec::new();
+    for item in list {
+        out.push(item.as_str()?.to_string());
+    }
+    Some(out)
+}
+
+/// Whether a JSON value is *truthy* in JavaScript's sense — what Ksav's
+/// `if (!s.newDocument)` asked before rescuing the old page fields.
+fn truthy(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(on) => *on,
+        serde_json::Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
+        serde_json::Value::String(s) => !s.is_empty(),
+        serde_json::Value::Array(_) | serde_json::Value::Object(_) => true,
+    }
+}
+
+/// A point in the shape Ksav stores `minimapAt` in.
+fn point(raw: &Raw, key: &str) -> Option<Point> {
+    let p = object(raw.get(key))?;
+    Some(Point {
+        x: numeric(p, "x")?,
+        y: numeric(p, "y")?,
+    })
+}
+
+/// The compile budget: a number, or a string holding one, positive and finite.
+///
+/// Ksav's `compiletime.ts` (`usable`) coerced a string to a number here and
+/// refused everything that was not positive; the refusal part is [`Writer::sane`].
+fn budget(raw: &Raw) -> Option<f64> {
+    match raw.get("compileBudgetS") {
+        Some(serde_json::Value::Number(n)) => n.as_f64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// The per-destination note body map.
+fn placement_map(value: Option<&serde_json::Value>) -> BTreeMap<String, NoteBodyHome> {
+    let mut out = BTreeMap::new();
+    if let Some(map) = object(value) {
+        for (dest, home) in map {
+            if let Some(home) = home.as_str().and_then(NoteBodyHome::named) {
+                out.insert(dest.clone(), home);
+            }
+        }
+    }
+    out
+}
+
+/// A table of strings keyed by name (`hydraKeys`).
+fn key_map(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(map) = object(value) {
+        for (name, chord) in map {
+            if let Some(chord) = chord.as_str() {
+                out.insert(name.clone(), chord.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Ksav's `keybindings`: action id → the combination that replaces the default.
+///
+/// This is the session's own `keys`, which is the same table under the name
+/// Girsa gave it: *only the ones the reader changed*.
+pub(crate) fn read_keybindings(raw: &Raw) -> BTreeMap<String, String> {
+    key_map(raw.get("keybindings"))
+}
+
+/// Whether `pageView` is on, including the one-time migration of the retired
+/// `layout`.
+///
+/// `layout: "page"` was the one value of the old three-way `layout` that still
+/// meant something — `pageView` — so a blob that said it and has no `pageView`
+/// of its own keeps that answer once. `layout: "one"` meant nothing by then.
+/// `layout`, `previewSide` and `previewFrac` are dropped rather than carried
+/// forever.
+fn page_view(raw: &Raw) -> bool {
+    match raw.get("pageView") {
+        Some(serde_json::Value::Bool(on)) => *on,
+        None => text(raw, "layout") == Some("page"),
+        Some(_) => false,
+    }
+}
+
+/// The page setup a new document starts with: the stored `newDocument`, or the
+/// old top-level page fields rescued into it.
+///
+/// A settings blob written before page setup stopped living in the app settings
+/// has the page fields at its top level. They meant *what a new document starts
+/// like*, so that is where they go, and the top-level copies are dropped (this
+/// struct has no such fields).
+fn new_document(raw: &Raw) -> Option<PageSetup> {
+    match raw.get("newDocument") {
+        Some(value) if truthy(value) => object(Some(value)).and_then(read_page_setup),
+        _ => read_page_setup(raw),
+    }
+}
+
+/// A page setup read out of somebody's JSON, field by field and type-checked.
+///
+/// This is Ksav's `readPageSetup`: a field that fails its type check is dropped
+/// rather than the whole setup, and no keys at all is `None`. The difference is
+/// that a field is checked against the type this schema holds for it rather
+/// than against the shipped default's JavaScript `typeof`.
+fn read_page_setup(src: &Raw) -> Option<PageSetup> {
+    let setup = PageSetup {
+        font: text(src, "font").map(str::to_string),
+        size_pt: numeric(src, "size_pt"),
+        margin_cm: numeric(src, "margin_cm"),
+        dir: text(src, "dir").and_then(Direction::named),
+        numbering: boolean(src, "numbering"),
+        justify: boolean(src, "justify"),
+        text_align: text(src, "text_align").map(str::to_string),
+        line_spacing_em: numeric(src, "line_spacing_em"),
+        para_spacing_em: numeric(src, "para_spacing_em"),
+        first_line_indent_em: numeric(src, "first_line_indent_em"),
+        columns: whole_u32(src, "columns"),
+        line_numbers: whole_u32(src, "line_numbers"),
+        paper: text(src, "paper").map(str::to_string),
+        page_width_cm: numeric(src, "page_width_cm"),
+        page_height_cm: numeric(src, "page_height_cm"),
+        hebrew_numbering: boolean(src, "hebrew_numbering"),
+        header: text(src, "header").map(str::to_string),
+        footer: text(src, "footer").map(str::to_string),
+        margin_top_cm: numeric(src, "margin_top_cm"),
+        margin_bottom_cm: numeric(src, "margin_bottom_cm"),
+        margin_inner_cm: numeric(src, "margin_inner_cm"),
+        margin_outer_cm: numeric(src, "margin_outer_cm"),
+        gutter_cm: numeric(src, "gutter_cm"),
+        two_sided: boolean(src, "two_sided"),
+        header_even: text(src, "header_even").map(str::to_string),
+        header_odd: text(src, "header_odd").map(str::to_string),
+        footer_even: text(src, "footer_even").map(str::to_string),
+        footer_odd: text(src, "footer_odd").map(str::to_string),
+        head_align: text(src, "head_align").map(str::to_string),
+        reserve_overflow: text(src, "reserve_overflow").map(str::to_string),
+        notes_region_cm: numeric(src, "notes_region_cm"),
+        max_lines_warn: numeric(src, "max_lines_warn"),
+        max_lines_refuse: numeric(src, "max_lines_refuse"),
+        title: text(src, "title").map(str::to_string),
+        author: text(src, "author").map(str::to_string),
+        keywords: string_list(src.get("keywords")),
+        pdf_standard: text(src, "pdf_standard").map(str::to_string),
+        pdf_tagged: boolean(src, "pdf_tagged"),
+        engine: text(src, "engine").and_then(Engine::named),
+        unprintable: text(src, "unprintable").and_then(Unprintable::named),
+        prevent_orphans: boolean(src, "prevent_orphans"),
+        continuous: boolean(src, "continuous"),
+        separate_volume: boolean(src, "separate_volume"),
+    };
+    if setup == PageSetup::default() {
+        None
+    } else {
+        Some(setup)
+    }
+}
+
+/// The stored `shell` value, made whole — Ksav's `readShell`.
+///
+/// Field by field, so one hand-edited or out-of-date field costs that field and
+/// not the rest. Anything that is not an object is the defaults.
+fn read_shell(value: Option<&serde_json::Value>) -> ShellSettings {
+    let Some(raw) = object(value) else {
+        return ShellSettings::default();
+    };
+    let ribbon = read_ribbon(raw.get("ribbon"));
+    let mut quick: Vec<String> = Vec::new();
+    if let Some(serde_json::Value::Array(items)) = raw.get("quick") {
+        for item in items {
+            let Some(q) = item.as_str() else { continue };
+            if q.is_empty() || q.encode_utf16().count() > 200 {
+                continue;
+            }
+            if quick.iter().any(|have| have == q) {
+                continue;
+            }
+            quick.push(q.to_string());
+            if quick.len() == QUICK_MAX {
+                break;
+            }
+        }
+    }
+    ShellSettings {
+        collapsed: boolean(raw, "collapsed").unwrap_or(false),
+        quick,
+        ribbon,
+    }
+}
+
+/// A stored ribbon, made whole — Ksav's `readRibbon`.
+///
+/// A bad part costs that part: a tab with a broken group keeps its other
+/// groups, a group with a junk item keeps its other items, a duplicate id or
+/// action is dropped, and anything that is not a version-1 layout is no ribbon
+/// at all. Whether an action *exists* is version migration's question, not
+/// this reader's.
+fn read_ribbon(value: Option<&serde_json::Value>) -> Option<RibbonLayout> {
+    let raw = object(value)?;
+    if raw.get("version").and_then(serde_json::Value::as_f64) != Some(1.0) {
+        return None;
+    }
+    let list = raw.get("tabs")?.as_array()?;
+    let mut tabs: Vec<RibbonTab> = Vec::new();
+    for entry in list {
+        let Some(tab) = object(Some(entry)) else {
+            continue;
+        };
+        let Some(id) = text(tab, "id").filter(|id| ribbon_id(id)) else {
+            continue;
+        };
+        if tabs.iter().any(|have| have.id == id) {
+            continue;
+        }
+        let from = match tab.get("from") {
+            Some(serde_json::Value::Array(names)) => Some(
+                names
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase()))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let name = text(tab, "name")
+            .map(short_name)
+            .filter(|name| !name.is_empty());
+        let hidden = boolean(tab, "hidden").filter(|on| *on);
+        let groups = match tab.get("groups") {
+            Some(serde_json::Value::Array(groups)) => read_groups(groups),
+            _ => Vec::new(),
+        };
+        tabs.push(RibbonTab {
+            id: id.to_string(),
+            from,
+            name,
+            hidden,
+            groups,
+        });
+    }
+    let mut known: Vec<String> = Vec::new();
+    if let Some(serde_json::Value::Array(names)) = raw.get("known") {
+        for entry in names {
+            let Some(name) = entry.as_str() else { continue };
+            if !known.iter().any(|have| have == name) {
+                known.push(name.to_string());
+            }
+        }
+    }
+    Some(RibbonLayout {
+        version: 1,
+        tabs,
+        known,
+    })
+}
+
+fn read_groups(list: &[serde_json::Value]) -> Vec<RibbonGroup> {
+    let mut groups: Vec<RibbonGroup> = Vec::new();
+    for entry in list {
+        let Some(group) = object(Some(entry)) else {
+            continue;
+        };
+        let Some(id) = text(group, "id").filter(|id| ribbon_id(id)) else {
+            continue;
+        };
+        if groups.iter().any(|have| have.id == id) {
+            continue;
+        }
+        let name = text(group, "name")
+            .map(short_name)
+            .filter(|name| !name.is_empty());
+        let items = read_items(group.get("items"));
+        groups.push(RibbonGroup {
+            id: id.to_string(),
+            name,
+            items,
+        });
+    }
+    groups
+}
+
+fn read_items(value: Option<&serde_json::Value>) -> Vec<RibbonItem> {
+    let mut items: Vec<RibbonItem> = Vec::new();
+    let Some(list) = value.and_then(serde_json::Value::as_array) else {
+        return items;
+    };
+    for entry in list {
+        let Some(item) = object(Some(entry)) else {
+            continue;
+        };
+        let Some(action) = text(item, "action")
+            .filter(|action| !action.is_empty() && action.encode_utf16().count() <= 200)
+        else {
+            continue;
+        };
+        if items.iter().any(|have| have.action == action) {
+            continue;
+        }
+        items.push(RibbonItem {
+            action: action.to_string(),
+            face: boolean(item, "face").unwrap_or(false),
+        });
+    }
+    items
+}
+
+/// A ribbon name: trimmed and cut to eighty characters.
+fn short_name(name: &str) -> String {
+    name.trim().chars().take(NAME_MAX).collect()
+}
+
+/// A ribbon id: a built-in tab's `[a-z][a-zA-Z]*`, or one the writer made,
+/// `user:` followed by 1–64 of `[A-Za-z0-9-]`.
+fn ribbon_id(id: &str) -> bool {
+    if let Some(rest) = id.strip_prefix("user:") {
+        return (1..=64).contains(&rest.len())
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    }
+    let mut chars = id.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => chars.all(|c| c.is_ascii_alphabetic()),
+        _ => false,
+    }
+}
+
+impl Writer {
+    /// Read a stored `ksav.settings` object into this schema.
+    ///
+    /// The migrations Ksav's `loadSettings` ran are here, once: `layout:
+    /// "page"` → `pageView`, the top-level page fields rescued into
+    /// `newDocument`, `previewSide`/`previewFrac` dropped, `shell` made whole.
+    /// Every field is read by name and type, with its shipped default as the
+    /// fallback for absent or wrong-typed, so the effective values are what
+    /// Ksav's reader produced for a well-formed blob.
+    ///
+    /// The three fields the session already holds — `lang`, `theme` and
+    /// `keybindings` — are read by
+    /// [`crate::session::Session::from_ksav_settings`], which owns the merged
+    /// schema; this function reads everything else.
+    pub(crate) fn read_ksav(raw: &Raw) -> Self {
+        let d = Self::default();
+        Self {
+            new_document: new_document(raw),
+            panes: raw.get("panes").cloned(),
+            tabs: raw.get("tabs").cloned(),
+            named_layouts: raw.get("namedLayouts").cloned(),
+            panel_placement: text(raw, "panelPlacement")
+                .and_then(PanelPlacement::named)
+                .unwrap_or(d.panel_placement),
+            page_view: page_view(raw),
+            zoom: numeric(raw, "zoom").unwrap_or(d.zoom),
+            source_zoom: numeric(raw, "sourceZoom").unwrap_or(d.source_zoom),
+            fit_width: boolean(raw, "fitWidth").unwrap_or(d.fit_width),
+            outline: boolean(raw, "outline").unwrap_or(d.outline),
+            notes_pane: boolean(raw, "notesPane").unwrap_or(d.notes_pane),
+            marks_pane: boolean(raw, "marksPane").unwrap_or(d.marks_pane),
+            nikud: boolean(raw, "nikud").unwrap_or(d.nikud),
+            autocomplete: boolean(raw, "autocomplete").unwrap_or(d.autocomplete),
+            auto_pair_brackets: boolean(raw, "autoPairBrackets").unwrap_or(d.auto_pair_brackets),
+            auto_pair_quotes: boolean(raw, "autoPairQuotes").unwrap_or(d.auto_pair_quotes),
+            show_whitespace: boolean(raw, "showWhitespace").unwrap_or(d.show_whitespace),
+            click_selects_tag: text(raw, "clickSelectsTag")
+                .and_then(ClickSelectsTag::named)
+                .unwrap_or(d.click_selects_tag),
+            indent_view: boolean(raw, "indentView").unwrap_or(d.indent_view),
+            dim_outside_tag: integral(raw, "dimOutsideTag").unwrap_or(d.dim_outside_tag),
+            minimap: boolean(raw, "minimap").unwrap_or(d.minimap),
+            minimap_colors: boolean(raw, "minimapColors").unwrap_or(d.minimap_colors),
+            minimap_at: point(raw, "minimapAt"),
+            indent_amount: integral(raw, "indentAmount").unwrap_or(d.indent_amount),
+            indent_min_words: integral(raw, "indentMinWords").unwrap_or(d.indent_min_words),
+            indent_percent: integral(raw, "indentPercent").unwrap_or(d.indent_percent),
+            keep_menu_position: boolean(raw, "keepMenuPosition").unwrap_or(d.keep_menu_position),
+            shell: read_shell(raw.get("shell")),
+            prose_strip: boolean(raw, "proseStrip").unwrap_or(d.prose_strip),
+            spellcheck: boolean(raw, "spellcheck").unwrap_or(d.spellcheck),
+            spellcheck_comments: boolean(raw, "spellcheckComments")
+                .unwrap_or(d.spellcheck_comments),
+            spell_modern_hebrew: boolean(raw, "spellModernHebrew").unwrap_or(d.spell_modern_hebrew),
+            spell_talmudic_hebrew: boolean(raw, "spellTalmudicHebrew")
+                .unwrap_or(d.spell_talmudic_hebrew),
+            tab_strip: text(raw, "tabStrip")
+                .and_then(TabStrip::named)
+                .unwrap_or(d.tab_strip),
+            sync_scroll: boolean(raw, "syncScroll").unwrap_or(d.sync_scroll),
+            follow_caret: boolean(raw, "followCaret").unwrap_or(d.follow_caret),
+            compile_budget_s: budget(raw),
+            click_to_preview: boolean(raw, "clickToPreview").unwrap_or(d.click_to_preview),
+            click_to_source: boolean(raw, "clickToSource").unwrap_or(d.click_to_source),
+            click_target: text(raw, "clickTarget")
+                .and_then(ClickTarget::named)
+                .unwrap_or(d.click_target),
+            outline_jump: text(raw, "outlineJump")
+                .and_then(OutlineJump::named)
+                .unwrap_or(d.outline_jump),
+            open_in: text(raw, "openIn")
+                .and_then(OpenIn::named)
+                .unwrap_or(d.open_in),
+            note_delete: text(raw, "noteDelete")
+                .and_then(NoteDelete::named)
+                .unwrap_or(d.note_delete),
+            sync_match: text(raw, "syncMatch")
+                .and_then(SyncMatch::named)
+                .unwrap_or(d.sync_match),
+            sync_dead_zone: integral(raw, "syncDeadZone").unwrap_or(d.sync_dead_zone),
+            sync_settle_ms: integral(raw, "syncSettleMs").unwrap_or(d.sync_settle_ms),
+            sync_exact: boolean(raw, "syncExact").unwrap_or(d.sync_exact),
+            preview_delay: text(raw, "previewDelay")
+                .and_then(PreviewDelay::named)
+                .unwrap_or(d.preview_delay),
+            search_scope: text(raw, "searchScope")
+                .and_then(SearchScope::named)
+                .unwrap_or(d.search_scope),
+            search_case_sensitive: boolean(raw, "searchCaseSensitive")
+                .unwrap_or(d.search_case_sensitive),
+            renumber_auto: boolean(raw, "renumberAuto").unwrap_or(d.renumber_auto),
+            renumber_report: boolean(raw, "renumberReport").unwrap_or(d.renumber_report),
+            defer_grouped: boolean(raw, "deferGrouped").unwrap_or(d.defer_grouped),
+            max_snapshots: integral(raw, "maxSnapshots").unwrap_or(d.max_snapshots),
+            max_history_mb: numeric(raw, "maxHistoryMB").unwrap_or(d.max_history_mb),
+            autosave_file: boolean(raw, "autosaveFile").unwrap_or(d.autosave_file),
+            auto_snapshot: boolean(raw, "autoSnapshot").unwrap_or(d.auto_snapshot),
+            auto_snapshot_minutes: integral(raw, "autoSnapshotMinutes")
+                .unwrap_or(d.auto_snapshot_minutes),
+            custom_commands: text(raw, "customCommands")
+                .map(str::to_string)
+                .unwrap_or_default(),
+            snippets: text(raw, "snippets")
+                .map(str::to_string)
+                .unwrap_or_default(),
+            reviewer: text(raw, "reviewer")
+                .map(str::to_string)
+                .unwrap_or_default(),
+            note_body_home: text(raw, "noteBodyHome").and_then(NoteBodyHome::named),
+            defer_note_bodies: boolean(raw, "deferNoteBodies").unwrap_or(d.defer_note_bodies),
+            note_body_placement: placement_map(raw.get("noteBodyPlacement")),
+            hydra_keys: key_map(raw.get("hydraKeys")),
+            macros: raw.get("macros").cloned(),
+            editing_mode: text(raw, "editingMode")
+                .and_then(EditingMode::named)
+                .unwrap_or(d.editing_mode),
+            tab_compile: text(raw, "tabCompile")
+                .and_then(TabCompile::named)
+                .unwrap_or(d.tab_compile),
+            scroll_speed: numeric(raw, "scrollSpeed").unwrap_or(d.scroll_speed),
+            focus_mode: boolean(raw, "focusMode").unwrap_or(d.focus_mode),
+            typewriter: boolean(raw, "typewriter").unwrap_or(d.typewriter),
+            typewriter_anchor: text(raw, "typewriterAnchor")
+                .and_then(TypewriterAnchor::named)
+                .unwrap_or(d.typewriter_anchor),
+            check_updates: boolean(raw, "checkUpdates").unwrap_or(d.check_updates),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // A panic in a test is a failure report. The workspace denies these in
+    // library code, where a panic would take the reader's window with it.
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    /// Read a Ksav settings blob the way the merged session does: the blob's
+    /// fields, then the one clamp.
+    fn read(blob: &str) -> Writer {
+        let value: serde_json::Value = serde_json::from_str(blob).expect("a json blob");
+        let raw = value.as_object().expect("an object");
+        Writer::read_ksav(raw).sane()
+    }
+
+    #[test]
+    fn a_first_run_gets_the_shipped_defaults() {
+        // Ksav's `DEFAULTS`, field by field. A first run, and a blob written
+        // before a field existed, both land here.
+        let w = read("{}");
+        assert_eq!(w, Writer::default());
+        assert_eq!(w.zoom, 1.0);
+        assert_eq!(w.source_zoom, 1.0);
+        assert!(w.fit_width);
+        assert_eq!(w.dim_outside_tag, 55);
+        assert_eq!(w.indent_amount, 2);
+        assert_eq!(w.indent_min_words, 4);
+        assert_eq!(w.indent_percent, 50);
+        assert_eq!(w.sync_dead_zone, 6);
+        assert_eq!(w.sync_settle_ms, 150);
+        assert_eq!(w.auto_snapshot_minutes, 3);
+        assert_eq!(w.max_snapshots, DEFAULT_SNAPSHOTS);
+        assert_eq!(w.max_history_mb, DEFAULT_HISTORY_MB);
+        assert_eq!(w.tab_strip, TabStrip::Always);
+        assert_eq!(w.open_in, OpenIn::Current);
+        assert_eq!(w.outline_jump, OutlineJump::Source);
+        assert_eq!(w.sync_match, SyncMatch::Direction);
+        assert_eq!(w.editing_mode, EditingMode::Default);
+        assert_eq!(w.typewriter_anchor, TypewriterAnchor::Center);
+        assert_eq!(w.click_selects_tag, ClickSelectsTag::Whole);
+        assert_eq!(w.shell, ShellSettings::default());
+        assert_eq!(w.body_home(), NoteBodyHome::Inline);
+    }
+
+    #[test]
+    fn a_stored_preference_comes_back_and_what_was_not_stored_falls_back() {
+        let w = read(r#"{"editingMode":"emacs","theme":"dark","fitWidth":false}"#);
+        assert_eq!(w.editing_mode, EditingMode::Emacs);
+        assert!(!w.fit_width, "a false is not mistaken for absent");
+        assert!(w.auto_snapshot, "what was not stored falls back");
+        assert!(w.spellcheck);
+    }
+
+    #[test]
+    fn a_bad_number_is_clamped_not_believed() {
+        let w = read(
+            r#"{
+                "zoom": 99,
+                "sourceZoom": 0.01,
+                "dimOutsideTag": 900,
+                "indentAmount": 99,
+                "indentMinWords": -4,
+                "indentPercent": 5,
+                "syncDeadZone": 999,
+                "syncSettleMs": 99999,
+                "autoSnapshotMinutes": 0,
+                "maxSnapshots": 100000,
+                "maxHistoryMB": 1000,
+                "scrollSpeed": -3,
+                "compileBudgetS": 0
+            }"#,
+        );
+        assert_eq!(w.zoom, LARGEST_ZOOM);
+        assert_eq!(w.source_zoom, SMALLEST_ZOOM);
+        assert_eq!(w.dim_outside_tag, 100);
+        assert_eq!(w.indent_amount, 8);
+        assert_eq!(w.indent_min_words, 0);
+        assert_eq!(w.indent_percent, 10);
+        assert_eq!(w.sync_dead_zone, 60);
+        assert_eq!(w.sync_settle_ms, 2_000);
+        assert_eq!(w.auto_snapshot_minutes, SMALLEST_SNAPSHOT_MINUTES);
+        assert_eq!(w.max_snapshots, LARGEST_SNAPSHOTS);
+        assert_eq!(w.max_history_mb, LARGEST_HISTORY_MB);
+        assert_eq!(
+            w.scroll_speed, 1.0,
+            "an unusable speed is native, as wheelDistance took it"
+        );
+        assert_eq!(
+            w.compile_budget_s, None,
+            "an unusable budget is 'ask this build'"
+        );
+    }
+
+    #[test]
+    fn a_zoom_keeps_the_hundredths_the_panel_writes() {
+        assert_eq!(read(r#"{"zoom": 1.234}"#).zoom, 1.23);
+        assert_eq!(read(r#"{"sourceZoom": 1.25}"#).source_zoom, 1.25);
+    }
+
+    #[test]
+    fn a_compile_budget_is_a_positive_number_or_a_string_holding_one() {
+        assert_eq!(
+            read(r#"{"compileBudgetS": 45}"#).compile_budget_s,
+            Some(45.0)
+        );
+        assert_eq!(
+            read(r#"{"compileBudgetS": "45"}"#).compile_budget_s,
+            Some(45.0)
+        );
+        assert_eq!(read(r#"{"compileBudgetS": ""}"#).compile_budget_s, None);
+        assert_eq!(read(r#"{"compileBudgetS": -2}"#).compile_budget_s, None);
+    }
+
+    #[test]
+    fn the_old_page_view_migration_and_the_dropped_keys() {
+        assert!(read(r#"{"layout": "page"}"#).page_view);
+        assert!(!read(r#"{"layout": "one"}"#).page_view);
+        assert!(!read(r#"{"layout": "page", "pageView": false}"#).page_view);
+        assert!(!read(r#"{"previewSide": "right", "previewFrac": 0.3}"#).page_view);
+
+        // The retired keys are not fields of this schema at all, so a round trip
+        // cannot carry them.
+        let w = read(r#"{"layout": "page", "previewSide": "right", "previewFrac": 0.3}"#);
+        let body = serde_json::to_value(&w).expect("a writer serializes");
+        assert!(body.get("layout").is_none());
+        assert!(body.get("previewSide").is_none());
+        assert!(body.get("previewFrac").is_none());
+    }
+
+    #[test]
+    fn a_page_field_at_the_top_level_is_rescued_into_new_document() {
+        let w =
+            read(r#"{"theme":"dark","dir":"ltr","size_pt":13,"font":"David Libre","columns":2}"#);
+        let page = w.new_document.expect("rescued into newDocument");
+        assert_eq!(page.dir, Some(Direction::Ltr));
+        assert_eq!(page.size_pt, Some(13.0));
+        assert_eq!(page.font.as_deref(), Some("David Libre"));
+        assert_eq!(page.columns, Some(2));
+
+        let body = serde_json::to_value(&w).expect("a writer serializes");
+        assert!(
+            body.get("dir").is_none(),
+            "a page field is off the app settings"
+        );
+        assert!(body.get("size_pt").is_none());
+    }
+
+    #[test]
+    fn a_stored_new_document_is_read_field_by_field() {
+        let w = read(
+            r#"{"newDocument":{"size_pt":13,"paper":{},"title":"חבור","keywords":["א","ב"],"margin_top_cm":"2"}}"#,
+        );
+        let page = w.new_document.expect("a page setup");
+        assert_eq!(page.size_pt, Some(13.0));
+        assert_eq!(
+            page.paper, None,
+            "a wrong-typed field is dropped, not the setup"
+        );
+        assert_eq!(page.title.as_deref(), Some("חבור"));
+        assert_eq!(page.keywords, Some(vec!["א".to_string(), "ב".to_string()]));
+        assert_eq!(page.margin_top_cm, None);
+
+        let w = read(r#"{"newDocument":{"paper":{}}}"#);
+        assert_eq!(w.new_document, None, "no surviving keys is no setup");
+    }
+
+    #[test]
+    fn a_stored_shell_is_made_whole_field_by_field() {
+        assert_eq!(read("{}").shell, ShellSettings::default());
+        for junk in ["null", "7", "\"tabs\"", "[]", "true"] {
+            let blob = format!(r#"{{"shell": {junk}}}"#);
+            assert_eq!(read(&blob).shell, ShellSettings::default(), "shell {junk}");
+        }
+        let shell =
+            read(r#"{"shell":{"collapsed":"yes","quick":["bold",7,"","bold","x","nikud"]}}"#).shell;
+        assert!(!shell.collapsed);
+        assert_eq!(
+            shell.quick,
+            vec!["bold".to_string(), "x".to_string(), "nikud".to_string()]
+        );
+        let long = "x".repeat(201);
+        let blob = format!(r#"{{"shell":{{"quick":["a","{long}"]}}}}"#);
+        assert_eq!(read(&blob).shell.quick, vec!["a".to_string()]);
+        let many = (0..40)
+            .map(|i| format!("\"a{i}\""))
+            .collect::<Vec<_>>()
+            .join(",");
+        let blob = format!(r#"{{"shell":{{"quick":[{many}]}}}}"#);
+        assert_eq!(read(&blob).shell.quick.len(), QUICK_MAX);
+        let shell = read(r#"{"shell":{"collapsed":true,"quick":["print"]}}"#).shell;
+        assert!(shell.collapsed);
+        assert_eq!(shell.quick, vec!["print".to_string()]);
+        let old =
+            read(r#"{"shell":{"variant":"menus","menubar":"always","labels":"names"}}"#).shell;
+        assert_eq!(old, ShellSettings::default());
+    }
+
+    #[test]
+    fn a_stored_ribbon_is_read_part_by_part() {
+        for junk in [
+            "null",
+            "7",
+            "\"x\"",
+            "[]",
+            "{}",
+            r#"{"version":2,"tabs":[]}"#,
+            r#"{"version":1,"tabs":"no"}"#,
+            r#"{"version":9}"#,
+        ] {
+            let blob = format!(r#"{{"shell":{{"ribbon":{junk}}}}}"#);
+            assert!(read(&blob).shell.ribbon.is_none(), "ribbon {junk}");
+        }
+        let w = read(
+            r#"{"shell":{"ribbon":{
+                "version": 1,
+                "known": ["bold", 7, "bold"],
+                "tabs": [
+                    {"id": "home", "hidden": "yes", "groups": [
+                        {"id": "font", "items": [{"action": "bold", "face": true}, {"face": true}, "x", {"action": "bold"}]},
+                        {"id": 5}
+                    ]},
+                    {"id": "Bad Id!", "groups": []},
+                    {"id": "home", "groups": []},
+                    {"id": "user:k1", "name": "  קונטרס  ", "from": ["notes", 3], "groups": "none"}
+                ]
+            }}}}"#,
+        );
+        let ribbon = w.shell.ribbon.expect("a ribbon");
+        assert_eq!(ribbon.version, 1);
+        assert_eq!(ribbon.known, vec!["bold".to_string()]);
+        assert_eq!(ribbon.tabs.len(), 2);
+        let home = &ribbon.tabs[0];
+        assert_eq!(home.id, "home");
+        assert_eq!(home.hidden, None);
+        assert_eq!(home.name, None);
+        assert_eq!(home.from, None);
+        assert_eq!(home.groups.len(), 1);
+        assert_eq!(home.groups[0].id, "font");
+        assert_eq!(
+            home.groups[0].items,
+            vec![RibbonItem {
+                action: "bold".to_string(),
+                face: true,
+            }]
+        );
+        let mine = &ribbon.tabs[1];
+        assert_eq!(mine.id, "user:k1");
+        assert_eq!(mine.from, Some(vec!["notes".to_string()]));
+        assert_eq!(mine.name.as_deref(), Some("קונטרס"));
+        assert!(mine.groups.is_empty());
+    }
+
+    #[test]
+    fn the_writer_survives_a_json_round_trip() {
+        let w = read(
+            r##"{
+                "zoom": 1.25,
+                "editingMode": "vim",
+                "syncMatch": "bottom",
+                "maxHistoryMB": 12.5,
+                "customCommands": "#let x = 1",
+                "macros": [{"name": "a", "keys": "jk"}],
+                "hydraKeys": {"table.rowDelete": "r"},
+                "noteBodyPlacement": {"footnote": "file"},
+                "minimapAt": {"x": 12, "y": 34},
+                "noteBodyHome": "section",
+                "shell": {"collapsed": true, "quick": ["print"], "ribbon": {
+                    "version": 1, "known": ["bold"],
+                    "tabs": [{"id": "home", "groups": [{"id": "font", "items": [{"action": "bold", "face": true}]}]}]
+                }}
+            }"##,
+        );
+        let body = serde_json::to_string(&w).expect("a writer serializes");
+        let back: Writer = serde_json::from_str(&body).expect("a writer reads back");
+        assert_eq!(back, w);
+        assert_eq!(back.zoom, 1.25);
+        assert_eq!(back.editing_mode, EditingMode::Vim);
+        assert_eq!(back.body_home(), NoteBodyHome::Section);
+        assert_eq!(back.minimap_at, Some(Point { x: 12.0, y: 34.0 }));
+        assert_eq!(
+            back.hydra_keys.get("table.rowDelete").map(String::as_str),
+            Some("r")
+        );
+        assert!(back.shell.ribbon.is_some(), "and the ribbon is kept whole");
+    }
+
+    #[test]
+    fn the_two_answers_to_where_a_note_body_lives_agree() {
+        let old = read(r#"{"deferNoteBodies": true}"#);
+        assert_eq!(
+            old.body_home(),
+            NoteBodyHome::File,
+            "the old boolean is still honoured"
+        );
+        let newer = read(r#"{"deferNoteBodies": true, "noteBodyHome": "companion"}"#);
+        assert_eq!(
+            newer.body_home(),
+            NoteBodyHome::Companion,
+            "the new answer wins"
+        );
+        assert_eq!(Writer::default().body_home(), NoteBodyHome::Inline);
+    }
+}

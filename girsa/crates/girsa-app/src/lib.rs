@@ -87,6 +87,10 @@ pub mod trouble;
 // feeds the browser build — had already drifted three ways.
 pub mod view;
 pub mod workspace;
+// The writer's preferences — Ksav's settings fields — in the one session
+// schema. See the module header for why it lives beside `session` rather than
+// in Ksav's own store.
+pub mod writer;
 
 pub use arrangement::Arrangement;
 pub use beside::{Beside, Joined, Place, Relation};
@@ -116,3 +120,6 @@ pub use session::Session;
 pub use shelf::{Companion, Open, Shelf, ShelfError};
 pub use taxonomy::Branch;
 pub use workspace::{Axis, Class, Gedolah, Layout, Pane, PaneId, Standing, Tab, Workspace};
+// The writer's half of the session, so a caller naming what it reads does not
+// have to know which module the merged schema put it in.
+pub use writer::Writer;

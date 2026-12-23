@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::trouble::{refuse, Code};
 use crate::workspace::Workspace;
+use crate::writer::Writer;
 
 /// Everything the app remembers.
 ///
@@ -29,7 +30,10 @@ use crate::workspace::Workspace;
 /// through: a session that will not parse gives a fresh one, and a fresh one
 /// that stripped the nikud out of every sefer on the shelf would look like a
 /// rendering bug rather than a lost file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// `Eq` is gone with the writer's fields beside the reader's: a zoom and a
+// history ceiling are numbers a person types, and a session compares equal field
+// by field with `PartialEq`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     #[serde(default)]
     pub workspace: Workspace,
@@ -216,6 +220,23 @@ pub struct Session {
     /// documents folder rather than a directory inside the application's data.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub export_into: Option<String>,
+    /// The **writer's** preferences — Ksav's settings fields — in this one
+    /// schema (window merge step 1, *one session store*).
+    ///
+    /// Everything Ksav kept in its own `localStorage` blob lives here now,
+    /// typed, with Ksav's defaults as [`Writer::default`], clamped in
+    /// [`Session::sane`] like every other number in this file, and written by
+    /// [`Session::save`]'s atomic rename. An existing `ksav.settings` blob is
+    /// read by [`Session::from_ksav_settings`], which is also where the three
+    /// questions the two apps asked in common are placed: Ksav's `lang` is
+    /// [`Session::interface`], its `theme` is [`Look::theme`] and its
+    /// `keybindings` are [`Session::keys`].
+    ///
+    /// A Girsa session written before this field existed opens with Ksav's
+    /// shipped defaults — nothing it said is lost, because it never said
+    /// anything about these.
+    #[serde(default)]
+    pub writer: Writer,
 }
 
 /// The hour a session that has never said otherwise turns the daf over on.
@@ -607,6 +628,7 @@ impl Default for Session {
             keys: BTreeMap::new(),
             showing: girsa_fix::Showing::default(),
             export_into: None,
+            writer: Writer::default(),
         }
     }
 }
@@ -715,7 +737,78 @@ impl Session {
         self.text_size = self.text_size.clamp(SMALLEST_TEXT, LARGEST_TEXT);
         self.mefarshim_size = self.mefarshim_size.clamp(SMALLEST_TEXT, LARGEST_TEXT);
         self.look = std::mem::take(&mut self.look).sane();
+        self.writer = std::mem::take(&mut self.writer).sane();
         self.workspace.sane();
+    }
+
+    /// Read the JSON blob Ksav wrote to its `ksav.settings` store into the one
+    /// session schema, with Ksav's own defaults, migrations and clamps.
+    ///
+    /// This is the migration half of *one session store*: an existing writer's
+    /// preferences come across with the same effective values their shell read,
+    /// and the result is a [`Session`] — so the next [`Session::save`] writes
+    /// one file for both applications.
+    ///
+    /// # What is the same and what is Ksav's own
+    ///
+    /// - every field of Ksav's `Settings` lands on [`Session::writer`], read
+    ///   field by field;
+    /// - `lang` (`"he"`/`"en"`) is [`Session::interface`];
+    /// - `theme` (`"light"`/`"dark"`) is [`Look::theme`] — and a blob that
+    ///   never said is **light**, because that was Ksav's default, not
+    ///   [`Theme::System`];
+    /// - `keybindings` is [`Session::keys`];
+    /// - the retired `layout`, `previewSide` and `previewFrac` are migrated or
+    ///   dropped exactly as Ksav's loader did, and the old top-level page fields
+    ///   are rescued into [`Writer::new_document`].
+    ///
+    /// A blob that will not parse, or that is not an object, is **reported** and
+    /// gives Ksav's own defaults — the same sentence Ksav's
+    /// `settingsLoadFailure` put in front of a writer, and the same contract as
+    /// [`Session::load`]: a preference file must never stop the app, and must
+    /// never quietly look like a first run.
+    #[must_use]
+    pub fn from_ksav_settings(blob: &str) -> (Self, Option<String>) {
+        let unreadable = |because: &str| {
+            refuse(
+                Code::Unreadable,
+                format!(
+                    "your Ksav preferences would not read ({because}) — a fresh set is being \
+                     shown"
+                ),
+            )
+        };
+        let raw = match serde_json::from_str::<serde_json::Value>(blob) {
+            Ok(serde_json::Value::Object(raw)) => raw,
+            Ok(_) => {
+                return (
+                    Self::ksav_defaults(),
+                    Some(unreadable("stored preferences are not an object")),
+                );
+            }
+            Err(e) => return (Self::ksav_defaults(), Some(unreadable(&e.to_string()))),
+        };
+        let mut session = Self::ksav_defaults();
+        session.writer = Writer::read_ksav(&raw);
+        session.interface = match crate::writer::text(&raw, "lang") {
+            Some("en") => Language::English,
+            _ => Language::Hebrew,
+        };
+        session.look.theme = match crate::writer::text(&raw, "theme") {
+            Some("dark") => Theme::Dark,
+            _ => Theme::Light,
+        };
+        session.keys = crate::writer::read_keybindings(&raw);
+        session.sane();
+        (session, None)
+    }
+
+    /// A fresh session with the one default that is Ksav's rather than Girsa's:
+    /// Ksav's theme was light and never followed the system.
+    fn ksav_defaults() -> Self {
+        let mut session = Self::default();
+        session.look.theme = Theme::Light;
+        session
     }
 
     /// # Errors
@@ -834,6 +927,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
     use crate::workspace::Axis;
+    use crate::writer::{Direction, EditingMode, NoteBodyHome, OpenIn, SyncMatch};
 
     fn id(work: &str, n: u32) -> SegmentId {
         format!("girsa:{work}/2a:{n}#{n}")
@@ -1174,5 +1268,261 @@ mod tests {
         // quiet, not with a deserialization failure.
         let old = serde_json::from_str::<Look>("{}").expect("an old look reads back");
         assert!(!old.show_addresses);
+    }
+
+    // ------------------------------------------------------------ the writer
+    //
+    // Window merge step 1, *one session store*: an existing Ksav
+    // `ksav.settings` blob and an existing Girsa `session.json` both load into
+    // this one schema with the effective values their own stores gave them.
+
+    #[test]
+    fn a_ksav_blob_lands_in_the_one_session_with_the_same_effective_values() {
+        let blob = r#"{
+            "lang": "en",
+            "theme": "dark",
+            "editingMode": "emacs",
+            "fitWidth": false,
+            "zoom": 1.25,
+            "syncMatch": "middle",
+            "syncDeadZone": 9,
+            "openIn": "newTab",
+            "noteBodyHome": "file",
+            "shell": {"collapsed": true, "quick": ["print"]},
+            "keybindings": {"save": "Mod-s"},
+            "dir": "ltr",
+            "size_pt": 13,
+            "font": "David Libre"
+        }"#;
+        let (session, noted) = Session::from_ksav_settings(blob);
+        assert!(noted.is_none(), "a blob Ksav wrote is read, not reported");
+        // The three questions both apps asked, answered once.
+        assert_eq!(session.interface, Language::English);
+        assert_eq!(session.look.theme, Theme::Dark);
+        assert_eq!(session.keys.get("save").map(String::as_str), Some("Mod-s"));
+        // And everything Ksav alone had, unchanged.
+        let w = &session.writer;
+        assert_eq!(w.editing_mode, EditingMode::Emacs);
+        assert!(!w.fit_width);
+        assert_eq!(w.zoom, 1.25);
+        assert_eq!(w.sync_match, SyncMatch::Middle);
+        assert_eq!(w.sync_dead_zone, 9);
+        assert_eq!(w.open_in, OpenIn::NewTab);
+        assert_eq!(w.body_home(), NoteBodyHome::File);
+        assert!(w.shell.collapsed);
+        assert_eq!(w.shell.quick, vec!["print".to_string()]);
+        let page = w
+            .new_document
+            .as_ref()
+            .expect("the page fields were rescued");
+        assert_eq!(page.dir, Some(Direction::Ltr));
+        assert_eq!(page.size_pt, Some(13.0));
+        assert_eq!(page.font.as_deref(), Some("David Libre"));
+        // The rest of the session is Girsa's defaults: the blob said nothing
+        // about seforim, tabs or where the reader was.
+        assert_eq!(session.text_size, 100);
+        assert_eq!(session.pointing, Pointing::Full);
+        assert!(session.positions.is_empty());
+    }
+
+    #[test]
+    fn the_retired_keys_and_page_fields_are_migrated_once_and_dropped() {
+        let (page, _) = Session::from_ksav_settings(r#"{"layout": "page"}"#);
+        assert!(page.writer.page_view, "layout: page keeps page view once");
+        let (one, _) = Session::from_ksav_settings(r#"{"layout": "one"}"#);
+        assert!(!one.writer.page_view, "layout: one no longer sets anything");
+        let (kept, _) = Session::from_ksav_settings(r#"{"layout": "page", "pageView": false}"#);
+        assert!(!kept.writer.page_view, "an explicit pageView wins");
+
+        let (session, _) = Session::from_ksav_settings(
+            r#"{"layout": "page", "previewSide": "right", "previewFrac": 0.3, "dir": "ltr", "size_pt": 13}"#,
+        );
+        let body = serde_json::to_value(&session).expect("a session serializes");
+        let writer = body.get("writer").expect("the writer block");
+        assert!(writer.get("layout").is_none(), "the retired key is dropped");
+        assert!(writer.get("previewSide").is_none());
+        assert!(writer.get("previewFrac").is_none());
+        assert!(
+            writer.get("dir").is_none(),
+            "a page field is off the app settings"
+        );
+        assert!(writer.get("size_pt").is_none());
+        let kept_page = writer
+            .get("newDocument")
+            .and_then(serde_json::Value::as_object)
+            .expect("but it was rescued rather than discarded");
+        assert_eq!(
+            kept_page.get("dir").and_then(serde_json::Value::as_str),
+            Some("ltr")
+        );
+        assert_eq!(
+            kept_page.get("size_pt").and_then(serde_json::Value::as_f64),
+            Some(13.0)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_ksav_blob_is_reported_and_ksav_s_defaults_are_in_force() {
+        let (session, noted) = Session::from_ksav_settings("{not json at all");
+        assert!(noted.is_some(), "unreadable storage is reported");
+        assert_eq!(session.writer, Writer::default());
+        assert_eq!(
+            session.look.theme,
+            Theme::Light,
+            "Ksav's own default theme is light, not Girsa's system"
+        );
+
+        let said = noted.expect("the reader is told what happened");
+        assert_eq!(crate::trouble::named(&said), Some(Code::Unreadable));
+
+        let (not_object, noted) = Session::from_ksav_settings("[1,2,3]");
+        let said = noted.expect("a non-object blob is reported too");
+        assert_eq!(crate::trouble::named(&said), Some(Code::Unreadable));
+        assert!(said.contains("not an object"), "and says why: {said}");
+        assert_eq!(not_object.writer, Writer::default());
+    }
+
+    #[test]
+    fn a_first_run_on_either_side_gets_its_own_defaults() {
+        // Girsa's fresh session still follows the system; a Ksav blob that never
+        // said a theme is light, because that is what Ksav's shell drew.
+        let girsa = Session::default();
+        assert_eq!(girsa.look.theme, Theme::System);
+        assert_eq!(girsa.interface, Language::Hebrew);
+        assert_eq!(girsa.writer, Writer::default());
+
+        let (from_blob, noted) = Session::from_ksav_settings("{}");
+        assert!(noted.is_none());
+        assert_eq!(from_blob.look.theme, Theme::Light);
+        assert_eq!(from_blob.interface, Language::Hebrew);
+        assert_eq!(from_blob.writer, Writer::default());
+    }
+
+    #[test]
+    fn a_girsa_session_from_before_the_writer_wrote_anything_still_loads_the_same() {
+        let dir = std::env::temp_dir().join("girsa-app-session-before-writer");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+        std::fs::write(
+            &path,
+            r#"{"text_size":120,"pointing":"nikud","interface":"english","keys":{"open":"Mod-o"}}"#,
+        )
+        .expect("writes");
+
+        let (session, noted) = Session::load(&path);
+        assert!(noted.is_none());
+        assert_eq!(session.text_size, 120);
+        assert_eq!(session.pointing, Pointing::Nikud);
+        assert_eq!(session.interface, Language::English);
+        assert_eq!(session.keys.get("open").map(String::as_str), Some("Mod-o"));
+        assert_eq!(
+            session.writer,
+            Writer::default(),
+            "a session that never had a writer block opens on Ksav's shipped defaults"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bad_number_in_a_session_file_is_clamped_on_load() {
+        let dir = std::env::temp_dir().join("girsa-app-session-clamped");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+        std::fs::write(
+            &path,
+            r#"{
+                "text_size": 999,
+                "writer": {
+                    "zoom": 99,
+                    "sourceZoom": 0.01,
+                    "dimOutsideTag": 900,
+                    "indentAmount": 99,
+                    "indentPercent": 5,
+                    "syncDeadZone": 999,
+                    "syncSettleMs": 99999,
+                    "autoSnapshotMinutes": 0,
+                    "maxSnapshots": 100000,
+                    "maxHistoryMB": 1000,
+                    "compileBudgetS": -1
+                }
+            }"#,
+        )
+        .expect("writes");
+
+        let (session, noted) = Session::load(&path);
+        assert!(
+            noted.is_none(),
+            "a number out of range is clamped, not refused"
+        );
+        assert_eq!(session.text_size, LARGEST_TEXT);
+        let w = &session.writer;
+        assert_eq!(w.zoom, 2.0);
+        assert_eq!(w.source_zoom, 0.5);
+        assert_eq!(w.dim_outside_tag, 100);
+        assert_eq!(w.indent_amount, 8);
+        assert_eq!(w.indent_percent, 10);
+        assert_eq!(w.sync_dead_zone, 60);
+        assert_eq!(w.sync_settle_ms, 2_000);
+        assert_eq!(w.auto_snapshot_minutes, 1);
+        assert_eq!(w.max_snapshots, 500);
+        assert_eq!(w.max_history_mb, 200.0);
+        assert_eq!(w.compile_budget_s, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_ksav_blob_survives_the_merged_session_file_round_trip() {
+        let dir = std::env::temp_dir().join("girsa-app-session-ksav-round-trip");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("session.json");
+
+        let blob = r##"{
+            "lang": "en",
+            "theme": "dark",
+            "editingMode": "vim",
+            "zoom": 1.25,
+            "sourceZoom": 0.8,
+            "syncMatch": "bottom",
+            "maxHistoryMB": 12.5,
+            "noteBodyHome": "companion",
+            "customCommands": "#let x = 1",
+            "hydraKeys": {"table.rowDelete": "r"},
+            "noteBodyPlacement": {"footnote": "file"},
+            "minimapAt": {"x": 12, "y": 34},
+            "shell": {"collapsed": true, "quick": ["print"], "ribbon": {
+                "version": 1, "known": ["bold"],
+                "tabs": [{"id": "home", "groups": [{"id": "font", "items": [{"action": "bold", "face": true}]}]}]
+            }},
+            "keybindings": {"save": "Mod-s"}
+        }"##;
+        let (session, noted) = Session::from_ksav_settings(blob);
+        assert!(noted.is_none());
+        session.save(&path).expect("saves");
+
+        let (back, noted) = Session::load(&path);
+        assert!(noted.is_none());
+        assert_eq!(back, session, "every field survives the one file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_writer_block_a_session_file_cannot_read_is_quarantined_like_any_other() {
+        // The writer block is part of the one schema now, so a file whose writer
+        // will not parse follows the same rule as a file that will not parse:
+        // moved aside, reported, and a fresh session shown.
+        let dir = std::env::temp_dir().join("girsa-app-session-unreadable-writer");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+        std::fs::write(&path, r#"{"writer": "not an object"}"#).expect("writes");
+
+        let (session, noted) = Session::load(&path);
+        assert_eq!(session, Session::default());
+        let said = noted.expect("the reader is told what happened");
+        assert_eq!(crate::trouble::named(&said), Some(Code::Unreadable));
+        assert!(path.with_extension("json.unreadable").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
