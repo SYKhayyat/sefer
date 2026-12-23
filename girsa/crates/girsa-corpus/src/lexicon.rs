@@ -91,18 +91,15 @@ impl Titles {
     }
 
     fn read(root: &Path, personal: Option<&Path>) -> Result<Self, std::io::Error> {
-        let mut tsv = std::fs::read_to_string(root.join("lexicon.tsv"))?;
-        // Missing is survivable, and deliberately so: it costs the 978
-        // Otzaria-only works, and a citation into one of them then does not
-        // resolve — the honest outcome for a shelf that was never imported
-        // from Otzaria.
-        if let Ok(more) = std::fs::read_to_string(root.join("lexicon-otzaria.tsv")) {
-            append(&mut tsv, &more);
-        }
+        // The shipped half is `girsa-ref`'s to read — the accessor both
+        // applications share (`Lexicon::from_root`), so the never-glue rule for
+        // the two files and, below, your own rows is one function and not a
+        // second copy of it here.
+        let mut tsv = girsa_ref::lexicon::shipped_tsv(root)?;
         let mut mine = BTreeSet::new();
         if let Some(personal) = personal {
             let rows = own_rows(personal, &mut mine);
-            append(&mut tsv, &rows);
+            girsa_ref::lexicon::join_rows(&mut tsv, &rows);
         }
         Ok(Self { tsv, mine })
     }
@@ -143,14 +140,6 @@ impl Titles {
     pub fn mine(&self) -> &BTreeSet<String> {
         &self.mine
     }
-}
-
-/// Join one file's rows onto another's, with a line between them.
-fn append(tsv: &mut String, more: &str) {
-    if !tsv.is_empty() && !tsv.ends_with('\n') {
-        tsv.push('\n');
-    }
-    tsv.push_str(more);
 }
 
 /// One row per sefer in your own catalogue, in the shape the lexicon reads.

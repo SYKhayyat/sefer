@@ -25,6 +25,7 @@
 //! how a citation quietly lands in the wrong sefer.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use girsa_hebrew::normalize;
 
@@ -121,6 +122,25 @@ impl Lexicon {
         lexicon
     }
 
+    /// The lexicon a corpus root ships — both halves of it, as one map.
+    ///
+    /// **One accessor, both applications.** Girsa's loader reads the shipped
+    /// half here, and so does Ksav when it has a corpus root in hand; a second
+    /// reader of the two files is how the two applications come to disagree
+    /// about whether a sefer is called `Brachos`. The personal layer is Girsa's
+    /// (`girsa-corpus`'s `Titles`), which layers its own rows on top of
+    /// [`shipped_tsv`] with [`join_rows`].
+    ///
+    /// # Errors
+    ///
+    /// If `lexicon.tsv` is not in `root`. A missing `lexicon-otzaria.tsv` is
+    /// survivable and deliberately so: it costs the 978 Otzaria-only works, and
+    /// a citation into one of them then does not resolve — the honest outcome
+    /// for a shelf that was never imported from Otzaria.
+    pub fn from_root(root: &Path) -> Result<Self, std::io::Error> {
+        Ok(Self::from_tsv(&shipped_tsv(root)?))
+    }
+
     fn insert(&mut self, variant: &str, work: usize) {
         let key = normalize(variant);
         if key.is_empty() {
@@ -186,6 +206,35 @@ impl Lexicon {
     }
 }
 
+/// The rows a corpus root ships, ready for [`Lexicon::from_tsv`].
+///
+/// `lexicon.tsv` is required; `lexicon-otzaria.tsv` is read when it is there.
+/// The two are joined by [`join_rows`], never concatenated bare: a
+/// `lexicon.tsv` that did not happen to end in a newline would glue its last
+/// title onto Otzaria's first and produce one row naming neither work.
+///
+/// # Errors
+///
+/// If `lexicon.tsv` is not there. That is a corpus which has not been
+/// imported, and every citation into it would go unresolved — which reads
+/// exactly like a shelf that does not have the sefer, so it is refused with the
+/// path instead of answered empty.
+pub fn shipped_tsv(root: &Path) -> Result<String, std::io::Error> {
+    let mut tsv = std::fs::read_to_string(root.join("lexicon.tsv"))?;
+    if let Ok(more) = std::fs::read_to_string(root.join("lexicon-otzaria.tsv")) {
+        join_rows(&mut tsv, &more);
+    }
+    Ok(tsv)
+}
+
+/// Join one file's rows onto another's, with a line between them.
+pub fn join_rows(tsv: &mut String, more: &str) {
+    if !tsv.is_empty() && !tsv.ends_with('\n') {
+        tsv.push('\n');
+    }
+    tsv.push_str(more);
+}
+
 #[cfg(test)]
 mod tests {
     // A panic in a test is a failure report. The workspace bans these in
@@ -239,6 +288,48 @@ mod tests {
             "ברכות\tbavli/berakhot\nrubbish-with-no-tab\n\t\nשבת\tbavli/shabbat\n",
         );
         assert_eq!(lex.len(), 2);
+    }
+
+    /// The shared accessor: both halves of a root, joined by a line.
+    ///
+    /// `lexicon.tsv` is written without a trailing newline on purpose: bare
+    /// concatenation glues the last Sefaria row onto the first Otzaria row and
+    /// both works go missing at once.
+    #[test]
+    fn a_root_s_lexicon_is_both_halves_joined_by_a_line() {
+        let dir = std::env::temp_dir().join("girsa-lexicon-from-root");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("lexicon.tsv"),
+            "ברכות\tbavli/berakhot\tברכות\tBerakhot",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("lexicon-otzaria.tsv"),
+            "אור החיים\totzaria/or-hachaim\tאור החיים\tOr HaChaim\n",
+        )
+        .unwrap();
+
+        let lexicon = Lexicon::from_root(&dir).unwrap();
+        assert_eq!(lexicon.lookup("ברכות").len(), 1, "the last Sefaria row");
+        assert_eq!(
+            lexicon.lookup("אור החיים").len(),
+            1,
+            "the first Otzaria row"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A root with no lexicon is an error, not an empty vocabulary: an empty
+    /// lexicon resolves nothing and reads like a shelf that lacks the sefer.
+    #[test]
+    fn a_root_with_no_lexicon_is_refused_and_not_answered_empty() {
+        let dir = std::env::temp_dir().join("girsa-lexicon-from-root-bare");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(Lexicon::from_root(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
