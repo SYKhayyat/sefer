@@ -10,6 +10,24 @@ export function overflowing(count: number, limit = TAB_OVERFLOW): boolean {
 }
 
 /**
+ * Every pane that is still open, in any tab.
+ *
+ * `draw()` keeps a pane's view alive when it already has one, because that is
+ * what keeps the reader's scroll position, folded headings and lit find places
+ * under them. Pruning those views against the **active tab only** threw the
+ * other tabs' views away every time the reader switched, and coming back rebuilt
+ * the sefer from the top. The workspace is the authority for what is open, not
+ * the one tab on screen.
+ */
+export function livePaneIds(
+  tabs: readonly { panes: readonly { id: number }[] }[],
+): Set<number> {
+  const live = new Set<number>();
+  for (const open of tabs) for (const pane of open.panes) live.add(pane.id);
+  return live;
+}
+
+/**
  * The index order in which *close others* should be sent to the shell.
  *
  * Highest first: removing a tab at a lower index would shift every later one,

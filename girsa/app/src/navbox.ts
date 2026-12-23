@@ -23,6 +23,7 @@
 
 import { api, type Asked, type Unread } from "./api.ts";
 import { field } from "./controls.ts";
+import { Latest } from "./latest.ts";
 import { say } from "./say.ts";
 import { sayTrouble } from "./trouble.ts";
 
@@ -141,6 +142,10 @@ export class NavBox {
   private readonly choices: HTMLElement;
   private open = false;
   private ask: ((typed: string) => Promise<string | null>) | null = null;
+  /** One question at a time: only the newest answer may write in the box. A
+   * second Enter while the first is in flight replaced the second question's
+   * answer with the older one when the slower reply landed last. */
+  private readonly asks = new Latest();
 
   constructor() {
     this.element = document.createElement("div");
@@ -202,6 +207,8 @@ export class NavBox {
 
   close(): void {
     this.open = false;
+    // An answer still on its way is for a box that is no longer here.
+    this.asks.take();
     this.element.hidden = true;
     this.element.remove();
     this.box.value = "";
@@ -243,6 +250,7 @@ export class NavBox {
   private async go(): Promise<void> {
     const typed = this.box.value.trim();
     if (typed === "" || !this.ask) return;
+    const ticket = this.asks.take();
     this.note.textContent = "";
     // The last question's choices are about the last line, and this is a new one.
     this.choices.replaceChildren();
@@ -252,12 +260,13 @@ export class NavBox {
       // opened*, and a box that could not read what was typed is not a new kind
       // of trouble.
       const said = await this.ask(typed);
+      if (!ticket.current() || !this.open) return;
       const note = noteFromAnswer(this.open, said);
       if (note !== null) this.note.textContent = note;
     } catch (e) {
       // In the box rather than over the reading: the reader is looking at what
       // they typed, and that is where the answer belongs.
-      if (this.open) sayTrouble(this.note, e, "open_ref");
+      if (ticket.current() && this.open) sayTrouble(this.note, e, "open_ref");
     }
   }
 }

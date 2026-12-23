@@ -131,6 +131,50 @@ export async function run() {
   check("a closed box writes nothing", noteFromAnswer(false, "here"), null);
 
   await offeringTheQuestion();
+  await newestAnswerWins();
+}
+
+/**
+ * A second question is a newer answer than the first one still in flight, and
+ * a closed box takes no answer at all.
+ *
+ * The failure this guards: `go()` awaited and then wrote `note.textContent`
+ * with no ticket, so a slow first ask landing after a fast second replaced the
+ * right sentence with the old answer's.
+ */
+async function newestAnswerWins() {
+  const realDocument = globalThis.document;
+  globalThis.document = {
+    createElement: (tag) => node(tag),
+    documentElement: { classList: { toggle() {} }, lang: "", dir: "" },
+  };
+  try {
+    const box = new NavBox();
+    box.show(node("div"));
+    let release = {};
+    box.onAsk((typed) => new Promise((resolve) => {
+      release[typed] = resolve;
+    }));
+    box.box.value = `first`;
+    const one = box.go();
+    box.box.value = `second`;
+    const two = box.go();
+    release.second("answer for the second");
+    await two;
+    release.first("answer for the first");
+    await one;
+    check("the newest question's answer is the one in the box", said(box), "answer for the second");
+
+    box.onAsk(() => Promise.resolve("late"));
+    box.box.value = `third`;
+    void box.go();
+    box.close();
+    await Promise.resolve();
+    await Promise.resolve();
+    check("and a closed box takes no answer at all", said(box), "");
+  } finally {
+    globalThis.document = realDocument;
+  }
 }
 
 /**

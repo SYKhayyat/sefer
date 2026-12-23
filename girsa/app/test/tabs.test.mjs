@@ -2,7 +2,7 @@
 // threshold and the order in which "close others" has to be sent to the shell.
 
 import { check, ok } from "./harness.mjs";
-import { closeOthersOrder, overflowing, TAB_OVERFLOW } from "../.tmp-test/tabs.mjs";
+import { closeOthersOrder, livePaneIds, overflowing, TAB_OVERFLOW } from "../.tmp-test/tabs.mjs";
 
 export async function run() {
   ok("the tab menu waits until the strip has outgrown a scan", overflowing(TAB_OVERFLOW + 1));
@@ -21,4 +21,17 @@ export async function run() {
   check("close others declines an impossible active index", closeOthersOrder(3, 3), []);
   check("close others declines a negative active index", closeOthersOrder(3, -1), []);
   check("close others declines a fractional active index", closeOthersOrder(3, 1.5), []);
+
+  // --- a pane in another tab is still open -----------------------------------
+  //
+  // Pruning the views against the active tab's panes deleted the other tabs'
+  // views on every switch, so coming back rebuilt the sefer and lost the scroll
+  // position and folded headings. The workspace's full set is what decides.
+  const tabs = [
+    { panes: [{ id: 1 }, { id: 2 }] },
+    { panes: [{ id: 3 }] },
+  ];
+  check("panes in every tab are live, not only the active tab's", [...livePaneIds(tabs)].sort((a, b) => a - b), [1, 2, 3]);
+  check("a workspace with no tabs has no live panes", [...livePaneIds([])], []);
+  check("a closed pane is not live", livePaneIds([{ panes: [{ id: 1 }] }]).has(2), false);
 }

@@ -181,4 +181,8 @@ export function run() {
       source,
     ),
   );
+  // A shelf read that failed said nothing: `refresh` awaited `api.shelfTree`
+  // with no catch, so opening the bookcase on a broken read was a blank column
+  // and an unhandled rejection in the console.
+  ok("a failed shelf read is said in the panel", refresh.includes("catch (e)") && refresh.includes("sayTrouble(this.note, e, \"read_shelf\")"));
 }

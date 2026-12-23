@@ -80,9 +80,9 @@ import { route, type Caret, type Held, type Panel } from "./panel.ts";
 import { presenceSaid } from "./presence.ts";
 import { Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
-import { whatKey, type Pressed } from "./keys.ts";
+import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
-import { closeOthersOrder, overflowing } from "./tabs.ts";
+import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { homeLearning, homeRecent } from "./home.ts";
 import { reportText } from "./report.ts";
@@ -808,18 +808,25 @@ async function whenDropped(paths: string[]): Promise<void> {
  * nothing being read.
  */
 async function openSeferAt(slug: string, where: Where = "tab"): Promise<void> {
-  const open = tab();
-  const focused = open?.panes.find((pane) => pane.id === open.focused)?.id ?? null;
-  const goes = landing(where, focused);
-  if (goes !== "tab") {
-    await openBeside(goes.beside, [slug]);
-    return;
+  try {
+    const open = tab();
+    const focused = open?.panes.find((pane) => pane.id === open.focused)?.id ?? null;
+    const goes = landing(where, focused);
+    if (goes !== "tab") {
+      await openBeside(goes.beside, [slug]);
+      return;
+    }
+    // `＋` said *a new tab*, so it makes one — even for a sefer already open. See
+    // `Workspace::open_again`: going to the open one is right for a click on a
+    // shelf row and wrong for the one control named after making a tab.
+    await api.openTab(slug, where === "newTab");
+    await reload();
+  } catch (e) {
+    // Every caller here is a click or a picker, and none of them awaited this:
+    // a refused open was an unhandled rejection with nothing on screen.
+    const t = trouble(e, "general");
+    announce(t.said, true, t.detail);
   }
-  // `＋` said *a new tab*, so it makes one — even for a sefer already open. See
-  // `Workspace::open_again`: going to the open one is right for a click on a
-  // shelf row and wrong for the one control named after making a tab.
-  await api.openTab(slug, where === "newTab");
-  await reload();
 }
 
 async function reload(): Promise<void> {
@@ -923,21 +930,29 @@ async function draw(): Promise<void> {
   replaceChrome(chrome);
 
   // Panes that are no longer open go, and the ones that stayed keep their
-  // scroll position rather than being rebuilt underneath the reader.
+  // scroll position rather than being rebuilt underneath the reader — including
+  // the panes of the other tabs. A tab you are not looking at is still open,
+  // and switching back used to rebuild its seforim from their remembered line
+  // and lose the fold, the exact scroll offset and any lit find places.
+  const live = livePaneIds(state.workspace.tabs);
+  // The find bar lives inside one pane; the pane it was over is not in the tab
+  // on screen any more, so the bar must not stay "open" and own the keyboard of
+  // the tab the reader just moved to.
+  findhere.keepTo(new Set(open.panes.map((pane) => pane.id)), views);
   for (const id of [...views.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) views.delete(id);
+    if (!live.has(id)) views.delete(id);
   }
   for (const id of [...scans.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) scans.delete(id);
+    if (!live.has(id)) scans.delete(id);
   }
   for (const id of [...reported.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) {
+    if (!live.has(id)) {
       reported.delete(id);
       movers.delete(id);
     }
   }
   for (const id of [...pickers.keys()]) {
-    if (!open.panes.some((p) => p.id === id)) pickers.delete(id);
+    if (!live.has(id)) pickers.delete(id);
   }
 
   // **Every fresh pane's reads, started together.**
@@ -1213,19 +1228,26 @@ async function openBeside(
   seforim: string[],
   onOpened: (pane: PaneId, slug: string) => void = () => {},
 ): Promise<void> {
-  let from = id;
-  for (const slug of seforim) {
-    const opened = await api.split(from, "vertical", slug, true);
-    if (opened === null) break;
-    // Each pane follows the sefer the reader is actually reading, not the
-    // mefaresh that happens to be beside it — `workspace::split` follows the
-    // pane it was split from, which for the second mefaresh onward is the first
-    // mefaresh. Every commentary keeps step with the daf.
-    if (from !== id) await api.setFollows(opened, id);
-    onOpened(opened, slug);
-    from = opened;
+  try {
+    let from = id;
+    for (const slug of seforim) {
+      const opened = await api.split(from, "vertical", slug, true);
+      if (opened === null) break;
+      // Each pane follows the sefer the reader is actually reading, not the
+      // mefaresh that happens to be beside it — `workspace::split` follows the
+      // pane it was split from, which for the second mefaresh onward is the first
+      // mefaresh. Every commentary keeps step with the daf.
+      if (from !== id) await api.setFollows(opened, id);
+      onOpened(opened, slug);
+      from = opened;
+    }
+    await reload();
+  } catch (e) {
+    // A split the shell refused is a sentence the reader can read, not a
+    // rejection that disappears into the picker's click handler.
+    const t = trouble(e, "general");
+    announce(t.said, true, t.detail);
   }
-  await reload();
 }
 
 /** Open several seforim as panes beside one, each at a given place (D3). */
@@ -2554,7 +2576,14 @@ async function goToMyPlace(): Promise<void> {
   const open = tab();
   const view = open ? views.get(open.focused) : undefined;
   if (!view) return;
-  if (!(await view.goToNextPlace())) announce(say("noPlaceMarked"), false);
+  try {
+    if (!(await view.goToNextPlace())) announce(say("noPlaceMarked"), false);
+  } catch (e) {
+    // A marked place that could not be located is said, not dropped out of a
+    // `void`ed shortcut handler.
+    const t = trouble(e, "follow");
+    announce(t.said, true, t.detail);
+  }
 }
 
 /**
@@ -3168,7 +3197,7 @@ function shortcut(event: KeyboardEvent): void {
   // two tooltips could both claim Ctrl+L with only one of them wired.
   // `Ctrl++` and `Ctrl+=` are the same key to a reader and different keys to a
   // keyboard, so one is spelled as the other before the table is asked.
-  const pressed = event.key === "+" ? { ...asPressed(event), key: "=" } : asPressed(event);
+  const pressed = pressOf(asPressed(event));
   const did = whatKey(state?.keys ?? {}, pressed);
 
   // Whoever has the keyboard gets it first. One table, in `panel.ts`, rather
