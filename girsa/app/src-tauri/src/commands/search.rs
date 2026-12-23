@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use girsa_app::display;
-use girsa_app::results::Arranged;
+use girsa_app::results::{Arranged, SeferTotal};
 use girsa_app::shelf::Shelf;
 use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{
@@ -375,7 +375,21 @@ pub(crate) fn find(
                     .map(|hit| hit_row(hit, &results.marker, names.as_ref(), pointing, shemos))
                     .collect()
             };
-            let arranged = Arranged::of(&hits);
+            // The whole result set's per-sefer counts, beside this page's
+            // hits: so *save these results as a folder* saves the seforim the
+            // search found and not only the twenty rows on the page in hand
+            // (F5). Counted by the engine over the whole set, in its order.
+            let totals: Vec<SeferTotal> = results
+                .facets
+                .sefer
+                .iter()
+                .map(|row| SeferTotal {
+                    work: row.key.clone(),
+                    title: row.label.clone(),
+                    hits: row.count,
+                })
+                .collect();
+            let arranged = Arranged::over(&hits, &totals);
             FoundPage {
                 header: results.header.clone(),
                 note,

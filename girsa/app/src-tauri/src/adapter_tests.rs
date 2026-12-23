@@ -540,6 +540,60 @@ fn saved_questions_and_folders_round_trip_and_forget_their_members() {
 }
 
 #[test]
+fn a_result_set_saves_as_one_folder_titled_by_its_name() {
+    use tauri::Manager;
+
+    let (app, _personal) = fixture_app("hold-works", false);
+    let shared = app.state::<Shared>().clone();
+
+    // F5, G5: *save these results as a folder* — one call for the whole set,
+    // the repeated sefer put in once, and the folder titled by the name it was
+    // saved under rather than by the first sefer's name.
+    let held = crate::commands::questions::folder_hold(
+        shared.clone(),
+        "ספק ספיקא".to_string(),
+        Some("ספק ספיקא".to_string()),
+        vec![
+            "bavli/berakhot".to_string(),
+            "bavli/bava-metzia".to_string(),
+            "bavli/berakhot".to_string(),
+        ],
+    )
+    .expect("the result set saves as a folder");
+    assert_eq!(held, 2, "each sefer is in it once");
+
+    let folders = crate::commands::questions::folders(shared.clone()).expect("the folders read");
+    let folder = folders
+        .iter()
+        .find(|folder| folder.name == "ספק ספיקא")
+        .expect("the folder is there");
+    assert_eq!(
+        folder.title, "ספק ספיקא",
+        "the title is the name it was saved under, not a sefer's name"
+    );
+    assert_eq!(
+        folder
+            .members
+            .iter()
+            .filter_map(|member| member.work.as_deref())
+            .collect::<Vec<_>>(),
+        ["bavli/berakhot", "bavli/bava-metzia"],
+        "the order given is the order kept"
+    );
+
+    // No title given: the folder is named by its name, and saving again into
+    // it adds nothing it already holds.
+    let held = crate::commands::questions::folder_hold(
+        shared,
+        "שבת".to_string(),
+        None,
+        vec!["bavli/berakhot".to_string()],
+    )
+    .expect("a second folder saves");
+    assert_eq!(held, 1);
+}
+
+#[test]
 fn notes_and_marks_are_written_read_edited_and_forgotten() {
     use tauri::Manager;
 

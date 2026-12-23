@@ -209,6 +209,34 @@ pub(crate) fn folder_edit(
     Ok(held)
 }
 
+/// Save a set of seforim as one folder — *save these results as a folder*
+/// (F5, G5).
+///
+/// One call and one write, rather than one `folder_edit` per sefer: the folder
+/// is one object and a save of sixty works is one edit of it. `title` is the
+/// folder's own name — the query, usually — and where it is absent the name is
+/// used; it is never a sefer's name. Each work is put in once, in the order
+/// given; an existing folder keeps its title and its other members.
+#[tauri::command(async)]
+pub(crate) fn folder_hold(
+    shared: tauri::State<'_, Shared>,
+    name: String,
+    title: Option<String>,
+    works: Vec<String>,
+) -> Result<usize, String> {
+    let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let mut shelf = state.shelf_mut()?;
+    let title = title.unwrap_or_else(|| name.clone());
+    shelf
+        .collections_mut()
+        .hold_works(&name, &title, works)
+        .map_err(|e| {
+            // A write the personal layer refused, named like every other one in
+            // this file.
+            girsa_app::trouble::refuse(Code::ReadOnly, e.to_string())
+        })
+}
+
 /// Throw a folder away. What was in it is untouched — it held members, not
 /// copies.
 #[tauri::command(async)]

@@ -564,6 +564,7 @@ pub fn run() {
             commands::questions::query_forget,
             commands::questions::folders,
             commands::questions::folder_edit,
+            commands::questions::folder_hold,
             commands::questions::folder_forget,
             commands::questions::tags,
             commands::questions::export_layer,
