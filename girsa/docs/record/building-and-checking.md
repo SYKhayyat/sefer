@@ -41,7 +41,7 @@ gate.
 ### Getting it
 
 An installer is attached to every `v*` tag: the `bundle` job in
-`.github/workflows/ci.yml` runs the real build on Windows and uploads the NSIS
+`../.github/workflows/ci.yml` runs the real build on Windows and uploads the NSIS
 `.exe` and the MSI to the release. `workflow_dispatch` runs the same job without
 a tag and leaves the installers as artifacts. It is deliberately not on every
 push — a release build of tantivy and candle on a Windows runner is tens of

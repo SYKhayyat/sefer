@@ -16,7 +16,7 @@
   # that in a derivation means vendoring both a `node_modules` and a Cargo
   # registry for a repository whose own `tools/verify.mjs` is the gate. The
   # shell gets a NixOS reader to exactly where a Debian reader stands after the
-  # `apt-get install` in `.github/workflows/ci.yml`, and from there every
+  # `apt-get install` in `../.github/workflows/ci.yml`, and from there every
   # instruction in `docs/start-here.md` is the same on both.
   #
   # ## The list is the CI list
@@ -45,7 +45,7 @@
   #
   # ## What proves any of this
   #
-  # `.github/workflows/ci.yml` has a `nixos` job, and it runs **inside the
+  # `../.github/workflows/ci.yml` has a `nixos` job, and it runs **inside the
   # `nixos/nix` container** rather than on `ubuntu-latest` with Nix installed
   # beside apt. That distinction is the whole value of the job: Ubuntu has a
   # `/usr/lib`, so a build there can quietly link against a system library this

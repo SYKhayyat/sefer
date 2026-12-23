@@ -279,7 +279,7 @@ binary to start.
 The gate runs the eyes step with `EYES_REQUIRED=1`, so a machine with no
 browser gets a red step whose own output says how to fix it — a skipped eyes
 can never read as a pass. CI runs the node half of the gate on every push
-(`.github/workflows/ci.yml`, the step that names each tool with its self-test
+(`../.github/workflows/ci.yml`, the step that names each tool with its self-test
 first) and the licence rule once per target in its own `licences` matrix, because
 a fence in a file no CI calls is a document. The rest of these are reported by the checker on
 every run, with what they need:
