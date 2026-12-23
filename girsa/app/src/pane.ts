@@ -1819,14 +1819,28 @@ export class PaneView {
     if (at === undefined) return null;
     const line = this.lines[at];
     if (!line) return null;
-    const letters = Array.from(line.runs.map((run) => run.text).join(""));
-    const words = letters.slice(chosen.fromChar, chosen.toChar).join("");
-    if (!words.trim()) return null;
+    // The selection is in the pane's own count, where a `<br>` is no
+    // character; read the chosen words across one as a space rather than
+    // gluing the two lines together.
+    const words: string[] = [];
+    let at = 0;
+    for (const run of line.runs) {
+      if (run.style === "break") {
+        if (at > chosen.fromChar && at < chosen.toChar) words.push(" ");
+        continue;
+      }
+      const chars = Array.from(run.text);
+      const from = Math.max(chosen.fromChar, at);
+      const to = Math.min(chosen.toChar, at + chars.length);
+      if (to > from) words.push(chars.slice(from - at, to - at).join(""));
+      at += chars.length;
+    }
+    if (!words.join("").trim()) return null;
     return {
       at: chosen.from,
       fromChar: chosen.fromChar,
       toChar: chosen.toChar,
-      words,
+      words: words.join(""),
       fixed: line.fixed ?? [],
       printed: line.printed ?? null,
     };
@@ -1840,7 +1854,9 @@ export class PaneView {
     if (at === undefined) return "";
     const line = this.lines[at];
     if (!line) return "";
-    return line.runs.map((run) => run.text).join("");
+    return line.runs
+      .map((run) => (run.style === "break" ? " " : run.text))
+      .join("");
   }
 
   /** The corrections on the line the reader is standing on. */
