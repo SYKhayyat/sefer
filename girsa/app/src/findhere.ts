@@ -341,8 +341,14 @@ export class FindHere {
    * the tab the reader had just moved to until they happened to press Escape.
    * The box went with the old chrome; the flag did not.
    */
-  keepTo(live: ReadonlySet<number>): void {
-    if (this.pane && !live.has(this.pane.id)) this.forget(this.pane);
+  keepTo(live: ReadonlySet<number>, views: ReadonlyMap<number, PaneView>): void {
+    if (!this.pane) return;
+    // The id is not enough: a settings change clears `views` and builds a new
+    // PaneView for the same pane id, and the bar's handle would then be an
+    // element that is no longer in the document while `open` stays true.
+    if (!live.has(this.pane.id) || views.get(this.pane.id) !== this.pane) {
+      this.forget(this.pane);
+    }
   }
 
   private typed(): void {

@@ -116,8 +116,8 @@ export async function run() {
   const here = dirOf(import.meta.url);
   const findSrc = await readFile(path.join(here, "..", "src", "findhere.ts"), "utf8");
   const mainSrc = await readFile(path.join(here, "..", "src", "main.ts"), "utf8");
-  ok("the find bar can forget a pane that left the tab", findSrc.includes("keepTo(live: ReadonlySet<number>)"));
-  ok("and the window prunes it when it draws a tab", mainSrc.includes("findhere.keepTo("));
+  ok("the find bar can forget a pane that left the tab", findSrc.includes("keepTo(live: ReadonlySet<number>, views: ReadonlyMap<number, PaneView>)"));
+  ok("and the window prunes it when it draws a tab", mainSrc.includes("findhere.keepTo(new Set(open.panes.map((pane) => pane.id)), views)"));
   const showAt = findSrc.indexOf("private async show(): Promise<void> {");
   const showEnd = findSrc.indexOf("  /** What the count element says", showAt);
   const showBody = showAt >= 0 && showEnd > showAt ? findSrc.slice(showAt, showEnd) : "";

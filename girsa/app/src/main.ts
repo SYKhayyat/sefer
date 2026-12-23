@@ -938,7 +938,7 @@ async function draw(): Promise<void> {
   // The find bar lives inside one pane; the pane it was over is not in the tab
   // on screen any more, so the bar must not stay "open" and own the keyboard of
   // the tab the reader just moved to.
-  findhere.keepTo(new Set(open.panes.map((pane) => pane.id)));
+  findhere.keepTo(new Set(open.panes.map((pane) => pane.id)), views);
   for (const id of [...views.keys()]) {
     if (!live.has(id)) views.delete(id);
   }
