@@ -8,6 +8,7 @@ members = [
     "crates/girsa-alive",
     "crates/girsa-post",
     "crates/girsa-ksav",
+    "crates/ksav-settings",
 ]
 
 # Every crate here is compiled into BOTH Girsa and Ksav. The version is shared
@@ -29,6 +30,7 @@ girsa-cite = { version = "=0.5.6", path = "crates/girsa-cite" }
 girsa-alive = { version = "=0.5.6", path = "crates/girsa-alive" }
 girsa-post = { version = "=0.5.6", path = "crates/girsa-post" }
 girsa-ksav = { version = "=0.5.6", path = "crates/girsa-ksav" }
+ksav-settings = { version = "=0.5.6", path = "crates/ksav-settings" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -28,29 +28,22 @@
 // looking at. Both are still settable by name in the panel, so nobody has to
 // know the rule to get the size they want.
 
+import { rules } from "./settings";
+
 /** The two things that can be zoomed. */
 export type Surface = "source" | "preview";
 
 export const SURFACES: readonly Surface[] = ["source", "preview"];
 
 /**
- * The bounds, and one step.
- *
- * Half size to double, in tenths. The ceiling is not arbitrary: `previewStyle`
- * fits the page to the pane at up to `MAX_FIT`, and a zoom above that ceiling
- * would be a control that scrolls the page out of its own pane. The floor is
- * where Hebrew nikud stops being legible, which is the point below which a
- * smaller number is not a smaller view but a blank one.
+ * The bounds and the step are `ksav-settings`'s `Rules`, which the boot snapshot
+ * carries; `Writer::sane` is the one clamp on a stored zoom. This module only
+ * does the view arithmetic — a step is `now + by * step`, rounded to the
+ * hundredth the stylesheet and the spinner can read.
  */
-export const MIN = 0.5;
-export const MAX = 2;
-export const STEP = 0.1;
-export const DEFAULT = 1;
-
-/** Keep a zoom inside the bounds, and off the floating-point fuzz. */
-export function clamp(z: number): number {
-  if (!Number.isFinite(z)) return DEFAULT;
-  return round(Math.min(MAX, Math.max(MIN, z)));
+function within(z: number): number {
+  if (!Number.isFinite(z)) return rules.zoomDefault;
+  return round(Math.min(rules.zoomMax, Math.max(rules.zoomMin, z)));
 }
 
 /**
@@ -62,12 +55,12 @@ export function clamp(z: number): number {
  * writer cannot get back to a round figure with.
  */
 export function step(z: number, by: number): number {
-  return clamp(round(z) + by * STEP);
+  return within(round(z) + by * rules.zoomStep);
 }
 
 /** How a zoom reads to a person: `120%`. */
 export function percent(z: number): string {
-  return `${Math.round(clamp(z) * 100)}%`;
+  return `${Math.round(within(z) * 100)}%`;
 }
 
 function round(z: number): number {

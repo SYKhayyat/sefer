@@ -44,14 +44,15 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
-/// The six crates that come from the other repository.
-const SHARED: [&str; 6] = [
+/// The seven crates that come from sefer-crates in this repository.
+const SHARED: [&str; 7] = [
     "girsa-cite",
     "girsa-hebrew",
     "girsa-ksav",
     "girsa-post",
     "girsa-ref",
     "girsa-source",
+    "ksav-settings",
 ];
 
 /// The repository root: this crate is `crates/girsa-app`, so two levels up.
@@ -320,7 +321,7 @@ fn one_product_compiles_one_sefer_crates() {
     assert_eq!(
         named.len(),
         SHARED.len(),
-        "expected all six shared crates in [workspace.dependencies], found {named:?}.\n\
+        "expected all seven shared crates in [workspace.dependencies], found {named:?}.\n\
          If one was added, removed, or rewritten as a `[workspace.dependencies.girsa-…]`\n\
          table (which the scan in this file cannot see), update `SHARED`\n\
          deliberately — silence here is what let the last one through.",
@@ -406,7 +407,7 @@ fn the_lock_files_record_the_path_dependencies() {
     assert!(
         seen >= SHARED.len(),
         "only {seen} locked shared-crate entries in the Girsa lock file — expected\n\
-         all six crates to be recorded"
+         all seven crates to be recorded"
     );
 }
 

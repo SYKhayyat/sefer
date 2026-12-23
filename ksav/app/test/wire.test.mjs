@@ -532,6 +532,10 @@ const EXEMPT = {
     "a shape re-described on the way through is a shape that drifts, so the " +
     "change to make it wrong has to be made in Girsa and the fixture that " +
     "catches it belongs there",
+  settings:
+    "`ksav-settings`'s `Snapshot`, read by the same Rust type in the desktop " +
+    "shell and the wasm build; the view is `settings.ts` and the checked-in " +
+    "boot fixture, and its shape is held by `ksav-settings`'s own Rust tests",
 };
 
 /**

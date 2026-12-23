@@ -13,7 +13,6 @@ import { icon, UI_ICONS } from "./icons";
 import { DICTS, getLang, t, tf, hasKey, isRtlUi } from "./i18n";
 import { COMMAND_EN } from "./engine.gen";
 import { ALIGN_ORDER, settings } from "./settings";
-import { readShell } from "./shellsettings";
 import * as runtime from "./runtime";
 import { TOGGLES, alignEdgeOf, colourControl, fontBoxes, isColoured, lazyMenu, missingControl, paragraphStyleControl } from "./ribbon";
 import { actionName } from "./actions";
@@ -57,7 +56,7 @@ let refreshStrip: (() => void) | null = null;
 
 /** The tabs drawn now: the writer's ribbon (§8) when there is one, else the default of §5. */
 function shown(): ShownTab[] {
-  return shownTabs(readShell(settings.shell).ribbon, currentPlaced());
+  return shownTabs(settings.shell.ribbon, currentPlaced());
 }
 
 /** The tab a contextual answer means: the one that is that built-in tab. */
@@ -304,7 +303,7 @@ export function buildRibbon(end: readonly HTMLElement[] = [], start: readonly HT
   const ids = tree.map((n) => n.tab);
   if (!ids.includes(openTab)) openTab = ids[0] ?? "home";
 
-  const collapsed = readShell(settings.shell).collapsed;
+  const collapsed = settings.shell.collapsed;
   const panel = el("div", {
     class: "ribbon-panel",
     role: "tabpanel",

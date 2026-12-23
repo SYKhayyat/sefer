@@ -79,6 +79,7 @@ const answer = (body) => ({
 const CALLS = [
   ["compile", (b) => b.compile("שלום", {}), { ok: true, pages_svg: [], diagnostics: [] }],
   ["assemble", (b) => b.assemble("שלום", {}), { ok: true, typst_source: "#let", diagnostics: [] }],
+  ["settings", (b) => b.settings({ op: "boot" }), { ok: true, settings: {}, rules: {} }],
   ["jump", (b) => b.jump("שלום", {}, { page: 0, x_pt: 1, y_pt: 1 }), { line: 1 }],
   ["reveal", (b) => b.reveal("שלום", {}, { line: 1 }), { points: [] }],
   // #82, and the row is here for the same reason `reveal`'s is: a service the

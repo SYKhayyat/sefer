@@ -60,9 +60,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 // `test/run.mjs` has built it, and a fence that cannot run on its own takes a CI job
 // down with `ERR_MODULE_NOT_FOUND` before it measures anything (measured 2026-12-15 on
 // `minigui.mjs`; this file had the same import).
-const loaded = await loadMany(["i18n", "settings"]);
+const loaded = await loadMany(["i18n"]);
 const DICTS = loaded.i18n.DICTS;
-const DEFAULTS = loaded.settings.DEFAULTS;
+// The shipped settings are the boot snapshot's (from `ksav-settings`), not a
+// TypeScript literal any more.
+const DEFAULTS = globalThis.__ksavSettings.settings;
 const SRC = path.resolve(HERE, "../../src");
 const FILTER = process.argv[2] ?? "";
 

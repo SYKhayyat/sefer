@@ -7,9 +7,10 @@
 // that the rule deciding which one a Ctrl+= lands on is a rule and not a guess
 // buried in `main.ts`.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import * as zoom from "../.tmp-test/zoom.mjs";
-import { DEFAULTS } from "../.tmp-test/settings.mjs";
+const DEFAULTS = settingsBoot.settings;
+const rules = settingsBoot.rules;
 import { DEFAULT_KEYS, readable } from "../.tmp-test/bindings.mjs";
 
 export async function run() {
@@ -40,38 +41,32 @@ export async function run() {
 // ---------------------------------------------------------------- the bounds
 
 {
-  check("a zoom below the floor is the floor", zoom.clamp(0.1), zoom.MIN);
-  check("and above the ceiling is the ceiling", zoom.clamp(9), zoom.MAX);
-  check("nonsense is 100%", zoom.clamp(NaN), zoom.DEFAULT);
-  ok("the floor is below the ceiling", zoom.MIN < zoom.MAX);
-  ok("and 100% is between them", zoom.MIN <= zoom.DEFAULT && zoom.DEFAULT <= zoom.MAX);
+  // The bounds, the step and the default are `ksav-settings`'s `Rules`, carried
+  // by the boot snapshot; `Writer::sane` is the one clamp on a stored zoom.
+  // `zoom.ts` no longer carries a `clamp`, `MIN`, `MAX`, `STEP` or `DEFAULT`.
+  ok("the rules carry the floor and ceiling", rules.zoomMin === 0.5 && rules.zoomMax === 2);
+  ok("and 100% between them", rules.zoomMin <= rules.zoomDefault && rules.zoomDefault <= rules.zoomMax);
+  ok("the module has no clamp of its own", !("clamp" in zoom) && !("MIN" in zoom) && !("MAX" in zoom));
 }
 
 {
   check("one step out", zoom.step(1, 1), 1.1);
   check("one step in", zoom.step(1, -1), 0.9);
-  // The reason this module rounds at all: 0.7 + 0.1 is 0.7999999999999999 in
-  // every JavaScript engine there is, and that number reaches a stylesheet as
-  // `calc(15px * 0.7999999999999999)` and a spinner the writer cannot get back
-  // to a round figure with.
-  check("and never on a float's raw answer", zoom.step(0.7, 1), 0.8);
-  check("stepping in from the floor stays at the floor", zoom.step(zoom.MIN, -1), zoom.MIN);
-  check("and out from the ceiling at the ceiling", zoom.step(zoom.MAX, 1), zoom.MAX);
+  check("never on a float's raw answer", zoom.step(0.7, 1), 0.8);
+  check("stepping in from the floor stays at the floor", zoom.step(rules.zoomMin, -1), rules.zoomMin);
+  check("and out from the ceiling at the ceiling", zoom.step(rules.zoomMax, 1), rules.zoomMax);
 }
 
 {
-  // Every step between the two ends lands on a tenth, in both directions. The
-  // one-off checks above would pass on an implementation that rounds once and
-  // then drifts.
   const tenths = (z) => Math.abs(Math.round(z * 10) - z * 10) < 1e-9;
-  let up = zoom.MIN;
+  let up = rules.zoomMin;
   const out = [];
   for (let i = 0; i < 40; i++) {
     up = zoom.step(up, 1);
     if (!tenths(up)) out.push(up);
   }
   check("stepping from floor to ceiling never leaves a tenth", out, []);
-  check("and arrives at the ceiling", up, zoom.MAX);
+  check("and arrives at the ceiling", up, rules.zoomMax);
 }
 
 // ---------------------------------------------------------------- as a person reads it

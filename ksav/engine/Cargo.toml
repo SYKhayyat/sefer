@@ -47,6 +47,11 @@ sha2 = "0.10"
 # by hand.
 girsa-hebrew = { version = "=0.5.6", path = "../../sefer-crates/crates/girsa-hebrew" }
 
+# The writer's settings schema and its boot snapshot, shared with Girsa. Pure
+# serde and no I/O, so the wasm build compiles it and answers the same
+# `settings` service the desktop shell and the server do.
+ksav-settings = { version = "=0.5.6", path = "../../sefer-crates/crates/ksav-settings" }
+
 include_dir = { version = "0.7", optional = true }
 # Typst's own editor-support crate, for `src/jump.rs`. It is what turns a click
 # on the page into a place in the source and back, by walking the laid-out frames

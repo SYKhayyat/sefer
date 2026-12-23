@@ -5,7 +5,7 @@
 // lit is a pure function of the document and the caret, and it is the only part
 // of this feature that can be *wrong* rather than merely ugly.
 
-import { check, ok } from "./harness.mjs";
+import { check, ok, settingsBoot } from "./harness.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
@@ -15,7 +15,6 @@ import {
   typewriterPadding,
   TYPEWRITER_ANCHORS,
 } from "../.tmp-test/focus.mjs";
-import { DEFAULTS } from "../.tmp-test/settings.mjs";
 
 const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
 
@@ -120,7 +119,7 @@ export function run() {
     Number.parseFloat(typewriterPadding("lower").top) > Number.parseFloat(typewriterPadding("center").top));
 
   // The setting exists and starts where the feature always claimed to be.
-  check("the anchor defaults to centre", DEFAULTS.typewriterAnchor, "center");
+  check("the anchor defaults to centre", settingsBoot.settings.typewriterAnchor, "center");
 
   {
     // Source fences. The arithmetic above is correct and reaches nobody unless

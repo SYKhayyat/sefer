@@ -84,9 +84,10 @@ export function budgetFromSettings(read: () => unknown): void {
 }
 
 function chosenSeconds(): number | undefined {
+  // `compileBudgetS` reaches this closure already read and clamped by
+  // `ksav-settings`'s `Writer::sane` — a positive finite number or `None` — so
+  // there is no second positivity check here. A cleared box is `null` in the
+  // snapshot and means *ask this build*, which is what `undefined` answers.
   const raw = settingsReader?.();
-  const n = usable(raw);
-  // A number of *seconds*, so the floor is one second rather than one
-  // millisecond: `usable` is already refusing everything that is not positive.
-  return n === undefined ? undefined : n;
+  return typeof raw === "number" ? raw : undefined;
 }

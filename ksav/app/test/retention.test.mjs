@@ -19,9 +19,9 @@
 // the same defect as every other in this repository: a working mechanism behind
 // a surface that does not report on it.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import * as docs from "../.tmp-test/docs.mjs";
-import { DEFAULTS } from "../.tmp-test/settings.mjs";
+const DEFAULTS = settingsBoot.settings;
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
@@ -37,34 +37,18 @@ const PANEHOST = readFileSync(path.join(SRC, "panehost.ts"), "utf8");
 const PANESCROLL = readFileSync(path.join(SRC, "panescroll.ts"), "utf8");
 
 export async function run() {
-  // ------------------------------------------------- the ceilings, and who sets them
-
+  // ------------------------------------------- the ceilings come from Rust
+  //
+  // The two ceilings (`maxSnapshots`, `maxHistoryMB`) are defaults and a clamp
+  // in `ksav-settings`, carried by the boot snapshot; the clamp cases that used
+  // to live here (zero, negative, fractional, absurd, tiny) are its Rust tests.
   {
-    // The shipped values are the defaults, which is the standing rule: a
-    // judgement-call constant becomes a setting *with the old value as its
-    // default*, so no existing document changes behaviour on upgrade.
-    const shipped = docs.historyLimits({});
-    check("the count ceiling still ships at fifty", shipped.count, docs.MAX_SNAPSHOTS);
-    check("...and the byte ceiling at two megabytes", shipped.bytes, docs.MAX_HISTORY_BYTES);
-  }
-
-  {
-    const set = docs.historyLimits({ maxSnapshots: 120, maxHistoryMB: 8 });
-    check("a writer can ask for more restore points", set.count, 120);
-    check("...and more room for them", set.bytes, 8 * 1024 * 1024);
-  }
-
-  {
-    // Clamped, and clamped *here* rather than in the row that sets it: what a
-    // sane ceiling is belongs to the feature. Zero is refused in particular —
-    // a history switched off by arithmetic is not a setting, and turning it off
-    // is what the snapshot cadence already means.
-    check("zero restore points is not on offer", docs.historyLimits({ maxSnapshots: 0 }).count, 1);
-    check("nor is a negative one", docs.historyLimits({ maxSnapshots: -5 }).count, 1);
-    check("nor a fractional one", docs.historyLimits({ maxSnapshots: 12.4 }).count, 12);
-    check("an absurd count is clamped", docs.historyLimits({ maxSnapshots: 99999 }).count, 500);
-    check("an absurd size is clamped", docs.historyLimits({ maxHistoryMB: 99999 }).bytes, 200 * 1024 * 1024);
-    ok("...and a tiny one still keeps something", docs.historyLimits({ maxHistoryMB: 0 }).bytes > 0);
+    check("the count ceiling still ships at fifty", settingsBoot.settings.maxSnapshots, 50);
+    check("...and the byte ceiling at two megabytes", settingsBoot.settings.maxHistoryMB, 2);
+    check("...and the rules carry the same range", [settingsBoot.rules.snapshotsMin, settingsBoot.rules.snapshotsMax], [1, 500]);
+    const src = readFileSync(path.join(SRC, "docs.ts"), "utf8");
+    ok("docs.ts no longer exports a clamp or the old constants", !/export const MAX_SNAPSHOTS|export function historyLimits|export function autoInterval/.test(src));
+    ok("the trim reads the snapshot's ceilings", /settings\.maxSnapshots/.test(src) && /settings\.maxHistoryMB/.test(src));
   }
 
   {
@@ -74,15 +58,6 @@ export async function run() {
     check("the cost counts the restore points", cost.count, 2);
     check("...and the room they take", cost.bytes, 5);
     check("an empty history costs nothing", docs.historyCost([]).bytes, 0);
-  }
-
-  {
-    // The trim reads the setting rather than the constant. Read out of the
-    // source because `trim` is private and the alternative — driving the whole
-    // store — tests IndexedDB rather than the decision.
-    const src = readFileSync(path.join(SRC, "docs.ts"), "utf8");
-    ok("the trim asks the setting", /function trim\([\s\S]{0,300}historyLimits\(settings\)/.test(src));
-    notOk("...and not the constant", /function trim\([\s\S]{0,300}slice\(-MAX_SNAPSHOTS\)/.test(src));
   }
 
   {

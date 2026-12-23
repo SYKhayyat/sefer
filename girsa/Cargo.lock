@@ -1967,12 +1967,21 @@ dependencies = [
  "girsa-ref",
  "girsa-scan",
  "girsa-source",
+ "ksav-settings",
  "lopdf",
  "ring",
  "serde",
  "serde_json",
  "thiserror 2.0.19",
  "ureq",
+]
+
+[[package]]
+name = "ksav-settings"
+version = "0.5.6"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

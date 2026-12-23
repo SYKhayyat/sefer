@@ -34,13 +34,6 @@ import { settings } from "./settings";
  * out of the same sentence the wiring uses. */
 export const POLICY_SURFACES = ".drawer, .menu-list, #palette-list, #history-list, .preview-modal-box, #crash-panel";
 
-/** The bounds of the writer's own speed, and its step: typed in the drawer,
- * so granularity is the point — a touchpad runs 1.3× fast on one machine and
- * fine on the next, and 0.75 is a real answer. Rounds the salary-office two
- * decimal places the math of pixels cannot use. */
-export const SPEED_MIN = 0.25;
-export const SPEED_MAX = 4;
-export const SPEED_STEP = 0.05;
 
 const DEFAULT_LINE_HEIGHT = 16;
 
@@ -54,10 +47,10 @@ const DEFAULT_LINE_HEIGHT = 16;
  *
  * `speed` is the writer's multiplier, 1 = native. A fraction runs slower than
  * the platform delivered, a number above it faster; that is all the complaint
- * needed and all it gets. A speed that is not usable — mistyped, empty, zero,
- * negative — is treated as the native 1 rather than as a scroll of nothing or
- * of *up*, which is the only self-healing answer a guard on a per-event hot
- * path can give.
+ * needed and all it gets. An unusable stored speed — empty, zero, negative,
+ * not-a-number — is made native 1 by `Writer::sane` in `ksav-settings` before
+ * this function ever sees it; the one clamp is there and not on the per-event
+ * hot path.
  */
 export function wheelDistance(
   deltaMode: number,
@@ -66,12 +59,13 @@ export function wheelDistance(
   clientHeight: number,
   speed: number,
 ): number {
-  const fast = Number.isFinite(speed) && speed > 0 ? speed : 1;
   let px: number;
   if (deltaMode === 1) px = dy * (lineHeight > 0 ? lineHeight : DEFAULT_LINE_HEIGHT);
   else if (deltaMode === 2) px = dy * clientHeight;
   else px = dy;
-  return px * fast;
+  // `speed` is `scrollSpeed` from the boot snapshot, already made positive and
+  // finite by `Writer::sane`; an unusable stored value never reaches this line.
+  return px * speed;
 }
 
 /**
@@ -97,7 +91,7 @@ export function installScrollPolicy(root: Document | HTMLElement = document): vo
         (e as WheelEvent).deltaY,
         computed > 0 ? computed : 0,
         surface.clientHeight,
-        settings.scrollSpeed ?? 1,
+        settings.scrollSpeed,
       );
     },
     { passive: false, capture: false },

@@ -16,7 +16,7 @@
 import { el, pickFile } from "./dom";
 import { isRtlUi, t, tf } from "./i18n";
 import { setSetting, settings } from "./settings";
-import { readShell, type RibbonLayout, type RibbonTab } from "./shellsettings";
+import type { RibbonLayout, RibbonTab } from "./shellsettings";
 import type { PlacedAction } from "./placement";
 import { currentPlaced, shellLabel } from "./shellmenu";
 import { defaultLayout, exportLayout, groupLabel, importLayout, migrate, tabName } from "./ribbonlayout";
@@ -76,7 +76,7 @@ function commit(next: RibbonLayout, status = ""): void {
   st.layout = next;
   st.custom = true;
   st.status = status;
-  setSetting("shell", { ...readShell(settings.shell), ribbon: next });
+  setSetting("shell", { ...settings.shell, ribbon: next });
   render();
 }
 
@@ -86,7 +86,7 @@ function edit(f: (l: RibbonLayout, list: readonly PlacedAction[]) => RibbonLayou
   if (!st || !isPanelOpen("ribbon-drawer")) {
     st = null;
     // A right-click with the drawer closed: the same edit, written straight through.
-    setSetting("shell", { ...readShell(settings.shell), ribbon: f(E.begin(readShell(settings.shell).ribbon, list), list) });
+    setSetting("shell", { ...settings.shell, ribbon: f(E.begin(settings.shell.ribbon, list), list) });
     return;
   }
   commit(f(st.layout, list), status);
@@ -99,7 +99,7 @@ export function openCustomize(at?: TreeNode): void {
   closeMenus();
   closePanel("ribbon-menu");
   const list = currentPlaced();
-  const saved = readShell(settings.shell).ribbon;
+  const saved = settings.shell.ribbon;
   const m = saved ? migrate(saved, list) : null;
   st = {
     layout: m ? m.layout : defaultLayout(list),
@@ -483,9 +483,9 @@ function button(key: string, run: () => void, data: string, on = true): HTMLElem
 }
 
 /** Read a layout file and apply it, or say why not. Exported for the fence, which has no file picker. */
-export function applyImport(text: string): void {
+export async function applyImport(text: string): Promise<void> {
   if (!st) return;
-  const r = importLayout(text, currentPlaced());
+  const r = await importLayout(text, currentPlaced());
   if (!r.ok) {
     st.status = t(r.reason === "notJson" ? "rcImportNotJson" : "rcImportNotRibbon");
     render();
@@ -499,7 +499,7 @@ export function applyImport(text: string): void {
 /** Every tab back to §5: the writer's ribbon is deleted, not overwritten with a copy. */
 function resetAll(): void {
   if (!st) return;
-  const shell = { ...readShell(settings.shell) };
+  const shell = { ...settings.shell };
   delete shell.ribbon;
   st.layout = defaultLayout(currentPlaced());
   st.custom = false;
@@ -596,7 +596,7 @@ function render(): void {
       button("rcResetAll", resetAll, "resetAll", s.custom),
       button("rcImport", () => voidAction("general", async () => {
         const f = await pickFile(".json,application/json");
-        if (f) applyImport(await f.text());
+        if (f) await applyImport(await f.text());
       }), "import"),
       button("rcExport", exportNow, "export"),
     ]),
@@ -644,7 +644,7 @@ function popup(rows: MenuRow[], x: number, y: number): HTMLElement {
  */
 export function buttonMenu(tab: string, group: string, action: string, x: number, y: number): HTMLElement {
   const n = { tab, group, action };
-  const onFace = () => E.whereIs(E.begin(readShell(settings.shell).ribbon, currentPlaced()), action).some((w) => w.tab === tab && w.group === group && w.face);
+  const onFace = () => E.whereIs(E.begin(settings.shell.ribbon, currentPlaced()), action).some((w) => w.tab === tab && w.group === group && w.face);
   return popup(
     [
       ...(onFace() ? [{ key: "rcMenuMoveMore", run: () => edit((l) => E.toggleFace(l, n)) }] : []),
@@ -670,7 +670,7 @@ export function tabMenu(tab: string, x: number, y: number): HTMLElement {
       {
         key: "rcRename",
         run: () => {
-          const l = E.begin(readShell(settings.shell).ribbon, currentPlaced());
+          const l = E.begin(settings.shell.ribbon, currentPlaced());
           const tb = l.tabs.find((v) => v.id === tab);
           voidAction("general", async () => {
             const name = await askText(t("rcRenamePrompt"), tb ? nameOfTab(tb) : "", { title: t("rcRename"), okLabel: t("rcRename") });

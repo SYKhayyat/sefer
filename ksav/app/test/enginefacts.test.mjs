@@ -35,7 +35,7 @@
 
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { check, ok } from "./harness.mjs";
+import { check, ok, settingsBoot } from "./harness.mjs";
 import {
   BUNDLED_FONTS,
   BUNDLED_NOTICES,
@@ -64,7 +64,7 @@ import {
   englishArg,
   englishValue,
 } from "../.tmp-test/channels.mjs";
-import { DEFAULTS, defaultPageSetup } from "../.tmp-test/settings.mjs";
+import { defaultPageSetup } from "../.tmp-test/settings.mjs";
 // The classification moved to `interchange.ts` when Org arrived and the tables
 // stopped being able to say both what a command means and how one format spells
 // it. `toMarkdown` is still Markdown's own.
@@ -164,7 +164,7 @@ export async function run() {
     // through to `settings[key]` whenever the document had not said, which for
     // the per-edge margins is their ordinary state — so it could print a top
     // margin the page was not laid out on.
-    const held = Object.keys(DOC_DEFAULTS).filter((k) => k in DEFAULTS);
+    const held = Object.keys(DOC_DEFAULTS).filter((k) => k in settingsBoot.settings);
     check("and the app keeps no copy of a page field", held, []);
 
     // The four per-edge margins are **absent**, not zero: absent means "follow
@@ -183,7 +183,7 @@ export async function run() {
 
     // `lang` means the *document's* language in the engine and the *interface's*
     // here, which is the one place a shared name would have been worse than two.
-    check("the interface language is the app's own", DEFAULTS.lang, "he");
+    check("the interface language is the app's own", settingsBoot.settings.lang, "he");
 
     check("the bundled fonts come from what the engine embeds", BUNDLED_FONTS, [
       "Frank Ruhl Hofshi",

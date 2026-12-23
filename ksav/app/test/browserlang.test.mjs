@@ -82,7 +82,7 @@ import { markPattern } from "../.tmp-test/engine.gen.mjs";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { DIST, assertFreshBuild, baseOf, browser, engineInBundle, serve } from "./pageserve.mjs";
+import { DIST, assertFreshBuild, baseOf, browser, engineInBundle, serve, settingsBootFixture } from "./pageserve.mjs";
 
 /** Hebrew script, the thing a switch is supposed to remove. */
 const HEBREW = /[֐-׿]/;
@@ -245,6 +245,12 @@ export async function run() {
   // in — the dialog is a first thirty seconds, not the chrome. Seeding before the
   // first byte also keeps the measurement below honest about what it counted.
   await page.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+  // The wire bundle has no shell and no wasm; the snapshot the real boot gets
+  // from one of them is the fixture here.
+  const boot = await settingsBootFixture();
+  await page.addInitScript((snapshot) => {
+    if (!window.__ksavSettings) window.__ksavSettings = snapshot;
+  }, boot);
   try {
     await page.goto(origin, { waitUntil: "networkidle" });
     // **A condition, not a stopwatch.** This was `waitForTimeout(2500)`, which

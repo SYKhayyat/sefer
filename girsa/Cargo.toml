@@ -111,6 +111,9 @@ girsa-hebrew = { version = "=0.5.6", path = "../sefer-crates/crates/girsa-hebrew
 girsa-cite = { version = "=0.5.6", path = "../sefer-crates/crates/girsa-cite" }
 girsa-ksav = { version = "=0.5.6", path = "../sefer-crates/crates/girsa-ksav" }
 girsa-post = { version = "=0.5.6", path = "../sefer-crates/crates/girsa-post" }
+# The writer's preferences schema, shared with Ksav: no corpus, no search, no
+# lane, no link, so the Ksav-only build and the browser build may link it.
+ksav-settings = { version = "=0.5.6", path = "../sefer-crates/crates/ksav-settings" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

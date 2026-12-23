@@ -1,6 +1,6 @@
-import { check, notOk, ok } from "./harness.mjs";
+import { check, notOk, ok, settingsBoot } from "./harness.mjs";
 import { analyze, enclosingGroups, findNextCloser, moveOutTarget, pairedDelimiters } from "../.tmp-test/brackets.mjs";
-import { DEFAULTS } from "../.tmp-test/settings.mjs";
+const DEFAULTS = settingsBoot.settings;
 import { readFileSync } from "node:fs";
 
 // Bracket healing: the speculative repair that keeps the preview alive while

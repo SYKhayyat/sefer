@@ -45,6 +45,11 @@ export const NOT_IMPORTABLE = new Map([
     "boots the application on import — `boot()` runs at module scope, reaches " +
       "for `document`, and takes the runner down with it",
   ],
+  [
+    "start",
+    "the entry point: it awaits the boot snapshot and then imports `main`, so " +
+      "evaluating it boots the application just as importing `main` does",
+  ],
 ]);
 
 /** Every module in `src/`, in the order `readdir` gives them. */

@@ -43,7 +43,7 @@ import { runCompile } from "./compile";
 import { saveFile, reloadFromDisk, openSharedIfLinked, autosaveToFile } from "./fileui";
 import { scheduleSpellCheck } from "./spellcheck";
 import { setEditingMode } from "./compartments";
-import { settings, settingsLoadFailure, reportSettingsWriteFailures, setPageSetup } from "./settings";
+import { settings, settingsLoadFailure, reportSettingsWriteFailures, setPageSetup, rules } from "./settings";
 import { reportSaveFailure } from "./save";
 import { starterDoc } from "./starter";
 import { takeSnapshot } from "./snapshots";
@@ -79,7 +79,10 @@ export function scheduleAutoSnapshots() {
     window.clearInterval(autoSnapshotTimer);
     autoSnapshotTimer = null;
   }
-  const every = docs.autoInterval(settings.autoSnapshot, settings.autoSnapshotMinutes);
+  const every =
+    settings.autoSnapshot === false
+      ? null
+      : (settings.autoSnapshotMinutes ?? rules.snapshotMinutesDefault) * 60_000;
   if (every === null) return;
   autoSnapshotTimer = window.setInterval(() => void takeSnapshot(), every);
 }

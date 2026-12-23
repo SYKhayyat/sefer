@@ -64,8 +64,7 @@ import { selectTab, closeTab, newTab, newDocTab } from "./tabstrip";
 import * as runtime from "./runtime";
 import { commandFor } from "./boxlayers";
 import { setStatus } from "./runtime";
-import { settings, saveSettings, docConfig, setSetting } from "./settings";
-import { readShell } from "./shellsettings";
+import { settings, saveSettings, docConfig, setSetting, rules } from "./settings";
 import { balancePanes, swapPaneToward } from "./panedrag";
 import { openBoxBesideActive } from "./modeline";
 import { t, tf } from "./i18n";
@@ -172,7 +171,7 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   {
     id: "ribbonCollapse",
     run: () => {
-      const shell = readShell(settings.shell);
+      const shell = settings.shell;
       setSetting("shell", { ...shell, collapsed: !shell.collapsed });
       return true;
     },
@@ -701,8 +700,8 @@ function stepZoom(by: number): boolean {
   const inText = !!runtime.view?.hasFocus || (!!last && panes.drawn(last) === "source");
   const surface = zoom.surfaceOf(inText, previewShown);
   const field = zoom.FIELD_OF[surface];
-  const now = (settings[field] ?? zoom.DEFAULT);
-  const next = by === 0 ? zoom.DEFAULT : zoom.step(now, by);
+  const now = (settings[field] ?? rules.zoomDefault);
+  const next = by === 0 ? rules.zoomDefault : zoom.step(now, by);
   setSetting(field, next as never);
   // Say what happened and to which of the two, because the difference between
   // "the text got bigger" and "the page got bigger" is invisible in a window

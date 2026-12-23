@@ -1,4 +1,4 @@
-import { ok, check } from "./harness.mjs";
+import { ok, check, settingsBoot } from "./harness.mjs";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { commands } from "../tools/commands.mjs";
@@ -369,7 +369,7 @@ for (const name of ["הערה_על_הערה", "הערה_א"]) {
   // asked for.
   ok("prose says what it is", CONTEXTBAR.includes('t("inProse")'));
   ok("…only when asked to", CONTEXTBAR.includes("settings.proseStrip &&"));
-  check("…and it is not asked to by default", settings.DEFAULTS.proseStrip, false);
+  check("…and it is not asked to by default", settingsBoot.settings.proseStrip, false);
   for (const lang of ["he", "en"]) {
     ok(`…with the switch named in ${lang}`, !!DICTS[lang].proseStripLabel);
     ok(`…and explained in ${lang}`, !!DICTS[lang].proseStripNote);

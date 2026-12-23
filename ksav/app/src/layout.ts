@@ -30,7 +30,7 @@ import { jumpTo } from "./runtime";
 import { contextBar } from "./contextbar";
 import { openPanel, togglePanel, panelHead, panelLede, overlayPanel, isPanelOpen, localise, rebuildOpenPanels } from "./panels";
 import { updateCounts } from "./wordcount";
-import { settings, saveSettings } from "./settings";
+import { settings, saveSettings, rules } from "./settings";
 import * as save from "./save";
 import { scheduleCompile, compileNow } from "./compile";
 import { applyPreview, onPagesDrawn } from "./preview";
@@ -43,7 +43,6 @@ import { nameMarks } from "./changes";
 import { offsetOf, setErrorLines } from "./errorlines";
 import { onGoToLine, onMarkLines } from "./diagview";
 import { buildNikudBar } from "./nikud";
-import * as zoom from "./zoom";
 import { buildHelpPanel } from "./help";
 import { renderFindPane } from "./rowlists";
 import { buildSettingsDrawer } from "./settingsdrawer";
@@ -61,7 +60,7 @@ export function applyTheme() {
 export function applySourceZoom() {
   document.documentElement.style.setProperty(
     "--source-zoom",
-    String(zoom.clamp(settings.sourceZoom ?? zoom.DEFAULT)),
+    String(Math.min(rules.zoomMax, Math.max(rules.zoomMin, settings.sourceZoom ?? rules.zoomDefault))),
   );
 }
 

@@ -13,12 +13,12 @@
 // than merely ugly — the glyphs are in `styles.css` and a fence holds the two
 // together.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
 import { whitespaceRuns, CLASSES } from "../.tmp-test/whitespace.mjs";
-import { DEFAULTS } from "../.tmp-test/settings.mjs";
+const DEFAULTS = settingsBoot.settings;
 
 const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
 

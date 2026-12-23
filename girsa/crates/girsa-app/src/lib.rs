@@ -91,6 +91,10 @@ pub mod update;
 // feeds the browser build — had already drifted three ways.
 pub mod view;
 pub mod workspace;
+// The writer's preferences — Ksav's settings fields — moved into `ksav-settings`
+// so the Ksav-only and wasm builds, which link no corpus, may read the same
+// schema. The alias keeps `girsa_app::writer::…` as the path inside this tree.
+pub use ksav_settings as writer;
 
 pub use arrangement::Arrangement;
 pub use beside::{Beside, Joined, Place, Relation};
@@ -120,3 +124,6 @@ pub use session::Session;
 pub use shelf::{Companion, Open, Shelf, ShelfError};
 pub use taxonomy::Branch;
 pub use workspace::{Axis, Class, Gedolah, Layout, Pane, PaneId, Standing, Tab, Workspace};
+// The writer's half of the session, so a caller naming what it reads does not
+// have to know which module the merged schema put it in.
+pub use writer::Writer;

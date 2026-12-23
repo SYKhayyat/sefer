@@ -13,3 +13,7 @@
 export function createEngineWorker(): Worker {
   throw new Error("wasm backend not built — build with VITE_WASM=1 for the offline engine");
 }
+
+export function releaseEngineWorker(_worker?: Worker): void {
+  /* no worker was ever made */
+}

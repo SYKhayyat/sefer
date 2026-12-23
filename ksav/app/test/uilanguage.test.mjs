@@ -35,10 +35,11 @@
 // 4. **A language choice survives a reload**, because it is a setting and
 //    `setSetting` saves it.
 
-import { check, ok } from "./harness.mjs";
+import { check, ok, settingsBoot } from "./harness.mjs";
 import { DICTS, hasKey, setLang, t, tf } from "../.tmp-test/i18n.mjs";
 import { localise } from "../.tmp-test/panels.mjs";
-import { DEFAULTS as SETTINGS_DEFAULTS, ALIGN_CHOICES } from "../.tmp-test/settings.mjs";
+import { ALIGN_CHOICES } from "../.tmp-test/settings.mjs";
+const SETTINGS_DEFAULTS = settingsBoot.settings;
 
 export function run() {
   const HE = Object.keys(DICTS.he);

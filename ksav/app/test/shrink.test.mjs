@@ -15,7 +15,6 @@ import { SHRINK_LAST, shrinkInfo, shrinkPlan, shrinkSteps, spillOrder } from "..
 import { buildRibbon, drawGroup } from "../.tmp-test/shelltabs.mjs";
 import { setRegistries, setView } from "../.tmp-test/runtime.mjs";
 import { settings, setSetting, wireSettingsWrite } from "../.tmp-test/settings.mjs";
-import { readShell } from "../.tmp-test/shellsettings.mjs";
 import { openApp } from "./pageserve.mjs";
 
 /** The ribbon as the window lays it out. */
@@ -84,19 +83,19 @@ export async function run() {
 
   // ------------------------------------------------ collapse
   wireSettingsWrite({ applyChange() {}, setPageSetup() {}, rememberConfig() {} });
-  const before = readShell(settings.shell).collapsed;
+  const before = settings.shell.collapsed;
   const open = buildRibbon();
   check("the ribbon says whether it is collapsed", open["data-collapsed"], String(before));
   const collapseBtn = open.children[0].children.at(-1);
   collapseBtn.click();
-  ok("⌃ flips the setting", readShell(settings.shell).collapsed === !before);
+  ok("⌃ flips the setting", settings.shell.collapsed === !before);
   const shut = buildRibbon();
   check("and the redraw is collapsed", shut["data-collapsed"], String(!before));
   check("⌃ says it will show the ribbon", shut.children[0].children.at(-1)["aria-expanded"], String(before));
   const tab = shut.children[0].children[0].children.find((b) => b["data-tab"] === "insert");
   for (const f of tab.listeners?.dblclick ?? []) f({ stopPropagation() {}, preventDefault() {} });
-  ok("a tab's double-click flips it back", readShell(settings.shell).collapsed === before);
-  setSetting("shell", { ...readShell(settings.shell), collapsed: before });
+  ok("a tab's double-click flips it back", settings.shell.collapsed === before);
+  setSetting("shell", { ...settings.shell, collapsed: before });
 
   // ------------------------------------------------ in the built application
   const app = await openApp({ ribbon: true });

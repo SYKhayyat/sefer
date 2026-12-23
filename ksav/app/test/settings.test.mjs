@@ -33,31 +33,16 @@
 // come back", which is the feature. The rest are "does a failure to load say
 // so", which is the reason this one lasted years.
 
-import { check, ok, notOk, resetStorage } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import * as settings from "../.tmp-test/settings.mjs";
+import * as ipc from "../.tmp-test/settingsipc.mjs";
 import { wireSettings, settingsWiring } from "../.tmp-test/settingsdrawer.mjs";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
 import { hasKey } from "../.tmp-test/i18n.mjs";
 
 const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
-
-/**
- * Read the preferences that would be loaded from a given stored blob.
- *
- * `loadSettings` is exported for exactly this. The alternative — importing the
- * module afresh per case so the `settings` binding is re-evaluated — depends on
- * the module cache and on `localStorage` having been cleared in the right
- * order, and the first draft of this file was quietly reading the previous
- * case's blob because of it. The function *is* the unit; the exported `settings`
- * is one call to it.
- */
-function stored(raw) {
-  localStorage.clear();
-  if (raw !== undefined) localStorage.setItem("ksav.settings", raw);
-  return settings.loadSettings();
-}
 
 /**
  * A setting's **note** belongs beside its own control.
@@ -146,52 +131,35 @@ export async function run() {
   // more than any assertion here.
   check("importing the module read the store rather than giving up", settings.settingsLoadFailure(), null);
 
-  await resetStorage();
-  // ------------------------------------------------------ a preference survives
 
+  // ------------------------------------------- the IPC module is reachable
   {
-    const s = stored(JSON.stringify({ editingMode: "emacs", theme: "dark", fitWidth: false }));
-    check("no failure to report", settings.settingsLoadFailure(), null);
-    check("the editing mode comes back", s.editingMode, "emacs");
-    check("...and the theme", s.theme, "dark");
-    check("...and a false is not mistaken for absent", s.fitWidth, false);
-    // The one that mattered: `boot` gates on exactly this expression.
-    ok(
-      "boot's own gate would apply the mode",
-      !!(s.editingMode && s.editingMode !== "default"),
-    );
+    check("settingsipc exposes the boot entry", typeof ipc.bootSettings, "function");
+    check("and the save hand-over", typeof ipc.saveSnapshot, "function");
+    check("and the ribbon reader", typeof ipc.readRibbonFile, "function");
+    check("the stored key is Ksav's", ipc.SETTINGS_KEY, "ksav.settings");
+    check("and an unreadable blob has its own quarantine key", ipc.UNREADABLE_KEY, "ksav.settings.unreadable");
   }
 
-  {
-    // The defaults still underlie whatever was not stored — a blob written by an
-    // older build must not blank the fields it had never heard of.
-    const s = stored(JSON.stringify({ theme: "dark" }));
-    check("what was stored wins", s.theme, "dark");
-    check("and what was not falls back", s.autoSnapshot, true);
-    check("...including one that is not in the blob at all", s.spellcheck, true);
-  }
-
-  {
-    // Nothing stored at all: a first run, and every default in force.
-    const s = stored(undefined);
-    check("a first run reports no failure", settings.settingsLoadFailure(), null);
-    check("and gets the shipped defaults", s.editingMode, "default");
-  }
-
-  // --------------------------------------------------- the migration still runs
+  // ------------------------------------------ the view over the boot snapshot
   //
-  // The page fields used to live at the top level of this blob. They are dropped
-  // from the app settings and rescued into `newDocument`, and that code sits
-  // *after* the point where the load used to throw — so none of it had ever run
-  // in a browser either.
-
+  // Defaults, the field-by-field migration, the retired keys and the failure
+  // sentence are `ksav-settings`'s now (`read_ksav_blob`, `boot_from_blob`) and
+  // their cases live in its Rust tests. What this module is here is a thin view
+  // over the snapshot the shell or wasm service installed, and the assertion is
+  // that it has no copy of its own.
   {
-    const s = stored(JSON.stringify({ theme: "dark", dir: "ltr", size_pt: 13, font: "David Libre" }));
-    check("a page field is off the app settings", s.dir, undefined);
-    check("...and so is the next one", s.size_pt, undefined);
-    ok("but it was rescued rather than discarded", !!s.newDocument);
-    check("with its value intact", s.newDocument.dir, "ltr");
-    check("and the app field beside it is untouched", s.theme, "dark");
+    check("the view is the boot snapshot's settings", settings.settings.lang, settingsBoot.settings.lang);
+    check("and its editing mode", settings.settings.editingMode, settingsBoot.settings.editingMode);
+    check("the rules travel with it", settings.rules, settingsBoot.rules);
+    notOk("there is no DEFAULTS literal in the module", "DEFAULTS" in settings);
+    notOk("and no loadSettings migration", "loadSettings" in settings);
+    const src = readFileSync(path.join(SRC, "settings.ts"), "utf8");
+    ok("settings.ts reads the injected snapshot", /__ksavSettings/.test(src));
+    notOk("and carries no migration for the retired layout", /raw\.layout === "page"/.test(src));
+    notOk("nor a defaults table", /export const DEFAULTS/.test(src));
+    check("a first run reports no load failure", settings.settingsLoadFailure(), null);
+    check("and the shipped defaults are in force", settings.settings.editingMode, "default");
   }
 
   // ---------------------------------- a page field is the document's, full stop
@@ -224,80 +192,6 @@ export async function run() {
     );
 
     check("a non-page field is read from the app settings", mod.now("theme"), mod.settings.theme);
-  }
-
-  {
-    // `layout` is retired (#434). `"page"` was the one value that still meant
-    // something — `pageView` — so it migrates once and the key is dropped.
-    // `"one"` (an earlier spelling of `"source"`) meant nothing by then, and
-    // that too is dropped rather than carried in every blob forever.
-    const page = stored(JSON.stringify({ layout: "page" }));
-    check("a blob that said layout: page keeps page view", page.pageView, true);
-    check("and the retired key is dropped", page.layout, undefined);
-    const one = stored(JSON.stringify({ layout: "one" }));
-    check("layout: one no longer sets anything", one.pageView, undefined);
-    check("and is dropped too", one.layout, undefined);
-    const kept = stored(JSON.stringify({ layout: "page", pageView: false }));
-    check("an explicit pageView wins over the old layout", kept.pageView, false);
-    // And the two settings that were stored and read by nothing (#450).
-    const side = stored(JSON.stringify({ previewSide: "right", previewFrac: 0.3 }));
-    check("previewSide is dropped", side.previewSide, undefined);
-    check("previewFrac is dropped", side.previewFrac, undefined);
-  }
-
-  // ------------------------------------------------ a failure has somewhere to go
-
-  {
-    const s = stored("{not json at all");
-    ok("unreadable storage is reported", !!settings.settingsLoadFailure());
-    check("and the defaults are in force", s.theme, "light");
-  }
-
-  {
-    // A blob that parses but is not a settings object. `{...DEFAULTS, ...raw}`
-    // over an array would spread its indices in as keys, which is a shape
-    // nothing downstream expects.
-    const s = stored("[1,2,3]");
-    ok("a non-object blob is reported too", !!settings.settingsLoadFailure());
-    check("and does not leak its indices in", s[0], undefined);
-  }
-
-  // ------------------------------------------ the dead zone, fenced by position
-  //
-  // The fix is an ordering, and an ordering is exactly the kind of thing a
-  // later tidy-up reverses without noticing. `tsc` cannot catch it: a `const`
-  // read by a function that is *called* at module scope is legal to write and
-  // only fails at run time. So the position is asserted directly.
-  //
-  // It is not the only thing standing between here and a repeat — the narrowed
-  // `catch` is, and it turns a repeat into a failed import. This is the signal
-  // that *names* the mistake, so whoever moves the block is told what they broke
-  // instead of reading a `ReferenceError` out of a stack trace.
-
-  {
-    const src = readFileSync(path.join(SRC, "settings.ts"), "utf8");
-    const fields = src.indexOf("export const PAGE_FIELDS");
-    const loader = src.indexOf("function loadSettings()");
-    const binding = src.indexOf("export const settings: Settings = loadSettings()");
-    ok("PAGE_FIELDS is declared", fields > 0);
-    ok("the loader reads it", src.includes("for (const key of PAGE_FIELDS)"));
-    ok("...and is declared before the loader that reads it", fields < loader);
-    ok("...which is before the call that evaluates it at module scope", loader < binding);
-  }
-
-  {
-    // The other half of the fix, and the more important one. The catch that
-    // returned the defaults absorbed a `ReferenceError` because it caught
-    // everything. Only the JSON parse is inside a try now, so a defect in the
-    // rest of the loader is a crash somebody can see rather than a preference
-    // that quietly reverts.
-    const src = readFileSync(path.join(SRC, "settings.ts"), "utf8");
-    const loader = src.slice(src.indexOf("function loadSettings()"), src.indexOf("export const settings"));
-    const tries = loader.split("try {").length - 1;
-    check("the loader has exactly one try, around the parse", tries, 1);
-    const guarded = loader.slice(loader.indexOf("try {"), loader.indexOf("} catch"));
-    ok("and what it guards is the parse", guarded.includes("JSON.parse"));
-    notOk("...and nothing else", guarded.includes("PAGE_FIELDS"));
   }
 
   // ---------------------------------------------------------------- one control
@@ -473,7 +367,8 @@ function everyPreferenceHasAControl() {
   // if any module the application ships names it.
   // `settings.ts` joined the list in wave 3 of #188: the write path moved there,
   // and with it the dispatcher arms that name a setting's value.
-  const srcs = ["main.ts", "settings.ts", "settingsdrawer.ts", "panedrag.ts", "panehost.ts", "panescroll.ts", "panemenu.ts", "layoutpicker.ts", "tabstrip.ts"]
+  const srcs = readdirSync(SRC)
+    .filter((f) => f.endsWith(".ts") && !f.startsWith("i18n-"))
     .map((f) => readFileSync(path.join(SRC, f), "utf8"))
     .join("\n");
   // The one preference that is not typed into a row and never will be:
@@ -481,14 +376,15 @@ function everyPreferenceHasAControl() {
   // drawer. Naming it here is the point — an exemption anybody can read beats a
   // check nobody wrote. `layout`, `previewSide` and `previewFrac` are gone
   // (#434, #450) rather than exempted: nothing read them.
+  // `minimapAt` is set by dragging, not a row; it is absent from the serialized
+  // snapshot until set (`skip_serializing_if`), so it is not in the key list —
+  // the exemption stays for the day it is present.
   const NOT_A_ROW = ["minimapAt"];
-  const missing = Object.keys(settings.DEFAULTS).filter(
-    (key) => !NOT_A_ROW.includes(key) && !srcs.includes(`"${key}"`),
+  const named = (key) => srcs.includes(`"${key}"`) || new RegExp(`\\.${key}\\b`, "u").test(srcs);
+  const missing = Object.keys(settingsBoot.settings).filter(
+    (key) => !NOT_A_ROW.includes(key) && !named(key),
   );
   check("every shipped preference is reachable from the application", missing, []);
-  for (const key of NOT_A_ROW) {
-    ok(`${key} is still a shipped preference`, key in settings.DEFAULTS);
-  }
 }
 
 /**
@@ -563,8 +459,8 @@ function eachSyncSwitchGatesItsOwnBehaviour() {
   // Every one of them is a real shipped preference with a default, or the gate
   // above reads `undefined`, compares false, and the switch is decorative.
   for (const [, , key] of GATES) {
-    ok(`${key} ships with a default`, key in settings.DEFAULTS);
-    check(`${key} defaults to on`, settings.DEFAULTS[key], true);
+    ok(`${key} ships with a default`, key in settingsBoot.settings);
+    check(`${key} defaults to on`, settingsBoot.settings[key], true);
   }
 
   {
@@ -612,7 +508,7 @@ function eachSyncSwitchGatesItsOwnBehaviour() {
       ),
       true,
     );
-    check("and it defaults to what it always did", settings.DEFAULTS.outlineJump, "source");
+    check("and it defaults to what it always did", settingsBoot.settings.outlineJump, "source");
     for (const k of ["outlineJumpLabel", "outlineJumpNote", "outlineJump.source", "outlineJump.preview", "outlineJump.both"]) {
       ok(`${k} is translated`, hasKey(k));
     }

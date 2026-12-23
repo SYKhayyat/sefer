@@ -324,6 +324,10 @@ abstract class ServiceClient {
     return this.ask<NotesAnswer>("notes", req);
   }
 
+  async settings(req: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.ask<Record<string, unknown>>("settings", req);
+  }
+
   /**
    * The registry, read out of the object that carries it.
    *
@@ -629,6 +633,8 @@ export class WasmBackend extends ServiceClient implements Backend {
   private booting: Promise<Worker> | null = null;
   private nextId = 1;
   private pending = new Map<number, Pending>();
+  /** Gives the pre-boot worker back to the host so a terminated one is not reused. */
+  private releaseHost: (() => void) | null = null;
   // The two-lane queue. `ksav_call` is synchronous wasm, so the worker's message
   // queue *is* the serialization point for every service — compile, spell, jump,
   // reveal, inbox. FIFO alone put a background layout or the 1 Hz inbox poll in
@@ -664,8 +670,9 @@ export class WasmBackend extends ServiceClient implements Backend {
     // written inline it is a *static* construct the bundler resolves before it
     // ever evaluates this branch. See `wasm-worker-host.ts`.
     if (!__WASM__) throw new Error("wasm backend not built");
-    const { createEngineWorker } = await import("@wasm-worker-host");
-    const w = createEngineWorker();
+    const host = await import("@wasm-worker-host");
+    const w = host.createEngineWorker();
+    this.releaseHost = () => host.releaseEngineWorker(w);
     w.onmessage = (e: MessageEvent<{ id: number; ok: boolean; output?: string; error?: string }>) => {
       const { id, ok, output, error } = e.data;
       const slot = this.pending.get(id);
@@ -679,6 +686,9 @@ export class WasmBackend extends ServiceClient implements Backend {
     // only way the editor learns that rather than waiting forever.
     w.onerror = (e) => this.failAll(new Error(e.message || "engine worker failed"));
     this.worker = w;
+    // The settings IPC asks through the same queue after this point; see
+    // `settingsipc.ts`'s `askWasm`.
+    globalThis.__ksavWasmAsk = (name, input) => this.call(name as ServiceName, input);
     return w;
   }
 
@@ -697,6 +707,9 @@ export class WasmBackend extends ServiceClient implements Backend {
     this.worker?.terminate();
     this.worker = null;
     this.booting = null;
+    this.releaseHost?.();
+    this.releaseHost = null;
+    delete globalThis.__ksavWasmAsk;
     // The terminated worker took its asset cache with it, so nothing is confirmed
     // cached anymore — the next compile must send bytes, not just hashes.
     this.cache.reset();

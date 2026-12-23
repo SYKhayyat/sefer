@@ -47,6 +47,9 @@ pub mod layout;
 /// The document model: what the writer did, with no renderer in it — the seam a
 /// second output backend attaches to (#184).
 pub mod model;
+/// The writer's preferences over the service wire — `ksav-settings` owns the
+/// schema, defaults and clamps; this is the one door for the browser and server.
+pub mod settings;
 /// A body's shape, judged before it is laid out — the bracket ceilings `#213`
 /// measured, and the sentences a document past them is refused with.
 pub mod shape;
