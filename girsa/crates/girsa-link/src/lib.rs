@@ -356,6 +356,14 @@ pub enum Method {
     /// You drew it (W23). It is in your layer and in no shard, and it is the
     /// only method whose confidence is not a guess about somebody else's data.
     ByHand,
+    /// An algorithm found it by comparing the words themselves (#47).
+    ///
+    /// It is its own method so that a machine-found link is never shown as a
+    /// claim the corpus made or the reader drew. A reader's repair over it
+    /// (reject, retype, reanchor, pin) lives in the personal layer like any
+    /// other repair, keyed by the same anchors, so re-running the detector
+    /// does not erase it.
+    MachineFound,
 }
 
 impl Method {
@@ -365,7 +373,23 @@ impl Method {
             Self::SefariaSeed => "sefaria-seed",
             Self::OtzariaSeed => "otzaria-seed",
             Self::ByHand => "by-hand",
+            Self::MachineFound => "machine-found",
         }
+    }
+
+    /// Read back what [`Method::as_str`] wrote. `None` for a word this project
+    /// does not write; the store keeps its old fallback for rows that predate
+    /// the field.
+    #[must_use]
+    pub fn named(word: &str) -> Option<Self> {
+        [
+            Self::SefariaSeed,
+            Self::OtzariaSeed,
+            Self::ByHand,
+            Self::MachineFound,
+        ]
+        .into_iter()
+        .find(|method| method.as_str() == word)
     }
 
     /// How much to believe it, before anybody has looked.
@@ -378,6 +402,9 @@ impl Method {
             Self::SefariaSeed => 0.9,
             Self::OtzariaSeed => 0.7,
             Self::ByHand => 1.0,
+            // Below both seeds: an overlap is evidence about words, not a
+            // citation somebody made, and the reader has not looked yet.
+            Self::MachineFound => 0.4,
         }
     }
 }
@@ -547,6 +574,16 @@ mod tests {
     #[test]
     fn a_citation_addressed_edge_is_believed_more_than_a_line_indexed_one() {
         assert!(Method::SefariaSeed.confidence() > Method::OtzariaSeed.confidence());
+    }
+
+    #[test]
+    fn a_machine_found_edge_is_its_own_method_and_is_least_believed() {
+        assert_eq!(Method::MachineFound.as_str(), "machine-found");
+        assert_eq!(Method::named("machine-found"), Some(Method::MachineFound));
+        assert_eq!(Method::named("by-hand"), Some(Method::ByHand));
+        assert_eq!(Method::named("something-else"), None);
+        assert!(Method::MachineFound.confidence() < Method::OtzariaSeed.confidence());
+        assert!(Method::MachineFound.confidence() < Method::ByHand.confidence());
     }
 
     #[test]

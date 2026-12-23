@@ -76,11 +76,7 @@ fn main() {
                     from,
                     to,
                     edge_type: EdgeType::from_sefaria(&row.label),
-                    method: if row.method == Method::OtzariaSeed.as_str() {
-                        Method::OtzariaSeed
-                    } else {
-                        Method::SefariaSeed
-                    },
+                    method: Method::named(&row.method).unwrap_or(Method::SefariaSeed),
                     direction: girsa_link::Direction::parse(row.direction.as_deref()),
                     source_label: row.label.clone(),
                 })
