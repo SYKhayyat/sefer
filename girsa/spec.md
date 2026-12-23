@@ -840,7 +840,11 @@ guess — a wrong link is worse than no link. Ambiguity is surfaced, not resolve
 - **Loopback.** Localhost, token-gated handshake, no network, no account, nothing
   leaves the machine — matching Ksav's existing posture.
 - **Deep links.** `girsa://open?ref=…` and `ksav://insert?packet=…`. Click a citation
-  anywhere, including inside a compiled PDF, and land on the exact line.
+  anywhere, including inside a compiled PDF, and land on the exact line. An `open`
+  link may add `&index=N` (the Nth segment the address names, zero-based), `&m=<text>`
+  (words to mark on landing, folded as the find bar folds them and, without an
+  `index`, picking the segment that says them), and `&mode=tab|beside|fresh` (which
+  door: the current tab, a pane beside it, or a new tab).
 - **Presence.** Each app shows whether its sibling is live, so the affordance is
   never offered when it would fail.
 
