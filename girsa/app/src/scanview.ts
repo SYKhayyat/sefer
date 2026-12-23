@@ -383,6 +383,11 @@ export class ScanView {
       return;
     }
     this.page = wanted;
+    // A pick is two clicks **on one page**; the first word of a run picked on
+    // the page just left is not the first word of a run on this one, and a
+    // correction box belongs to the ink it was opened over.
+    this.from = null;
+    this.stopCorrecting();
     await this.draw();
   }
 
@@ -480,6 +485,7 @@ export class ScanView {
       this.note.classList.remove("is-empty");
       this.note.textContent = say("proofSetDone");
     } catch (e) {
+      if (page !== this.page) return;
       sayTrouble(this.note, e, "proof");
       this.showProof(null, page);
     }
@@ -705,15 +711,22 @@ export class ScanView {
         return;
       }
       tap((async () => {
+        const onPage = this.page;
         try {
-          this.words = await api.scanFix(this.slug, this.page, index, says);
+          const words = await api.scanFix(this.slug, onPage, index, says);
+          // A reader who turned the page while the correction was being
+          // written keeps the page they turned to: these are the old page's
+          // words, and putting them on this page would put every rectangle on
+          // the wrong ink.
+          if (onPage !== this.page) return;
+          this.words = words;
           this.stopCorrecting();
           this.drawMarks();
           this.paintText();
           this.paintRegion();
           await after?.();
         } catch (e) {
-          sayTrouble(this.note, e, "fix");
+          if (onPage === this.page) sayTrouble(this.note, e, "fix");
         }
       })());
     });
@@ -743,11 +756,17 @@ export class ScanView {
     }
     const [from, to] = this.from <= index ? [this.from, index] : [index, this.from];
     this.from = null;
+    const page = this.page;
     try {
-      this.yours = await api.scanMark(this.slug, this.page, from, to);
+      const marks = await api.scanMark(this.slug, page, from, to);
+      // The mark is on `page`. If the reader has turned away, the new page's
+      // marks stay what the page was drawn with — the same stale answer the
+      // draw's own `forPage` guard keeps off the photograph.
+      if (page !== this.page) return;
+      this.yours = marks;
       this.drawMarks();
     } catch (e) {
-      sayTrouble(this.note, e, "mark");
+      if (page === this.page) sayTrouble(this.note, e, "mark");
     }
   }
 

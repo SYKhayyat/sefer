@@ -69,4 +69,35 @@ export function run() {
     "and uses the one page-turn rule the tests hold",
     /const by = pageTurn\(event\.key\);\s*if \(by !== 0\) void this\.turn\(by\);/.test(scan),
   );
+
+  // --- a page turn drops the half-picked run, and an old answer stays behind --
+  //
+  // A scan highlight is two clicks on one page. `from` survived a page turn, so
+  // the first word picked on page 3 armed a run whose second click landed on
+  // page 4 — a highlight on a range nobody chose. And an `scan_fix` / `scan_mark`
+  // answer that arrived after a turn replaced the new page's words or marks with
+  // the old page's.
+  const goTo = scan.slice(
+    scan.indexOf("private async goTo("),
+    scan.indexOf("private async goToPlace(", scan.indexOf("private async goTo(")),
+  );
+  ok("the scan's goTo is where this guard looks", goTo.length > 0);
+  ok("turning the page drops the half-picked run", /this\.from = null;/.test(goTo));
+  ok("and closes a correction box opened on the page left", /this\.stopCorrecting\(\);/.test(goTo));
+  const pick = scan.slice(
+    scan.indexOf("private async pick("),
+    scan.indexOf("private markButton(", scan.indexOf("private async pick(")),
+  );
+  ok(
+    "a highlight answer is dropped when the page turned while it was written",
+    /const page = this\.page;[\s\S]*?const marks = await api\.scanMark\([^\n]*page[^\n]*\);[\s\S]*?if \(page !== this\.page\) return;/.test(
+      pick,
+    ),
+  );
+  ok(
+    "a correction answer is dropped when the page turned while it was written",
+    /const onPage = this\.page;[\s\S]*?const words = await api\.scanFix\([^\n]*onPage[^\n]*\);[\s\S]*?if \(onPage !== this\.page\) return;/.test(
+      scan,
+    ),
+  );
 }
