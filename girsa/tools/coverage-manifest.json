@@ -1552,8 +1552,8 @@
     {
       "surface": "Ksav interop",
       "what": "the pen's side of the seam",
-      "status": "CI checks out Ksav beside this tree and catches drift; a live pen is a machine this desk does not have",
-      "requires": "Ksav's repository and a real pen"
+      "status": "CI runs the packet fixture check against Ksav in this repository and catches drift; a live pen is a machine this desk does not have",
+      "requires": "the packet fixture check in CI and a real pen"
     }
   ]
 }
