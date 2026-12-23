@@ -168,6 +168,10 @@ fn two_seforim_nothing_relates_do_not_drag_each_other_around() {
         "the premise is gone: something now links these two — {:?}",
         beside.relation()
     );
+    assert!(
+        !chumash.segments.is_empty(),
+        "Bereishis has no lines, so the loop checked nothing"
+    );
     for segment in chumash.segments.iter().take(50) {
         assert!(
             !matches!(beside.place(&segment.id), Place::At(_)),
@@ -250,6 +254,10 @@ fn a_join_worked_out_once_answers_every_line_the_same_way() {
         Beside::between(&gemara, &rashi, root).relation()
     );
 
+    assert!(
+        !gemara.segments.is_empty(),
+        "Berakhot has no lines, so the loop compared nothing"
+    );
     for segment in &gemara.segments {
         let fresh = Beside::between(&gemara, &rashi, root);
         let over = Beside::over(&rashi, &held);

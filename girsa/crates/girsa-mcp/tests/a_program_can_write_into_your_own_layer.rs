@@ -421,6 +421,7 @@ fn a_correction_is_a_scanning_error_unless_it_says_otherwise() {
     assert_eq!(answered["structuredContent"]["kind"], json!("ocr"));
 
     let (layer, _) = girsa_fix::Layer::open(&personal);
+    assert_eq!(layer.count(), 1, "the correction was written");
     assert!(layer.all().all(|patch| patch.kind == girsa_fix::Kind::Ocr));
 }
 

@@ -147,6 +147,10 @@ fn a_hop_off_the_start_has_no_parent_and_the_rest_point_at_one() {
         &panel.standing(&at),
     );
 
+    assert!(
+        !chain.hops.is_empty(),
+        "the walk found no hops, so the tree shape was never checked"
+    );
     for (i, hop) in chain.hops.iter().enumerate() {
         match hop.parent {
             None => assert_eq!(hop.depth, 1, "a hop straight off the start is one deep"),

@@ -604,17 +604,17 @@ fn a_name_with_no_place_recorded_is_named_and_is_given_no_place() {
 }
 
 #[test]
+#[ignore = "needs the fetched corpus: cargo test -p girsa-corpus -- --ignored"]
 fn the_real_catalogue_answers_the_two_acceptance_questions() {
     // The acceptance: *given "Rashi" → entity with era, corpus coverage,
     // canonical names, attribution*; *given a base sefer → the commentators on
     // it*. It is run on the catalogue on disk where there is one, because the
     // fixture answers what a fixture was written to answer — and the register's
-    // whole subject is a real corpus.
+    // whole subject is a real corpus. Ignored rather than skipped, so a run
+    // without the download says `ignored` instead of `ok`.
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../corpus/works/index.jsonl");
-    let Ok(text) = std::fs::read_to_string(&root) else {
-        eprintln!("no catalogue at {} — nothing to read", root.display());
-        return;
-    };
+    let text = std::fs::read_to_string(&root)
+        .unwrap_or_else(|e| panic!("the catalogue at {} reads: {e}", root.display()));
     let works: Vec<Work> = text
         .lines()
         .filter(|line| !line.trim().is_empty())

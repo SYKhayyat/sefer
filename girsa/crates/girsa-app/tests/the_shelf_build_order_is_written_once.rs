@@ -184,6 +184,7 @@ fn the_manual_list_is_the_whole_order_in_the_same_order() {
 fn every_venue_lists_its_steps_in_the_programs_order() {
     let root = repo();
     let steps = performed(&read(&root, "tools/build-a-shelf.mjs"));
+    let mut restated = 0usize;
     let mut wrong = Vec::new();
     for name in [
         "docs/tools.md",
@@ -199,10 +200,15 @@ fn every_venue_lists_its_steps_in_the_programs_order() {
         if listed.is_empty() {
             continue;
         }
+        restated += 1;
         if !in_order(&steps, &listed) {
             wrong.push(format!("{name}: {listed:?} is not the program's order"));
         }
     }
+    assert!(
+        restated == 4,
+        "only {restated} of the four venues still list the shelf steps, so the order was not checked everywhere"
+    );
     assert!(
         wrong.is_empty(),
         "a venue restates the order wrongly:\n  {}",

@@ -221,6 +221,7 @@ fn comments_on_points_the_right_way(root: &Path) {
     // thousand: a reversed edge lives in the *base* work's outgoing shard, so
     // that is where to look, and one masechta is enough to prove the rule is
     // or is not being kept.
+    let mut examined = 0usize;
     for base in [
         "bavli/berakhot",
         "genesis",
@@ -235,6 +236,7 @@ fn comments_on_points_the_right_way(root: &Path) {
         let mut first = None;
 
         for edge in edges.iter().filter(|e| e.edge_type == EdgeType::CommentsOn) {
+            examined += 1;
             let (from, to) = (edge.from.from.work(), edge.to.from.work());
             let says = |a: &str, b: &str| {
                 declares
@@ -265,6 +267,10 @@ fn comments_on_points_the_right_way(root: &Path) {
             first.unwrap_or_default()
         );
     }
+    assert!(
+        examined > 0,
+        "no comments-on edge was read from any base work, so the direction was never checked"
+    );
 }
 
 #[test]

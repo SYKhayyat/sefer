@@ -200,14 +200,20 @@ fn packages(root: &Path) -> BTreeSet<String> {
 fn every_bin_the_documentation_tells_you_to_run_exists() {
     let root = repo();
     let bins = targets(&root, "src/bin");
+    let mut checked = 0usize;
     let mut wrong = Vec::new();
     for page in documents(&root) {
         for named in arguments_to(&read(&page), "--bin ") {
+            checked += 1;
             if !bins.contains(&named) {
                 wrong.push(format!("{}: --bin {named}", page.display()));
             }
         }
     }
+    assert!(
+        checked > 0,
+        "no document names a --bin, so the sweep checked nothing"
+    );
     assert!(
         wrong.is_empty(),
         "the documentation runs binaries that do not exist:\n  {}\n\nThe binaries \
@@ -220,14 +226,20 @@ fn every_bin_the_documentation_tells_you_to_run_exists() {
 fn every_example_the_documentation_tells_you_to_run_exists() {
     let root = repo();
     let examples = targets(&root, "examples");
+    let mut checked = 0usize;
     let mut wrong = Vec::new();
     for page in documents(&root) {
         for named in arguments_to(&read(&page), "--example ") {
+            checked += 1;
             if !examples.contains(&named) {
                 wrong.push(format!("{}: --example {named}", page.display()));
             }
         }
     }
+    assert!(
+        checked > 0,
+        "no document names an --example, so the sweep checked nothing"
+    );
     assert!(
         wrong.is_empty(),
         "the documentation runs examples that do not exist:\n  {}\n\nThe examples \
@@ -240,16 +252,24 @@ fn every_example_the_documentation_tells_you_to_run_exists() {
 fn every_package_the_documentation_names_is_in_the_workspace() {
     let root = repo();
     let known = packages(&root);
+    let mut checked = 0usize;
     let mut wrong = Vec::new();
     for page in documents(&root) {
         for named in arguments_to(&read(&page), "-p ") {
             // `-p` is also a flag on other programs quoted in these files.
             // Only ours are claims about this workspace.
-            if named.starts_with("girsa-") && !known.contains(&named) {
-                wrong.push(format!("{}: -p {named}", page.display()));
+            if named.starts_with("girsa-") {
+                checked += 1;
+                if !known.contains(&named) {
+                    wrong.push(format!("{}: -p {named}", page.display()));
+                }
             }
         }
     }
+    assert!(
+        checked > 0,
+        "no document names a girsa package, so the sweep checked nothing"
+    );
     assert!(
         wrong.is_empty(),
         "the documentation names packages the workspace does not have:\n  {}",
@@ -267,10 +287,12 @@ fn every_package_the_documentation_names_is_in_the_workspace() {
 fn every_relative_link_points_inside_this_repository() {
     let root = repo();
     let repository = repository_root();
+    let mut checked = 0usize;
     let mut wrong = Vec::new();
     for page in documents(&root) {
         let here = page.parent().unwrap_or(&root).to_path_buf();
         for target in links(&read(&page)) {
+            checked += 1;
             let joined = normalise(&here.join(&target));
             if !joined.starts_with(&repository) {
                 wrong.push(format!(
@@ -282,6 +304,10 @@ fn every_relative_link_points_inside_this_repository() {
             }
         }
     }
+    assert!(
+        checked > 0,
+        "no document carries a relative link, so the sweep checked nothing"
+    );
     assert!(
         wrong.is_empty(),
         "the documentation links to things that are not here:\n  {}",
@@ -624,6 +650,7 @@ fn every_tool_the_window_tells_you_to_run_is_one_you_can_be_told_how_to_run() {
     real.extend(targets(&root, "examples"));
     let told: String = documents(&root).iter().map(|page| read(page)).collect();
 
+    let mut checked = 0usize;
     let mut wrong = Vec::new();
     for named in tools_the_window_names(&root) {
         // `girsa-corpus`, `girsa-app` and the like are crate names, and the
@@ -631,10 +658,15 @@ fn every_tool_the_window_tells_you_to_run_is_one_you_can_be_told_how_to_run() {
         if !real.contains(&named) {
             continue;
         }
+        checked += 1;
         if !told.contains(&named) {
             wrong.push(named);
         }
     }
+    assert!(
+        checked > 0,
+        "the window names no real tool, so the sweep checked nothing"
+    );
     assert!(
         wrong.is_empty(),
         "the window tells a reader to run a command no document explains: {wrong:?}"
@@ -686,6 +718,7 @@ fn every_tool_the_window_tells_you_to_run_is_one_you_can_be_told_how_to_run() {
 fn every_documented_invocation_carries_the_words_its_tool_requires() {
     let root = repo();
     let wants = required_words(&root);
+    let mut checked = 0usize;
     let mut wrong = Vec::new();
     for page in documents(&root) {
         let text = read(&page);
@@ -696,6 +729,7 @@ fn every_documented_invocation_carries_the_words_its_tool_requires() {
             let Some(&want) = wants.get(tool.as_str()) else {
                 continue;
             };
+            checked += 1;
             if given.len() < want {
                 wrong.push(format!(
                     "{}:{}: `{tool}` needs {want} word(s) and is given {}: {}",
@@ -707,6 +741,10 @@ fn every_documented_invocation_carries_the_words_its_tool_requires() {
             }
         }
     }
+    assert!(
+        checked > 0,
+        "no documented invocation named a tool this sweep knows, so it checked nothing"
+    );
     assert!(
         wrong.is_empty(),
         "{} documented invocation(s) would print a usage line rather than run:\n{}\n\n\
