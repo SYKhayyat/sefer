@@ -75,6 +75,15 @@ pub mod girsa {
 
     /// Turn the mareh mekomos in a stretch of text into real citations.
     pub const LINKIFY: &str = "/linkify";
+
+    /// What text does this typed reference name? — smart navigation (#66).
+    ///
+    /// `{typed}` — `berachos 2a`, `ברכות ב א`, `2a` — or `{ref}`, a candidate the
+    /// writer chose from an earlier answer. The reply is the words, or the
+    /// places it could be when the line is ambiguous (`2a` alone is *which
+    /// masechet?*), or nothing. Ksav decides how what comes back is put into
+    /// the document; this only answers what the words are.
+    pub const RESOLVE: &str = "/resolve";
 }
 
 /// The paths **Ksav serves**, which is to say the ones Girsa calls.
@@ -119,6 +128,7 @@ mod tests {
             girsa::REFRESH,
             girsa::WHERE_FROM,
             girsa::LINKIFY,
+            girsa::RESOLVE,
         ];
         let ksav = [ksav::TAKE_DOCUMENT, ksav::INSERT];
         let shared: Vec<&str> = girsa.iter().filter(|p| ksav.contains(p)).copied().collect();
@@ -147,6 +157,7 @@ mod tests {
             girsa::REFRESH,
             girsa::WHERE_FROM,
             girsa::LINKIFY,
+            girsa::RESOLVE,
             ksav::TAKE_DOCUMENT,
             ksav::INSERT,
             HEALTH,
