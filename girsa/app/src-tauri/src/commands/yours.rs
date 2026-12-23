@@ -148,9 +148,7 @@ pub(crate) fn clip_here(
                 .map(|segment| segment.text.clone())
                 .unwrap_or_default()
         };
-        let drawn = display::Shown::of(&girsa_app::shemos::written(&base, shemos), pointing)
-            .text()
-            .to_string();
+        let drawn = display::Shown::of(&girsa_app::shemos::written(&base, shemos), pointing);
         let who = girsa_app::who();
         let span = match (from_char, to_char) {
             (Some(from), Some(to)) if from < to => Some((from, to)),

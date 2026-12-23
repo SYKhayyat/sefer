@@ -22,6 +22,7 @@ use girsa_corpus::standing::Standing;
 use girsa_note::mark::Placed;
 use girsa_note::{Collection, Mark, Note, NoteError};
 
+use crate::display::Shown;
 use crate::shelf::{Shelf, ShelfError};
 
 /// One of your notes, as a row beside the text.
@@ -165,11 +166,13 @@ pub fn note_here(
 /// Clip words from the line the reader is standing on into the notebook — the
 /// one-gesture note (#107).
 ///
-/// `drawn` is the line **as the pane drew it** — corrected, and with the nikud
+/// `shown` is the line **as the pane drew it** — corrected, and with the nikud
 /// and shemos the reader has on — so `span` is in the same characters a
 /// highlight is made in. With words highlighted, those words become the note's
 /// body and are also marked, so what was clipped stays lit on the page; with
-/// nothing highlighted the whole line is clipped and no mark is made.
+/// nothing highlighted the whole line is clipped and no mark is made, its words
+/// read across a `<br>` as a space ([`Shown::spaced`]), so a line broken in the
+/// middle does not come into the note glued together.
 ///
 /// Nothing is asked: no title box, no which-notebook — the note is named from
 /// its first words and anchored to the line, exactly as [`note_here`] does it.
@@ -183,10 +186,11 @@ pub fn note_here(
 pub fn clip_here(
     shelf: &mut Shelf,
     at: &SegmentId,
-    drawn: &str,
+    shown: &Shown,
     span: Option<(usize, usize)>,
     who: &str,
 ) -> Result<Note, ShelfError> {
+    let drawn = shown.text();
     let letters: Vec<char> = drawn.chars().collect();
     let (body, marked) = match span {
         Some((from, to)) if from < to => {
@@ -197,7 +201,7 @@ pub fn clip_here(
                 .collect();
             (words, Some((from, to)))
         }
-        _ => (drawn.to_string(), None),
+        _ => (shown.spaced().0, None),
     };
     let body = body.trim().to_string();
     if body.is_empty() {
@@ -260,9 +264,14 @@ mod tests {
     // library code, where a panic would take the reader's window with it.
     #![allow(clippy::unwrap_used, clippy::expect_used)]
     use super::*;
+    use crate::session::Pointing;
     use girsa_corpus::segment::Ordinal;
 
     const LINE: &str = "יתגבר כארי לעמוד בבוקר לעבודת בוראו";
+
+    fn shown(text: &str) -> Shown {
+        Shown::of(text, Pointing::Plain)
+    }
 
     fn at() -> SegmentId {
         SegmentId::new(
@@ -354,7 +363,7 @@ mod tests {
     fn clipping_highlighted_words_notes_the_words_and_keeps_them_lit() {
         let mut shelf = shelf("girsa-notes-clip-words");
         // LINE: יתגבר כארי לעמוד בבוקר לעבודת בוראו — `כארי` is chars 6..10.
-        let note = clip_here(&mut shelf, &at(), LINE, Some((6, 10)), "me").expect("clips");
+        let note = clip_here(&mut shelf, &at(), &shown(LINE), Some((6, 10)), "me").expect("clips");
         assert_eq!(note.on, vec![at()]);
         assert_eq!(note.title, "כארי");
         assert_eq!(note.paras().len(), 1);
@@ -373,14 +382,14 @@ mod tests {
         );
 
         // A second clip of the same words is the same mark, not a second one.
-        clip_here(&mut shelf, &at(), LINE, Some((6, 10)), "me").expect("clips again");
+        clip_here(&mut shelf, &at(), &shown(LINE), Some((6, 10)), "me").expect("clips again");
         assert_eq!(shelf.marks().on(&Standing::just(at())).len(), 1);
     }
 
     #[test]
     fn clipping_with_nothing_highlighted_clips_the_whole_line() {
         let mut shelf = shelf("girsa-notes-clip-line");
-        let note = clip_here(&mut shelf, &at(), LINE, None, "me").expect("clips the line");
+        let note = clip_here(&mut shelf, &at(), &shown(LINE), None, "me").expect("clips the line");
         assert_eq!(note.on, vec![at()]);
         assert!(note.title.starts_with("יתגבר כארי"));
         assert_eq!(note.paras()[0].text, LINE);
@@ -388,16 +397,29 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_line_clipped_across_a_break_is_not_glued_together() {
+        let mut shelf = shelf("girsa-notes-clip-break");
+        // A line the pane drew with a `<br>` between the two words:
+        // `Shown::text` has no character for it, so the whole-line clip used
+        // to write `ראשוןשני` into the note.
+        let line = shown("ראשון<br>שני");
+        assert_eq!(line.text(), "ראשוןשני");
+        let note = clip_here(&mut shelf, &at(), &line, None, "me").expect("clips the line");
+        assert_eq!(note.paras()[0].text, "ראשון שני");
+        assert_eq!(note.title, "ראשון שני");
+    }
+
+    #[test]
     fn a_clip_with_no_words_is_refused_and_writes_nothing() {
         let mut shelf = shelf("girsa-notes-clip-empty");
         // A blank selection and a blank line both hold no words.
-        assert!(clip_here(&mut shelf, &at(), LINE, Some((5, 6)), "me").is_err());
-        assert!(clip_here(&mut shelf, &at(), "   ", None, "me").is_err());
+        assert!(clip_here(&mut shelf, &at(), &shown(LINE), Some((5, 6)), "me").is_err());
+        assert!(clip_here(&mut shelf, &at(), &shown("   "), None, "me").is_err());
         // A span past the end of the line is refused rather than clipped short.
-        assert!(clip_here(&mut shelf, &at(), LINE, Some((0, 900)), "me").is_err());
+        assert!(clip_here(&mut shelf, &at(), &shown(LINE), Some((0, 900)), "me").is_err());
         // An empty span is the whole-line case, which is not an error.
-        assert!(clip_here(&mut shelf, &at(), LINE, Some((6, 6)), "me").is_ok());
-        assert!(clip_here(&mut shelf, &at(), "   ", None, "me").is_err());
+        assert!(clip_here(&mut shelf, &at(), &shown(LINE), Some((6, 6)), "me").is_ok());
+        assert!(clip_here(&mut shelf, &at(), &shown("   "), None, "me").is_err());
         assert_eq!(shelf.notes().all().count(), 1);
         assert_eq!(shelf.marks().on(&Standing::just(at())).len(), 0);
     }
