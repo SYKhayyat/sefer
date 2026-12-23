@@ -59,7 +59,15 @@ impl Lexicon {
     #[must_use]
     pub fn from_tsv(tsv: &str) -> Self {
         let mut lexicon = Self::default();
-        let mut index_of: BTreeMap<String, usize> = BTreeMap::new();
+        // For each slug: its work row and how canonical that row is. A row with
+        // the title columns filled in beats one that fell back to the variant
+        // and the slug; a row whose variant is one of the titles it carries
+        // beats an alias row; and a longer title beats a shorter abbreviation.
+        // The generated lexicon repeats the canonical titles on every row, so
+        // this only decides anything for a hand-written or damaged file — which
+        // is exactly where first-seen used to turn a short variant into the
+        // work's title.
+        let mut index_of: BTreeMap<String, (usize, (u8, u8, usize))> = BTreeMap::new();
 
         for line in tsv.lines() {
             if line.starts_with('#') || line.trim().is_empty() {
@@ -69,20 +77,44 @@ impl Lexicon {
             let (Some(variant), Some(slug)) = (fields.next(), fields.next()) else {
                 continue;
             };
-            let he_title = fields.next().unwrap_or(variant);
-            let en_title = fields.next().unwrap_or(slug);
             if variant.trim().is_empty() || slug.trim().is_empty() {
                 continue;
             }
+            let he_field = fields.next().filter(|field| !field.trim().is_empty());
+            let en_field = fields.next().filter(|field| !field.trim().is_empty());
+            let he_title = he_field.unwrap_or(variant);
+            let en_title = en_field.unwrap_or(slug);
+            let rank = (
+                u8::from(he_field.is_some()) + u8::from(en_field.is_some()),
+                u8::from(
+                    he_field.is_some_and(|he| variant.trim() == he.trim())
+                        || en_field.is_some_and(|en| variant.trim() == en.trim()),
+                ),
+                he_title.chars().count() + en_title.chars().count(),
+            );
 
-            let index = *index_of.entry(slug.to_string()).or_insert_with(|| {
-                lexicon.works.push(Work {
-                    slug: slug.to_string(),
-                    he_title: he_title.to_string(),
-                    en_title: en_title.to_string(),
-                });
-                lexicon.works.len() - 1
-            });
+            let index = match index_of.get(slug).copied() {
+                Some((index, old)) => {
+                    if rank > old {
+                        if let Some(work) = lexicon.works.get_mut(index) {
+                            work.he_title = he_title.to_string();
+                            work.en_title = en_title.to_string();
+                        }
+                        index_of.insert(slug.to_string(), (index, rank));
+                    }
+                    index
+                }
+                None => {
+                    lexicon.works.push(Work {
+                        slug: slug.to_string(),
+                        he_title: he_title.to_string(),
+                        en_title: en_title.to_string(),
+                    });
+                    let index = lexicon.works.len() - 1;
+                    index_of.insert(slug.to_string(), (index, rank));
+                    index
+                }
+            };
 
             lexicon.insert(variant, index);
         }
@@ -207,5 +239,21 @@ mod tests {
             "ברכות\tbavli/berakhot\nrubbish-with-no-tab\n\t\nשבת\tbavli/shabbat\n",
         );
         assert_eq!(lex.len(), 2);
+    }
+
+    #[test]
+    fn a_short_variant_row_does_not_become_the_work_s_title() {
+        // A row that carries only a variant and a slug falls back to the
+        // variant as the Hebrew title and the slug as the English one. When a
+        // canonical row for the same slug follows, its titles win instead of
+        // the first-seen short variant's.
+        let lex = Lexicon::from_tsv(
+            "שו\"ע או\"ח\tshulchan-arukh/orach-chayim\n\
+             שולחן ערוך, אורח חיים\tshulchan-arukh/orach-chayim\tשולחן ערוך, אורח חיים\tShulchan Arukh, Orach Chayim\n",
+        );
+        let found = lex.lookup("שו\"ע או\"ח");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].he_title, "שולחן ערוך, אורח חיים");
+        assert_eq!(found[0].en_title, "Shulchan Arukh, Orach Chayim");
     }
 }
