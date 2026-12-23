@@ -391,7 +391,12 @@ pub fn catalogue(writable: bool) -> Value {
     characters of the `counting` text `read` gives. A mekor no link stands behind is \
     not listed. A place with `moved` set is no longer at the address the words spell, \
     and its row says where it is now. `quoted_read` is false where the corpus has no \
-    lexicon to read the words with.",
+    lexicon to read the words with. Each row's `class` is what kind of book speaks at \
+    its far end, read off the work's own taxonomy (`mefarshim`, `targum`, `tanakh`, \
+    `mishnah`, `tosefta`, `talmud`, `midrash`, `halacha`, `responsa`, `kabbalah`, \
+    `chasidut`, `machshava`, `mussar`, `siddur`, `other`), and `classes` groups the \
+    whole answer that way — each class with its count and the sefarim inside it with \
+    theirs — before `limit` cuts the rows.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1619,6 +1624,12 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         "total": touching.links.len(),
         "showing": shown.len(),
         "not_shown": touching.links.len().saturating_sub(shown.len()),
+        // D2, E3: what kinds of sefer speak on this line and who inside each
+        // class — counted over every row, not only the ones `limit` let
+        // through, so a capped list still says what the whole panel holds. The
+        // third level is the rows themselves, each with its `address` and its
+        // quoted words one `read` away.
+        "classes": girsa_app::links::by_class(&touching.links),
         // A sidebar quietly short of half its links reads as a sefer nobody
         // comments on. So does a tool result.
         "incoming_half_unknown": touching.incoming_unknown,

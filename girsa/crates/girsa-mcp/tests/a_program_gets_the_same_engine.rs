@@ -686,6 +686,33 @@ fn a_link_that_only_says_connected_somehow_says_so_on_the_row() {
         declared,
         "the Rambam's edge on this mishnah was oriented by declaration"
     );
+    // D2, E3: the first two levels of the drilldown — each corpus class with
+    // its count, and the sefarim inside it with theirs — counted over the
+    // whole answer and adding up to it.
+    let classes = touching["classes"].as_array().expect("classes");
+    assert!(
+        !classes.is_empty(),
+        "the link answer names the classes speaking on this line"
+    );
+    let mut counted = 0_u64;
+    for class in classes {
+        assert!(class["class"].is_string());
+        let links = class["links"].as_u64().expect("a class is counted");
+        counted += links;
+        let sefarim = class["sefarim"]
+            .as_array()
+            .expect("a class lists its sefarim");
+        let inside: u64 = sefarim
+            .iter()
+            .map(|sefer| sefer["links"].as_u64().unwrap_or(0))
+            .sum();
+        assert_eq!(inside, links, "a class is the sum of its sefarim");
+    }
+    assert_eq!(
+        counted,
+        touching["total"].as_u64().expect("a total"),
+        "the class counts add up to the whole answer"
+    );
     assert_eq!(
         touching["incoming_half_unknown"],
         json!(false),
