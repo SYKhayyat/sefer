@@ -1442,3 +1442,276 @@ fn a_bundle_without_its_provenance_is_refused_before_anything_is_used() {
         "a step was run for an archive that was refused:\n{said}"
     );
 }
+
+/// The same seforim as `the_older_archive`, in an archive that is not the same
+/// bytes: the entries in the other order, so the archive's sha256 is another
+/// one while every file it unpacks to is the same file.
+fn the_older_archive_repackaged() -> Vec<u8> {
+    let mut entries = vec![
+        entry("first.txt", "as it was"),
+        entry("only-in-the-older-one.txt", "taken out since"),
+    ];
+    entries.reverse();
+    zip(&entries)
+}
+
+/// The logical content hash the tool recorded for the tree, as it writes it.
+fn recorded_content(place: &Place) -> String {
+    let record = fs::read_to_string(place.libraries().join("otzaria_latest.done")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&record).unwrap();
+    parsed["content"]["sha256"]
+        .as_str()
+        .expect("the tree's record names its content hash")
+        .to_string()
+}
+
+/// #21: the hash that says what is here is the hash of the tree, not only the
+/// archive it once came in. A sefer changed after the unpacking is a library
+/// that is not the one the record names, and nothing is built from it.
+#[test]
+fn a_library_changed_after_it_was_unpacked_is_refused_and_told_why() {
+    let place = Place::new("content-changed");
+    place.arrives(&the_older_archive());
+    place.built();
+    place.ran();
+    let before = place.reads();
+    let content = recorded_content(&place);
+
+    // One sefer, changed by hand after the unpacking.
+    fs::write(
+        place.tree().join(SEFORIM).join("first.txt"),
+        "altered since",
+    )
+    .unwrap();
+
+    let out = place.build(&[]);
+    let said = said(&out);
+
+    assert!(
+        !out.status.success(),
+        "a tree that is not the content its record names was built from:\n{said}"
+    );
+    assert!(
+        said.contains("is not the library that was unpacked into it"),
+        "the refusal does not say what happened:\n{said}"
+    );
+    assert!(
+        said.contains(&content),
+        "the refusal does not name the content hash the record expected:\n{said}"
+    );
+    assert!(
+        said.contains("on disk:") && said.contains("content sha256"),
+        "the refusal does not name the content hash that is there:\n{said}"
+    );
+    assert!(
+        place.ran().is_empty(),
+        "a step was run over a tree that was refused:\n{said}"
+    );
+    assert_eq!(
+        place.reads(),
+        before,
+        "the shelf reads differently after the refusal:\n{said}"
+    );
+
+    // And the plan refuses the same thing without writing anything: a plan
+    // that promises to build from what a run would refuse is not a plan.
+    let out = place.build(&["--dry-run"]);
+    let plan = said(&out);
+    assert!(
+        !out.status.success() && plan.contains("is not the library that was unpacked into it"),
+        "the plan offered to build from a tree a run would refuse:\n{plan}"
+    );
+}
+
+/// #21's *delta*: the release publishes no patch to apply, so what changed
+/// between the library that stood and the one replacing it is written beside
+/// the libraries folder, file by file, with the sha256 on each side.
+#[test]
+fn an_update_writes_a_delta_naming_each_added_changed_and_removed_sefer() {
+    let place = Place::new("delta");
+    place.arrives(&the_older_archive());
+    place.built();
+    place.ran();
+    let older_content = recorded_content(&place);
+
+    let newer_archive = the_newer_archive();
+    let newer_archive_sha = place.arrives(&newer_archive);
+    let said = place.built();
+
+    assert!(
+        said.contains("the delta from the library that stood: 1 added, 1 changed, 1 removed"),
+        "the run does not say what the update changed:\n{said}"
+    );
+
+    let delta_path = place.libraries().join("otzaria_latest.delta.json");
+    let delta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&delta_path).unwrap()).unwrap();
+    assert_eq!(delta["counts"]["added"], 1, "{delta}");
+    assert_eq!(delta["counts"]["changed"], 1, "{delta}");
+    assert_eq!(delta["counts"]["removed"], 1, "{delta}");
+    assert_eq!(delta["counts"]["unchanged"], 0, "{delta}");
+
+    let added = &delta["added"][0];
+    assert!(
+        added["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("only-in-the-newer-one.txt")
+            && added["sha256"]
+                .as_str()
+                .is_some_and(|hash| hash.len() == 64),
+        "the added sefer is not named with its sha256:\n{delta}"
+    );
+    let removed = &delta["removed"][0];
+    assert!(
+        removed["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("only-in-the-older-one.txt"),
+        "the removed sefer is not named:\n{delta}"
+    );
+    let changed = &delta["changed"][0];
+    assert!(
+        changed["path"].as_str().unwrap().ends_with("first.txt"),
+        "the changed sefer is not named:\n{delta}"
+    );
+    assert_ne!(
+        changed["sha256"], changed["before"],
+        "the changed sefer does not carry both its hashes:\n{delta}"
+    );
+
+    let newer_content = recorded_content(&place);
+    assert_eq!(
+        delta["from"]["content"].as_str(),
+        Some(older_content.as_str()),
+        "{delta}"
+    );
+    assert_eq!(
+        delta["to"]["content"].as_str(),
+        Some(newer_content.as_str()),
+        "{delta}"
+    );
+    assert_eq!(
+        delta["to"]["archive"].as_str(),
+        Some(newer_archive_sha.as_str()),
+        "{delta}"
+    );
+}
+
+/// A release that republishes the same seforim under a new archive is another
+/// archive and the same content: the step markers name the content hash, so no
+/// step runs again for seforim that did not change.
+#[test]
+fn a_repackaged_archive_with_the_same_seforim_runs_no_step_again() {
+    let place = Place::new("repackaged");
+    let older = place.arrives(&the_older_archive());
+    place.built();
+    place.ran();
+    let content = recorded_content(&place);
+
+    let repackaged = the_older_archive_repackaged();
+    let repackaged_sha = place.arrives(&repackaged);
+    assert_ne!(
+        repackaged_sha, older,
+        "the fixture's repackaged archive is the same bytes as the first"
+    );
+
+    let said = place.built();
+
+    assert!(
+        said.contains("0 added, 0 changed, 0 removed, 2 unchanged"),
+        "it does not say the seforim are the same:\n{said}"
+    );
+    assert!(
+        place.ran().is_empty(),
+        "a step was run again for seforim that did not change:\n{said}"
+    );
+    assert_eq!(
+        place.sefer("first.txt").as_deref(),
+        Some("as it was"),
+        "{said}"
+    );
+    assert_eq!(
+        place.sefer("only-in-the-older-one.txt").as_deref(),
+        Some("taken out since"),
+        "{said}"
+    );
+    assert_eq!(
+        recorded_content(&place),
+        content,
+        "the content hash changed while the seforim did not:\n{said}"
+    );
+    let record = fs::read_to_string(place.libraries().join("otzaria_latest.done")).unwrap();
+    assert!(
+        record.contains(&repackaged_sha),
+        "the tree's record is not of the archive it was unpacked from:\n{record}"
+    );
+}
+
+/// The extractor's exit code is not a check of what it wrote: the tree is held
+/// to the archive's own central directory, every file with its length and its
+/// CRC32, before it can take the library's name.
+#[test]
+fn the_tree_the_extractor_wrote_is_held_to_the_archives_own_manifest() {
+    let place = Place::new("extracted");
+    let archive = place.dir.join("an-archive.zip");
+    fs::write(&archive, the_older_archive()).unwrap();
+    let tree = place.dir.join("extracted-tree");
+    fs::create_dir_all(tree.join(SEFORIM)).unwrap();
+    fs::write(tree.join(SEFORIM).join("first.txt"), "as it was").unwrap();
+    fs::write(
+        tree.join(SEFORIM).join("only-in-the-older-one.txt"),
+        "taken out since",
+    )
+    .unwrap();
+
+    let script = r#"
+import { pathToFileURL } from "node:url";
+const { verifyUnpacked } = await import(pathToFileURL(process.env.GIRSA_SHELF_TOOL).href);
+try {
+  const checked = await verifyUnpacked(process.env.GIRSA_ARCHIVE, process.env.GIRSA_TREE);
+  process.stdout.write(`CHECKED ${checked}\n`);
+} catch (error) {
+  process.stdout.write(`REFUSED: ${error.message}\n`);
+}
+"#;
+    let check = |tree: &Path| {
+        let out = Command::new("node")
+            .arg("--input-type=module")
+            .arg("-e")
+            .arg(script)
+            .env("GIRSA_SHELF_TOOL", repo().join("tools/build-a-shelf.mjs"))
+            .env("GIRSA_ARCHIVE", &archive)
+            .env("GIRSA_TREE", tree)
+            .output()
+            .expect("node runs the check");
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let good = check(&tree);
+    assert!(
+        good.contains("CHECKED 2"),
+        "a tree that is the archive's was refused:\n{good}"
+    );
+
+    // Same length, one byte different: a check of lengths alone lets it past,
+    // and the file is not what the archive holds.
+    fs::write(tree.join(SEFORIM).join("first.txt"), "as it waS").unwrap();
+    let altered = check(&tree);
+    assert!(
+        altered.contains("REFUSED:") && altered.contains("first.txt"),
+        "an altered file was taken for the archive's:\n{altered}"
+    );
+
+    fs::write(tree.join(SEFORIM).join("first.txt"), "as it was").unwrap();
+    fs::remove_file(tree.join(SEFORIM).join("only-in-the-older-one.txt")).unwrap();
+    let missing = check(&tree);
+    assert!(
+        missing.contains("REFUSED:") && missing.contains("only-in-the-older-one.txt"),
+        "a missing file was taken for the archive's:\n{missing}"
+    );
+}
