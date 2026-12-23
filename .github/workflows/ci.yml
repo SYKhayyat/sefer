@@ -1169,7 +1169,14 @@ jobs:
   dependents:
     name: sefer-crates dependents
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Three workspaces built from cold, twice each (build, then test). Debug info
+    # is what filled the runner's disk (the linker died with a bus error) and
+    # nothing here reads it.
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
