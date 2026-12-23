@@ -328,6 +328,15 @@ export class TocView {
       void this.drawList();
       return;
     }
+    // **A different sefer is a different table.** The entries in hand and the
+    // daf grid drawn from them belonged to the sefer this panel was showing a
+    // moment ago, and a fetch below that fails would otherwise leave them
+    // standing under the new sefer's name. Cleared before the ask, because the
+    // answer may never come.
+    if (changed) {
+      this.entries = [];
+      this.drawDaf();
+    }
     this.note.textContent = say("tocReading");
     this.fill.textContent = "";
     this.renderedAt = null;

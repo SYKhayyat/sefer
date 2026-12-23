@@ -11,7 +11,9 @@
 // filter that matches the wrong field shows an empty column on a sefer that
 // names nothing.
 
-import { check } from "./harness.mjs";
+import { readFileSync } from "node:fs";
+
+import { check, ok } from "./harness.mjs";
 import {
   buildRow,
   dafGrid,
@@ -188,6 +190,25 @@ export function run() {
     true,
   );
 
+  // --- a failed fetch for another sefer leaves nothing of the old one -------
+  //
+  // `show()` cleared the drawn list when the slug changed but kept `entries`
+  // and the daf grid built from them, so a contents fetch that failed for a
+  // different sefer left the previous sefer's entries and daf box on screen.
+  const source = readFileSync(new URL("../src/tocview.ts", import.meta.url), "utf8");
+  const showAt = source.indexOf("async show(slug: string | null, line: number)");
+  const showEnd = source.indexOf("moved(slug: string | null, line: number)", showAt);
+  const show = showAt >= 0 && showEnd > showAt ? source.slice(showAt, showEnd) : "";
+  ok("tocview's show is where this guard looks", show.length > 0);
+  const clears = /if \(changed\) \{[\s\S]*?this\.entries = \[\];[\s\S]*?this\.drawDaf\(\);[\s\S]*?\}/.test(
+    show,
+  );
+  ok("a changed sefer clears the previous entries and its daf grid", clears);
+  check(
+    "and it clears them before the contents are asked for",
+    clears && show.indexOf("this.entries = [];") < show.indexOf("api.seferContents(slug)"),
+    true,
+  );
 }
 
 /** A document that counts what a browser would have to do for real. */
