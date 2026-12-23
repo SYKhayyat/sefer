@@ -250,6 +250,16 @@ impl Repairs {
         self.by_edge.is_empty()
     }
 
+    /// Whether you have said anything at all about the edge filed under this
+    /// name. Asked by the parallel detector before it rewrites a shard: a
+    /// machine-found row the reader has judged, retyped, reanchored or pinned
+    /// is kept exactly as it was, so re-running the detector does not undo
+    /// the reader's word.
+    #[must_use]
+    pub fn says_anything_about(&self, edge: &str) -> bool {
+        !self.by_edge.is_empty() && self.by_edge.contains_key(edge)
+    }
+
     /// What you have said about one edge.
     #[must_use]
     pub fn about(&self, edge: &Edge) -> &[Record] {
@@ -830,7 +840,11 @@ impl Repaired {
     /// does — and a rejected one never is.
     #[must_use]
     pub fn is_curated(&self) -> bool {
-        !self.rejected && (self.confirmed || self.mine || self.edge.edge_type.is_asserted())
+        !self.rejected
+            && (self.confirmed
+                || self.mine
+                || (self.edge.edge_type.is_asserted()
+                    && self.edge.method != Method::MachineFound))
     }
 }
 

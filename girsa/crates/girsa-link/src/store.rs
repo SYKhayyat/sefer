@@ -237,11 +237,10 @@ pub(crate) fn edge_of(line: &str) -> Option<Edge> {
             .as_deref()
             .and_then(crate::touching::type_named)
             .unwrap_or_else(|| EdgeType::from_sefaria(&row.label)),
-        method: if row.method == Method::OtzariaSeed.as_str() {
-            Method::OtzariaSeed
-        } else {
-            Method::SefariaSeed
-        },
+        // An unknown word falls back to the one method every older row used,
+        // but a known method keeps its identity — including `machine-found`,
+        // which must read back as what it is rather than as a shipped seed.
+        method: Method::named(&row.method).unwrap_or(Method::SefariaSeed),
         direction: crate::Direction::parse(row.direction.as_deref()),
         source_label: row.label,
     })
@@ -770,5 +769,22 @@ mod tests {
         assert_eq!(back[0].source_label, "");
         assert_eq!(back[0].edge_type, EdgeType::References);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_machine_found_row_reads_back_as_machine_found() {
+        // Before this, `edge_of` knew only `otzaria-seed` and treated every
+        // other word as `sefaria-seed`, which would have silently turned an
+        // algorithm's claim into a citation-addressed seed.
+        let mut edge = edge();
+        edge.method = Method::MachineFound;
+        edge.edge_type = EdgeType::ParallelTo;
+        edge.source_label = String::new();
+        let line = serde_json::to_string(&Row::of(&edge)).expect("serialises");
+        assert!(line.contains("\"method\":\"machine-found\""), "{line}");
+        assert!(line.contains("\"type\":\"parallel-to\""), "{line}");
+        let back = edge_of(&line).expect("reads back");
+        assert_eq!(back.method, Method::MachineFound);
+        assert_eq!(back.edge_type, EdgeType::ParallelTo);
     }
 }
