@@ -120,7 +120,9 @@ pub fn catalogue(writable: bool) -> Value {
     computed — nothing is applied. Pass mode='smart' to let the engine widen, and \
     it will tell you that it did. Pass mode='mistyped' when a word may be \
     misspelled: one letter a word is forgiven — one that sounds like another, or \
-    two the wrong way round — and the note says how many hits that added.",
+    two the wrong way round — and the note says how many hits that added. Pass \
+    `folder` to look in one of your folders only, the same narrowing the window's \
+    scope panel makes: `scope` on the answer says where the search looked.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -131,6 +133,12 @@ pub fn catalogue(writable: bool) -> Value {
                         "description": "Default torat-emet: literal, nothing expanded or guessed."
                     },
                     "sefer": {"type": "string", "description": "A work slug, to search inside one sefer."},
+                    "folder": {
+                        "type": "string",
+                        "description": "One of your folders, by name: search only the seforim it names \
+    (a place counts as its sefer, a saved query is not a sefer, and a slug not on the shelf is \
+    left out). The same narrowing the window's scope panel makes; `scope` on the answer repeats it."
+                    },
                     "tag": {
                         "type": "string",
                         "description": "One of your own tags, to search only what you tagged with it.     Corpus seforim carry no tags; this narrows to your notes."
@@ -432,7 +440,15 @@ pub fn catalogue(writable: bool) -> Value {
     characters of the `counting` text `read` gives. A mekor no link stands behind is \
     not listed. A place with `moved` set is no longer at the address the words spell, \
     and its row says where it is now. `quoted_read` is false where the corpus has no \
-    lexicon to read the words with.",
+    lexicon to read the words with. Each row's `class` is what kind of book speaks at \
+    its far end, read off the work's own taxonomy (`mefarshim`, `targum`, `tanakh`, \
+    `mishnah`, `tosefta`, `talmud`, `midrash`, `halacha`, `responsa`, `kabbalah`, \
+    `chasidut`, `machshava`, `mussar`, `siddur`, `other`), and `classes` groups the \
+    whole answer that way — each class with its count and the sefarim inside it with \
+    theirs — before `limit` cuts the rows. `pinned` is the commentary you pinned \
+    first for this base sefer, if any: its rows come first here as they do in the \
+    window, because the pin is a preference in your own layer and changes order, \
+    never inclusion.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1076,6 +1092,33 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
         }
     }
 
+    // Scope the search to one of the reader's folders (F4, G5): *search this
+    // folder*, through the same engine rule the window's scope panel uses
+    // (`Scope::with_folder`). A folder that is not there, or that names no
+    // sefer on the shelf, is refused by name — never searched over the whole
+    // shelf with nothing said.
+    if let Some(name) = args.get("folder").and_then(Value::as_str) {
+        let folder = server
+            .shelf
+            .collections()
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("no such folder: {name}"))?;
+        let title = if folder.title.trim().is_empty() {
+            folder.name.clone()
+        } else {
+            folder.title.clone()
+        };
+        let scope = chips
+            .scope
+            .clone()
+            .with_folder(&folder, &title, true, |slug| {
+                server.shelf.work(slug).is_some()
+            })
+            .ok_or_else(|| format!("folder {name} has no seforim on the shelf"))?;
+        chips.scope = scope;
+    }
+
     let paging = Paging {
         from: 0,
         size: limit,
@@ -1118,6 +1161,9 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
                     _ => "regex",
                 },
                 "searched_for": results.header,
+                // F4: where the search looked, said on the answer as it is on
+                // the window's scope chip. Empty when the whole shelf was in.
+                "scope": chips.scope.describe(),
                 "total": results.total,
                 "showing": hits.len(),
                 "not_shown": results.total.saturating_sub(hits.len()),
@@ -1156,6 +1202,7 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
         }
         Answer::Cited(landing) => Ok(json!({
             "mode": "citation",
+            "scope": chips.scope.describe(),
             "typed": landing.typed,
             "places": landing.places.iter().map(|place| named(server, &place.run.first)).collect::<Vec<Value>>(),
         })),
@@ -1642,6 +1689,9 @@ fn link_row(server: &Server, link: &girsa_app::links::Link) -> Value {
         row["address"] = json!("");
     }
     row["type"] = json!(link.repaired.edge.edge_type.as_str());
+    // What kind of book speaks at this end (D2, E3), read off the work's
+    // own taxonomy — the same value the window's panel groups by.
+    row["class"] = json!(link.class);
     row["the_corpus_said"] = json!(link.repaired.edge.source_label);
     row["asserts_something"] = json!(link.repaired.edge.edge_type.is_asserted());
     row["outgoing"] = json!(link.outgoing);
@@ -1660,7 +1710,23 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         .sefer(id.work())
         .map_err(|e| format!("{} will not open: {e}", id.work()))?;
     let at = sefer.standing(&id);
-    let touching = girsa_app::links::touching(&server.shelf, server.shelf.repairs(), &at);
+    let mut touching = girsa_app::links::touching(&server.shelf, server.shelf.repairs(), &at);
+    // The commentary the reader pinned first for this base sefer comes first
+    // here too (D4). The pin is a preference in their own layer
+    // (`personal/pinned.json`), and a program asking the same engine is
+    // entitled to the order the window shows — it changes order and never
+    // inclusion, so a row the lens or the corpus dropped is not brought back.
+    let (pinned, why) = girsa_app::pinned::Pinned::load(&server.personal);
+    if let Some(said) = &why {
+        eprintln!("{said}");
+    }
+    let first = pinned
+        .at(id.work())
+        .filter(|work| server.shelf.work(work).is_some())
+        .map(str::to_string);
+    touching.links = girsa_app::pinned::pinned_first(&pinned, id.work(), touching.links, |link| {
+        first.as_deref() == Some(link.work.as_str())
+    });
     let shown: Vec<Value> = touching
         .links
         .iter()
@@ -1707,6 +1773,16 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         "total": touching.links.len(),
         "showing": shown.len(),
         "not_shown": touching.links.len().saturating_sub(shown.len()),
+        // The commentary pinned first for this base sefer, if any (D4): the
+        // same name the window's star lights, and the row it moved to the top.
+        "pinned": first,
+        "pinned_read": why.is_none(),
+        // D2, E3: what kinds of sefer speak on this line and who inside each
+        // class — counted over every row, not only the ones `limit` let
+        // through, so a capped list still says what the whole panel holds. The
+        // third level is the rows themselves, each with its `address` and its
+        // quoted words one `read` away.
+        "classes": girsa_app::links::by_class(&touching.links),
         // A sidebar quietly short of half its links reads as a sefer nobody
         // comments on. So does a tool result.
         "incoming_half_unknown": touching.incoming_unknown,

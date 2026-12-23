@@ -54,6 +54,19 @@ pub struct Link {
     /// The same sefer's other name, so the window can print whichever the reader
     /// asked for (W41) without going back to the shelf per row.
     pub en_title: String,
+    /// What kind of book speaks at the other end (D2, E3).
+    ///
+    /// Read off the work's own taxonomy — [`girsa_corpus::taxonomy::class_of`]
+    /// — and never stored on an edge or tagged per link: a link says *how* two
+    /// places are joined (`EdgeType`), and this says *what kind of sefer* the
+    /// far end is, which is a fact about the sefer and the same on every edge
+    /// that lands in it. A far end the shelf does not know is `other`.
+    ///
+    /// It is carried here rather than worked out by each caller because every
+    /// surface that lists links asks the same question — the window's panel,
+    /// the MCP `links` tool — and two places asking the shelf separately is how
+    /// two answers to it get invented.
+    pub class: &'static str,
     pub address: String,
     /// Which words of **the segment you are standing on** this link is about
     /// (spec.md §8.4, W24), as characters of the text the pane drew.
@@ -501,6 +514,7 @@ fn link(shelf: &Shelf, far: &mut FarEnds, repaired: Repaired, outgoing: bool) ->
     let named = shelf.work(&work);
     let he_title = named.map_or_else(|| work.clone(), |w| w.he_title.clone());
     let en_title = named.map_or_else(|| work.clone(), |w| w.en_title.clone());
+    let class = named.map_or("other", girsa_corpus::taxonomy::class_of);
     Link {
         // **Through the one formatter**, like the margin of a line and like a
         // chain hop. This was `SegmentId::address()` — the id's own spelling of
@@ -534,12 +548,95 @@ fn link(shelf: &Shelf, far: &mut FarEnds, repaired: Repaired, outgoing: bool) ->
         work,
         he_title,
         en_title,
+        class,
         outgoing,
         repaired,
         span: None,
         gone,
         lost: false,
     }
+}
+
+/// One sefer's share of one corpus class (D2).
+///
+/// The second level of the drilldown: *which seforim in this class speak on
+/// this line, and how many times each*.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SeferInClass {
+    pub work: String,
+    /// The sefer's Hebrew title, as the shelf has it — the name the MCP answers
+    /// use for a sefer; a surface with a language picks its own name for the
+    /// row it draws from `Link::he_title`/`Link::en_title`.
+    pub title: String,
+    pub links: usize,
+}
+
+/// One corpus class and the sefarim speaking in it, with counts (D2, E3).
+///
+/// The first level of the drilldown: *what kinds of sefer are talking about
+/// this line, and how much does each kind say*. The third level is the link
+/// rows themselves, whose words are [`crate::link_words`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ClassGroup {
+    /// One of [`girsa_corpus::taxonomy::CLASSES`].
+    pub class: &'static str,
+    /// How many link rows the whole class holds.
+    pub links: usize,
+    /// The seforim inside the class, in the order they first spoke.
+    pub sefarim: Vec<SeferInClass>,
+}
+
+/// The links grouped the way the panel drills: class first, then sefer, with
+/// counts (D2, E3).
+///
+/// Classes come in the deliberate order of [`girsa_corpus::taxonomy::CLASSES`]
+/// — commentaries, targumim, the canonical kinds in the order a reader learns
+/// them, `other` last — and a class with no rows is not returned. Inside a
+/// class the seforim keep the order they first appeared in, so the caller's
+/// own ordering (the lens, the pin) is what decides who speaks first.
+///
+/// The grouping is over the rows the caller already filtered, so a lens that
+/// keeps one kind of claim is counted as what it let through, not as what was
+/// there before it.
+#[must_use]
+pub fn by_class(links: &[Link]) -> Vec<ClassGroup> {
+    let mut groups: Vec<ClassGroup> = Vec::new();
+    for link in links {
+        let found = groups.iter().position(|group| group.class == link.class);
+        let at = match found {
+            Some(at) => at,
+            None => {
+                groups.push(ClassGroup {
+                    class: link.class,
+                    links: 0,
+                    sefarim: Vec::new(),
+                });
+                groups.len() - 1
+            }
+        };
+        let group = &mut groups[at];
+        group.links += 1;
+        let seen = group
+            .sefarim
+            .iter()
+            .position(|sefer| sefer.work == link.work);
+        match seen {
+            Some(sefer) => group.sefarim[sefer].links += 1,
+            None => group.sefarim.push(SeferInClass {
+                work: link.work.clone(),
+                title: link.he_title.clone(),
+                links: 1,
+            }),
+        }
+    }
+    let rank = |class: &str| {
+        girsa_corpus::taxonomy::CLASSES
+            .iter()
+            .position(|known| *known == class)
+            .unwrap_or(girsa_corpus::taxonomy::CLASSES.len())
+    };
+    groups.sort_by_key(|group| rank(group.class));
+    groups
 }
 
 /// One kind of link, and what a reader is shown for it.
@@ -631,6 +728,140 @@ mod tests {
             commentary_first(&EdgeType::ParallelTo),
             commentary_first(&EdgeType::References)
         );
+    }
+
+    /// A work with the categories the corpus would file it under.
+    fn classed(slug: &str, categories: &[&str]) -> girsa_corpus::work::Work {
+        let mut work = crate::shelf::tests::work(slug);
+        work.categories = categories.iter().map(|c| (*c).to_string()).collect();
+        work
+    }
+
+    #[test]
+    fn a_link_carries_the_class_of_the_book_at_the_other_end() {
+        // D2, E3. The class is derived from the far work's own taxonomy and not
+        // stored on the edge: an edge says *how* two places are joined, and
+        // *what kind of sefer is speaking* is a fact about the sefer, the same
+        // on every edge that lands in it.
+        let mut rashi = classed(
+            "bavli/rashi-on-berakhot",
+            &["Talmud", "Bavli", "Rishonim on Talmud"],
+        );
+        rashi.commentary_on = vec![girsa_corpus::work::BaseText {
+            slug: "mishnah/berakhot".into(),
+            mapping: girsa_corpus::work::Mapping::ManyToOne,
+        }];
+        let shelf = crate::shelf::tests::shelf_of(
+            vec![
+                classed("mishnah/berakhot", &["Mishnah", "Seder Zeraim"]),
+                rashi,
+                classed("onkelos", &["Tanakh", "Targum"]),
+                classed(
+                    "shulchan-arukh/orach-chayim",
+                    &["Halakhah", "Shulchan Arukh"],
+                ),
+            ],
+            &crate::shelf::tests::scratch("girsa-links-class"),
+        );
+        let repairs = Repairs::nowhere();
+        let here = id("mishnah/berakhot", 1);
+        let class_of_edge_to = |work: &str| {
+            let edge = Edge {
+                from: Anchor::point(here.clone()),
+                to: Anchor::point(id(work, 1)),
+                edge_type: EdgeType::CommentsOn,
+                method: Method::SefariaSeed,
+                direction: girsa_link::Direction::NotRecorded,
+                source_label: "commentary".into(),
+            };
+            let repaired = repairs.apply(vec![edge]).remove(0);
+            link(&shelf, &mut FarEnds::default(), repaired, true).class
+        };
+        assert_eq!(class_of_edge_to("bavli/rashi-on-berakhot"), "mefarshim");
+        assert_eq!(class_of_edge_to("onkelos"), "targum");
+        assert_eq!(class_of_edge_to("shulchan-arukh/orach-chayim"), "halacha");
+        // An end the shelf has never heard of is `other`, not dropped and not
+        // guessed at.
+        assert_eq!(class_of_edge_to("nowhere/sefer"), "other");
+    }
+
+    #[test]
+    fn links_group_by_class_then_sefer_with_counts() {
+        // D2, E3. The drilldown: classes in the deliberate order with their
+        // counts, and inside each class the sefarim that speak with theirs.
+        let mut rashi = classed(
+            "bavli/rashi-on-berakhot",
+            &["Talmud", "Bavli", "Rishonim on Talmud"],
+        );
+        rashi.commentary_on = vec![girsa_corpus::work::BaseText {
+            slug: "mishnah/berakhot".into(),
+            mapping: girsa_corpus::work::Mapping::ManyToOne,
+        }];
+        let mut tosafot = classed(
+            "bavli/tosafot-on-berakhot",
+            &["Talmud", "Bavli", "Rishonim on Talmud"],
+        );
+        tosafot.commentary_on = vec![girsa_corpus::work::BaseText {
+            slug: "mishnah/berakhot".into(),
+            mapping: girsa_corpus::work::Mapping::ManyToOne,
+        }];
+        let shelf = crate::shelf::tests::shelf_of(
+            vec![
+                classed("mishnah/berakhot", &["Mishnah", "Seder Zeraim"]),
+                rashi,
+                tosafot,
+                classed("onkelos", &["Tanakh", "Targum"]),
+                classed(
+                    "shulchan-arukh/orach-chayim",
+                    &["Halakhah", "Shulchan Arukh"],
+                ),
+            ],
+            &crate::shelf::tests::scratch("girsa-links-by-class"),
+        );
+        let repairs = Repairs::nowhere();
+        let here = id("mishnah/berakhot", 1);
+        let one = |to: &str, kind: EdgeType| {
+            let edge = Edge {
+                from: Anchor::point(here.clone()),
+                to: Anchor::point(id(to, 1)),
+                edge_type: kind,
+                method: Method::SefariaSeed,
+                direction: girsa_link::Direction::NotRecorded,
+                source_label: "commentary".into(),
+            };
+            let repaired = repairs.apply(vec![edge]).remove(0);
+            link(&shelf, &mut FarEnds::default(), repaired, true)
+        };
+        let links = vec![
+            one("bavli/rashi-on-berakhot", EdgeType::CommentsOn),
+            one("bavli/tosafot-on-berakhot", EdgeType::CommentsOn),
+            one("bavli/rashi-on-berakhot", EdgeType::Quotes),
+            one("onkelos", EdgeType::Translates),
+            one("shulchan-arukh/orach-chayim", EdgeType::References),
+        ];
+        let grouped = by_class(&links);
+        assert_eq!(
+            grouped
+                .iter()
+                .map(|group| (group.class, group.links))
+                .collect::<Vec<_>>(),
+            [("mefarshim", 3), ("targum", 1), ("halacha", 1)]
+        );
+        assert_eq!(
+            grouped[0]
+                .sefarim
+                .iter()
+                .map(|sefer| (sefer.work.as_str(), sefer.links))
+                .collect::<Vec<_>>(),
+            [
+                ("bavli/rashi-on-berakhot", 2),
+                ("bavli/tosafot-on-berakhot", 1)
+            ]
+        );
+        assert_eq!(grouped[1].sefarim[0].work, "onkelos");
+        assert_eq!(grouped[1].sefarim[0].title, "onkelos");
+        // Nothing in, nothing out — not one empty class.
+        assert!(by_class(&[]).is_empty());
     }
 
     #[test]

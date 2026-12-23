@@ -2248,6 +2248,9 @@ export const api = {
   folders: () => call<FolderRow[]>(svc.folders()),
   folderEdit: (name: string, does: "put" | "take-out", member: string, title?: string) =>
     call<number>(svc.folder_edit({ name, does, member, title: title ?? null })),
+  /** Save a result set as one folder, whole set, one write, its own title (F5, G5). */
+  folderHold: (name: string, works: string[], title?: string) =>
+    call<number>(svc.folder_hold({ name, works, title: title ?? null })),
   folderForget: (name: string) => call<boolean>(svc.folder_forget({ name })),
 
   tags: () => call<TagRow[]>(svc.tags()),
@@ -3019,6 +3022,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "query_recall":
     case "query_forget":
     case "folder_edit":
+    case "folder_hold":
     case "folder_forget":
     case "export_layer":
       throw new Error(say("browserLayer"));

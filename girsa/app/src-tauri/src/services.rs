@@ -110,6 +110,7 @@ pub(crate) const SERVICES: &[Service] = &[
     crate::commands::questions::query_forget_service::SERVICE,
     crate::commands::questions::folders_service::SERVICE,
     crate::commands::questions::folder_edit_service::SERVICE,
+    crate::commands::questions::folder_hold_service::SERVICE,
     crate::commands::questions::folder_forget_service::SERVICE,
     crate::commands::questions::tags_service::SERVICE,
     crate::commands::questions::export_layer_service::SERVICE,

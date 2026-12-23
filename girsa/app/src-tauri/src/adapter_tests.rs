@@ -540,6 +540,60 @@ fn saved_questions_and_folders_round_trip_and_forget_their_members() {
 }
 
 #[test]
+fn a_result_set_saves_as_one_folder_titled_by_its_name() {
+    use tauri::Manager;
+
+    let (app, _personal) = fixture_app("hold-works", false);
+    let shared = app.state::<Shared>().clone();
+
+    // F5, G5: *save these results as a folder* — one call for the whole set,
+    // the repeated sefer put in once, and the folder titled by the name it was
+    // saved under rather than by the first sefer's name.
+    let held = crate::commands::questions::folder_hold(
+        shared.clone(),
+        "ספק ספיקא".to_string(),
+        Some("ספק ספיקא".to_string()),
+        vec![
+            "bavli/berakhot".to_string(),
+            "bavli/bava-metzia".to_string(),
+            "bavli/berakhot".to_string(),
+        ],
+    )
+    .expect("the result set saves as a folder");
+    assert_eq!(held, 2, "each sefer is in it once");
+
+    let folders = crate::commands::questions::folders(shared.clone()).expect("the folders read");
+    let folder = folders
+        .iter()
+        .find(|folder| folder.name == "ספק ספיקא")
+        .expect("the folder is there");
+    assert_eq!(
+        folder.title, "ספק ספיקא",
+        "the title is the name it was saved under, not a sefer's name"
+    );
+    assert_eq!(
+        folder
+            .members
+            .iter()
+            .filter_map(|member| member.work.as_deref())
+            .collect::<Vec<_>>(),
+        ["bavli/berakhot", "bavli/bava-metzia"],
+        "the order given is the order kept"
+    );
+
+    // No title given: the folder is named by its name, and saving again into
+    // it adds nothing it already holds.
+    let held = crate::commands::questions::folder_hold(
+        shared,
+        "שבת".to_string(),
+        None,
+        vec!["bavli/berakhot".to_string()],
+    )
+    .expect("a second folder saves");
+    assert_eq!(held, 1);
+}
+
+#[test]
 fn notes_and_marks_are_written_read_edited_and_forgotten() {
     use tauri::Manager;
 
@@ -1091,6 +1145,50 @@ fn the_search_chips_scope_and_rungs_edit_the_chips_the_engine_reads() {
     );
     crate::commands::search::find_scope_folder(shared, "study".to_string(), false)
         .expect("unticking the folder drops its step");
+}
+
+#[test]
+fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("arranged-totals", true);
+    let shared = app.state::<Shared>().clone();
+
+    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1)
+        .expect("the fixture index answers");
+    let json = serde_json::to_value(&page).expect("the page serializes");
+    let sefer = json["facets"]["sefer"].as_array().expect("facets");
+    assert!(sefer.len() > 1, "the words are in more than one sefer");
+
+    // F5: *save these results as a folder* saves the seforim the search found —
+    // the facets' whole-set per-sefer rows — and not only the seforim with a row
+    // on this page.
+    let works: Vec<&str> = json["arranged"]["works"]
+        .as_array()
+        .expect("works")
+        .iter()
+        .filter_map(|work| work["work"].as_str())
+        .collect();
+    let found: Vec<&str> = sefer.iter().filter_map(|row| row["key"].as_str()).collect();
+    assert_eq!(works, found);
+
+    // F1: a group's count is how many hits its sefer has in the whole result
+    // set, not how many of its rows landed on this page.
+    let groups = json["arranged"]["groups"].as_array().expect("groups");
+    assert!(!groups.is_empty());
+    for group in groups {
+        let slug = group["work"].as_str().expect("a group names its sefer");
+        let whole = sefer
+            .iter()
+            .find(|row| row["key"].as_str() == Some(slug))
+            .and_then(|row| row["count"].as_u64())
+            .expect("the facets counted every sefer a hit came from");
+        assert_eq!(
+            group["count"].as_u64(),
+            Some(whole),
+            "the group count for {slug} is the whole result set's count"
+        );
+    }
 }
 
 #[test]

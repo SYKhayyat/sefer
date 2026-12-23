@@ -286,6 +286,43 @@ impl Collections {
         self.all().filter(|folder| folder.has_tag(tag)).collect()
     }
 
+    /// Hold a set of seforim as one folder — *save these results as a folder*
+    /// (F5) and *create a list from a result set* (G5).
+    ///
+    /// The folder is made if it is not there yet, titled with `title` (the
+    /// query, usually) or with `name` where that is empty — **never** with the
+    /// first sefer's name, which is what a caller saving one work at a time
+    /// ends up writing. An existing folder keeps its own title and everything
+    /// already in it; each work named is put in once, in the order given
+    /// (`Collection::put` is a list and not a tally).
+    ///
+    /// Written in **one** append to `collections.jsonl` for the whole set,
+    /// not one per sefer: a folder is one object and a save of sixty works is
+    /// one edit of it.
+    ///
+    /// Returns how many members the folder holds afterwards.
+    ///
+    /// # Errors
+    ///
+    /// If it has no name, or your layer will not write.
+    pub fn hold_works(
+        &mut self,
+        name: &str,
+        title: &str,
+        works: impl IntoIterator<Item = String>,
+    ) -> Result<usize, CollectionError> {
+        let mut folder = self.get(name).cloned().unwrap_or_else(|| {
+            let title = if title.trim().is_empty() { name } else { title };
+            Collection::new(name, title)
+        });
+        for work in works {
+            folder.put(Member::Work(work));
+        }
+        let held = folder.members.len();
+        self.save(folder)?;
+        Ok(held)
+    }
+
     /// Write one down. Saving over a name replaces it.
     ///
     /// # Errors
@@ -473,6 +510,82 @@ mod tests {
             Some(2),
             "and the query is in it beside the place"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_a_result_set_as_a_folder_titles_it_by_the_name_and_holds_each_sefer_once() {
+        // F5, G5. The save button on a result set.
+        let dir = crate::note::tests::scratch("collections-hold-works");
+        let (mut collections, _) = Collections::open(&dir);
+        let held = collections
+            .hold_works(
+                "ספק ספיקא",
+                "ספק ספיקא",
+                vec![
+                    "bavli/berakhot".to_string(),
+                    "bavli/shabbat".to_string(),
+                    "bavli/berakhot".to_string(),
+                ],
+            )
+            .expect("the folder saves");
+        assert_eq!(held, 2, "the repeated sefer is put in once");
+        let folder = collections.get("ספק ספיקא").expect("the folder is there");
+        assert_eq!(
+            folder.title, "ספק ספיקא",
+            "the title is the name it was given"
+        );
+        assert_eq!(
+            folder.members,
+            vec![
+                Member::Work("bavli/berakhot".to_string()),
+                Member::Work("bavli/shabbat".to_string()),
+            ],
+            "the order given is the order kept"
+        );
+        // One line for the whole set, not one per sefer: `save` is one append
+        // and the point of the verb is that a result set is one edit.
+        let written = std::fs::read_to_string(path_in(&dir)).expect("the log is on disk");
+        assert_eq!(written.lines().count(), 1);
+
+        // Saving into a folder that already exists adds to it and leaves its
+        // title and its other members alone.
+        let held = collections
+            .hold_works(
+                "ספק ספיקא",
+                "another name",
+                vec!["bavli/eruvin".to_string(), "bavli/shabbat".to_string()],
+            )
+            .expect("the folder saves again");
+        assert_eq!(held, 3);
+        let folder = collections.get("ספק ספיקא").expect("the folder is there");
+        assert_eq!(
+            folder.title, "ספק ספיקא",
+            "an existing folder keeps its title"
+        );
+        assert_eq!(
+            folder.members,
+            vec![
+                Member::Work("bavli/berakhot".to_string()),
+                Member::Work("bavli/shabbat".to_string()),
+                Member::Work("bavli/eruvin".to_string()),
+            ]
+        );
+
+        // An empty title falls back to the name; a nameless folder is refused.
+        collections
+            .hold_works("thursday", "", vec!["bavli/berakhot".to_string()])
+            .expect("a folder with no title takes its name");
+        assert_eq!(
+            collections.get("thursday").map(|f| f.title.as_str()),
+            Some("thursday")
+        );
+        assert!(collections.hold_works("  ", "x", Vec::new()).is_err());
+
+        // And it is on disk as a folder like any other.
+        let (back, trouble) = Collections::open(&dir);
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(back.get("ספק ספיקא").map(|f| f.members.len()), Some(3));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

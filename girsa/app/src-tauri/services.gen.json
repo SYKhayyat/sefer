@@ -991,6 +991,27 @@
       ]
     },
     {
+      "name": "folder_hold",
+      "family": "questions",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "works",
+          "optional": false,
+          "rust": "Vec<String>"
+        },
+        {
+          "name": "title",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
       "name": "folder_forget",
       "family": "questions",
       "params": [
