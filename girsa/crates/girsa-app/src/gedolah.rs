@@ -277,6 +277,76 @@ pub fn standing_on<'a>(shelf: &'a Shelf, base: &str) -> Vec<&'a Work> {
     on
 }
 
+/// Every commentator class the shelf has a sefer of on this base, in the order
+/// his seforim are printed in — the list a profile can be chosen from rather
+/// than discovered by opening columns and looking.
+///
+/// One `Class` per [`key_of`]; a man with two seforim on this base is one class
+/// with two `works`. A sefer the catalogue names no author for is not a class
+/// here either: [`Column`] and [`Keeping::unnamed`] are where it is said.
+#[must_use]
+pub fn available(shelf: &Shelf, slug: &str) -> Vec<Class> {
+    let mut out: Vec<Class> = Vec::new();
+    for work in standing_on(shelf, slug) {
+        let Some(key) = key_of(work) else {
+            continue;
+        };
+        let (name, en_name) = named(work);
+        if let Some(known) = out.iter_mut().find(|class| class.key == key) {
+            if !known.works.contains(&work.slug) {
+                known.works.push(work.slug.clone());
+            }
+            if known.en_name.is_none() {
+                known.en_name = en_name;
+            }
+            continue;
+        }
+        out.push(Class {
+            key,
+            name,
+            en_name,
+            works: vec![work.slug.clone()],
+        });
+    }
+    out
+}
+
+/// Resolve chosen class keys on one base: the seforim the shelf places on it,
+/// or — for a class with nothing here — the name the shelf writes him under on
+/// some sefer, with no works here.
+fn chosen_classes(shelf: &Shelf, slug: &str, keys: &[String]) -> Result<Vec<Class>, String> {
+    let here = available(shelf, slug);
+    let mut out: Vec<Class> = Vec::new();
+    for key in keys {
+        if out.iter().any(|class| &class.key == key) {
+            continue;
+        }
+        if let Some(class) = here.iter().find(|class| &class.key == key) {
+            out.push(class.clone());
+            continue;
+        }
+        let named_elsewhere = shelf
+            .works()
+            .iter()
+            .filter(|work| key_of(work).as_deref() == Some(key.as_str()))
+            .map(named)
+            .next();
+        let Some((name, en_name)) = named_elsewhere else {
+            return Err(refuse(
+                Code::NoSuch,
+                format!("the shelf names no commentator {key}"),
+            ));
+        };
+        out.push(Class {
+            key: key.clone(),
+            name,
+            en_name,
+            works: Vec::new(),
+        });
+    }
+    Ok(out)
+}
+
 /// What a sefer opens with: the shelf whose classes apply, and each class with
 /// the seforim it has here.
 ///
@@ -401,6 +471,93 @@ pub fn keep(
     let classes = on_this_sefer(shelf, &keeping.kept, &base_slug);
     workspace.adopt(base, key, classes);
     Ok(keeping)
+}
+
+/// Keep a chosen set of classes for a shelf, from the shelf's own list rather
+/// than only from the columns that happen to be open on this sefer.
+///
+/// This is the other half of [`keeping`]: that one reads what is on the screen,
+/// and a reader who wants the Ran for all of Shas while standing on a masechta
+/// the Ran never wrote on could not make that choice from columns alone. The
+/// keys are the classes [`available`] offers here and the commentators the
+/// shelf names elsewhere; a key the shelf does not name is refused rather than
+/// kept as a class nobody can ever find.
+///
+/// The file is written **before** anything in memory moves, the same as
+/// [`keep`]. Every class chosen is recorded, including one with nothing on this
+/// sefer; the columns of the ones that have a sefer here are opened if they are
+/// not already open, and **no column is shut** — unchoosing a class leaves the
+/// pane a reader may still be reading in place, as [`forget`] does.
+///
+/// # Errors
+///
+/// - `nothing-to-keep` where no tab is open with a base text, or no key is
+///   chosen;
+/// - `no-such` where `key` is not a shelf the base text stands on, or a chosen
+///   class is not one the shelf names;
+/// - `read-only` where your layer would not take the write, with nothing
+///   changed in memory or on the screen.
+pub fn choose(
+    workspace: &mut Workspace,
+    shelf: &Shelf,
+    profiles: &mut Profiles,
+    key: &str,
+    keys: &[String],
+) -> Result<Vec<Class>, String> {
+    let nothing = || {
+        refuse(
+            Code::NothingToKeep,
+            "no sefer is open to choose commentaries for",
+        )
+    };
+    let tab = workspace.active_tab().ok_or_else(nothing)?;
+    let base = match tab.base() {
+        Some(base) => base,
+        // One pane is a sefer on its own, and choosing commentaries for it is
+        // how it becomes a gedolah. Two panes with no base between them are an
+        // arrangement nobody made, and guessing which one is the base is not
+        // what a refused choose should do.
+        None => {
+            let panes = tab.layout.panes();
+            if panes.len() == 1 {
+                panes.first().copied().ok_or_else(nothing)?
+            } else {
+                return Err(nothing());
+            }
+        }
+    };
+    let base_slug = tab.pane(base).ok_or_else(nothing)?.slug.clone();
+    if keys.is_empty() {
+        return Err(refuse(
+            Code::NothingToKeep,
+            "no commentary class was chosen to keep",
+        ));
+    }
+    if !shelves_above(shelf, &base_slug)
+        .iter()
+        .any(|above| above == key)
+    {
+        return Err(refuse(
+            Code::NoSuch,
+            format!("{base_slug} does not stand on the shelf {key}"),
+        ));
+    }
+    let classes = chosen_classes(shelf, &base_slug, keys)?;
+    let kept: Vec<Kept> = classes
+        .iter()
+        .map(|class| Kept {
+            class: class.key.clone(),
+            name: class.name.clone(),
+            en_name: class.en_name.clone(),
+        })
+        .collect();
+    let mut next = profiles.clone();
+    next.keep(key, kept);
+    next.save(shelf.personal())
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
+    *profiles = next;
+    workspace.seat(base, key, classes.clone());
+    Ok(classes)
 }
 
 /// Stop keeping anything for a shelf. Tabs that were opened from it keep
