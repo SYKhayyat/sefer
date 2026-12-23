@@ -1148,6 +1148,50 @@ fn the_search_chips_scope_and_rungs_edit_the_chips_the_engine_reads() {
 }
 
 #[test]
+fn a_search_answer_carries_the_whole_result_sets_seforim_and_counts() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("arranged-totals", true);
+    let shared = app.state::<Shared>().clone();
+
+    let page = crate::commands::search::find(shared, "מאימתי קורין".to_string(), 1)
+        .expect("the fixture index answers");
+    let json = serde_json::to_value(&page).expect("the page serializes");
+    let sefer = json["facets"]["sefer"].as_array().expect("facets");
+    assert!(sefer.len() > 1, "the words are in more than one sefer");
+
+    // F5: *save these results as a folder* saves the seforim the search found —
+    // the facets' whole-set per-sefer rows — and not only the seforim with a row
+    // on this page.
+    let works: Vec<&str> = json["arranged"]["works"]
+        .as_array()
+        .expect("works")
+        .iter()
+        .filter_map(|work| work["work"].as_str())
+        .collect();
+    let found: Vec<&str> = sefer.iter().filter_map(|row| row["key"].as_str()).collect();
+    assert_eq!(works, found);
+
+    // F1: a group's count is how many hits its sefer has in the whole result
+    // set, not how many of its rows landed on this page.
+    let groups = json["arranged"]["groups"].as_array().expect("groups");
+    assert!(!groups.is_empty());
+    for group in groups {
+        let slug = group["work"].as_str().expect("a group names its sefer");
+        let whole = sefer
+            .iter()
+            .find(|row| row["key"].as_str() == Some(slug))
+            .and_then(|row| row["count"].as_u64())
+            .expect("the facets counted every sefer a hit came from");
+        assert_eq!(
+            group["count"].as_u64(),
+            Some(whole),
+            "the group count for {slug} is the whole result set's count"
+        );
+    }
+}
+
+#[test]
 fn a_search_rung_and_its_refusal_answer_from_the_real_index() {
     use tauri::Manager;
 

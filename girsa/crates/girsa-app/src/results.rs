@@ -23,6 +23,16 @@ use crate::view::HitRow;
 pub struct GroupSpan {
     pub work: String,
     pub title: String,
+    /// How many hits this sefer has in **the whole result set** (F1), where the
+    /// answer said so (`Arranged::over` with the engine's per-sefer totals) —
+    /// not only the rows of it on this page. Equal to `hits.len()` when the
+    /// answer carried no totals, and on any group whose sefer the totals do
+    /// not name.
+    ///
+    /// The count on a group head was the page's rows, so a sefer with 132 hits
+    /// read `3` on page one and `3` on page two, and *how much does this sefer
+    /// say about it* had no answer anywhere in the grouped view.
+    pub count: usize,
     pub hits: Vec<usize>,
 }
 
@@ -107,8 +117,8 @@ impl Arranged {
         let as_answered: Vec<usize> = (0..hits.len()).collect();
         let (forms, forms_more) = forms_of(hits);
         Self {
-            groups: groups_of(hits, &as_answered),
-            best_groups: groups_of(hits, &best_form),
+            groups: groups_of(hits, &as_answered, totals),
+            best_groups: groups_of(hits, &best_form, totals),
             best_form,
             works: works_of(hits, totals),
             forms,
@@ -145,7 +155,11 @@ pub fn best_form_order(hits: &[HitRow]) -> Vec<usize> {
 
 /// Group `order` by the sefer each hit belongs to, keeping first-appearance
 /// order of the seforim and of the rows inside each.
-fn groups_of(hits: &[HitRow], order: &[usize]) -> Vec<GroupSpan> {
+///
+/// `totals` is the whole result set's per-sefer count when the answer has it:
+/// the group's `count` is then how many hits that sefer has altogether (F1),
+/// and the page's rows are what `hits` lists.
+fn groups_of(hits: &[HitRow], order: &[usize], totals: &[SeferTotal]) -> Vec<GroupSpan> {
     let mut groups: Vec<GroupSpan> = Vec::new();
     for &at in order {
         let Some(hit) = hits.get(at) else {
@@ -157,9 +171,16 @@ fn groups_of(hits: &[HitRow], order: &[usize]) -> Vec<GroupSpan> {
             groups.push(GroupSpan {
                 work: hit.at.work.clone(),
                 title: hit.at.title.clone(),
+                count: 0,
                 hits: vec![at],
             });
         }
+    }
+    for group in &mut groups {
+        group.count = totals
+            .iter()
+            .find(|one| one.work == group.work)
+            .map_or(group.hits.len(), |one| one.hits);
     }
     groups
 }
@@ -397,6 +418,41 @@ mod tests {
         assert_eq!(Arranged::of(&hits).works.len(), 2);
         // Grouping is still this page's rows: the page did not grow.
         assert_eq!(arranged.groups.len(), 2);
+    }
+
+    #[test]
+    fn a_group_counts_the_sefers_hits_across_the_whole_result_set() {
+        // F1. The count on a group head is how much that sefer says about the
+        // query in the whole result set, not how many of its rows landed on the
+        // page in hand: a sefer with 132 hits read `3` on page one and `3` on
+        // page two, and *how much does this sefer say* had no answer anywhere.
+        let hits = vec![
+            hit("rashi", "רש״י", None, None, false),
+            hit("tosafot", "תוספות", None, None, false),
+            hit("rashi", "רש״י", None, None, false),
+        ];
+        let totals = vec![
+            SeferTotal {
+                work: "rashi".into(),
+                title: "רש״י".into(),
+                hits: 132,
+            },
+            SeferTotal {
+                work: "tosafot".into(),
+                title: "תוספות".into(),
+                hits: 4,
+            },
+        ];
+        let arranged = Arranged::over(&hits, &totals);
+        assert_eq!(arranged.groups[0].hits, vec![0, 2]);
+        assert_eq!(arranged.groups[0].count, 132);
+        assert_eq!(arranged.groups[1].count, 4);
+        // The best-form grouping counts the same way.
+        assert_eq!(arranged.best_groups[0].count, 132);
+        // Without totals the count is the page's rows, which is all there is.
+        assert_eq!(Arranged::of(&hits).groups[0].count, 2);
+        // A sefer the totals do not name falls back to its page rows.
+        assert_eq!(Arranged::over(&hits, &totals[..1]).groups[1].count, 1);
     }
 
     #[test]
