@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { check, ok } from "./harness.mjs";
 import {
   aspectRatio,
   MAX_RENDER_WIDTH,
   MIN_RENDER_WIDTH,
+  pageTurn,
   quantizedWidth,
   spreadPair,
   WIDTH_STEP,
@@ -29,4 +31,73 @@ export function run() {
   check("single-page mode shows only the current page", spreadPair(3, 10, false), [3]);
   check("a spread shows the current page and the next", spreadPair(3, 10, true), [3, 4]);
   check("the last page of a spread has no dangling second page", spreadPair(10, 10, true), [10]);
+
+  // --- a page turns leftward, and not while a box has the arrows -------------
+  check("ArrowLeft turns forward, the way a Hebrew book opens", pageTurn("ArrowLeft"), 1);
+  check("PageDown turns forward too", pageTurn("PageDown"), 1);
+  check("ArrowRight turns back", pageTurn("ArrowRight"), -1);
+  check("PageUp turns back", pageTurn("PageUp"), -1);
+  check("any other key turns nothing", pageTurn("ArrowUp"), 0);
+  check("a letter turns nothing", pageTurn("a"), 0);
+
+  // --- the page-turn buttons read right-to-left ------------------------------
+  //
+  // A Hebrew book turns forward to the left, and the body's arrow keys already
+  // turn it that way (`ArrowLeft` forward). The bar's two buttons were wired the
+  // other way round for their place on screen: the right-hand one went forward
+  // and the left-hand one went back, so a reader clicking left to go on went
+  // back a daf.
+  const scan = readFileSync(new URL("../src/scanview.ts", import.meta.url), "utf8");
+  ok(
+    "the previous-page button wears the rightward chevron and goes back",
+    /const previous = button\("›", say\("scanPrev"\), \(\) => void this\.turn\(-1\)\);/u.test(scan),
+  );
+  ok(
+    "the next-page button wears the leftward chevron and goes forward",
+    /const next = button\("‹", say\("scanNext"\), \(\) => void this\.turn\(1\)\);/u.test(scan),
+  );
+  ok(
+    "and the two sit either side of the page box, right for back and left for forward",
+    /bar\.append\(\s*previous,\s*this\.pageBox,\s*next,/u.test(scan),
+  );
+
+  ok(
+    "the scan's key handler leaves the arrow keys to a box being typed in",
+    /target\.closest\("input, textarea, select, \[contenteditable='true'\]"\)/u.test(scan),
+  );
+  ok(
+    "and uses the one page-turn rule the tests hold",
+    /const by = pageTurn\(event\.key\);\s*if \(by !== 0\) void this\.turn\(by\);/.test(scan),
+  );
+
+  // --- a page turn drops the half-picked run, and an old answer stays behind --
+  //
+  // A scan highlight is two clicks on one page. `from` survived a page turn, so
+  // the first word picked on page 3 armed a run whose second click landed on
+  // page 4 — a highlight on a range nobody chose. And an `scan_fix` / `scan_mark`
+  // answer that arrived after a turn replaced the new page's words or marks with
+  // the old page's.
+  const goTo = scan.slice(
+    scan.indexOf("private async goTo("),
+    scan.indexOf("private async goToPlace(", scan.indexOf("private async goTo(")),
+  );
+  ok("the scan's goTo is where this guard looks", goTo.length > 0);
+  ok("turning the page drops the half-picked run", /this\.from = null;/.test(goTo));
+  ok("and closes a correction box opened on the page left", /this\.stopCorrecting\(\);/.test(goTo));
+  const pick = scan.slice(
+    scan.indexOf("private async pick("),
+    scan.indexOf("private markButton(", scan.indexOf("private async pick(")),
+  );
+  ok(
+    "a highlight answer is dropped when the page turned while it was written",
+    /const page = this\.page;[\s\S]*?const marks = await api\.scanMark\([^\n]*page[^\n]*\);[\s\S]*?if \(page !== this\.page\) return;/.test(
+      pick,
+    ),
+  );
+  ok(
+    "a correction answer is dropped when the page turned while it was written",
+    /const onPage = this\.page;[\s\S]*?const words = await api\.scanFix\([^\n]*onPage[^\n]*\);[\s\S]*?if \(onPage !== this\.page\) return;/.test(
+      scan,
+    ),
+  );
 }

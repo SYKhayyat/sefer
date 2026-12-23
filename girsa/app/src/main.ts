@@ -140,6 +140,11 @@ const reported = new Map<PaneId, string>();
  * different ones; this is the same `Latest` the other panels take.
  */
 const movers = new Map<PaneId, Latest>();
+/** One answer sequence per pane for a click's `pick`, for the same reason: two
+ * clicks in a row put two `pick` calls in flight, and the slower one landing
+ * second dragged every related column back to the line the reader had already
+ * left. */
+const pickers = new Map<PaneId, Latest>();
 /**
  * Slug → **both** of a sefer's titles, so a tab is labelled `ברכות` and not
  * `bavli/berakhot`. Filled in as seforim are opened.
@@ -416,6 +421,9 @@ function openPrintPanel(at: string, slug: string): void {
       closePrintPanel();
     }
     if (event.key === "Enter") {
+      // A focused button answers Enter itself: taking it here made Enter on
+      // Cancel print the page rather than close the panel.
+      if (event.target instanceof HTMLButtonElement) return;
       event.preventDefault();
       event.stopPropagation();
       go.click();
@@ -525,6 +533,9 @@ function openDatePanel(): void {
   panel.append(row, out, actions);
   panel.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
+      // As in the print panel: Enter on Close closes it rather than running the
+      // conversion on the way out.
+      if (event.target instanceof HTMLButtonElement) return;
       event.preventDefault();
       event.stopPropagation();
       run();
@@ -811,11 +822,6 @@ async function openSeferAt(slug: string, where: Where = "tab"): Promise<void> {
   await reload();
 }
 
-/** The plain click, which has always meant a tab of its own. */
-async function openTab(slug: string): Promise<void> {
-  await openSeferAt(slug, "tab");
-}
-
 async function reload(): Promise<void> {
   state = await api.state();
   // **A number, not a percentage.** `styles.css` scales every reading size with
@@ -929,6 +935,9 @@ async function draw(): Promise<void> {
       reported.delete(id);
       movers.delete(id);
     }
+  }
+  for (const id of [...pickers.keys()]) {
+    if (!open.panes.some((p) => p.id === id)) pickers.delete(id);
   }
 
   // **Every fresh pane's reads, started together.**
@@ -1199,7 +1208,11 @@ function mefarshimStrip(view: GedolahView): HTMLElement {
  * instead of one wide one and two slivers; and every one of them follows the
  * base, because that is what a reader means by putting them there.
  */
-async function openBeside(id: PaneId, seforim: string[]): Promise<void> {
+async function openBeside(
+  id: PaneId,
+  seforim: string[],
+  onOpened: (pane: PaneId, slug: string) => void = () => {},
+): Promise<void> {
   let from = id;
   for (const slug of seforim) {
     const opened = await api.split(from, "vertical", slug, true);
@@ -1209,6 +1222,7 @@ async function openBeside(id: PaneId, seforim: string[]): Promise<void> {
     // pane it was split from, which for the second mefaresh onward is the first
     // mefaresh. Every commentary keeps step with the daf.
     if (from !== id) await api.setFollows(opened, id);
+    onOpened(opened, slug);
     from = opened;
   }
   await reload();
@@ -1593,22 +1607,29 @@ async function whenMoved(pane: PaneId, at: string): Promise<void> {
     latest = new Latest();
     movers.set(pane, latest);
   }
-  await latest.run(() => api.moved(pane, at), (moves) => {
-    // How far through the leader's sefer the reader is, for the followers
-    // nothing joins to it. See `PaneView.goToFraction`: the window decides to
-    // keep two unrelated columns in step, because that is a fact about two
-    // columns and not about two seforim — which is exactly why Rust refuses to
-    // answer it.
-    const through = views.get(pane)?.fraction() ?? 0;
-    for (const move of moves) {
-      views.get(move.pane)?.goTo(move.place, move.relation);
-      if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
-      // A scan has no lines to scroll to: where it goes is a page, counted in
-      // Rust. `undefined` is *the pane stays where it is*, which is what a daf
-      // this scan does not carry has to do (W9's `NoPlace`, in a photograph).
-      scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
-    }
-  });
+  await latest.attempt(
+    () => api.moved(pane, at),
+    (moves) => {
+      // How far through the leader's sefer the reader is, for the followers
+      // nothing joins to it. See `PaneView.goToFraction`: the window decides to
+      // keep two unrelated columns in step, because that is a fact about two
+      // columns and not about two seforim — which is exactly why Rust refuses to
+      // answer it.
+      const through = views.get(pane)?.fraction() ?? 0;
+      for (const move of moves) {
+        views.get(move.pane)?.goTo(move.place, move.relation);
+        if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
+        // A scan has no lines to scroll to: where it goes is a page, counted in
+        // Rust. `undefined` is *the pane stays where it is*, which is what a daf
+        // this scan does not carry has to do (W9's `NoPlace`, in a photograph).
+        scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
+      }
+    },
+    // A refused move is said rather than thrown out of a scroll event; and a
+    // stale one — replaced by a newer scroll while it was in flight — is dropped
+    // like a stale answer.
+    (e) => announce(trouble(e, "follow").said, true),
+  );
 }
 
 /**
@@ -1628,17 +1649,23 @@ async function whenPicked(pane: PaneId, at: string): Promise<void> {
     tocview.moved(slug, views.get(pane)?.lineIndex() ?? 0);
     void linksview.follow(at);
   }
-  try {
-    const moves = await api.pick(pane, at);
-    const through = views.get(pane)?.fraction() ?? 0;
-    for (const move of moves) {
-      views.get(move.pane)?.goTo(move.place, move.relation);
-      if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
-      scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
-    }
-  } catch (e) {
-    announce(trouble(e, "follow").said, true);
+  let latest = pickers.get(pane);
+  if (!latest) {
+    latest = new Latest();
+    pickers.set(pane, latest);
   }
+  await latest.attempt(
+    () => api.pick(pane, at),
+    (moves) => {
+      const through = views.get(pane)?.fraction() ?? 0;
+      for (const move of moves) {
+        views.get(move.pane)?.goTo(move.place, move.relation);
+        if (move.place.kind === "unrelated") views.get(move.pane)?.goToFraction(through);
+        scans.get(move.pane)?.turnTo(move.page ?? null, move.place.kind);
+      }
+    },
+    (e) => announce(trouble(e, "follow").said, true),
+  );
 }
 
 async function whenFocused(pane: PaneId): Promise<void> {
@@ -1646,6 +1673,10 @@ async function whenFocused(pane: PaneId): Promise<void> {
   if (!open || open.focused === pane) return;
   open.focused = pane;
   for (const [id, view] of views) view.setFocused(id === pane);
+  // A scan is a pane too, and its own map: looping only `views` left a
+  // photographed daf drawn as focused after the reader had moved to the column
+  // beside it, and left it dim when they clicked back into it.
+  for (const [id, scan] of scans) scan.setFocused(id === pane);
   await api.focus(pane);
 }
 
@@ -1985,8 +2016,16 @@ async function openFound(
     const open = tab();
     const beside = open?.panes.find((pane) => pane.id === open.focused)?.id ?? null;
     if (beside !== null) {
-      await openBeside(beside, [slug]);
-      if (id !== null) views.get(beside)?.goTo({ kind: "at", ids: [id] }, "linked");
+      const landed: PaneId[] = [];
+      await openBeside(beside, [slug], (pane) => landed.push(pane));
+      // The **new** pane, not the one it was split from: `beside` is the pane
+      // the reader was reading, and scrolling that one to a segment id in
+      // another sefer finds nothing — the opened sefer landed wherever it was
+      // last left, and `open here` looked like it ignored the hit.
+      const target = landed[0];
+      if (id !== null && target !== undefined) {
+        views.get(target)?.goTo({ kind: "at", ids: [id] }, "linked");
+      }
       rememberReturn(before);
       return;
     }
@@ -2898,7 +2937,11 @@ async function chooseCorpus(): Promise<void> {
 }
 
 function openSomething(): void {
-  picker.openTab(openTab);
+  // The picker's own two destinations — a tab, or beside what the reader is
+  // reading — travel with the pick. Wrapping it in a one-argument helper threw
+  // the landing away, so its *open here* button and Ctrl+Enter opened a tab
+  // like every other row.
+  picker.openTab((slug, where) => void openSeferAt(slug, where));
 }
 
 /**

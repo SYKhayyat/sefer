@@ -15,6 +15,7 @@
 
 import { check, ok, notOk } from "./harness.mjs";
 import { A_COLUMN, docked, room, width } from "../.tmp-test/dock.mjs";
+import { nudged } from "../.tmp-test/layout.mjs";
 
 /** The docked panels, as the module holds them: name → how wide. */
 function standing(...panels) {
@@ -22,6 +23,17 @@ function standing(...panels) {
 }
 
 export function run() {
+  // --- a divider's arrow key moves from where the divider is ------------------
+  //
+  // The keyboard handler added its step to the ratio from when the split was
+  // drawn and only called `setRatio` — so after a drag every press computed the
+  // same number over again, and without a drag the boxes never moved on screen.
+  check("an arrow key moves the share one step", nudged(500, 10, [150, 850]), 510);
+  check("and the other way", nudged(500, -10, [150, 850]), 490);
+  check("it stops at the smallest share Rust allows", nudged(155, -10, [150, 850]), 150);
+  check("and at the largest", nudged(845, 10, [150, 850]), 850);
+  check("the step is in tenths of a percent", nudged(150, 10, [150, 850]) / 10, 16);
+
   notOk("with nothing docked the reading has the window", docked(standing()));
 
   ok("one panel docked and the reading makes room", docked(standing("search")));

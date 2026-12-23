@@ -472,6 +472,27 @@ fn desks_keep_be_refused_and_forget_the_arrangement_they_were_given() {
         .expect("with `over` it overwrites");
     assert_eq!(rows.len(), 1);
 
+    // Opening the desk the reader is already sitting at is not a revert: the
+    // desk is written back and then replaced by the clone taken before it, so
+    // the arrangement on screen went back to what the desk held last time it
+    // was kept — losing every pane opened since.
+    crate::commands::panes::open_tab(shared.clone(), "bavli/berakhot".to_string(), None)
+        .expect("a tab opens on the fixture shelf");
+    crate::commands::desks::desk_keep(shared.clone(), "sugya".to_string(), true)
+        .expect("the desk is kept with one tab");
+    crate::commands::panes::open_tab(shared.clone(), "bavli/bava-metzia".to_string(), None)
+        .expect("a second tab opens");
+    crate::commands::desks::desk_open(shared.clone(), "sugya".to_string(), false)
+        .expect("opening the desk already sat at answers the list");
+    let tabs = {
+        let state = shared.lock().expect("unpoisoned");
+        state.session.workspace.tabs.len()
+    };
+    assert_eq!(
+        tabs, 2,
+        "opening the current desk reverted the arrangement on screen"
+    );
+
     let rows = crate::commands::desks::desk_forget(shared, "sugya".to_string())
         .expect("forgetting a desk answers the remaining list");
     assert!(rows.is_empty(), "the forgotten desk is still listed");
@@ -591,6 +612,39 @@ fn a_result_set_saves_as_one_folder_titled_by_its_name() {
     )
     .expect("a second folder saves");
     assert_eq!(held, 1);
+}
+
+#[test]
+fn a_folder_member_that_is_a_whole_sefer_follows_the_window_language() {
+    use tauri::Manager;
+
+    let (app, _personal) = fixture_app("folder-language", false);
+    let shared = app.state::<Shared>().clone();
+    crate::commands::settings::set_language(shared.clone(), girsa_app::session::Language::English)
+        .expect("english is a language");
+
+    crate::commands::questions::folder_hold(
+        shared.clone(),
+        "masekhtot".to_string(),
+        None,
+        vec!["bavli/berakhot".to_string()],
+    )
+    .expect("the folder saves");
+
+    let folders = crate::commands::questions::folders(shared).expect("the folders read");
+    let folder = folders
+        .iter()
+        .find(|folder| folder.name == "masekhtot")
+        .expect("the folder is there");
+    let member = folder
+        .members
+        .iter()
+        .find(|member| member.work.as_deref() == Some("bavli/berakhot"))
+        .expect("the sefer is a member");
+    assert_eq!(
+        member.said, "Berakhot",
+        "a whole-sefer member was named in Hebrew inside an English window"
+    );
 }
 
 #[test]

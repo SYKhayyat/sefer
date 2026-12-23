@@ -402,4 +402,22 @@ export function run() {
     cutRuns(["מאימתי קו", "רין"], [[7, 12]], [7, 12]),
     [[plain("מאימתי "), standing("קו")], [standing("רין")]],
   );
+
+  // --- a failed line fetch is said, and does not wedge the edge --------------
+  //
+  // `extend` sets `extending` true while a page-load is in flight and resets it
+  // in `.then`. With no rejection branch a failed `sefer_lines` left the flag
+  // true for good, so every later scroll returned at the guard: the page
+  // stopped growing and said nothing.
+  const extended = pane.slice(
+    pane.indexOf("private extend("),
+    pane.indexOf("private holdingPlace(", pane.indexOf("private extend(")),
+  );
+  ok("the pane's extend is where this guard looks", extended.length > 0);
+  ok(
+    "a failed fetch clears the extending guard and says so",
+    /\.catch\(\(e: unknown\) => \{[\s\S]*?this\.extending = false;[\s\S]*?sayTrouble\(this\.note, e, "read_page"\);/.test(
+      extended,
+    ),
+  );
 }

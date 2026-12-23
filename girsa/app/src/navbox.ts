@@ -121,6 +121,19 @@ export function intentOf(answer: Answer): Intent {
  * implementation of it — which is the difference between a keyboard route and a
  * fork.
  */
+/**
+ * What the box writes in its note after an answer.
+ *
+ * `null` from the window means *it has already said what happened*, and the one
+ * place that says it inside the box is `offer()` — a question put there while
+ * the ask was running. Returning null therefore has to leave the note alone;
+ * writing an empty string over it erased the very question the reader had just
+ * been asked, leaving the choices with nothing introducing them.
+ */
+export function noteFromAnswer(open: boolean, said: string | null): string | null {
+  return open && said !== null ? said : null;
+}
+
 export class NavBox {
   readonly element: HTMLElement;
   private readonly box: HTMLInputElement;
@@ -239,7 +252,8 @@ export class NavBox {
       // opened*, and a box that could not read what was typed is not a new kind
       // of trouble.
       const said = await this.ask(typed);
-      if (this.open) this.note.textContent = said ?? "";
+      const note = noteFromAnswer(this.open, said);
+      if (note !== null) this.note.textContent = note;
     } catch (e) {
       // In the box rather than over the reading: the reader is looking at what
       // they typed, and that is where the answer belongs.

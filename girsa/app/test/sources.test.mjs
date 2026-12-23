@@ -258,4 +258,117 @@ export async function run() {
     !!owner && /export function about\(/.test(owner[1]),
     true,
   );
+
+  // ------------------------------------- the picker's landing is not thrown away
+  //
+  // `Picker.openTab` hands the chosen row's destination — `tab`, `here` or
+  // `newTab` — to its caller as a second argument, and the window's open-a-sefer
+  // door wrapped that in a one-argument function. So its ⊞ button and Ctrl+Enter
+  // silently opened a tab of their own instead of landing beside the reading.
+  const main = files.find(([f]) => f === "main.ts")?.[1] ?? "";
+  check(
+    "the open-a-sefer door hands the picker a landing that is not dropped",
+    main.includes("picker.openTab((slug, where) => void openSeferAt(slug, where));"),
+    true,
+  );
+  check(
+    "and does not wrap the picker in a one-argument opener",
+    /picker\.openTab\(openTab\)/u.test(main),
+    false,
+  );
+
+  // --------------------------- a hit opened beside lands in the pane it opened
+  //
+  // Ctrl+Enter on a result opens it into the tab the reader is in and should
+  // land the *new* pane on the hit. It scrolled `beside` — the pane it was split
+  // from, which holds a different sefer — so the jump found no such segment and
+  // the new pane opened wherever it was last left.
+  check(
+    "a result opened here lands in the pane it opened, not the one it was split from",
+    /const landed: PaneId\[\] = \[\];\s*await openBeside\(beside, \[slug\], \(pane\) => landed\.push\(pane\)\);/.test(
+      main,
+    ),
+    true,
+  );
+  check(
+    "and does not scroll the pane it was split from to the hit",
+    /views\.get\(beside\)\?\.goTo\(\{ kind: "at", ids: \[id\] \}/u.test(main),
+    false,
+  );
+
+  // ------------------------------------------- a scan pane takes the focus too
+  //
+  // `views` holds reading panes and `scans` holds photographed ones. Moving the
+  // focus walked `views` only, so a focus ring never followed the reader into a
+  // scan, nor left it when they clicked away.
+  const focused = main.slice(
+    main.indexOf("async function whenFocused("),
+    main.indexOf("function redrawTabs(", main.indexOf("async function whenFocused(")),
+  );
+  ok("the window's focus function is where this guard looks", focused.length > 0);
+  ok(
+    "a scan pane is told when the focus moves, as a reading pane is",
+    /for \(const \[id, scan\] of scans\) scan\.setFocused\(id === pane\);/.test(focused),
+  );
+
+  // ------------------------------- Enter on a button in the fix box is its own
+  //
+  // The correction box listens for Enter on the whole box, and its existing
+  // corrections carry a `revert` button inside that box. Tab to revert and
+  // press Enter saved the correction instead of reverting it, because the box
+  // intercepted the key before the focused button could answer it.
+  const fix = files.find(([f]) => f === "fix.ts")?.[1] ?? "";
+  ok("the fix box is where this guard looks", fix.length > 0);
+  ok(
+    "only the input saves on Enter; a focused button answers itself",
+    /if \(event\.target !== this\.input\) return;/.test(fix),
+  );
+
+  // ------------------------------ Enter on a dialogue's button is its click ---
+  //
+  // The print and date panels are hand-built dialogues with a keydown listener
+  // on the panel. Both answered Enter by running the action, so tabbing to the
+  // panel's close `×` and pressing Enter printed or converted instead of
+  // closing it.
+  check(
+    "a button in the print dialog gets its own Enter",
+    /if \(event\.target instanceof HTMLButtonElement\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*go\.click\(\);/.test(
+      main,
+    ),
+    true,
+  );
+  check(
+    "and so does a button in the date dialog",
+    /if \(event\.target instanceof HTMLButtonElement\) return;\s*event\.preventDefault\(\);\s*event\.stopPropagation\(\);\s*run\(\);/.test(
+      main,
+    ),
+    true,
+  );
+
+  // ------------------------- a dead drawer's failure does not paint over the new
+  //
+  // The own-layer drawer takes a ticket per draw and its row helpers honour it,
+  // but its `catch` wrote the error sentence straight into the note — so a slow
+  // drawer that failed after the reader switched tabs put its refusal over the
+  // tab that had loaded fine.
+  const yours = files.find(([f]) => f === "yoursview.ts")?.[1] ?? "";
+  ok("the own-layer drawer is where this guard looks", yours.length > 0);
+  ok(
+    "its failure is shown only while that draw still owns the drawer",
+    /if \(this\.live\?\.current\(\)\) sayTrouble\(this\.note, e\);/.test(yours),
+  );
+
+  // ------------------------- a click's `pick` answer is newest-only and caught
+  //
+  // `moved` took a ticket and handled only its success; `pick` took neither, so
+  // two clicks in a row let the slower old answer drag the other columns back,
+  // and a refusal escaped a `void`ed call unannounced.
+  const picked = main.slice(main.indexOf("async function whenPicked("), main.indexOf("async function whenFocused("));
+  ok("the window's pick handler is where this guard looks", picked.length > 0);
+  ok("a pick takes a ticket of its own per pane", /const pickers = new Map<PaneId, Latest>\(\);/.test(main));
+  ok("and draws only if its answer is the newest", /await latest\.attempt\(\s*\(\) => api\.pick\(pane, at\),/.test(picked));
+  ok(
+    "and both moved and pick say a refusal instead of dropping it",
+    (main.match(/\(e\) => announce\(trouble\(e, "follow"\)\.said, true\),/g) ?? []).length >= 2,
+  );
 }

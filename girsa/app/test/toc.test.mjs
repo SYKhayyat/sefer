@@ -18,6 +18,7 @@ import {
   firstRow,
   inside,
   nearestScroll,
+  repaints,
   rowTop,
   windowed,
 } from "../.tmp-test/tocview.mjs";
@@ -114,6 +115,35 @@ export function run() {
     "a row past the bottom edge scrolls so it enters at the bottom",
     nearestScroll(30, 600, rowTop(0)),
     rowTop(30) + 27 - 600,
+  );
+
+  // --- a filtered list with the same shape is still a new list ----------------
+  //
+  // The window is the same size whenever either list fills the viewport, so a
+  // filter that left the same `first` and `count` kept the old rows in the DOM
+  // under the new count. The list version is the second half of *is this the
+  // window already drawn*.
+  const filled = windowed(MB, 600, 0);
+  check("no window in the document repaints", repaints(null, filled, 1), true);
+  check(
+    "the same slice of the same list does not repaint",
+    repaints({ ...filled, list: 1 }, filled, 1),
+    false,
+  );
+  check(
+    "the same slice of a new list does repaint",
+    repaints({ ...filled, list: 1 }, filled, 2),
+    true,
+  );
+  check(
+    "a moved slice of the same list repaints",
+    repaints({ ...filled, list: 1 }, windowed(MB, 600, 9000), 1),
+    true,
+  );
+  check(
+    "a shorter last page of the same list repaints",
+    repaints({ ...filled, list: 1 }, windowed(10, 600, 0), 1),
+    true,
   );
 
   // --- the same fix, as a number --------------------------------------------

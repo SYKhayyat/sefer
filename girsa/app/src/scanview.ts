@@ -39,7 +39,7 @@ import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
 import { fill, say } from "./say.ts";
 import { proofMarks } from "./proof.ts";
 import { pageText, regionText } from "./scantext.ts";
-import { aspectRatio, quantizedWidth, spreadPair } from "./scanpage.ts";
+import { aspectRatio, pageTurn, quantizedWidth, spreadPair } from "./scanpage.ts";
 
 /**
  * pdf.js, loaded the first time a scan is opened and not before.
@@ -159,8 +159,8 @@ export class ScanView {
     this.element.append(header);
 
     const bar = el("div", "scan-bar");
-    const back = button("‹", say("scanPrev"), () => void this.turn(-1));
-    const on = button("›", say("scanNext"), () => void this.turn(1));
+    const previous = button("›", say("scanPrev"), () => void this.turn(-1));
+    const next = button("‹", say("scanNext"), () => void this.turn(1));
     this.pageBox = field(say("scanPageOrDaf"), { className: "scan-page" });
     this.pageBox.type = "text";
     this.pageBox.inputMode = "numeric";
@@ -183,9 +183,13 @@ export class ScanView {
       if (event.key === "Enter") void this.goToPlace(this.goBox.value);
     });
 
-    // In right-to-left, the *next* page is to the left. The order here is the
-    // order they appear on the screen, and `dir="rtl"` on the pane turns it
-    // round — so `‹` sits where a reader's hand expects the next daf.
+    // In right-to-left, the *next* page is to the left — the same way the
+    // arrow keys turn it (`ArrowLeft` forward). So the button on the left is
+    // the next one and wears `‹`; the one on the right is previous and wears
+    // `›`. The order here is the order they appear on the screen, and
+    // `dir="rtl"` on the pane puts the first child on the right. It read the
+    // other way round before: the left button went back while `ArrowLeft` went
+    // forward, and the right button went forward under a rightward chevron.
     this.reading = el("span", "scan-reading");
     this.proofPick = choice(say("proofLevel"), "scan-proof-pick");
     for (const [value, label] of [
@@ -201,9 +205,9 @@ export class ScanView {
     this.proofPick.title = say("proofLevel");
     this.proofPick.addEventListener("change", () => void this.markProof());
     bar.append(
-      on,
+      previous,
       this.pageBox,
-      back,
+      next,
       this.goBox,
       this.textButton(),
       this.spreadButton(),
@@ -250,8 +254,18 @@ export class ScanView {
     this.body.addEventListener("pointerdown", () => this.onFocus(this.id));
     this.body.addEventListener("focus", () => this.onFocus(this.id));
     this.body.addEventListener("keydown", (event) => {
-      if (event.key === "ArrowLeft" || event.key === "PageDown") void this.turn(1);
-      if (event.key === "ArrowRight" || event.key === "PageUp") void this.turn(-1);
+      // The correction box is appended inside this body. Arrow keys in it are
+      // the caret's: turning the page under a reader editing a word took the
+      // box away and left the word half corrected.
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest("input, textarea, select, [contenteditable='true']")
+      ) {
+        return;
+      }
+      const by = pageTurn(event.key);
+      if (by !== 0) void this.turn(by);
     });
   }
 
@@ -369,6 +383,11 @@ export class ScanView {
       return;
     }
     this.page = wanted;
+    // A pick is two clicks **on one page**; the first word of a run picked on
+    // the page just left is not the first word of a run on this one, and a
+    // correction box belongs to the ink it was opened over.
+    this.from = null;
+    this.stopCorrecting();
     await this.draw();
   }
 
@@ -466,6 +485,7 @@ export class ScanView {
       this.note.classList.remove("is-empty");
       this.note.textContent = say("proofSetDone");
     } catch (e) {
+      if (page !== this.page) return;
       sayTrouble(this.note, e, "proof");
       this.showProof(null, page);
     }
@@ -691,15 +711,22 @@ export class ScanView {
         return;
       }
       tap((async () => {
+        const onPage = this.page;
         try {
-          this.words = await api.scanFix(this.slug, this.page, index, says);
+          const words = await api.scanFix(this.slug, onPage, index, says);
+          // A reader who turned the page while the correction was being
+          // written keeps the page they turned to: these are the old page's
+          // words, and putting them on this page would put every rectangle on
+          // the wrong ink.
+          if (onPage !== this.page) return;
+          this.words = words;
           this.stopCorrecting();
           this.drawMarks();
           this.paintText();
           this.paintRegion();
           await after?.();
         } catch (e) {
-          sayTrouble(this.note, e, "fix");
+          if (onPage === this.page) sayTrouble(this.note, e, "fix");
         }
       })());
     });
@@ -729,11 +756,17 @@ export class ScanView {
     }
     const [from, to] = this.from <= index ? [this.from, index] : [index, this.from];
     this.from = null;
+    const page = this.page;
     try {
-      this.yours = await api.scanMark(this.slug, this.page, from, to);
+      const marks = await api.scanMark(this.slug, page, from, to);
+      // The mark is on `page`. If the reader has turned away, the new page's
+      // marks stay what the page was drawn with — the same stale answer the
+      // draw's own `forPage` guard keeps off the photograph.
+      if (page !== this.page) return;
+      this.yours = marks;
       this.drawMarks();
     } catch (e) {
-      sayTrouble(this.note, e, "mark");
+      if (page === this.page) sayTrouble(this.note, e, "mark");
     }
   }
 

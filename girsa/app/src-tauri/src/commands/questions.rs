@@ -162,6 +162,7 @@ service! {
 /// Your chaburah folders.
 pub(crate) fn folders(shared: tauri::State<'_, Shared>) -> Result<Vec<FolderRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
+    let language = state.session.language;
     let shelf = state.shelf()?;
     let names = state.names(&shelf);
     Ok(shelf
@@ -186,9 +187,20 @@ pub(crate) fn folders(shared: tauri::State<'_, Shared>) -> Result<Vec<FolderRow>
                     },
                     girsa_note::Member::Work(slug) => FolderMember {
                         key: member.to_string(),
-                        said: shelf
-                            .work(slug)
-                            .map_or_else(|| slug.clone(), |work| work.he_title.clone()),
+                        // The language the window is in, by the same rule the
+                        // place rows above use — a member that is a whole sefer
+                        // was still printed in Hebrew inside an English window.
+                        said: shelf.work(slug).map_or_else(
+                            || slug.clone(),
+                            |work| {
+                                let said = language.title_of(&work.he_title, &work.en_title).trim();
+                                if said.is_empty() {
+                                    slug.clone()
+                                } else {
+                                    said.to_string()
+                                }
+                            },
+                        ),
                         work: Some(slug.clone()),
                         at: None,
                     },

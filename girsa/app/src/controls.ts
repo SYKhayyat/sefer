@@ -414,6 +414,11 @@ function sheet(
         return;
       }
       if (event.key !== "Enter") return;
+      // A button the reader has tabbed to answers for itself. Taking Enter here
+      // made Cancel answer *yes*: a reader who tabbed to Cancel and pressed
+      // Enter confirmed the very question they were declining.
+      const focused = document.activeElement;
+      if (focused instanceof HTMLButtonElement && card.contains(focused)) return;
       // In prose, Enter is a new line and Ctrl+Enter answers. Anywhere else,
       // Enter answers — a shelf's title is one line and always will be.
       if (asked.prose && !event.ctrlKey && !event.metaKey) return;

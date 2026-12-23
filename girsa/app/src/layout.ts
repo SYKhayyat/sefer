@@ -47,6 +47,17 @@ export interface Hands {
   onSwap: (split: number) => void;
 }
 
+/**
+ * One arrow key's move of a split, clamped to the same bounds Rust clamps to.
+ *
+ * `now` and the answer are in tenths of a per cent, as `Layout::ratio` is. A
+ * pure function for the same reason `dock.ts`'s `width` is: *how far does one
+ * press move the line* is answerable without a window.
+ */
+export function nudged(now: number, step: number, bounds: [number, number]): number {
+  return Math.min(bounds[1], Math.max(bounds[0], now + step));
+}
+
 export function build(
   layout: Layout,
   /** In tenths of a per cent, from `girsa_app::workspace` — never from here. */
@@ -94,6 +105,10 @@ function walk(
   divider.className = "divider";
   divider.setAttribute("role", "separator");
   divider.dataset.split = String(which);
+  // The current ratio travels on the element, not in this closure: a drag
+  // changes it without rebuilding the split, and the closure's `layout` is
+  // the object drawn before the drag ever happened.
+  divider.dataset.share = String(layout.ratio);
   divider.tabIndex = 0;
   divider.title = say("dividerWhy");
   drag(divider, box, which, layout, bounds, first, second, hands);
@@ -199,7 +214,17 @@ function drag(
     const step = (along as Record<string, number | undefined>)[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const moved = Math.min(bounds[1], Math.max(bounds[0], layout.ratio + step));
+    // Read what the divider is now, not what the tree held when it was drawn:
+    // after a drag `layout.ratio` is stale, so every press computed the same
+    // value over again. And move the boxes here — `onRatio` saves the ratio and
+    // does not rebuild the split, so keys that only called it changed nothing
+    // anyone could see until the window next redrew.
+    const now = Number(divider.dataset.share ?? layout.ratio);
+    const moved = nudged(now, step, bounds);
+    const percent = moved / 10;
+    first.style.flexBasis = `${percent}%`;
+    second.style.flexBasis = `${100 - percent}%`;
+    divider.dataset.share = String(moved);
     hands.onRatio(which, moved);
   });
 }

@@ -127,6 +127,12 @@ pub(crate) fn desk_open(
             format!("there is no desk called {name}"),
         ));
     };
+    if state.session.desk.as_deref() == Some(name.as_str()) {
+        // Already sitting at it. Writing the workspace back into itself and
+        // then replacing it with the clone taken before the write reverted
+        // every change made since the desk was kept.
+        return Ok(desk_rows(&state));
+    }
     if let Some(here) = state.session.desk.clone() {
         let now = state.session.workspace.clone();
         state.session.desks.insert(here, now);
