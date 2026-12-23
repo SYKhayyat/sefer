@@ -159,8 +159,8 @@ export class ScanView {
     this.element.append(header);
 
     const bar = el("div", "scan-bar");
-    const back = button("‹", say("scanPrev"), () => void this.turn(-1));
-    const on = button("›", say("scanNext"), () => void this.turn(1));
+    const previous = button("›", say("scanPrev"), () => void this.turn(-1));
+    const next = button("‹", say("scanNext"), () => void this.turn(1));
     this.pageBox = field(say("scanPageOrDaf"), { className: "scan-page" });
     this.pageBox.type = "text";
     this.pageBox.inputMode = "numeric";
@@ -183,9 +183,13 @@ export class ScanView {
       if (event.key === "Enter") void this.goToPlace(this.goBox.value);
     });
 
-    // In right-to-left, the *next* page is to the left. The order here is the
-    // order they appear on the screen, and `dir="rtl"` on the pane turns it
-    // round — so `‹` sits where a reader's hand expects the next daf.
+    // In right-to-left, the *next* page is to the left — the same way the
+    // arrow keys turn it (`ArrowLeft` forward). So the button on the left is
+    // the next one and wears `‹`; the one on the right is previous and wears
+    // `›`. The order here is the order they appear on the screen, and
+    // `dir="rtl"` on the pane puts the first child on the right. It read the
+    // other way round before: the left button went back while `ArrowLeft` went
+    // forward, and the right button went forward under a rightward chevron.
     this.reading = el("span", "scan-reading");
     this.proofPick = choice(say("proofLevel"), "scan-proof-pick");
     for (const [value, label] of [
@@ -201,9 +205,9 @@ export class ScanView {
     this.proofPick.title = say("proofLevel");
     this.proofPick.addEventListener("change", () => void this.markProof());
     bar.append(
-      on,
+      previous,
       this.pageBox,
-      back,
+      next,
       this.goBox,
       this.textButton(),
       this.spreadButton(),

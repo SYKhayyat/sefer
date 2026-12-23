@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { check, ok } from "./harness.mjs";
 import {
   aspectRatio,
@@ -29,4 +30,25 @@ export function run() {
   check("single-page mode shows only the current page", spreadPair(3, 10, false), [3]);
   check("a spread shows the current page and the next", spreadPair(3, 10, true), [3, 4]);
   check("the last page of a spread has no dangling second page", spreadPair(10, 10, true), [10]);
+
+  // --- the page-turn buttons read right-to-left ------------------------------
+  //
+  // A Hebrew book turns forward to the left, and the body's arrow keys already
+  // turn it that way (`ArrowLeft` forward). The bar's two buttons were wired the
+  // other way round for their place on screen: the right-hand one went forward
+  // and the left-hand one went back, so a reader clicking left to go on went
+  // back a daf.
+  const scan = readFileSync(new URL("../src/scanview.ts", import.meta.url), "utf8");
+  ok(
+    "the previous-page button wears the rightward chevron and goes back",
+    /const previous = button\("›", say\("scanPrev"\), \(\) => void this\.turn\(-1\)\);/u.test(scan),
+  );
+  ok(
+    "the next-page button wears the leftward chevron and goes forward",
+    /const next = button\("‹", say\("scanNext"\), \(\) => void this\.turn\(1\)\);/u.test(scan),
+  );
+  ok(
+    "and the two sit either side of the page box, right for back and left for forward",
+    /bar\.append\(\s*previous,\s*this\.pageBox,\s*next,/u.test(scan),
+  );
 }
