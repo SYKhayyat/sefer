@@ -504,13 +504,20 @@ impl Marks {
     /// on the disk are the same marks.
     pub fn add(&mut self, mark: Mark) -> Result<&Mark, MarkError> {
         if mark.kind == Kind::Highlight {
-            match mark.span() {
-                Some(span) if span.start < span.end => {}
-                _ => {
-                    return Err(MarkError::NotASpan(format!(
-                        "{:?}..{:?}",
-                        mark.from_char, mark.to_char
-                    )))
+            // A highlight on a photograph is anchored by its ink and has no
+            // character offsets at all — `Mark::on_ink` deliberately leaves
+            // them absent. Asking it for a span refused every highlight on a
+            // scan, so `scan_mark` answered "a highlight has to be on some
+            // words" for a run of words the reader had just picked.
+            if mark.ink.is_empty() {
+                match mark.span() {
+                    Some(span) if span.start < span.end => {}
+                    _ => {
+                        return Err(MarkError::NotASpan(format!(
+                            "{:?}..{:?}",
+                            mark.from_char, mark.to_char
+                        )))
+                    }
                 }
             }
             if mark.was.trim().is_empty() {
@@ -670,6 +677,41 @@ mod tests {
             .add(Mark::bookmark(at(), "me").called("עיין בזה"))
             .expect("takes");
         assert_eq!(marks.bookmarks().len(), 2);
+    }
+
+    #[test]
+    fn a_highlight_on_a_photograph_is_saved_by_its_ink_with_no_character_span() {
+        // The page has no text, so the mark has no offsets by design. `add`
+        // asked every highlight for a character span and refused this one
+        // outright, which made highlighting a run of words on a scan — the
+        // whole of W24 meeting W26 — fail at the moment it was saved.
+        let mut marks = Marks::nowhere();
+        let ink = girsa_scan::reading::Area::new(0.10, 0.10, 0.90, 0.20);
+        let mark = Mark::on_ink(at(), vec![ink], "קורין את", "me");
+        assert_eq!(mark.span(), None, "a page mark has no character span");
+        let saved = marks.add(mark).expect("an ink highlight is a highlight");
+        assert_eq!(saved.ink, vec![ink]);
+        assert_eq!(marks.count(), 1);
+
+        // A different rectangle on the same page is a different mark, and the
+        // same one said twice is still one.
+        let other = girsa_scan::reading::Area::new(0.20, 0.30, 0.40, 0.50);
+        marks
+            .add(Mark::on_ink(at(), vec![other], "שמע", "me"))
+            .expect("a second run");
+        assert_eq!(marks.count(), 2);
+        marks
+            .add(Mark::on_ink(at(), vec![ink], "קורין את", "me"))
+            .expect("the same rectangle again");
+        assert_eq!(marks.count(), 2);
+
+        // And a highlight with neither a span nor ink is still refused.
+        let none = Mark {
+            from_char: None,
+            to_char: None,
+            ..Mark::highlight(at(), 0..1, "words", "me")
+        };
+        assert!(marks.add(none).is_err());
     }
 
     #[test]
