@@ -312,6 +312,25 @@ impl<'a> Addresser<'a> {
         self.printed(id, id.path(), style)
     }
 
+    /// One address, as a citation prints it, without an id to take it from.
+    ///
+    /// `/cite` and `/quote` arrive with a [`Ref`] and not a segment id — the
+    /// document stores the ref — and the levels of an address are the same
+    /// path a segment id carries. So the one formatter is handed an id-shaped
+    /// carrier and answers exactly as it does for a line.
+    fn of_address(&self, address: &Address, style: CiteStyle) -> String {
+        let id = SegmentId::new(
+            String::new(),
+            address
+                .levels()
+                .iter()
+                .map(|level| level.as_str().to_string())
+                .collect(),
+            girsa_corpus::segment::Ordinal::root(0),
+        );
+        self.printed(&id, id.path(), style)
+    }
+
     /// The containing address and the leaf, as [`printed_address_split_in`] does.
     #[must_use]
     pub fn split(&self, id: &SegmentId, style: CiteStyle) -> (String, String) {
@@ -464,6 +483,44 @@ pub fn cite_of_in(
     format!("{name} {address}")
 }
 
+/// The same citation — title and address, or both ends of a span — for a
+/// [`Ref`] rather than a segment id.
+///
+/// This is the door the loopback's `/cite` and `/quote` come through: a
+/// document hands over the ref it stores, not an id inside this shelf. And it
+/// is the same formatter as [`cite_of_in`] and [`printed_address_in`] — a
+/// sefer whose schema names its chalakim prints *טור אורח חיים סימן א' סעיף
+/// א'* here too, rather than the Latin slug the document was quoted under.
+/// Until this existed, `/cite`, `/quote` and the clipboard all printed
+/// `טור orach_chayim א' א'` for exactly the works the margin had already been
+/// taught to name, because they went straight to `girsa_cite::about` — whose
+/// `Sefer` carries the root's `he_sections`, which is empty for every branch
+/// schema.
+#[must_use]
+pub fn cite_of_ref_in(
+    work: &Work,
+    sections: Option<&girsa_corpus::sections::Sections>,
+    reference: &Ref,
+    style: CiteStyle,
+) -> String {
+    let title = match style {
+        CiteStyle::English => work.en_title.trim(),
+        CiteStyle::HebrewFull | CiteStyle::HebrewShort => work.he_title.trim(),
+    };
+    let mut out = title.to_string();
+    if reference.from().is_empty() {
+        return out;
+    }
+    let addresser = Addresser::new(work, sections);
+    out.push(' ');
+    out.push_str(&addresser.of_address(reference.from(), style));
+    if let Some(to) = reference.to() {
+        out.push('-');
+        out.push_str(&addresser.of_address(to, style));
+    }
+    out
+}
+
 /// Build the three flavours for a selection.
 ///
 /// # Errors
@@ -509,6 +566,19 @@ pub fn send(
             Some(selection.from_char),
         )
     };
+    // A drag that went backwards **inside one line** has both ends in the same
+    // segment, so the segment swap above does not see it: `first == last` and
+    // the larger character offset came first. `slice` from the larger to the
+    // smaller returned nothing and the quote was refused as empty, though the
+    // reader had selected everything between the two. A multi-segment span
+    // whose end is before its start has already been put in reading order by
+    // the swap, and a forward span may legitimately have `to_char` smaller
+    // than `from_char` (the head of one line to the middle of the next), so
+    // this is only for the one-segment case.
+    let (from_char, to_char) = match to_char {
+        Some(to) if first == last && from_char > to => (to, Some(from_char)),
+        _ => (from_char, to_char),
+    };
 
     let mut lines: Vec<String> = Vec::new();
     for (at, segment) in sefer
@@ -539,7 +609,10 @@ pub fn send(
     // a second spelling of the same place.
     let reference = Ref::span(work, address_of(&from.id), address_of(&to.id));
     let text = lines.join("\n");
-    let display = cite(&about(&sefer.work), &reference, style);
+    // The sefer's own schema goes with it: `about` carries the root's
+    // `he_sections` and a branch schema has none there, so a quote from the
+    // Tur used to be sent as `טור orach_chayim א' א'`.
+    let display = cite_of_ref_in(&sefer.work, Some(sefer.sections()), &reference, style);
 
     // The ref names places; the range names which characters of them this
     // quote actually is. Without it, a corrected edition regenerates the
@@ -1125,6 +1198,25 @@ mod tests {
     }
 
     #[test]
+    fn a_highlight_dragged_backwards_inside_one_line_is_read_in_reading_order() {
+        // The same dragged-upwards selection, both ends in one line: the segment
+        // swap above cannot see it, because both positions are equal. Read
+        // literally the range ran from 10 to 0, `slice` took nothing, and the
+        // quote was refused as empty.
+        let backwards = Selection {
+            from: id(1),
+            to: id(1),
+            from_char: 10,
+            to_char: Some(0),
+        };
+        let sent = sent(&backwards, Pointing::Plain);
+        assert_eq!(sent.packet.text, "יתגבר כארי");
+        let range = sent.packet.range.expect("a range");
+        assert_eq!(range.from, 0);
+        assert_eq!(range.to, Some(10));
+    }
+
+    #[test]
     fn what_is_sent_is_what_was_shown() {
         // The nikud toggle is a reading decision, and a quote that arrived
         // pointed in a document written without nikud is a paste the writer
@@ -1527,6 +1619,80 @@ mod tests {
         );
     }
 
+    /// What a quote or a citation of a sefer that holds its chalakim says.
+    ///
+    /// The margin and the landing were taught this, and `/cite`, `/quote` and
+    /// Ctrl+C were not: they went straight to `girsa_cite::about`, whose
+    /// `Sefer` carries the root's `he_sections` — empty for every branch schema
+    /// — so the Tur came out of the clipboard and the loopback as
+    /// `טור orach_chayim א' א'`, a Latin slug in Hebrew text.
+    #[test]
+    fn a_quote_or_citation_from_a_branch_work_prints_the_chelek_and_its_siman_words() {
+        let tur = tur_work();
+        let sections = tur_sections();
+        let point: Ref = "girsa:tur/orach_chayim:1:1".parse().expect("a ref");
+        assert_eq!(
+            cite_of_ref_in(&tur, Some(&sections), &point, CiteStyle::HebrewFull),
+            "טור אורח חיים סימן א' סעיף א'"
+        );
+        let span: Ref = "girsa:tur/orach_chayim:1:1-orach_chayim:1:3"
+            .parse()
+            .expect("a ref");
+        assert_eq!(
+            cite_of_ref_in(&tur, Some(&sections), &span, CiteStyle::HebrewFull),
+            "טור אורח חיים סימן א' סעיף א'-אורח חיים סימן א' סעיף ג'"
+        );
+        // A flat work is unchanged by the door: the same string `girsa_cite`
+        // printed before this existed.
+        let sa = shulchan_arukh();
+        let reference: Ref = "girsa:shulchan-arukh/orach-chayim/1:2"
+            .parse()
+            .expect("a ref");
+        assert_eq!(
+            cite_of_ref_in(
+                &sa.work,
+                Some(sa.sections()),
+                &reference,
+                CiteStyle::HebrewFull
+            ),
+            cite(&about(&sa.work), &reference, CiteStyle::HebrewFull)
+        );
+    }
+
+    #[test]
+    fn a_selection_copied_from_a_branch_work_carries_the_printed_citation() {
+        use girsa_corpus::import::{Segment, SegmentKind};
+        use girsa_corpus::segment::Ordinal;
+
+        let dir = std::env::temp_dir().join(format!("girsa-sending-tur-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let schema = dir.join("Tur.json");
+        std::fs::write(&schema, tur_schema_text()).expect("the schema writes");
+
+        let mut work = tur_work();
+        work.schema = Some(schema);
+        let id: SegmentId = "girsa:tur/orach_chayim:1:1#9".parse().expect("an id");
+        let segments = vec![Segment {
+            id: id.clone(),
+            kind: SegmentKind::Text,
+            text: "יתגבר כארי".to_string(),
+            anchors: Vec::new(),
+        }];
+        let open = Open::new(work, segments).with_sections_from(&dir);
+        let sent = send(
+            &open,
+            &Selection::whole(id),
+            CiteStyle::HebrewFull,
+            Pointing::Plain,
+            crate::shemos::Shemos::AsWritten,
+            None,
+        )
+        .expect("sends");
+        assert_eq!(sent.display(), "טור אורח חיים סימן א' סעיף א'");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The Tur's catalogue entry, as the corpus records it: no `he_sections`,
     /// because its schema branches.
     fn tur_work() -> Work {
@@ -1548,8 +1714,8 @@ mod tests {
         }
     }
 
-    fn tur_sections() -> girsa_corpus::sections::Sections {
-        let json = serde_json::json!({
+    fn tur_schema_text() -> String {
+        serde_json::json!({
             "schema": {
                 "title": "Tur",
                 "heTitle": "טור",
@@ -1565,8 +1731,12 @@ mod tests {
                     ],
                 }],
             }
-        });
-        girsa_corpus::sections::Sections::of(&json.to_string()).expect("it reads")
+        })
+        .to_string()
+    }
+
+    fn tur_sections() -> girsa_corpus::sections::Sections {
+        girsa_corpus::sections::Sections::of(&tur_schema_text()).expect("it reads")
     }
 
     #[test]

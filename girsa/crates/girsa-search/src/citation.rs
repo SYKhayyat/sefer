@@ -378,7 +378,11 @@ impl Citations {
         place: &Place,
         limit: usize,
     ) -> Result<Vec<Segment>, import::ImportError> {
-        let work = import::read_back(&self.root, place.reference.work_slug().as_str())?;
+        let slug = place.reference.work_slug();
+        // From the root that actually holds the work: a sefer of the reader's
+        // own lives under `personal/`, and reading it from the corpus root
+        // answered *this work is not on the shelf* about a sefer on the shelf.
+        let work = import::read_back(self.root_of(&slug), &slug)?;
         // A name that resolves but does not sit in the work is a refusal, not
         // an invitation to print the sefer's opening: the resolver said *this
         // place* and defaulting to segment 1 answered with a confident wrong

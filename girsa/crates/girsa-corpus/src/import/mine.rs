@@ -987,16 +987,7 @@ pub fn docx_paragraphs(xml: &str) -> Vec<RawSegment> {
         let heading = attribute(block, "<w:pStyle", "w:val")
             .is_some_and(|style| style.starts_with("Heading") || style == "Title");
 
-        let mut text = String::new();
-        for run in block.split("<w:t").skip(1) {
-            let Some((_, rest)) = run.split_once('>') else {
-                continue;
-            };
-            let Some((body, _)) = rest.split_once("</w:t>") else {
-                continue;
-            };
-            text.push_str(&unescape(body));
-        }
+        let text = docx_text(block);
         let text = text.trim();
         if text.is_empty() {
             continue;
@@ -1013,6 +1004,115 @@ pub fn docx_paragraphs(xml: &str) -> Vec<RawSegment> {
         });
     }
     out
+}
+
+/// The words of one paragraph, with tabs and breaks kept as whitespace and
+/// every tag taken out.
+///
+/// A tag is matched by its **whole name**, and the paragraph's properties are
+/// skipped whole. Both halves are the same bug: `split("<w:t")` also splits at
+/// `<w:tab/>`, `<w:tabs>` and `<w:tbl>`, and then looks for the next `</w:t>`
+/// in whatever follows — so a tab in a run, or a tab stop declared in
+/// `<w:pPr><w:tabs><w:tab .../></w:tabs></w:pPr>`, put `<w:tab/><w:t>` into the
+/// paragraph as words. A Word file with a tab in it imported with markup in the
+/// middle of its sentence.
+///
+/// `<w:tab/>` inside a run is a tab and `<w:br/>` a line break; they become
+/// `\t` and `\n`, since a reader who typed either meant two pieces of text to
+/// stand apart and not to be glued together by the importer.
+fn docx_text(block: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0usize;
+    while let Some(found) = block.get(at..).and_then(|rest| rest.find('<')) {
+        let start = at + found;
+        at = start;
+        // Properties describe the paragraph rather than saying it, and may
+        // contain `<w:tab>` children of their own.
+        if let Some((after, self_closing)) = docx_open_tag(block, start, "w:pPr") {
+            at = if self_closing {
+                after
+            } else {
+                docx_close_tag(block, after, "w:pPr").unwrap_or(block.len())
+            };
+            continue;
+        }
+        if let Some((after, self_closing)) = docx_open_tag(block, start, "w:rPr") {
+            at = if self_closing {
+                after
+            } else {
+                docx_close_tag(block, after, "w:rPr").unwrap_or(block.len())
+            };
+            continue;
+        }
+        if let Some((after, self_closing)) = docx_open_tag(block, start, "w:t") {
+            if self_closing {
+                at = after;
+                continue;
+            }
+            let Some(end) = docx_close_tag(block, after, "w:t") else {
+                break;
+            };
+            let close = end - "</w:t>".len();
+            out.push_str(&unescape(block.get(after..close).unwrap_or("")));
+            at = end;
+            continue;
+        }
+        if let Some((after, self_closing)) = docx_open_tag(block, start, "w:tab") {
+            out.push('\t');
+            at = if self_closing {
+                after
+            } else {
+                docx_close_tag(block, after, "w:tab").unwrap_or(block.len())
+            };
+            continue;
+        }
+        if let Some((after, self_closing)) = docx_open_tag(block, start, "w:br") {
+            out.push('\n');
+            at = if self_closing {
+                after
+            } else {
+                docx_close_tag(block, after, "w:br").unwrap_or(block.len())
+            };
+            continue;
+        }
+        if let Some((after, self_closing)) = docx_open_tag(block, start, "w:cr") {
+            out.push('\n');
+            at = if self_closing {
+                after
+            } else {
+                docx_close_tag(block, after, "w:cr").unwrap_or(block.len())
+            };
+            continue;
+        }
+        // Some other tag, or a literal `<` in a damaged file. Move past the
+        // character so the next search does not find the same one again.
+        at = start + 1;
+    }
+    out
+}
+
+/// If `block[start..]` is the **opening** tag `name`, the byte after its `>`
+/// and whether it closed itself. `name` is the whole element name without the
+/// angle brackets, so `w:t` never matches `w:tab` or `w:tbl`.
+fn docx_open_tag(block: &str, start: usize, name: &str) -> Option<(usize, bool)> {
+    let rest = block.get(start..)?.strip_prefix('<')?;
+    let after = rest.strip_prefix(name)?;
+    let boundary = after.chars().next()?;
+    if !(boundary.is_whitespace() || boundary == '>' || boundary == '/') {
+        return None;
+    }
+    let gt = rest.find('>')?;
+    let self_closing = rest.get(..gt)?.trim_end().ends_with('/');
+    Some((start + 1 + gt + 1, self_closing))
+}
+
+/// The byte after `</name>`, when the element is paired.
+fn docx_close_tag(block: &str, from: usize, name: &str) -> Option<usize> {
+    let close = format!("</{name}>");
+    block
+        .get(from..)
+        .and_then(|rest| rest.find(&close))
+        .map(|found| from + found + close.len())
 }
 
 /// The value of one attribute of the first `tag` in a block.
@@ -1241,5 +1341,29 @@ mod tests {
         // A declared style that is not a heading is not one.
         assert_eq!(raw[2].kind, SegmentKind::Text);
         assert_eq!(raw[2].text, "ועוד & עוד");
+    }
+
+    #[test]
+    fn a_tab_or_a_line_break_in_a_word_paragraph_does_not_become_markup() {
+        // Word writes a tab inside a run as `<w:tab/>`, and a tab stop in the
+        // paragraph's properties as `<w:tab .../>` inside `<w:tabs>`. Splitting
+        // on the letters `<w:t` matched both, and the next `</w:t>` it found
+        // belonged to the text *after* them — so `<w:tab/><w:t>` landed in the
+        // paragraph as words. A Word file with a tab in it imported with markup
+        // in the middle of its sentence.
+        let xml = r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr>
+            <w:r><w:t>א</w:t><w:tab/><w:t>ב</w:t></w:r>
+            <w:r><w:br/><w:t>ג</w:t></w:r></w:p>"#;
+        let raw = docx_paragraphs(xml);
+        assert_eq!(raw.len(), 1, "{raw:?}");
+        assert_eq!(raw[0].text, "א\tב\nג");
+        assert!(!raw[0].text.contains("<w:"), "{}", raw[0].text);
+
+        // The same run written with its space before the slash, and a run with
+        // attributes on the text element.
+        let xml = r#"<w:p><w:r><w:t xml:space="preserve">א </w:t><w:br /><w:t>ב</w:t></w:r></w:p>"#;
+        let raw = docx_paragraphs(xml);
+        assert_eq!(raw.len(), 1, "{raw:?}");
+        assert_eq!(raw[0].text, "א \nב");
     }
 }
