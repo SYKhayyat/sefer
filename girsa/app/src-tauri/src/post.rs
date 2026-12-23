@@ -112,6 +112,11 @@ struct Asked {
     /// with a quote written before the field existed.
     #[serde(default)]
     range: Option<girsa_app::Range>,
+    /// The words those characters named. Absent on a packet from before the
+    /// field existed; present, they let a quote whose offsets rotted under a
+    /// correction be found again rather than silently quoting the wrong words.
+    #[serde(default)]
+    was: Option<String>,
 }
 
 /// Open the desk and start answering.
@@ -247,7 +252,15 @@ fn quote(handle: &tauri::AppHandle, reference: &Ref, asked: &Asked, text: bool) 
         Ok(sefer) => sefer,
         Err(e) => return Reply::refused(404, e),
     };
-    match girsa_app::quote(sefer, reference, asked.range, style, pointing, shemos) {
+    match girsa_app::quote(
+        sefer,
+        reference,
+        asked.range,
+        asked.was.as_deref(),
+        style,
+        pointing,
+        shemos,
+    ) {
         Ok(sent) => match sent.packet.to_json() {
             Ok(json) => Reply::ok(json),
             Err(e) => Reply::refused(500, e.to_string()),
@@ -329,11 +342,12 @@ fn refresh(handle: &tauri::AppHandle, body: &str) -> Reply {
         }
     });
 
-    let (rows, moved) = girsa_desk::refreshed_reporting(&document.markup, |reference, range| {
-        let sefer = state.sefer(&reference.work_slug())?;
-        girsa_app::quote(sefer, reference, range, style, pointing, shemos)
-            .map_err(|e| e.to_string())
-    });
+    let (rows, moved) =
+        girsa_desk::refreshed_reporting(&document.markup, |reference, range, was| {
+            let sefer = state.sefer(&reference.work_slug())?;
+            girsa_app::quote(sefer, reference, range, was, style, pointing, shemos)
+                .map_err(|e| e.to_string())
+        });
     let trouble = rows.iter().filter(|row| row.is_trouble()).count();
     // Where the citations that moved point now. The words for them were already
     // right — `Open::at` walks the redirect rows — and nothing said that the

@@ -82,6 +82,12 @@ pub enum Wanted {
         /// before the field existed says nothing, and regenerating the whole
         /// place is all anyone can honestly do with it.
         range: Option<Range>,
+        /// The words those characters named, when the document recorded them.
+        ///
+        /// They travel with the range so a quote whose offsets rotted under a
+        /// correction can be found again instead of silently naming whatever
+        /// now sits at the old offsets.
+        was: Option<String>,
     },
     /// A `מקור:` whose value this build's ref parser rejects.
     ///
@@ -96,6 +102,8 @@ pub enum Wanted {
         text: String,
         /// Which characters of it the citation claimed, if it said.
         range: Option<Range>,
+        /// The words those characters named, if it said.
+        was: Option<String>,
     },
 }
 
@@ -114,10 +122,12 @@ pub fn wanted(markup: &str) -> Vec<Wanted> {
             Ok(reference) => Wanted::Parsed {
                 reference,
                 range: cited.range,
+                was: cited.was,
             },
             Err(_) => Wanted::Unreadable {
                 text: cited.reference,
                 range: cited.range,
+                was: cited.was,
             },
         })
         .collect()
@@ -129,11 +139,14 @@ pub struct Refreshed {
     /// The ref, echoed back so a row is readable on its own.
     #[serde(rename = "ref")]
     pub reference: String,
-    /// The characters of it this citation quoted, unchanged: refreshing a quote
-    /// is *the same words, re-read*, and a range that moved would be a
-    /// different quote.
+    /// The characters of it this citation quoted, as the regenerated packet
+    /// says — the same range when the text still held the words, and the
+    /// re-anchored one when it had to be found again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub range: Option<Range>,
+    /// The words those characters named, when the packet carried them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
     /// The citation as it prints today, in the style asked for.
     pub display: String,
     /// The words today — corrected, and with the nikud the reader asked for.
@@ -149,22 +162,27 @@ pub struct Refreshed {
 impl Refreshed {
     /// A citation that came back.
     #[must_use]
-    fn found(reference: &Ref, range: Option<Range>, sent: &Sent) -> Self {
+    fn found(reference: &Ref, sent: &Sent) -> Self {
         Self {
             reference: reference.to_string(),
-            range,
+            range: sent.packet.range,
+            was: sent.packet.was.clone(),
             display: sent.display().to_string(),
             text: sent.packet.text.clone(),
-            trouble: None,
+            // A regenerated whole place carries its reason here as well as its
+            // words: the row is a reason, not a plausible slice of somebody
+            // else's text.
+            trouble: sent.trouble.clone(),
         }
     }
 
     /// A citation that did not, and why.
     #[must_use]
-    fn lost(reference: &Ref, range: Option<Range>, why: String) -> Self {
+    fn lost(reference: &Ref, range: Option<Range>, was: Option<String>, why: String) -> Self {
         Self {
             reference: reference.to_string(),
             range,
+            was,
             display: String::new(),
             text: String::new(),
             trouble: Some(why),
@@ -177,10 +195,11 @@ impl Refreshed {
     /// parsed one, which is the only honest thing to put there and is also the
     /// thing the reader needs in order to go and look at it.
     #[must_use]
-    fn unreadable(text: &str, range: Option<Range>) -> Self {
+    fn unreadable(text: &str, range: Option<Range>, was: Option<String>) -> Self {
         Self {
             reference: text.to_string(),
             range,
+            was,
             display: String::new(),
             text: String::new(),
             trouble: Some(format!("this build cannot read the ref {text}")),
@@ -206,7 +225,7 @@ impl Refreshed {
 /// let a reference out of it would make the lock the errand's problem.
 pub fn refreshed(
     markup: &str,
-    ask: impl FnMut(&Ref, Option<Range>) -> Result<Sent, String>,
+    ask: impl FnMut(&Ref, Option<Range>, Option<&str>) -> Result<Sent, String>,
 ) -> Vec<Refreshed> {
     refreshed_reporting(markup, ask).0
 }
@@ -235,7 +254,7 @@ pub fn refreshed(
 /// crate cannot do and Ksav can.
 pub fn refreshed_reporting(
     markup: &str,
-    mut ask: impl FnMut(&Ref, Option<Range>) -> Result<Sent, String>,
+    mut ask: impl FnMut(&Ref, Option<Range>, Option<&str>) -> Result<Sent, String>,
 ) -> (Vec<Refreshed>, RedirectTable) {
     let mut moved = RedirectTable::new();
     let rows = wanted(markup)
@@ -244,8 +263,12 @@ pub fn refreshed_reporting(
             // A ref this build cannot read is a row saying so. It is not asked
             // about — there is nothing to ask with — and it is not skipped,
             // because the row list is what the pen zips against.
-            Wanted::Unreadable { text, range } => Refreshed::unreadable(&text, range),
-            Wanted::Parsed { reference, range } => match ask(&reference, range) {
+            Wanted::Unreadable { text, range, was } => Refreshed::unreadable(&text, range, was),
+            Wanted::Parsed {
+                reference,
+                range,
+                was,
+            } => match ask(&reference, range, was.as_deref()) {
                 Ok(sent) => {
                     // Only when it parses, and only when it differs. A packet
                     // whose ref this build cannot read is not evidence that
@@ -257,9 +280,9 @@ pub fn refreshed_reporting(
                             moved.insert(&reference, vec![now]);
                         }
                     }
-                    Refreshed::found(&reference, range, &sent)
+                    Refreshed::found(&reference, &sent)
                 }
-                Err(why) => Refreshed::lost(&reference, range, why),
+                Err(why) => Refreshed::lost(&reference, range, was, why),
             },
         })
         .collect();
@@ -313,11 +336,12 @@ mod tests {
 
     fn against(markup: &str) -> Vec<Refreshed> {
         let sefer = shulchan_arukh();
-        refreshed(markup, |reference, range| {
+        refreshed(markup, |reference, range, was| {
             quote(
                 &sefer,
                 reference,
                 range,
+                was,
                 CiteStyle::HebrewFull,
                 Pointing::Plain,
                 girsa_app::shemos::Shemos::AsWritten,
@@ -344,6 +368,52 @@ mod tests {
         assert_eq!(rows[0].text, "יתגבר כארי לעמוד בבקר לעבודת בוראו");
         assert_eq!(rows[1].range.map(|r| r.is_all()), Some(false));
         assert_eq!(rows[1].text.chars().count(), 5, "{:?}", rows[1].text);
+    }
+
+    #[test]
+    fn a_quote_whose_words_are_gone_regenerates_whole_and_its_row_says_so() {
+        // The refusal half of #64: a packet carrying words that are no longer
+        // there, or are there twice, is regenerated whole and its row carries
+        // the reason — never the plausible slice that now sits at the old
+        // offsets.
+        let sefer = girsa_app::pretend::sefer(
+            "shulchan-arukh/orach-chayim",
+            "שולחן ערוך, אורח חיים",
+            &["סימן", "סעיף"],
+            &["אבגד כארי כארי"],
+        );
+        let markup = girsa_ksav::mekor_with_words(
+            "שו\"ע א' א'",
+            Some(SEIF),
+            Some(Range {
+                from: 4,
+                to: Some(8),
+            }),
+            Some("כארי"),
+        );
+        let rows = refreshed(&markup, |reference, range, was| {
+            quote(
+                &sefer,
+                reference,
+                range,
+                was,
+                CiteStyle::HebrewFull,
+                Pointing::Plain,
+                girsa_app::shemos::Shemos::AsWritten,
+            )
+            .map_err(|e| e.to_string())
+        });
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert!(rows[0].is_trouble(), "{:#?}", rows[0]);
+        assert_eq!(rows[0].text, "אבגד כארי כארי");
+        assert!(
+            rows[0]
+                .trouble
+                .as_deref()
+                .is_some_and(|why| why.contains("whole place")),
+            "{:?}",
+            rows[0].trouble
+        );
     }
 
     #[test]

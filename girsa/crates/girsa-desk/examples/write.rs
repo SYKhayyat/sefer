@@ -55,6 +55,7 @@ fn main() -> ExitCode {
                 &sefer,
                 &reference,
                 None,
+                None,
                 CiteStyle::HebrewFull,
                 Pointing::Plain,
                 girsa_app::shemos::Shemos::AsWritten,
