@@ -1923,9 +1923,10 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
             .map(|segment| segment.text.as_str())
             .unwrap_or_default();
         // The string `read` hands out as `counting`, so the offsets below
-        // count into something the caller has.
+        // count into something the caller has. The words are read across a
+        // `<br>` as a space; the offsets are mapped back to that string.
         let drawn = girsa_app::display::Shown::of(text, girsa_app::session::Pointing::Full);
-        girsa_app::quoted::in_the_words(&server.shelf, lexicon, drawn.text(), &touching.links)
+        girsa_app::quoted::in_the_words(&server.shelf, lexicon, &drawn, &touching.links)
             .iter()
             .map(|cited| {
                 json!({

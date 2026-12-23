@@ -127,6 +127,10 @@ pub fn correction(
 ///
 /// The first occurrence, where a line has the word twice: the box opens on a
 /// place the reader can see, and the second one is the next item in the queue.
+///
+/// The tokens are [`Shown::for_each_word`]'s, so a `<br>` is a space between two
+/// words and not a glue: a word after a break is a token of its own, and the
+/// span is in the characters the pane drew.
 #[must_use]
 pub fn where_word(
     sefer: &Open,
@@ -137,14 +141,13 @@ pub fn where_word(
     let position = sefer.position_of(at)?;
     let segment = sefer.segments.get(position)?;
     let drawn = Shown::of(&segment.text, pointing);
-    let token = girsa_hebrew::tokenize(drawn.text())
-        .into_iter()
-        .find(|token| token.text == word)?;
-    // `tokenize` counts bytes and everything downstream counts characters.
-    let letters = drawn.text();
-    let from = letters.get(..token.start)?.chars().count();
-    let to = letters.get(..token.end)?.chars().count();
-    (from < to).then_some(from..to)
+    let mut found: Option<std::ops::Range<usize>> = None;
+    drawn.for_each_word(|token, from, to| {
+        if found.is_none() && token == word {
+            found = Some(from..to);
+        }
+    });
+    found
 }
 
 #[cfg(test)]
@@ -325,6 +328,40 @@ mod tests {
         );
 
         assert_eq!(where_word(&sefer, &id(), "אנפילאות", Pointing::Plain), None);
+    }
+
+    #[test]
+    fn a_word_after_a_line_break_is_a_word_the_queue_can_point_at() {
+        // `Shown::text` counts no character for a `<br>`, so tokenizing it read
+        // `כל` and `הרבר` either side of one as the single word `כלהרבר`, and
+        // the queue's candidate was reported as no longer in the line.
+        let segments = vec![Segment {
+            id: id(),
+            kind: SegmentKind::Text,
+            text: "<b>כל</b><br>הרבר".to_string(),
+            anchors: Vec::new(),
+        }];
+        let sefer = Open::corrected(
+            crate::shelf::tests::work("mishnah-berurah"),
+            segments,
+            &Layer::nowhere(),
+            Showing::Fixed,
+        );
+        let drawn = Shown::of("<b>כל</b><br>הרבר", Pointing::Plain);
+        assert_eq!(drawn.text(), "כלהרבר");
+
+        let span = where_word(&sefer, &id(), "הרבר", Pointing::Plain)
+            .expect("the word after the break is on the page");
+        assert_eq!(span, 2..6);
+        assert_eq!(
+            drawn.text().chars().collect::<Vec<_>>()[span]
+                .iter()
+                .collect::<String>(),
+            "הרבר"
+        );
+        assert_eq!(where_word(&sefer, &id(), "כל", Pointing::Plain), Some(0..2));
+        // And the glued pair is not a word the line says any more.
+        assert_eq!(where_word(&sefer, &id(), "כלהרבר", Pointing::Plain), None);
     }
 
     #[test]

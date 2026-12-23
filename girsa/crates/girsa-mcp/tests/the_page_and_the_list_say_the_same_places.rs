@@ -95,7 +95,9 @@ fn forms_of(server: &Server, slug: &str) -> BTreeMap<String, BTreeSet<String>> {
     let mut forms: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for segment in &sefer.segments {
         let shown = girsa_app::display::Shown::of(&segment.text, Pointing::Full);
-        girsa_hebrew::for_each_token(shown.text(), |word, _, _| {
+        // The words the pane reads across a `<br>` (`Shown::for_each_word`),
+        // which is the reading `inside::said` counts by.
+        shown.for_each_word(|word, _, _| {
             forms
                 .entry(word.to_string())
                 .or_default()

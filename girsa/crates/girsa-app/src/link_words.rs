@@ -42,6 +42,32 @@ pub struct Drawn {
     pub cite: CiteStyle,
 }
 
+/// The words of one place, drawn the way the reader has them.
+///
+/// **A line break is a space.** [`display::Shown::text`] is the pane's own
+/// count and a `<br>` is no character of it — right for a highlight's offsets
+/// and wrong for words a reader reads: the two words either side of a break
+/// came out glued into one in a chain row and in a link's first words.
+/// [`display::Shown::spaced`] is the reading that keeps them apart, the same
+/// one a quote and [`display::plain`] use.
+#[must_use]
+pub fn words_at(
+    sefer: &Open,
+    at: &SegmentId,
+    pointing: Pointing,
+    shemos: Shemos,
+) -> Option<String> {
+    let nth = sefer.position_of(at)?;
+    let segment = sefer.segments.get(nth)?;
+    Some(drawn_line(&segment.text, pointing, shemos))
+}
+
+/// The drawn line of one segment, for a caller that already has the segment.
+fn drawn_line(text: &str, pointing: Pointing, shemos: Shemos) -> String {
+    let said = crate::shemos::written(text, shemos);
+    display::Shown::of(&said, pointing).spaced().0
+}
+
 /// What one sefer says at each of these places, in the order they were asked.
 ///
 /// A place that will not parse, or that this sefer does not have, is left out
@@ -60,8 +86,7 @@ pub fn in_sefer(sefer: &Open, ats: &[String], drawn: Drawn) -> Vec<WordsRow> {
         let Some(segment) = sefer.segments.get(nth) else {
             continue;
         };
-        let said = crate::shemos::written(&segment.text, drawn.shemos);
-        let shown = display::Shown::of(&said, drawn.pointing).text().to_string();
+        let shown = drawn_line(&segment.text, drawn.pointing, drawn.shemos);
         out.push(WordsRow {
             at: at.clone(),
             opening: crate::enough::first_words(&shown),
@@ -101,4 +126,33 @@ pub fn across<S: Borrow<Open>>(
         out.extend(in_sefer(sefer.borrow(), ats, drawn));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+    use girsa_cite::CiteStyle;
+
+    #[test]
+    fn the_words_at_a_place_are_read_across_a_line_break() {
+        // A chain row and a link's first words are read, not highlighted: the
+        // pane's offset count has no character for a `<br>`, and copying that
+        // count glued the two words either side of one into a single word.
+        let sefer = crate::pretend::sefer("breaks", "ספר", &["סימן", "סעיף"], &["ראשון<br>שני"]);
+        let at = sefer.segments[0].id.clone();
+        let drawn = Drawn {
+            pointing: Pointing::Full,
+            shemos: Shemos::AsWritten,
+            cite: CiteStyle::HebrewFull,
+        };
+        let rows = in_sefer(&sefer, &[at.to_string()], drawn);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].said, "ראשון שני");
+        assert_eq!(rows[0].opening, "ראשון שני");
+        assert_eq!(
+            words_at(&sefer, &at, drawn.pointing, drawn.shemos).as_deref(),
+            Some("ראשון שני")
+        );
+    }
 }

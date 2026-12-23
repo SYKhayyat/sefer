@@ -201,6 +201,42 @@ impl Shown {
         (text, at)
     }
 
+    /// Walk the words of the drawn line as a reader reads them, each with the
+    /// span it stands on **in the pane's own offsets**.
+    ///
+    /// The words are [`girsa_hebrew::for_each_token`]'s — nikud off, final
+    /// letters folded — cut from [`Shown::spaced`], where a `<br>` is a space
+    /// between two words rather than a glue. Each span is `(from, to)` in the
+    /// characters [`Shown::text`] counts, mapped back through the table
+    /// [`Shown::spaced`] returns, so a caller that highlights or corrects what
+    /// the walk found still lands on the letters the pane drew.
+    ///
+    /// This is for a question about the words — a concordance count, a link's
+    /// span, an OCR candidate — and not for a selection, whose count is
+    /// [`Shown::text`] itself: a break is no character there.
+    pub fn for_each_word(&self, mut f: impl FnMut(&str, usize, usize)) {
+        let (spaced, at) = self.spaced();
+        let (mut byte, mut character) = (0usize, 0usize);
+        girsa_hebrew::for_each_token(&spaced, |word, start, end| {
+            // A token's span is in bytes of `spaced`; `character` counts its
+            // characters from the last token handed over, so the walk costs one
+            // char count per gap and one per word instead of counting from the
+            // start of the line for every token.
+            let (Some(gap), Some(found)) = (spaced.get(byte..start), spaced.get(start..end)) else {
+                return;
+            };
+            let first = character + gap.chars().count();
+            let last = first + found.chars().count();
+            (byte, character) = (end, last);
+            if last <= first {
+                return;
+            }
+            if let (Some(&from), Some(&past)) = (at.get(first), at.get(last - 1)) {
+                f(word, from, past + 1);
+            }
+        });
+    }
+
     /// The words, as drawn.
     #[must_use]
     pub fn text(&self) -> &str {
@@ -1062,6 +1098,26 @@ mod tests {
         assert_eq!(
             Shown::of("אבג", Pointing::Full).spaced(),
             ("אבג".to_string(), vec![0, 1, 2])
+        );
+    }
+
+    #[test]
+    fn the_words_of_a_line_are_read_across_a_break_and_their_spans_are_the_panes() {
+        // What `for_each_word` is for: a question about the words gets two
+        // words either side of a `<br>`, and the span it hands back is still in
+        // the characters the pane drew — the glue `Shown::text` has is not the
+        // count a highlight or a correction is anchored by.
+        let shown = Shown::of("א<b>ב</b><br>ג ד", Pointing::Plain);
+        assert_eq!(shown.text(), "אבג ד");
+        let mut words = Vec::new();
+        shown.for_each_word(|word, from, to| words.push((word.to_string(), from, to)));
+        assert_eq!(
+            words,
+            vec![
+                ("אב".to_string(), 0, 2),
+                ("ג".to_string(), 2, 3),
+                ("ד".to_string(), 4, 5),
+            ]
         );
     }
 

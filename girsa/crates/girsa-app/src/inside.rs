@@ -311,6 +311,18 @@ pub fn marked_in(
 /// the invariant `shemos` asserts on every shem it knows — so a character
 /// offset into the one is the same offset into the other.
 ///
+/// # Why a line break is a space here too
+///
+/// [`Shown::text`] is the pane's own count: a `<br>` is a break between two
+/// lines and carries no character of it. Read as words, that glues the words
+/// either side of every break into one token — the same defect [`fold_shown`]
+/// fixes for a find, one question over: a form after a break was not counted
+/// under its own name and the glued pair was counted as a form the sefer does
+/// not say. So the words are walked over [`Shown::spaced`], where a break is a
+/// space, and each token's span is mapped back to the pane's offsets by
+/// [`Shown::for_each_word`], so the place marked is still the letters the
+/// reader sees.
+///
 /// # Why it needs no index
 ///
 /// The same reason [`find`] gives: an index is a thing on disk that a fresh
@@ -339,25 +351,12 @@ pub fn said(sefer: &Open, form: &str, pointing: Pointing, style: girsa_cite::Cit
     }
     for (at, segment) in sefer.segments.iter().enumerate() {
         let shown = Shown::of(&segment.text, pointing);
-        let text = shown.text();
         let mut address = None;
-        // Bytes to characters, kept in step with the walk: a token's span is in
-        // bytes of the drawn text and the pane counts characters, and counting
-        // from the start of the line for every match is the second walk
-        // `girsa_search::snippet` was written to stop making.
-        let (mut byte, mut character) = (0usize, 0usize);
-        girsa_hebrew::for_each_token(text, |word, start, end| {
+        shown.for_each_word(|word, from, to| {
             if word != form {
                 return;
             }
             total += 1;
-            let (Some(run_up), Some(matched)) = (text.get(byte..start), text.get(start..end))
-            else {
-                return;
-            };
-            let from = character + run_up.chars().count();
-            let to = from + matched.chars().count();
-            (byte, character) = (end, to);
             let printed = address.get_or_insert_with(|| {
                 crate::sending::printed_address_in(
                     &sefer.work,
@@ -407,7 +406,10 @@ pub fn written_at(
         .skip(span.start)
         .take(span.end - span.start)
         .collect();
-    Some(Shown::of(&slice, Pointing::Full).text().to_string())
+    // The highlight may run across a `<br>`, and a break is a space between two
+    // words to a reader — the same reading a find gives it, and the one the
+    // concordance asks about when a highlight is what was selected.
+    Some(Shown::of(&slice, Pointing::Full).spaced().0)
 }
 
 /// What the pane drew, folded the way a person types it — with a line break
@@ -675,6 +677,79 @@ mod tests {
         )
         .expect("the line says the phrase, across the break");
         assert_eq!((link.from, link.to), (0, 8));
+    }
+
+    #[test]
+    fn a_form_after_a_line_break_is_counted_under_its_own_name_and_marked_where_the_pane_draws_it()
+    {
+        // `Shown::text` is the pane's count and a `<br>` is no character of it,
+        // so tokenizing it glued the two words into `ראשוןשני`: the form after
+        // the break was counted under nobody's name and the glued pair was
+        // counted as a form the sefer does not say.
+        let sefer = crate::pretend::sefer(
+            "breaks-concordance",
+            "ספר",
+            &["סימן", "סעיף"],
+            &["ראשון<br>שני"],
+        );
+        let shown = Shown::of(&sefer.segments[0].text, Pointing::Full);
+        assert_eq!(shown.text(), "ראשוןשני");
+        let counted = |form: &str| {
+            said(
+                &sefer,
+                &girsa_hebrew::normalize(form),
+                Pointing::Full,
+                CiteStyle::HebrewFull,
+            )
+        };
+
+        let second = counted("שני");
+        assert_eq!(second.total, 1, "the word after the break was not counted");
+        assert_eq!(
+            second
+                .places
+                .iter()
+                .map(|place| (place.at, place.from, place.to))
+                .collect::<Vec<_>>(),
+            vec![(0, 5, 8)],
+            "and it is marked at the offset the pane draws it at"
+        );
+        let first = counted("ראשון");
+        assert_eq!(first.total, 1);
+        assert_eq!(
+            first
+                .places
+                .iter()
+                .map(|place| (place.from, place.to))
+                .collect::<Vec<_>>(),
+            vec![(0, 5)]
+        );
+        assert_eq!(
+            counted("ראשוןשני").total,
+            0,
+            "the glued pair is not a form the sefer says"
+        );
+    }
+
+    #[test]
+    fn a_highlight_across_a_line_break_is_read_back_as_the_two_words_the_reader_saw() {
+        let sefer = crate::pretend::sefer(
+            "breaks-highlight",
+            "ספר",
+            &["סימן", "סעיף"],
+            &["ראשון<br>שני"],
+        );
+        let id = sefer.segments[0].id.clone();
+        // The highlight is in the pane's own offsets, where the break is no
+        // character, and what is under it reads as two words.
+        assert_eq!(
+            written_at(&sefer, &id, 0..8, Pointing::Full).as_deref(),
+            Some("ראשון שני")
+        );
+        assert_eq!(
+            written_at(&sefer, &id, 5..8, Pointing::Full).as_deref(),
+            Some("שני")
+        );
     }
 
     #[test]

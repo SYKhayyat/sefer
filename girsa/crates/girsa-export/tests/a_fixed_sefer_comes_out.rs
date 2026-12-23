@@ -47,7 +47,7 @@ fn shelf_with_a_typo(root: &Path) -> Vec<SegmentId> {
         RawSegment {
             path: vec!["1".into(), "2".into()],
             kind: SegmentKind::Text,
-            text: "ולא יתבייש מפני המלעיגים".into(),
+            text: "ולא יתבייש<br>מפני המלעיגים".into(),
         },
     ];
     let work = Work {
@@ -132,6 +132,13 @@ fn a_text_file_comes_out_with_the_correction_in_it_and_the_markup_gone() {
     assert!(body.starts_with("משנה ברורה"), "{body}");
     assert!(body.contains("תיקון אחד"), "{body}");
     assert!(body.contains("סימן א"), "the heading is there: {body}");
+    // A `<br>` is a space between two words in the file as it is on the page;
+    // the pane's own count has no character for it and glued them.
+    assert!(
+        body.contains("ולא יתבייש מפני המלעיגים"),
+        "the line break became a space, not a glue: {body}"
+    );
+    assert!(!body.contains("ולא יתביישמפני"), "{body}");
 }
 
 #[test]
@@ -183,6 +190,12 @@ fn a_word_file_comes_out_and_girsa_can_read_it_back() {
         "{words:?}"
     );
     assert!(!words.iter().any(|line| line.contains("הרבר")), "{words:?}");
+    assert!(
+        words
+            .iter()
+            .any(|line| line.contains("ולא יתבייש מפני המלעיגים")),
+        "a line break is a space in the word file too: {words:?}"
+    );
     // The headings were declared as headings and come back as headings — the
     // sefer's title, which the export makes the first one, and the siman.
     let headings: Vec<&str> = added
