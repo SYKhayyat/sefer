@@ -8,7 +8,7 @@
 //
 // So these read the files. A fourteenth site cannot appear without this going red.
 
-import { check } from "./harness.mjs";
+import { check, ok } from "./harness.mjs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";

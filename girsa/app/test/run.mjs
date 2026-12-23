@@ -84,6 +84,17 @@ if (!files.length) {
 // to report cannot hide a failure.
 const { counts } = await import(pathToFileURL(path.join(HERE, "harness.mjs")).href);
 
+/**
+ * A file whose `run()` returns having asserted nothing is a failure, by name.
+ *
+ * It is the quietest failure a suite has: a green tick beside a name in a list
+ * of green ticks, indistinguishable from a file that passed. Every way there is
+ * a defect — a `run()` that returns early, a loop over a fixture that arrived
+ * empty, a condition that is false on this machine. The engine's Rust tests
+ * hold the same rule with counted floors; this is the editor's half.
+ */
+const silent = [];
+
 for (const f of files) {
   const mod = await import(pathToFileURL(path.join(HERE, f)).href);
   if (typeof mod.run !== "function") {
@@ -91,6 +102,7 @@ for (const f of files) {
     process.exit(1);
   }
   const before = counts();
+  let threw = false;
   // Contained. A test file that throws — a bad import, a null in a fixture —
   // used to take the whole run with it: no tally, no line for the file, and
   // every file after it unrun, reported as a stack trace rather than as a
@@ -100,15 +112,29 @@ for (const f of files) {
   } catch (e) {
     console.log(`FAIL ${f} threw: ${e instanceof Error ? e.message : String(e)}`);
     thrown += 1;
+    threw = true;
   }
   const after = counts();
   const failed = after.fail - before.fail;
+  const said = after.pass - before.pass + failed;
+  if (!threw && said === 0) silent.push(f);
   console.log(
-    `${failed ? "✗" : "✓"} ${f.padEnd(24)} ${after.pass - before.pass} passed` +
-      (failed ? `, ${failed} FAILED` : ""),
+    `${failed || (!threw && said === 0) ? "✗" : "✓"} ${f.padEnd(24)} ${after.pass - before.pass} passed` +
+      (failed ? `, ${failed} FAILED` : "") +
+      (!threw && said === 0 ? " — ASSERTED NOTHING" : ""),
   );
 }
 
 const { pass, fail } = counts();
 console.log(`\n${files.length} files · ${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+if (silent.length) {
+  console.log(`\n✗ ${silent.length} file(s) asserted nothing: ${silent.join(", ")}`);
+  console.log(
+    "  A file that reports no assertions cannot go red. Whatever it was going to",
+  );
+  console.log(
+    "  check, it did not — an empty fixture, an early return, or a condition that",
+  );
+  console.log("  is false on this machine. Say what was absent, and fail on it.");
+}
+process.exit(fail || silent.length ? 1 : 0);
