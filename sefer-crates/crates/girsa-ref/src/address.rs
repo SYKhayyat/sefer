@@ -91,11 +91,7 @@ impl Address {
     /// citation half understood is a citation pointing somewhere else.
     #[must_use]
     pub fn parse(raw: &str) -> Option<Self> {
-        let levels: Option<Vec<Level>> = raw
-            .split(':')
-            .filter(|part| !part.trim().is_empty())
-            .map(Level::parse)
-            .collect();
+        let levels: Option<Vec<Level>> = raw.split(':').map(Level::parse).collect();
         let levels = levels?;
         (!levels.is_empty()).then_some(Self(levels))
     }
@@ -199,5 +195,8 @@ mod tests {
         // a siman-level one and land the reader on the wrong paragraph.
         assert_eq!(Address::parse(""), None);
         assert_eq!(Address::parse(":"), None);
+        assert_eq!(Address::parse("1:"), None);
+        assert_eq!(Address::parse(":1"), None);
+        assert_eq!(Address::parse("1::2"), None);
     }
 }
