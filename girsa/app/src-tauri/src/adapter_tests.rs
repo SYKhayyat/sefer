@@ -594,6 +594,39 @@ fn a_result_set_saves_as_one_folder_titled_by_its_name() {
 }
 
 #[test]
+fn a_folder_member_that_is_a_whole_sefer_follows_the_window_language() {
+    use tauri::Manager;
+
+    let (app, _personal) = fixture_app("folder-language", false);
+    let shared = app.state::<Shared>().clone();
+    crate::commands::settings::set_language(shared.clone(), girsa_app::session::Language::English)
+        .expect("english is a language");
+
+    crate::commands::questions::folder_hold(
+        shared.clone(),
+        "masekhtot".to_string(),
+        None,
+        vec!["bavli/berakhot".to_string()],
+    )
+    .expect("the folder saves");
+
+    let folders = crate::commands::questions::folders(shared).expect("the folders read");
+    let folder = folders
+        .iter()
+        .find(|folder| folder.name == "masekhtot")
+        .expect("the folder is there");
+    let member = folder
+        .members
+        .iter()
+        .find(|member| member.work.as_deref() == Some("bavli/berakhot"))
+        .expect("the sefer is a member");
+    assert_eq!(
+        member.said, "Berakhot",
+        "a whole-sefer member was named in Hebrew inside an English window"
+    );
+}
+
+#[test]
 fn notes_and_marks_are_written_read_edited_and_forgotten() {
     use tauri::Manager;
 
