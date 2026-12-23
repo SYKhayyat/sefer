@@ -566,6 +566,19 @@ pub fn send(
             Some(selection.from_char),
         )
     };
+    // A drag that went backwards **inside one line** has both ends in the same
+    // segment, so the segment swap above does not see it: `first == last` and
+    // the larger character offset came first. `slice` from the larger to the
+    // smaller returned nothing and the quote was refused as empty, though the
+    // reader had selected everything between the two. A multi-segment span
+    // whose end is before its start has already been put in reading order by
+    // the swap, and a forward span may legitimately have `to_char` smaller
+    // than `from_char` (the head of one line to the middle of the next), so
+    // this is only for the one-segment case.
+    let (from_char, to_char) = match to_char {
+        Some(to) if first == last && from_char > to => (to, Some(from_char)),
+        _ => (from_char, to_char),
+    };
 
     let mut lines: Vec<String> = Vec::new();
     for (at, segment) in sefer
@@ -1182,6 +1195,25 @@ mod tests {
             sent(&backwards, Pointing::Plain).packet.reference,
             "girsa:shulchan-arukh/orach-chayim/1:1-1:3"
         );
+    }
+
+    #[test]
+    fn a_highlight_dragged_backwards_inside_one_line_is_read_in_reading_order() {
+        // The same dragged-upwards selection, both ends in one line: the segment
+        // swap above cannot see it, because both positions are equal. Read
+        // literally the range ran from 10 to 0, `slice` took nothing, and the
+        // quote was refused as empty.
+        let backwards = Selection {
+            from: id(1),
+            to: id(1),
+            from_char: 10,
+            to_char: Some(0),
+        };
+        let sent = sent(&backwards, Pointing::Plain);
+        assert_eq!(sent.packet.text, "יתגבר כארי");
+        let range = sent.packet.range.expect("a range");
+        assert_eq!(range.from, 0);
+        assert_eq!(range.to, Some(10));
     }
 
     #[test]
