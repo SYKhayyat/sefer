@@ -104,6 +104,9 @@ pub mod era;
 pub mod fetch;
 pub mod import;
 pub mod index;
+// What the three lanes of #50 share — provenance, and the unit a witness or a
+// translation is — beside the three registries themselves.
+pub mod lane;
 // Six hand-written copies of "read `lexicon.tsv`, then append the Otzaria
 // half", two of which joined the files with nothing between them — and not one
 // of the six had heard of your own seforim.
@@ -134,6 +137,12 @@ pub mod spec;
 pub mod standing;
 pub mod store;
 pub mod taxonomy;
+// The translation lane (#50): a companion class, chosen a language at a time.
+pub mod translation;
+// The textual-variant lane (#50): candidate readings with their witnesses,
+// kept apart from content notes and never applied to the base text.
+pub mod variant;
+pub mod witness;
 pub mod work;
 
 /// Identifies the rules a derived cache was built under.
