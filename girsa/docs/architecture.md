@@ -105,9 +105,13 @@ Arrows point from a crate to what it depends on — read it bottom-up.
 Two things in that picture are worth pausing on.
 
 **`girsa-app` does not depend on `girsa-search`.** They are siblings, and
-`girsa-mcp` is the crate that happens to use both. The reading workspace is *the
-shelf, tabs and splits*; searching is a different subject, and keeping them peers
-means a change to the relaxation ladder cannot rebuild the pane layout.
+`girsa-mcp` and `girsa-nearby` are the crates above both that use them. The
+reading workspace is *the shelf, tabs and splits*; searching is a different
+subject, and keeping them peers means a change to the relaxation ladder cannot
+rebuild the pane layout. `girsa-nearby` is where the regular engine and the
+semantic lane meet to answer a search as regular, semantic or hybrid (#19) —
+the two answers kept in separate groups, never merged, and the lane's coverage
+and fallback stated with the answer.
 
 **The crates above `girsa-app` are there on purpose.** Its manifest used to carry
 a BERT, three `candle` crates, a document format and `zip`, because three files

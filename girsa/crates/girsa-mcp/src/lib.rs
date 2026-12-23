@@ -54,9 +54,9 @@
 //! It is a leaf, and the bill is smaller than it looks. Its two heavy
 //! dependencies — `girsa-search` (tantivy) and `girsa-lane` (candle) — belong to
 //! crates that are `default-members` in their own right, so `cargo test` at the
-//! root builds both whether or not this crate exists; `cargo tree -i
-//! girsa-search` names one dependent in the whole graph and it is this crate.
-//! What this crate adds to the build is its own lines.
+//! root builds both whether or not this crate exists; `girsa-nearby` and this
+//! crate are the two above `girsa-app` that join them. What this crate adds to
+//! the build is its own lines.
 //!
 //! # Offline, and local
 //!

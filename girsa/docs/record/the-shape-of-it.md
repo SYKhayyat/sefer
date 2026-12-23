@@ -45,7 +45,7 @@ hundred of them, and nothing said so.
 | `girsa-lane` | The semantic lane: a side-loaded BERT, the vector store, the resumable job |
 | `girsa-app` | The reading workspace: the shelf, tabs and splits, and what keeps two columns together |
 | `girsa-desk` | The desk: the buffer you type into, what a highlighted phrase becomes, and which of your documents cite a place |
-| `girsa-nearby` | What else is near this, and what an answer could not see |
+| `girsa-nearby` | What else is near this, what an answer could not see, and the join that answers regular, semantic or hybrid |
 | `girsa-export` | Handing somebody a sefer with your corrections in it: a clean `.txt` or `.docx` |
 | `girsa-mcp` | The library as tools an agent can call, over stdio |
 | `girsa-fixture` | A synthetic shelf, built from source-shaped input through the real importer, so a test needs no corpus. Never published; a dev-dependency only |

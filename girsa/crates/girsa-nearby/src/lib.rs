@@ -22,7 +22,13 @@
 //! what the lane knows.
 
 pub mod adjacent;
+// The one call that asks the regular engine, the semantic lane, or both — and
+// keeps their answers apart. Here rather than in `girsa-app`, which must not
+// take a BERT, and rather than in `girsa-search`, which must never be able to
+// reach a vector: this crate is above both and is the place the arrows meet.
+pub mod pick;
 pub mod unseen;
 
-pub use adjacent::{Adjacency, Near};
+pub use adjacent::{Adjacency, Near, Unavailable};
+pub use pick::{Answer, Pick, Request, Searcher};
 pub use unseen::Unseen;

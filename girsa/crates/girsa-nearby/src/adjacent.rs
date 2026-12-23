@@ -77,6 +77,43 @@ impl Near {
     }
 }
 
+/// Why the semantic half could not look — as a kind, not only as a sentence.
+///
+/// [`Answer::refused`] carries the sentence every existing surface draws. A
+/// caller that has to **decide** something — whether to fall back to the
+/// regular lane, and what to tell the reader about why it did — should not
+/// have to read English out of that sentence. [`Unavailable::said`] is the one
+/// wording both share, so the kind and the sentence cannot drift apart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unavailable {
+    /// Nobody turned the lane on.
+    Off,
+    /// Turned on, and no model will run. The lane's own sentence.
+    Adrift(String),
+    /// On, and nothing has been chosen to embed yet.
+    NothingChosen,
+    /// On and embedded, and nothing it covers is inside this search's scope.
+    NothingInScope,
+    /// On and asked, and the ask itself failed.
+    Failed(String),
+}
+
+impl Unavailable {
+    /// The sentence, worded once here and read by [`Answer::refused`].
+    #[must_use]
+    pub fn said(&self) -> String {
+        match self {
+            Self::Off => "the semantic lane is off".to_string(),
+            Self::Adrift(why) => why.clone(),
+            Self::NothingChosen => "nothing has been added to the semantic lane yet".to_string(),
+            Self::NothingInScope => {
+                "nothing in the semantic lane is inside this search's scope".to_string()
+            }
+            Self::Failed(why) => why.clone(),
+        }
+    }
+}
+
 /// What the lane has to say.
 ///
 /// Every field is drawn: the label because the results are adjacent and must
@@ -276,6 +313,28 @@ impl Adjacency {
     /// an answer and an empty list is not.
     #[must_use]
     pub fn ask(&self, names: &Names, text: &str, scoped_to: &[String], most: usize) -> Answer {
+        self.ask_and_why(names, text, scoped_to, most).0
+    }
+
+    /// [`Adjacency::ask`], and **why** if the lane could not look.
+    ///
+    /// The answer is the same in every field. The second half is
+    /// [`Unavailable`] when the lane refused before ranking anything — the
+    /// kind of refusal [`Answer::refused`] spells as a sentence — and `None`
+    /// when the lane answered (including an answer with nothing near: *no
+    /// neighbour* is a result, not a fallback).
+    ///
+    /// For the combined regular/semantic/hybrid search in [`crate::pick`],
+    /// which has to say why a hybrid answer is the regular group alone, and
+    /// must not decide that by reading the English in `refused`.
+    #[must_use]
+    pub fn ask_and_why(
+        &self,
+        names: &Names,
+        text: &str,
+        scoped_to: &[String],
+        most: usize,
+    ) -> (Answer, Option<Unavailable>) {
         let shelf = names.shelf;
         let most = if most == 0 { MOST } else { most };
         let coverage = self.coverage.said();
@@ -283,21 +342,27 @@ impl Adjacency {
         // asked — and said on a refusal too. A reader whose lane is off and who
         // typed a question is about to turn it on and type the same thing.
         let asking = girsa_lane::lane::reads_as_a_question(text).then_some(girsa_lane::A_QUESTION);
-        let refuse = |why: String| Answer {
-            label: ADJACENT,
-            measured: MEASURED,
-            near: Vec::new(),
-            coverage: coverage.clone(),
-            refused: Some(why),
-            asking,
-            // Nothing was ranked, so there is no ranking to disclaim.
-            shortlisted: None,
-            unresolved: None,
+        let refuse = |why: Unavailable| -> (Answer, Option<Unavailable>) {
+            let said = why.said();
+            (
+                Answer {
+                    label: ADJACENT,
+                    measured: MEASURED,
+                    near: Vec::new(),
+                    coverage: coverage.clone(),
+                    refused: Some(said),
+                    asking,
+                    // Nothing was ranked, so there is no ranking to disclaim.
+                    shortlisted: None,
+                    unresolved: None,
+                },
+                Some(why),
+            )
         };
 
         match self.lane.state() {
-            State::Off => return refuse("the semantic lane is off".to_string()),
-            State::Adrift(why) => return refuse(why),
+            State::Off => return refuse(Unavailable::Off),
+            State::Adrift(why) => return refuse(Unavailable::Adrift(why)),
             State::On { .. } => {}
         }
 
@@ -308,15 +373,15 @@ impl Adjacency {
         }
         if over.is_empty() {
             return refuse(if chosen.is_nothing() {
-                "nothing has been added to the semantic lane yet".to_string()
+                Unavailable::NothingChosen
             } else {
-                "nothing in the semantic lane is inside this search's scope".to_string()
+                Unavailable::NothingInScope
             });
         }
 
         let asked = match self.lane.ask_reporting(text, &over, most) {
             Ok(asked) => asked,
-            Err(e) => return refuse(say(&e)),
+            Err(e) => return refuse(Unavailable::Failed(say(&e))),
         };
         let shortlisted = (!asked.whole).then_some(SHORTLISTED);
         // Count what will not resolve *before* dropping it. The lane names
@@ -361,16 +426,19 @@ impl Adjacency {
             )
         });
 
-        Answer {
-            label: ADJACENT,
-            measured: MEASURED,
-            near,
-            coverage,
-            refused: None,
-            asking,
-            shortlisted,
-            unresolved,
-        }
+        (
+            Answer {
+                label: ADJACENT,
+                measured: MEASURED,
+                near,
+                coverage,
+                refused: None,
+                asking,
+                shortlisted,
+                unresolved,
+            },
+            None,
+        )
     }
 
     /// Embed what is chosen, a batch at a time, until `keep_going` says stop.

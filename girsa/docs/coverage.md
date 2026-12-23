@@ -69,7 +69,7 @@ runs.
 | girsa-lane | the semantic lane: vectors, signatures, coverage | unit tests in the crate, plus **1**<!--=integration-girsa-lane--> integration file |
 | girsa-app | the library the shell calls: sending, held, workspace, gedolah, luach, arrangement, session | **43**<!--=integration-girsa-app--> integration files, including the gates that read the whole tree |
 | girsa-export | fixed seforim out to text and word files | **2**<!--=integration-girsa-export--> integration files |
-| girsa-nearby | adjacency and what you have not seen | **1**<!--=integration-girsa-nearby--> integration file and unit tests |
+| girsa-nearby | adjacency, what you have not seen, and the regular/semantic/hybrid search | **2**<!--=integration-girsa-nearby--> integration files and unit tests |
 | girsa-desk | the desk: sessions, refreshing, citing, documents | unit tests in the crate, plus **1**<!--=integration-girsa-desk--> integration file |
 | girsa-mcp | the MCP server and its tool surface | **9**<!--=integration-girsa-mcp--> integration files and unit tests — one of them holds the page and the list of a concordance to each other, because this is the only crate with both |
 | girsa-fixture | the test shelf every other crate stands on | unit tests in the crate |
@@ -212,7 +212,7 @@ first ones written that way rather than the last.
 * **girsa-corpus fetch** — the downloader's path handling is pinned by the
   finding-12 fixes; the network half cannot be exercised without the libraries.
 * **girsa-nearby** — the smallest crate in the tree and the least swept:
-  **1**<!--=integration-girsa-nearby--> integration file and the unseen unit tests.
+  **2**<!--=integration-girsa-nearby--> integration files and the unseen unit tests.
 * **app/src-tauri** — **12,436**<!--=shell-lines--> lines of shell commands held by
   clippy, fmt, the wire tests, the **27**<!--=rules--> source-reading checks and
   `adapter_tests.rs`'s commands driven against the fixture shelf. Measured on
