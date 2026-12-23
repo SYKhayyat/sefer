@@ -567,7 +567,10 @@ pub struct Refreshed {
     pub display: String,
     /// The words today.
     pub text: String,
-    /// Why this one could not be refreshed, if it could not.
+    /// Why this one could not be refreshed, if it could not — or why the words
+    /// that came back are a regeneration rather than the words the citation
+    /// was checked against. A citation written before its words were recorded
+    /// carries a reason here saying its words were regenerated unverified.
     #[serde(default)]
     pub trouble: Option<String>,
 }

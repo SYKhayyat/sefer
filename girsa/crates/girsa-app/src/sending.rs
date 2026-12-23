@@ -672,6 +672,16 @@ pub fn send(
 /// regeneration would make the second one whole, which is the same bug one
 /// round later and much harder to see.
 ///
+/// # A packet from before the words were recorded
+///
+/// `was` is what lets a range whose offsets rotted under a correction be found
+/// again. A packet written between the two fields carries a range and **no**
+/// words (issue #64). There is nothing to check its offsets against, so the
+/// words come back from those offsets — and the result says in `trouble` that
+/// they were regenerated unverified. Reading such a packet is still right; what
+/// is not allowed is handing back a slice that may be somebody else's words
+/// with no sign that nobody checked.
+///
 /// # Errors
 ///
 /// If the sefer has no such address. Never the nearest thing: a quote silently
@@ -724,8 +734,8 @@ pub fn quote(
     // words if the offsets have rotted, and nothing if the words are gone or
     // there twice. Nothing means the whole place, with a reason — never the
     // plausible slice that happens to sit at the old offsets.
-    if let (Some(range), Some(words)) = (range, was) {
-        if !range.is_all() && !words.is_empty() {
+    if let Some(range) = range.filter(|range| !range.is_all()) {
+        if let Some(words) = was.filter(|words| !words.is_empty()) {
             if from == to {
                 let placed = shown_of(sefer, &from, pointing, shemos).and_then(|shown_text| {
                     let letters: Vec<char> = shown_text.chars().collect();
@@ -778,6 +788,11 @@ pub fn quote(
                     }
                 }
             }
+        } else {
+            // A packet from before the words were recorded. The range is all
+            // there is, so it is what the words come from — and the row says
+            // they were regenerated without anything to check them against.
+            trouble = Some(WORDS_UNRECORDED.to_string());
         }
     }
 
@@ -801,6 +816,15 @@ pub fn quote(
 /// What a citation whose stored words are gone — or are there twice — says in
 /// the row's `trouble`.
 const WORDS_LOST: &str = "the words this citation quoted are gone or are there more than once, so the whole place was regenerated";
+
+/// What a citation written before the words were recorded says in the row's
+/// `trouble`.
+///
+/// Its range still names which characters were quoted, so the words come back
+/// from those offsets — but with no stored words to check them against, a
+/// correction above the quote moves them and nothing can tell. The row is a
+/// regeneration the reader can act on rather than a slice silently trusted.
+const WORDS_UNRECORDED: &str = "this citation was quoted before its words were recorded, so its words were regenerated from the stored range and could not be checked";
 
 /// Where a span quote's two ends now are, when the words at the ends can be
 /// found again in their own segments.
@@ -1488,6 +1512,58 @@ mod tests {
         )
         .expect("quotes");
         assert_eq!(sent.packet.text, "יתגבר כארי לעמוד בבקר לעבודת בוראו");
+    }
+
+    #[test]
+    fn a_packet_with_a_range_and_no_words_still_reads_and_says_it_was_regenerated() {
+        // Issue #64 as it was filed: a packet carrying a range and no words.
+        // It still reads — the offsets are what the document recorded, and
+        // throwing it away would be a second fault — but nothing can check
+        // those offsets, so the result says the words were regenerated.
+        let sefer = shulchan_arukh();
+        let reference: girsa_ref::Ref = "girsa:shulchan-arukh/orach-chayim/1:1"
+            .parse()
+            .expect("a ref");
+        let sent = quote(
+            &sefer,
+            &reference,
+            Some(Range {
+                from: 0,
+                to: Some(10),
+            }),
+            None,
+            CiteStyle::HebrewFull,
+            Pointing::Plain,
+            crate::shemos::Shemos::AsWritten,
+        )
+        .expect("quotes");
+        assert_eq!(sent.packet.text, "יתגבר כארי");
+        let why = sent.trouble.expect("an old packet says how it was quoted");
+        assert!(why.contains("regenerated"), "{why}");
+        assert!(why.contains("could not be checked"), "{why}");
+    }
+
+    #[test]
+    fn a_whole_place_from_an_old_packet_carries_no_trouble() {
+        // The other shape an old packet can have: no partial range at all. The
+        // whole place is what the reference names, so there is no unverified
+        // slice to warn about. Ordinary hand-written citations look the same
+        // and must stay quiet.
+        let sefer = shulchan_arukh();
+        let reference: girsa_ref::Ref = "girsa:shulchan-arukh/orach-chayim/1:1"
+            .parse()
+            .expect("a ref");
+        let sent = quote(
+            &sefer,
+            &reference,
+            Some(Range::all()),
+            None,
+            CiteStyle::HebrewFull,
+            Pointing::Plain,
+            crate::shemos::Shemos::AsWritten,
+        )
+        .expect("quotes");
+        assert!(sent.trouble.is_none(), "{:?}", sent.trouble);
     }
 
     #[test]

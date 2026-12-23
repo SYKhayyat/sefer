@@ -124,6 +124,31 @@ fn a_quote_survives_a_correction_above_it() {
 }
 
 #[test]
+fn an_old_packet_with_no_words_still_quotes_and_says_it_was_regenerated() {
+    // The packet #64 was filed about: a range and no words. It must still be
+    // read — a quote written by that Girsa is not an error — and the result
+    // must say the words were regenerated, because after a correction above
+    // the quote the offsets no longer hold them and nothing can tell.
+    let original = sefer_with("אבג כארי לעמוד");
+    let (reference, range, _was, _) = half_of(&original);
+
+    let corrected = corrected_above(&original, "אבגד");
+    let now = quote(
+        &corrected,
+        &reference,
+        range,
+        None,
+        CiteStyle::HebrewFull,
+        Pointing::Plain,
+        Shemos::AsWritten,
+    )
+    .expect("quotes");
+    assert_ne!(now.packet.text, "כארי");
+    let why = now.trouble.expect("an old packet says it was regenerated");
+    assert!(why.contains("regenerated"), "{why}");
+}
+
+#[test]
 fn a_quote_whose_words_are_gone_regenerates_whole_and_says_so() {
     let original = sefer_with("אבג כארי לעמוד");
     let (reference, range, was, _) = half_of(&original);

@@ -140,6 +140,40 @@ fn half_a_se_if_says_which_half_and_the_page_does_not_show_it() {
 }
 
 #[test]
+fn a_packet_from_before_the_words_were_recorded_still_reads_and_still_compiles() {
+    // Issue #64's old half on this side: a packet carrying `range` and no
+    // `was`. Ksav must still read it and still write `תווים:` — the citation is
+    // not refused and not downgraded to a whole-place one — and it writes no
+    // `מילים:`, which is what a later refresh reads as *these words were
+    // regenerated, not checked*.
+    let mut packet = SourcePacket::from_json(PACKET).expect("a packet");
+    packet.range = Some(girsa_source::Range {
+        from: 0,
+        to: Some(9),
+    });
+    packet.was = None;
+    let json = packet.to_json().expect("serializes");
+    assert!(!json.contains("\"was\""), "{json}");
+
+    let markup = insert(&json, CitationPlacement::Mekor).expect("Ksav reads it");
+    assert!(
+        markup.contains("תווים: \"0-9\""),
+        "the range is not in the markup: {markup}"
+    );
+    assert!(
+        !markup.contains("מילים"),
+        "an old packet cannot say what its words were: {markup}"
+    );
+
+    let lines = probe::lines(&render(&markup), 1.0);
+    assert!(
+        on_the_page("שולחן ערוך", &lines),
+        "the citation is not on the page: {:?}",
+        lines.iter().map(Line::text).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_whole_se_if_is_still_written_the_way_it_always_was() {
     // Every document already on disk. If the whole-place case grew an
     // argument, every one of them would be a different string from what this

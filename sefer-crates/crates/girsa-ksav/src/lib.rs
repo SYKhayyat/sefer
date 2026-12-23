@@ -712,6 +712,32 @@ mod tests {
     }
 
     #[test]
+    fn a_document_written_before_the_words_were_recorded_still_reads_its_range() {
+        // A `#מראה_מקום` with `תווים:` and no `מילים:` is what every document
+        // written between the two fields holds, and it is still a citation.
+        // The words are `None` — *nobody recorded them* — and a refresh has to
+        // say so rather than pretend the range was checked.
+        let markup = mekor(
+            "שו\"ע",
+            Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+            Some(Range {
+                from: 4,
+                to: Some(19),
+            }),
+        );
+        let cited = cited_in(&markup);
+        assert_eq!(cited.len(), 1, "{markup}");
+        assert_eq!(
+            cited[0].range,
+            Some(Range {
+                from: 4,
+                to: Some(19)
+            })
+        );
+        assert_eq!(cited[0].was, None);
+    }
+
+    #[test]
     fn the_words_a_range_named_are_written_beside_it_and_read_back() {
         let words = "כארי \"לעמוד\"\nבבוקר";
         let markup = mekor_with_words(

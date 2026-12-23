@@ -86,7 +86,9 @@ pub enum Wanted {
         ///
         /// They travel with the range so a quote whose offsets rotted under a
         /// correction can be found again instead of silently naming whatever
-        /// now sits at the old offsets.
+        /// now sits at the old offsets. `None` on a citation written before
+        /// the field existed: the range is still used, and the row carries a
+        /// reason saying the words were regenerated and could not be checked.
         was: Option<String>,
     },
     /// A `מקור:` whose value this build's ref parser rejects.
@@ -414,6 +416,33 @@ mod tests {
             "{:?}",
             rows[0].trouble
         );
+    }
+
+    #[test]
+    fn a_citation_written_before_the_words_were_recorded_refreshes_and_says_it_was_regenerated() {
+        // Issue #64's old half: a document written while a citation carried
+        // `תווים:` and no `מילים:`. It must still refresh — the range is what
+        // the writer's own editor stored — and the row must say the words were
+        // regenerated from that range rather than checked against the words
+        // they were when they were quoted.
+        let markup = girsa_ksav::mekor_with_words(
+            "שו\"ע א' א'",
+            Some(SEIF),
+            Some(Range {
+                from: 0,
+                to: Some(5),
+            }),
+            None,
+        );
+        assert!(!markup.contains("מילים"), "{markup}");
+        let rows = against(&markup);
+        assert_eq!(rows.len(), 1, "{rows:#?}");
+        assert_eq!(rows[0].text.chars().count(), 5, "{:?}", rows[0].text);
+        let why = rows[0]
+            .trouble
+            .as_deref()
+            .expect("an old citation says how it was refreshed");
+        assert!(why.contains("regenerated"), "{why}");
     }
 
     #[test]
