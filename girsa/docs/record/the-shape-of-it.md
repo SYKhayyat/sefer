@@ -5,12 +5,12 @@
 ---
 
 ```
-Videos/
-  Girsa/          this repository — the library app
+one repository
+  girsa/          the library app
     crates/       the model: corpus, links, the workspace
     app/          the Tauri shell — a window over the crates
-  Ksav/           the writing app          github.com/SYKhayyat/ksav
-  sefer-crates/   the shared contract      github.com/SYKhayyat/sefer-crates
+  ksav/           the writing app
+  sefer-crates/   the shared contract
 ```
 
 Two roots at run time, and they are not the same kind of thing:
@@ -261,15 +261,15 @@ the reader had never heard of. Nothing in this file said so, and every CI job
 carried a second `actions/checkout` to fake the desk layout, which is what a
 load-bearing workaround looks like.
 
-They are pinned by `git` + `rev` now (see the note above them in `Cargo.toml`),
-with the exact version kept beside the rev so a commit whose manifests say
-something else is a resolution error rather than a surprise.
+They live at `sefer-crates/` inside the one repository now (see the note above
+them in `Cargo.toml`), reached by `path` with the exact version kept beside it
+so a manifest that says something else is a resolution error rather than a
+surprise.
 
-For the days you are working on both halves at once, `.cargo/config.toml`
-carries the `paths` override to write, and
-`sefer-crates/tools/check-dependents.sh` installs exactly that override itself —
-so a change over there is checked against *this tree* rather than against the
-last commit this repository pinned.
+There is no `.cargo/config.toml` override to write: editing a crate under
+`sefer-crates/` and rebuilding here is enough.
+`sefer-crates/tools/check-dependents.sh` still asserts every package resolved that
+path and builds both applications against *this tree*.
 
 ---
 
