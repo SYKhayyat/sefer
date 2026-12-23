@@ -1053,10 +1053,22 @@ pub const REDIRECTS: &str = "redirects.jsonl";
 ///
 /// # Errors
 ///
-/// If the personal layer cannot be written.
+/// If the personal layer cannot be written — or **cannot be read**.
+///
+/// The read used to be `unwrap_or_default()`, which turned any failure into the
+/// empty string and then wrote the file back with one work in it: a catalogue
+/// that could not be read (a permission, a torn multi-byte character from a
+/// crash, a directory where the file should be) was the whole of a reader's own
+/// works replaced by the single entry being saved. A missing file is still the
+/// first save it always was; anything else is an error rather than an empty
+/// catalogue, the same rule `Log::live` follows.
 pub fn catalogue(personal: &Path, work: &Work) -> Result<(), ImportError> {
     let path = personal.join("works/index.jsonl");
-    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let existing = match fs::read_to_string(&path) {
+        Ok(body) => body,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => return Err(ImportError::io(&path)(source)),
+    };
     let mut body = String::new();
     for line in existing.lines().filter(|l| !l.trim().is_empty()) {
         let same = serde_json::from_str::<Work>(line).is_ok_and(|w| w.slug == work.slug);
@@ -1309,6 +1321,43 @@ mod tests {
             .find(|s| s.id.to_string().ends_with("/1:2#2"))
             .map(|s| s.text.clone());
         assert_eq!(found.as_deref(), Some("second"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_catalogue_that_cannot_be_read_is_not_silently_replaced_by_one_work() {
+        // The read was `unwrap_or_default()`, so a file that would not read as
+        // text — a torn multi-byte character, a permission, a directory — was
+        // the empty string, and the beside-and-rename write that followed put
+        // the single work being saved where every other work of the reader's
+        // had been.
+        let dir = std::env::temp_dir().join("girsa-import-test-catalogue-unreadable");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("works")).expect("a directory");
+        let path = dir.join("works/index.jsonl");
+        // A lone non-UTF-8 byte: exactly what a crash mid-append leaves.
+        let original = b"{\"slug\":\"note/\xd7\"}\n";
+        fs::write(&path, original).expect("writes");
+
+        let refused = catalogue(&dir, &work());
+        assert!(refused.is_err(), "an unreadable catalogue was written over");
+        assert_eq!(
+            fs::read(&path).expect("reads"),
+            original,
+            "the catalogue was changed by a save that could not read it"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_catalogue_that_is_not_there_yet_takes_the_first_work() {
+        // The other half of the rule: a missing file is a first save, never an
+        // error.
+        let dir = std::env::temp_dir().join("girsa-import-test-catalogue-first");
+        let _ = fs::remove_dir_all(&dir);
+        catalogue(&dir, &work()).expect("the first entry is written");
+        let body = fs::read_to_string(dir.join("works/index.jsonl")).expect("reads");
+        assert!(body.contains("shulchan-arukh/orach-chayim"), "{body}");
         let _ = fs::remove_dir_all(&dir);
     }
 

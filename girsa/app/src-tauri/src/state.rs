@@ -811,6 +811,28 @@ impl State {
         }
     }
 
+    /// Save the session, and say so when it could not be saved.
+    ///
+    /// [`State::save`] logs a failed write to the terminal and returns nothing,
+    /// which is right for the scroll handler and wrong for a command that has
+    /// just been asked to change something: the window drew the change applied,
+    /// the command answered `Ok(())`, the file was never written, and the next
+    /// start put the old value back with nothing having said so. A command that
+    /// returns a refusal gets the window's own refusal sentence.
+    ///
+    /// # Errors
+    ///
+    /// If the session file cannot be written.
+    pub(crate) fn try_save(&mut self) -> Result<(), String> {
+        self.saved_at = std::time::Instant::now();
+        self.session.save(&self.session_path).map_err(|e| {
+            refuse(
+                Code::ReadOnly,
+                format!("the session could not be saved: {e}"),
+            )
+        })
+    }
+
     /// Save, unless one was written a moment ago.
     ///
     /// For the scroll handler and nothing else. A *decision* — opening a sefer,

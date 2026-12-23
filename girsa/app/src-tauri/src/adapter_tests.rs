@@ -2698,3 +2698,38 @@ fn a_typed_reference_answers_with_its_words_or_with_the_places_it_could_be() {
         "a sefer addressed by siman is not a masechet: {bare}"
     );
 }
+
+#[test]
+fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
+    use tauri::Manager;
+
+    // The session file the window was told it wrote is a directory: the write
+    // beside succeeds and the rename over it fails, which is what a full disk
+    // or a read-only layer looks like from here.
+    let (built, personal) = fixture_app("settings-unsaved", false);
+    let blocked = personal.join("session.json");
+    let _ = std::fs::remove_dir_all(&blocked);
+    std::fs::create_dir_all(&blocked).expect("a directory where the session should be");
+    let shared = built.state::<Shared>().clone();
+    {
+        let mut state = shared.lock().expect("the state lock");
+        state.session_path = blocked;
+    }
+
+    let said = crate::commands::settings::set_text_size(shared.clone(), 140)
+        .refused("a session file that will not write was reported as a saved change");
+    assert_eq!(
+        refusal(&said),
+        Some(girsa_app::trouble::Code::ReadOnly),
+        "the refusal does not name what went wrong: {said}"
+    );
+    assert!(
+        said.contains("could not be saved"),
+        "the reader is not told the setting was not kept: {said}"
+    );
+
+    let said =
+        crate::commands::settings::set_language(shared, girsa_app::session::Language::English)
+            .refused("the language change was reported as saved as well");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
+}

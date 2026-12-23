@@ -106,11 +106,29 @@ impl Words {
         }
 
         let mut fixes: BTreeMap<usize, Vec<Fix>> = BTreeMap::new();
-        if let Ok(body) = std::fs::read_to_string(&fixes_path) {
-            match serde_json::from_str(&body) {
+        match std::fs::read_to_string(&fixes_path) {
+            Ok(body) => match serde_json::from_str(&body) {
                 Ok(read) => fixes = read,
-                Err(e) => trouble.push(format!("{} will not read: {e}", fixes_path.display())),
-            }
+                // A file that will not parse is **moved aside** rather than
+                // left in place to be overwritten by the next correction. The
+                // reader's corrections are the one thing on a page that the
+                // engine cannot produce again, so the damaged file is kept
+                // where they can still open it by hand.
+                Err(e) => {
+                    let aside = fixes_path.with_extension("json.unreadable");
+                    let where_it_went = if std::fs::rename(&fixes_path, &aside).is_ok() {
+                        format!("it is at {}", aside.display())
+                    } else {
+                        "it could not be moved aside either".to_string()
+                    };
+                    trouble.push(format!(
+                        "{} will not read: {e} — {where_it_went}",
+                        fixes_path.display()
+                    ));
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => trouble.push(format!("{}: {e}", fixes_path.display())),
         }
 
         (
@@ -274,7 +292,24 @@ impl Words {
     /// If the personal layer will not write.
     pub fn fix(&mut self, page: usize, fix: Fix) -> Result<(), WordsError> {
         self.fixes.entry(page).or_default().push(fix);
-        self.save_fixes()
+        if let Err(e) = self.save_fixes() {
+            // A correction that will not save is not held in memory either —
+            // the same rule every other store in the personal layer keeps, so
+            // that what is on the screen and what is on the disk are the same
+            // corrections.
+            let emptied = match self.fixes.get_mut(&page) {
+                Some(held) => {
+                    held.pop();
+                    held.is_empty()
+                }
+                None => false,
+            };
+            if emptied {
+                self.fixes.remove(&page);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Every correction on a page, as they were made.
@@ -300,7 +335,18 @@ impl Words {
         }
         let body = serde_json::to_string_pretty(&self.fixes)
             .map_err(|e| WordsError::Malformed(e.to_string()))?;
-        std::fs::write(path, body).map_err(WordsError::io(path))
+        // Beside and renamed over, not written in place. `fs::write` truncates:
+        // a crash, a full disk or a killed process inside the window leaves a
+        // scan's whole correction list empty where every fixed word was, with
+        // nothing anywhere saying it happened. Every other file in the personal
+        // layer goes beside-and-renames for this reason.
+        let temp = path.with_extension("json.writing");
+        std::fs::write(&temp, body).map_err(WordsError::io(&temp))?;
+        if let Err(e) = std::fs::rename(&temp, path) {
+            let _ = std::fs::remove_file(&temp);
+            return Err(WordsError::io(path)(e));
+        }
+        Ok(())
     }
 }
 
@@ -541,5 +587,69 @@ mod tests {
             Some("מאימתי קודין את שמע")
         );
         assert!(again.stranded().is_empty());
+    }
+
+    fn one_fix() -> Fix {
+        Fix {
+            at: Area::new(0.1, 0.2, 0.3, 0.4),
+            was: "קודין".into(),
+            says: "קורין".into(),
+        }
+    }
+
+    #[test]
+    fn a_correction_that_will_not_save_is_not_held_in_memory() {
+        // `fix` pushed into `fixes` before saving, so a correction that could
+        // not be written was still answered as corrected until the next open —
+        // and the error came back about a correction the screen showed as kept.
+        let dir = scratch("fix-refused");
+        let path = Words::dir_in(&dir, "user/x");
+        std::fs::create_dir_all(&path).expect("a directory");
+        // A directory where the fixes file should be: reading it fails, and so
+        // does renaming the beside file over it.
+        std::fs::create_dir_all(path.join("fixes.json")).expect("a directory in its place");
+        let (mut words, _) = Words::open(&dir, "user/x");
+
+        let admitted = words.fix(7, one_fix());
+        assert!(
+            admitted.is_err(),
+            "a correction that cannot be written reported success"
+        );
+        assert_eq!(
+            words.fixes_count(),
+            0,
+            "the refused correction was held in memory"
+        );
+        assert!(words.fixes(7).is_empty());
+    }
+
+    #[test]
+    fn a_damaged_fixes_file_is_moved_aside_rather_than_overwritten() {
+        // The corrections are the one thing on a scan's page the engine cannot
+        // produce again. A file that would not parse was reported and then
+        // overwritten by the next correction, so the report was the last
+        // mention of corrections the reader had made.
+        let dir = scratch("fixes-unreadable");
+        let path = Words::dir_in(&dir, "user/x");
+        std::fs::create_dir_all(&path).expect("a directory");
+        std::fs::write(path.join("fixes.json"), "{ not json").expect("a damaged file");
+
+        let (mut words, trouble) = Words::open(&dir, "user/x");
+        assert_eq!(trouble.len(), 1, "{trouble:?}");
+        assert!(trouble[0].contains("fixes.json"), "{trouble:?}");
+        assert!(
+            path.join("fixes.json.unreadable").is_file(),
+            "the damaged file is kept where it can still be opened"
+        );
+        assert!(
+            !path.join("fixes.json").exists(),
+            "and it is out of the way"
+        );
+
+        words.fix(7, one_fix()).expect("writes");
+        assert!(
+            path.join("fixes.json").is_file(),
+            "the next correction lands"
+        );
     }
 }

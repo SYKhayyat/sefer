@@ -65,8 +65,8 @@ impl Scans {
         let mut trouble = Vec::new();
         let mut by_slug = BTreeMap::new();
 
-        if let Ok(body) = std::fs::read_to_string(&path) {
-            match serde_json::from_str::<File>(&body) {
+        match std::fs::read_to_string(&path) {
+            Ok(body) => match serde_json::from_str::<File>(&body) {
                 Ok(file) => {
                     for (slug, written) in file.scans {
                         match written.into_paging() {
@@ -80,8 +80,27 @@ impl Scans {
                         }
                     }
                 }
-                Err(e) => trouble.push(format!("{} will not read: {e}", path.display())),
-            }
+                // A file that will not parse is **moved aside** rather than
+                // left where the next `declare` overwrites it. A paging is a
+                // reader's own work — pages they looked at and read the daf
+                // off — and one bad byte is not a reason to lose all of it
+                // when the damaged file can be kept. The same rule every other
+                // file in the personal layer follows.
+                Err(e) => {
+                    let aside = path.with_extension("json.unreadable");
+                    let where_it_went = if std::fs::rename(&path, &aside).is_ok() {
+                        format!("it is at {}", aside.display())
+                    } else {
+                        "it could not be moved aside either".to_string()
+                    };
+                    trouble.push(format!(
+                        "{} will not read: {e} — {where_it_went}",
+                        path.display()
+                    ));
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => trouble.push(format!("{}: {e}", path.display())),
         }
 
         (Self { path, by_slug }, trouble)
@@ -362,5 +381,33 @@ mod tests {
         assert!(!scans.forget("user/x").expect("writes"));
         let (again, _) = Scans::open(&dir);
         assert!(again.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_scans_file_is_moved_aside_rather_than_overwritten() {
+        // A paging is the reader's own work — pages they looked at and read the
+        // daf off. A file that would not parse was reported and left where the
+        // next declaration overwrote it.
+        let dir = scratch("unreadable");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        std::fs::write(Scans::path_in(&dir), "{ not json").expect("writes");
+
+        let (mut scans, trouble) = Scans::open(&dir);
+        assert_eq!(trouble.len(), 1, "{trouble:?}");
+        assert!(trouble[0].contains("scans.json"), "{trouble:?}");
+        assert!(
+            dir.join("scans.json.unreadable").is_file(),
+            "the damaged file is kept where it can still be opened"
+        );
+        assert!(!Scans::path_in(&dir).exists(), "and it is out of the way");
+
+        let paging = Paging::declare(
+            None,
+            Scheme::Amud,
+            vec![Anchor::written(5, "ב.").expect("an anchor")],
+        )
+        .expect("a mapping");
+        scans.declare("user/x", paging).expect("saves");
+        assert!(Scans::path_in(&dir).is_file(), "the next mapping lands");
     }
 }

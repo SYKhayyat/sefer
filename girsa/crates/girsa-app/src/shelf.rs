@@ -310,10 +310,19 @@ impl Shelf {
         // Yours, after the corpus's, and never in the same file — see the
         // module note.
         let mine_index = personal.join("works/index.jsonl");
-        if let Ok(mine) = std::fs::read_to_string(&mine_index) {
-            let (mine_works, mine_trouble) = catalogue(&mine_index, &mine);
-            works.extend(mine_works);
-            bad_lines.extend(mine_trouble);
+        // A missing personal catalogue is a reader who has not added anything
+        // yet. One that is there and will not read is **not** the same thing:
+        // every sefer they wrote or dropped in would quietly vanish from the
+        // shelf, and the silence would be the whole report. It is said out loud
+        // like every other damaged file in the layer.
+        match std::fs::read_to_string(&mine_index) {
+            Ok(mine) => {
+                let (mine_works, mine_trouble) = catalogue(&mine_index, &mine);
+                works.extend(mine_works);
+                bad_lines.extend(mine_trouble);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => bad_lines.push(format!("{}: {e}", mine_index.display())),
         }
 
         let (arrangement, mut trouble) = Arrangement::load(&personal.join("shelf.json"));
@@ -2247,6 +2256,31 @@ pub(crate) mod tests {
             "the search box is still answering out of the catalogue it cached"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_personal_catalogue_that_will_not_read_is_said_out_loud_and_not_taken_as_empty() {
+        // Every sefer the reader wrote or dropped in lives in this one file.
+        // A torn multi-byte character or a permission error used to read as
+        // `Err` and be dropped, so the window showed a shelf without any of
+        // their own seforim and said nothing about why.
+        let personal = std::env::temp_dir().join("girsa-shelf-mine-unreadable");
+        let _ = std::fs::remove_dir_all(&personal);
+        std::fs::create_dir_all(personal.join("works")).expect("a personal root");
+        std::fs::write(
+            personal.join("works/index.jsonl"),
+            b"{\"slug\":\"note/\xd7\"}\n",
+        )
+        .expect("a torn catalogue");
+
+        let shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the corpus shelf opens");
+        let said = shelf.trouble().unwrap_or_default();
+        assert!(
+            said.contains("index.jsonl"),
+            "the reader is not told their own catalogue would not read: {said:?}"
+        );
+        let _ = std::fs::remove_dir_all(&personal);
     }
 }
 

@@ -239,10 +239,16 @@ impl Documents {
     /// If the registry will not take the write.
     pub fn forget(&mut self, path: &Path) -> Result<bool, LogError> {
         let key = path.display().to_string();
-        if self.by_path.remove(&key).is_none() {
+        if !self.by_path.contains_key(&key) {
             return Ok(false);
         }
-        self.log.took(&[key])?;
+        // The tombstone lands before the row is dropped, the same order
+        // `remember` keeps from the other side: a forget that cannot be written
+        // used to take the row out of memory anyway, so the registry said the
+        // document was gone while the disk still had it — and a second forget
+        // answered `false`, once the in-memory row was the only evidence.
+        self.log.took(&[key.clone()])?;
+        self.by_path.remove(&key);
         Ok(true)
     }
 
@@ -544,5 +550,34 @@ mod tests {
 
         let (reopened, _) = Documents::open(&personal);
         assert_eq!(reopened.count(), 0, "the tombstone did not survive");
+    }
+
+    #[test]
+    fn a_forget_that_could_not_be_written_leaves_the_row_where_it_was() {
+        // The row was removed from the index before the tombstone was written,
+        // so a failed write left memory and disk disagreeing — the registry
+        // saying the document was forgotten while the file still had it.
+        let dir = scratch("forget-refused");
+        let blocked = dir.join("documents.jsonl");
+        std::fs::create_dir_all(&blocked).expect("a directory where the log should be");
+        let mut documents = Documents {
+            log: Log::at(blocked),
+            by_path: BTreeMap::new(),
+        };
+        let path = Path::new("/somewhere/ספר.ksav");
+        documents
+            .by_path
+            .insert(path.display().to_string(), Document::at(path, None));
+
+        assert!(
+            documents.forget(path).is_err(),
+            "a tombstone that cannot be written is not a success"
+        );
+        assert_eq!(
+            documents.count(),
+            1,
+            "the row was dropped in memory though nothing was written"
+        );
+        assert!(documents.get(path).is_some());
     }
 }
