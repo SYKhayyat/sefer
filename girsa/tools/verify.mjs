@@ -31,6 +31,13 @@
 // change. This runs what a person is supposed to run before committing, in the
 // order the rule already gives.
 //
+// **What it does not check: the compiler.** `rust-toolchain.toml` names the
+// pin, and `rustup` reads it when it is installed; a machine whose `cargo` is
+// some other compiler still gets a gate that runs, and the gate does not
+// compare the two. Whether it should refuse instead is a ruling for the owner
+// (docs/PLAN-2026-12-17.md, item 9), and until then this says so out loud
+// rather than implying a pin it never read.
+//
 // `--from <n>` picks up at step n, which is for the one honest use: the fourth
 // step failed, you fixed it, and rebuilding the world to get back there is three
 // minutes you do not have to spend. There is deliberately no `--skip`.
@@ -381,6 +388,9 @@ async function main(argv) {
   }
 
   if (from > 1) process.stdout.write(whatAResumeSkips(from));
+  console.log(
+    "note: this gate does not check that cargo is the compiler rust-toolchain.toml names",
+  );
 
   const began = Date.now();
   // Started together, joined here. The window lane is captured rather than

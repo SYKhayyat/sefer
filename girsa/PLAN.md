@@ -478,6 +478,13 @@ not as work to pick up.
 
 ## The gate, the ledger and the documentation
 
+- [x] Item 9's gate half: `tools/verify.mjs` prints once that it does not check
+  whether `cargo` is the compiler `rust-toolchain.toml` names, and its header
+  says why. The GitHub boxes (#29, #30, #31, #12, #11, #17) were not closed in
+  this worktree (`gh` was not used), and the workspace tests on the 1.97.1 pin
+  were not run in this pass: builds are batched later, and before that they
+  still did not fit the disk.
+
 - [x] #82 the command surface is named in tests and the adapter half is driven.
   Landed 19 December: `app/src-tauri/src/adapter_tests.rs` calls the real
   `#[tauri::command]` functions with the `tauri::State` a window holds, against

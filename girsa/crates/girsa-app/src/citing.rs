@@ -142,11 +142,13 @@ fn scanned(lexicon: &Lexicon, prose: &str, breadth: Breadth) -> Vec<Scanned> {
             let text: String = prose.chars().skip(start).take(end - start).collect();
 
             // A sentence ends a citation with punctuation: `Orach Chayim 1:3.`,
-            // `... 1:3;`, `... 1:3:`. A dot or colon after a daf *is* its amud,
-            // though (`ברכות ב.`), so the whole candidate is tried first for
-            // those marks and trimmed only when it does not resolve. A comma or
-            // semicolon is never the end of an address — `ב, א` has it inside —
-            // so trimming it first keeps it out of the link's range.
+            // `... 1:3;`, `... 1:3:`. A full stop or colon after a daf *is* its
+            // amud, though (`ברכות ב.`), so the whole candidate is tried first
+            // for those marks and trimmed only when it does not resolve —
+            // unless the mark is plainly the sentence's, which
+            // [`ends_the_sentence`] decides. A comma or semicolon is never the
+            // end of an address — `ב, א` has it inside — so trimming it first
+            // keeps it out of the link's range.
             let trailing = text
                 .chars()
                 .rev()
@@ -160,8 +162,7 @@ fn scanned(lexicon: &Lexicon, prose: &str, breadth: Breadth) -> Vec<Scanned> {
                     .collect::<String>()
                     .trim()
                     .to_string();
-                let last = text.chars().last().unwrap_or(' ');
-                if matches!(last, ',' | ';') {
+                if ends_the_sentence(&text, trailing) {
                     vec![(trimmed, trailing), (whole, 0)]
                 } else {
                     vec![(whole, 0), (trimmed, trailing)]
@@ -263,6 +264,48 @@ fn reading(
         return None;
     }
     Some((offset, reading, references))
+}
+
+/// Whether the punctuation at the end of a candidate citation is the
+/// sentence's and not part of the address.
+///
+/// A comma or semicolon never ends an address. A full stop or colon does, as
+/// a daf's amud mark — `ב.`, `ב:`, `לא:` — and the resolver reads *any*
+/// number with one attached as a daf, which is right in a citation box and
+/// wrong in prose in two shapes:
+///
+/// * a Hebrew numeral carries a geresh or gershayim (`ג'`, `י"ג`), and a daf
+///   is never written with one (`girsa_ref::daf::to_hebrew` strips them);
+/// * the word before it names another level — `סעיף ג'.`, `סימן ב.` — and only
+///   `דף` / `daf` names a daf.
+///
+/// Either way the mark is the sentence's, so the trimmed reading is tried
+/// first. `ברכות ב.` and `ברכות דף ב.` have neither and stay a daf.
+fn ends_the_sentence(text: &str, trailing: usize) -> bool {
+    let last = text.chars().last().unwrap_or(' ');
+    if matches!(last, ',' | ';') {
+        return true;
+    }
+    // More than one mark in a row (`.;`, `..`) is never a daf's amud, so it
+    // is the sentence's and the trimmed reading is tried first.
+    if trailing != 1 {
+        return true;
+    }
+    let mut words = text.split_whitespace().rev();
+    let word = words.next().unwrap_or("");
+    let before_the_mark: String = word.chars().rev().skip(1).collect();
+    if before_the_mark
+        .chars()
+        .any(|c| matches!(c, '\'' | '"' | '\u{05f3}' | '\u{05f4}'))
+    {
+        return true;
+    }
+    match words.next() {
+        Some(before) if girsa_ref::resolve::is_section_word(before) => {
+            !matches!(girsa_hebrew::normalize(before).as_str(), "דפ" | "daf")
+        }
+        _ => false,
+    }
 }
 
 /// The same citation with a leading prefix letter taken off its first word.
@@ -415,23 +458,102 @@ mod tests {
         // F21: a full stop, semicolon or colon after the last number belongs
         // to the sentence, not to the address. A comma was already outside the
         // address but was being included in the link's span.
-        for (prose, expected) in [
-            ("Orach Chayim 1:3.", "girsa:shulchan-arukh/orach-chayim/1:3"),
-            ("Orach Chayim 1:3;", "girsa:shulchan-arukh/orach-chayim/1:3"),
-            ("Orach Chayim 1:3:", "girsa:shulchan-arukh/orach-chayim/1:3"),
-            ("Orach Chayim 1:3,", "girsa:shulchan-arukh/orach-chayim/1:3"),
+        for (prose, expected, expected_text) in [
+            (
+                "Orach Chayim 1:3.",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "Orach Chayim 1:3",
+            ),
+            (
+                "Orach Chayim 1:3;",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "Orach Chayim 1:3",
+            ),
+            (
+                "Orach Chayim 1:3:",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "Orach Chayim 1:3",
+            ),
+            (
+                "Orach Chayim 1:3,",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "Orach Chayim 1:3",
+            ),
+            // More than one mark in a row is never the amud of a daf.
+            (
+                "Orach Chayim 1:3..",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "Orach Chayim 1:3",
+            ),
+            // A Hebrew numeral carries a geresh or gershayim, and a daf is
+            // never written with one: `ג'.` is three and a full stop, not daf
+            // 3a. The resolver reads the trailing mark as an amud when it is
+            // handed the whole candidate, so the trimmed reading has to come
+            // first — otherwise the citation opens a place it does not name.
+            (
+                "שולחן ערוך אורח חיים סימן א' סעיף ג'.",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "שולחן ערוך אורח חיים סימן א' סעיף ג'",
+            ),
+            (
+                "שולחן ערוך אורח חיים סימן א' סעיף ג';",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "שולחן ערוך אורח חיים סימן א' סעיף ג'",
+            ),
+            (
+                "שולחן ערוך אורח חיים סימן א' סעיף ג':",
+                "girsa:shulchan-arukh/orach-chayim/1:3",
+                "שולחן ערוך אורח חיים סימן א' סעיף ג'",
+            ),
+            // And a level word that is not `דף` says the number after it is
+            // that level, so the mark after it is the sentence's too.
+            (
+                "Orach Chayim siman 2.",
+                "girsa:shulchan-arukh/orach-chayim/2",
+                "Orach Chayim siman 2",
+            ),
+            (
+                "שולחן ערוך אורח חיים סימן ב.",
+                "girsa:shulchan-arukh/orach-chayim/2",
+                "שולחן ערוך אורח חיים סימן ב",
+            ),
         ] {
             let found = linkify(&lexicon(), prose);
             assert_eq!(found.len(), 1, "{prose}: {found:?}");
             assert_eq!(found[0].reference, expected, "{prose}");
-            assert_eq!(found[0].text, "Orach Chayim 1:3", "{prose}");
+            assert_eq!(found[0].text, expected_text, "{prose}");
             let span: String = prose
                 .chars()
                 .skip(found[0].from)
                 .take(found[0].to - found[0].from)
                 .collect();
-            assert_eq!(span, "Orach Chayim 1:3", "{prose}");
+            assert_eq!(span, expected_text, "{prose}");
         }
+    }
+
+    #[test]
+    fn a_daf_written_with_its_label_keeps_the_dot_that_is_its_amud() {
+        // The other side of the rule: `דף` names a daf, so the full stop after
+        // the number is the amud and the link still opens 2a.
+        let found = linkify(&lexicon(), "ברכות דף ב.");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].reference, "girsa:bavli/berakhot/2a");
+        assert_eq!(found[0].text, "ברכות דף ב.");
+    }
+
+    #[test]
+    fn a_full_stop_after_a_gershayim_numeral_is_not_a_daf_even_mid_sentence() {
+        let prose = "ועיין שו\"ע או\"ח סימן א' סעיף ג'. ואחר כך";
+        let found = linkify(&lexicon(), prose);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].reference, "girsa:shulchan-arukh/orach-chayim/1:3");
+        assert_eq!(found[0].text, "שו\"ע או\"ח סימן א' סעיף ג'");
+        let span: String = prose
+            .chars()
+            .skip(found[0].from)
+            .take(found[0].to - found[0].from)
+            .collect();
+        assert_eq!(span, found[0].text, "the full stop is not in the link");
     }
 
     #[test]

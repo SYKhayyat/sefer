@@ -91,6 +91,31 @@ fn a_mekor_typed_into_a_note_becomes_somewhere_to_go() {
     assert_eq!(whole, "ועיין ברכות ב. ושם מבואר כדבריו");
 }
 
+/// F21: the same three marks in a note. A citation at the end of a sentence is
+/// the commonest place one is written, and a full stop that belongs to the
+/// sentence is not part of the link.
+#[test]
+fn a_mekor_that_ends_a_sentence_in_a_note_is_still_somewhere_to_go() {
+    for (text, expected_text) in [
+        ("ועיין Berakhot 2a. ושם", "Berakhot 2a"),
+        ("ועיין Berakhot 2a; ושם", "Berakhot 2a"),
+        ("ועיין Berakhot 2a: ושם", "Berakhot 2a"),
+    ] {
+        let open = yours(text);
+        let line = drawn(&open, Pointing::Full, Some(&lexicon()));
+        assert_eq!(
+            cited(&line),
+            vec![(
+                expected_text.to_string(),
+                "girsa:bavli/berakhot/2a".to_string()
+            )],
+            "{text}"
+        );
+        let whole: String = line.runs.iter().map(|run| run.text.as_str()).collect();
+        assert_eq!(whole, text, "a link must not swallow the sentence: {text}");
+    }
+}
+
 #[test]
 fn the_corpus_keeps_the_link_layer_it_already_has() {
     // The same words, in a sefer that came from Sefaria. Nothing is linkified,

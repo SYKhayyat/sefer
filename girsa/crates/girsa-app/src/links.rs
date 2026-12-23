@@ -634,6 +634,73 @@ mod tests {
     }
 
     #[test]
+    fn a_pin_on_words_a_correction_shifted_lands_on_them_and_says_when_they_are_gone() {
+        let at = id("bavli/berakhot", 3);
+        let standing = Standing::derived(&at, |one| *one == at, |_| Vec::new());
+        let edge = Edge {
+            from: Anchor::point(at.clone()),
+            to: Anchor::point(id("rambam/berakhot", 5)),
+            edge_type: EdgeType::CommentsOn,
+            method: Method::ByHand,
+            direction: girsa_link::Direction::Declared,
+            source_label: String::new(),
+        };
+        let mut link = Link {
+            repaired: Repaired {
+                edge,
+                shipped: None,
+                confirmed: false,
+                rejected: false,
+                mine: true,
+                changed: vec!["drawn"],
+                pinned: Some(girsa_corpus::span::Anchored::new(at.clone(), 1..3, "כא")),
+                who: None,
+                when: None,
+            },
+            outgoing: true,
+            other: Anchor::point(id("rambam/berakhot", 5)),
+            work: "rambam/berakhot".into(),
+            he_title: "רמב\"ם".into(),
+            en_title: "Rambam".into(),
+            address: String::new(),
+            span: None,
+            gone: false,
+            lost: false,
+        };
+
+        // A correction above the pinned words moves them; the pin is found by
+        // the words it was made on, not by its old offsets.
+        place(
+            &mut link,
+            &standing,
+            "אבכא",
+            "אבכא",
+            &[],
+            None,
+            Pointing::Full,
+        );
+        assert_eq!(
+            link.span,
+            Some(2..4),
+            "the pin lands on the words it was made on"
+        );
+        assert!(!link.lost, "the words are still in the line");
+
+        // The words removed: the pin is not quietly moved to other letters.
+        place(
+            &mut link,
+            &standing,
+            "אבגד",
+            "אבגד",
+            &[],
+            None,
+            Pointing::Full,
+        );
+        assert_eq!(link.span, None, "the pin is not placed on other words");
+        assert!(link.lost, "the panel is told the marked words are gone");
+    }
+
+    #[test]
     fn a_link_names_the_end_that_is_not_the_one_you_are_standing_on() {
         let repairs = Repairs::nowhere();
         let edge = Edge {
