@@ -10,6 +10,7 @@ import { glyph, toolStrip } from "./controls.ts";
 import { everywhereSaid, marking, type Marking, type Nothing } from "./mefarshim.ts";
 import { alsoCalled, sefer } from "./names.ts";
 import { fill, say } from "./say.ts";
+import { sayTrouble } from "./trouble.ts";
 
 /** How many lines are put on the page at once, and how many more at an edge. */
 const WINDOW = 400;
@@ -1255,10 +1256,18 @@ export class PaneView {
       // events arrived while it was in flight.
       if (this.extending) return;
       this.extending = true;
-      void this.load(at, until - at).then(() => {
-        this.extending = false;
-        this.extend(where);
-      });
+      void this.load(at, until - at)
+        .then(() => {
+          this.extending = false;
+          this.extend(where);
+        })
+        .catch((e: unknown) => {
+          // A fetch that failed used to leave `extending` true for the life of
+          // the pane: every later edge returned at the guard above, so the page
+          // stopped growing and said nothing.
+          this.extending = false;
+          sayTrouble(this.note, e, "read_page");
+        });
       return;
     }
 
@@ -1506,11 +1515,15 @@ export class PaneView {
     // over them. When the lines arrive, scroll to the one the fraction asked
     // for — which repaints and sets the address line in the same step.
     this.render(at);
-    void this.load(Math.max(0, at - WINDOW / 2), WINDOW).then(() => {
-      if (!this.navigation.current(ticket)) return;
-      const line = this.lines[at];
-      if (line) this.scrollTo([line.id], false);
-    });
+    void this.load(Math.max(0, at - WINDOW / 2), WINDOW)
+      .then(() => {
+        if (!this.navigation.current(ticket)) return;
+        const line = this.lines[at];
+        if (line) this.scrollTo([line.id], false);
+      })
+      .catch((e: unknown) => {
+        if (this.navigation.current(ticket)) sayTrouble(this.note, e, "read_page");
+      });
   }
 
   /** Move this pane because the pane it follows moved. */
