@@ -52,7 +52,7 @@ items below stop needing what they need, delete this page.
 | Why anything is the way it is | [`docs/the-record.md`](docs/the-record.md) |
 
 ```sh
-node tools/verify.mjs          # the gate, from the repository root. Nine steps.
+node tools/verify.mjs          # the gate, from Girsa's root (girsa/). Nine steps.
                                # A resume prints what it skipped and names the
                                # one case that matters: cargo fmt moves counts
                                # the README states and step 2 re-measures.

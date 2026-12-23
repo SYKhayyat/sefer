@@ -1012,12 +1012,16 @@ jobs:
             experimental-features = nix-command flakes
             access-tokens = github.com=${{ secrets.GITHUB_TOKEN }}
         run: |
+          # The whole repository is mounted, not just girsa/: Girsa reaches
+          # sefer-crates at ../sefer-crates, which only resolves inside the
+          # container when the merged tree is mounted and Girsa is the working
+          # directory beside it.
           docker run --rm \
-            -v "$PWD/girsa:/w" -w /w \
+            -v "$PWD:/w" -w /w/girsa \
             -e NIX_CONFIG \
-            -e GIRSA_WINDOW_SHOT=/w/target/girsa-window.png \
+            -e GIRSA_WINDOW_SHOT=/w/girsa/target/girsa-window.png \
             nixos/nix:latest \
-            sh -eu /w/tools/nixos-ci.sh
+            sh -eu /w/girsa/tools/nixos-ci.sh
       - if: always()
         uses: actions/upload-artifact@v4
         with:

@@ -30,7 +30,7 @@ checkout.
 
 | | |
 |---|---|
-| [docs/ONBOARDING.md](docs/ONBOARDING.md) | Start here if you are new. What each crate owns, the rules the linter enforces, the change loop, the three-repository layout, and how to cut a release. |
+| [docs/ONBOARDING.md](docs/ONBOARDING.md) | Start here if you are new. What each crate owns, the rules the linter enforces, the change loop, the one-repository layout, and how to cut a release. |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptom-first. Build failures, denied lints, every message `check-dependents.sh` can print, pin drift, and the CI-versus-desk differences. |
 | [CHANGELOG.md](CHANGELOG.md) | Release history, and the best record of *why* things are the way they are. |
 
@@ -105,9 +105,9 @@ your desk, that job passes. `cargo test` covers unit, integration and doc tests
 bash tools/check-dependents.sh
 ```
 
-This is the check that makes the three-repository split affordable. It builds
-and tests both Girsa and Ksav against the working tree of these crates, found as
-sibling checkouts, so a breaking change is caught in *this* repository's PR. To
+This is the check that makes the shared-crate split affordable. It builds and
+tests both Girsa and Ksav against the working tree of these crates, found in
+their trees beside this one, so a breaking change is caught in this commit. To
 see it work, rename a public item in `girsa-hebrew` and run it — both apps go
 red here, before the change can reach either of them.
 

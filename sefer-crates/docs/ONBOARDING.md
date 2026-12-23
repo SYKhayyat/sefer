@@ -6,7 +6,7 @@ about twenty minutes and save you considerably more.
 If you only have five minutes, do this and come back later:
 
 ```sh
-git clone https://github.com/SYKhayyat/sefer-crates
+# From a checkout of the one repository; this directory is sefer-crates/ in it.
 cd sefer-crates
 cargo test
 ```
@@ -53,7 +53,7 @@ cargo fmt -- --check
 ```
 
 Those four commands are exactly what CI runs in the `crates` job
-([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)). If they pass
+([the root `.github/workflows/ci.yml`](../../.github/workflows/ci.yml)). If they pass
 locally, that job passes. There is deliberately no separate "CI-only" step — a
 check you cannot run at your desk is a check you will learn about too late.
 
@@ -172,7 +172,8 @@ To convince yourself it works: rename a public item in `girsa-hebrew` and run
 it. Both applications go red, here, before the change can reach either of them.
 
 Mechanically, the script finds the dependents at `../girsa` and `../ksav` in
-this repository, asserts via `cargo metadata` that every girsa package resolves
+this repository (or the old sibling checkouts when run stand-alone), asserts via
+`cargo metadata` that every girsa package resolves
 to this checkout's `crates/` by path, builds and tests, and leaves the tracked
 config as it found it. The assertion is not paranoia: the script spent part of
 its life building Ksav against a pinned commit rather than the working tree, and
@@ -215,8 +216,9 @@ a mismatched pair is a *resolution error* rather than a runtime surprise.
    new rule is, and — for anything behavioural — a measured before/after table.
 5. `bash tools/check-dependents.sh`, and let it go green.
 6. Push. CI runs both the `crates` job and the `dependents` job.
-7. Update the pins in Girsa and Ksav **deliberately**, one at a time. That is
-   the point of exact pins: taking a new release is an act, not a drift.
+7. Update the `=X.Y.Z` version beside the `path` in Girsa's and Ksav's
+   manifests in the same commit — cargo refuses a manifest whose version
+   disagrees with the crate the path points at.
 
 ## 9. Licence, and what you may not copy from
 

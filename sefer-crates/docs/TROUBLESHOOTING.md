@@ -58,7 +58,7 @@ df -h .                   # check first, before believing any error message
 cargo clean               # then reclaim and rebuild
 ```
 
-If it recurs, `cargo clean` in the two sibling checkouts as well. Their
+If it recurs, `cargo clean` in the two dependent trees as well. Their
 `target/` directories are the largest thing on the disk.
 
 ### `cargo test` fails inside a doc comment
@@ -230,7 +230,7 @@ and ends with `OK: every present dependent builds and tests green against this
 tree.` If you see `SKIPPED` above that line, the green covers less than you
 think.
 
-### `.cargo/config.toml` in a sibling looks wrong after a crash
+### `.cargo/config.toml` in a dependent tree looks wrong after a crash
 
 The script **prepends** its override and restores the original on exit,
 including on Ctrl-C, via a trap. A hard kill bypasses the trap.
@@ -347,7 +347,7 @@ thirty lines apart. Optional does not bump. Required does.
 
 Your change compiles here and breaks one of the applications. That is the job
 working. Read its log — it runs the same `tools/check-dependents.sh` you can run
-locally, so you can reproduce it at your desk with sibling checkouts.
+locally, so you can reproduce it at your desk with the checked-out trees.
 
 The choice is: fix it here, or bump the version and update the dependent
 deliberately. Do not land the break.
@@ -363,7 +363,7 @@ disagree, the difference is nearly always one of:
 - **Checkout layout.** CI runs in the one repository with `girsa/`, `ksav/` and
   `sefer-crates/` side by side. If your local directory names differ, the lookup
   finds nothing and skips.
-- **Stale local state.** A leftover `.cargo/config.toml` in a sibling, or a
+- **Stale local state.** A leftover `.cargo/config.toml` in a dependent tree, or a
   `target/` from a different toolchain.
 
 ### A CI run reports the override did not take, on every run

@@ -56,7 +56,7 @@ The full prerequisites, library sources, disk requirements, resumable stages, an
 
 To report a problem, include the release or commit, operating system, corpus/library source, exact query or reference, what appeared, what you expected, and whether the problem reproduces after rebuilding the relevant cache. For documentation or corpus work, preserve source provenance and do not silently overwrite imported text; use the correction/personal layer when the source itself must remain replaceable.
 
-For code contributors, [`CONTRIBUTING.md`](CONTRIBUTING.md) explains the Rust workspace, the application, tools, test gates, and the smallest checks to run; the gate itself is one command, `node tools/verify.mjs`, from the repository root. [`docs/your-first-change.md`](docs/your-first-change.md) is the recommended path for a first patch.
+For code contributors, [`CONTRIBUTING.md`](CONTRIBUTING.md) explains the Rust workspace, the application, tools, test gates, and the smallest checks to run; the gate itself is one command, `node tools/verify.mjs`, from Girsa's root (`girsa/`). [`docs/your-first-change.md`](docs/your-first-change.md) is the recommended path for a first patch.
 
 ## Documentation
 
