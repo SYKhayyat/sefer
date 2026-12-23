@@ -21,7 +21,7 @@
 //   perfectly on the machine that wrote it.
 
 import { build } from "esbuild";
-import { mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { APP, SRC } from "./paths.mjs";
@@ -32,6 +32,14 @@ import { APP, SRC } from "./paths.mjs";
  * Bundled, so the module's own imports come with it — these run outside vite,
  * where a bare `./spans` specifier means nothing.
  */
+// The boot snapshot the real app gets from its shell; tools that bundle a
+// module importing `settings.ts` get the same fixture the test harness uses.
+if (!globalThis.__ksavSettings) {
+  globalThis.__ksavSettings = JSON.parse(
+    readFileSync(new URL("../test/settings-boot.json", import.meta.url), "utf8"),
+  );
+}
+
 export async function load(name) {
   return (await loadMany([name]))[name];
 }

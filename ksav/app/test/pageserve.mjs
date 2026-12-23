@@ -266,6 +266,11 @@ export const ONE_SOURCE = {
   scrollTop: 0,
 };
 
+/** The boot snapshot fixture, from `ksav-settings`'s defaults through the suite. */
+export async function settingsBootFixture() {
+  return JSON.parse(await readFile(join(HERE, "settings-boot.json"), "utf8"));
+}
+
 export async function openApp({ wait = 2500, ribbon = false, panes = null, settings = null } = {}) {
   if (!existsSync(join(DIST, "index.html"))) return { skip: "no dist/ — run `npm run build` first" };
   // One browser run at a time on this machine (`rules/budget.mjs`, the heavy
@@ -301,6 +306,12 @@ export async function openApp({ wait = 2500, ribbon = false, panes = null, setti
   const { server, origin } = await serve(base);
   const page = await b.newPage();
   await page.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+  // The wire bundle has no shell and no wasm to hand it a boot snapshot; this
+  // is the same fixture the unit suite reads from `ksav-settings`'s defaults.
+  const boot = await settingsBootFixture();
+  await page.addInitScript((snapshot) => {
+    if (!window.__ksavSettings) window.__ksavSettings = snapshot;
+  }, boot);
   // **`panes`, for the files whose subject is a box and not the window.** The
   // window a document opens in is derived from it (`layouts.ts`); a file about
   // opening one box beside another starts from a window it names instead, so

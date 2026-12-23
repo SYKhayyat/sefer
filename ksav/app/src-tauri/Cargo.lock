@@ -81,6 +81,7 @@ version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "girsa-post",
+ "ksav-settings",
  "ksav-engine",
  "log",
  "serde",
@@ -1886,6 +1887,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ksav-settings"
+version = "0.5.6"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "girsa-alive"
 version = "0.5.6"
 
@@ -2875,6 +2884,7 @@ dependencies = [
  "girsa-post",
  "girsa-ref",
  "girsa-source",
+ "ksav-settings",
  "krilla",
  "krilla-svg",
  "serde",

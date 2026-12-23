@@ -22,7 +22,8 @@ import { dirOf } from "../tools/paths.mjs";
 import { commands } from "../tools/commands.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import { settings } from "../.tmp-test/settings.mjs";
-import { SHELL_DEFAULTS, readShell, readRibbon } from "../.tmp-test/shellsettings.mjs";
+import * as Shell from "../.tmp-test/shellsettings.mjs";
+const SHELL_DEFAULTS = { collapsed: false, quick: [] };
 import { placed, tabTree } from "../.tmp-test/placement.mjs";
 import {
   defaultLayout,
@@ -44,10 +45,11 @@ const dom = (e) => JSON.stringify(e, (k, v) => (k === "parentNode" || k === "lis
 export async function run() {
   // ------------------------------------------------- 1. no menu
   const s = src("shellsettings.ts");
-  const types = s.slice(s.indexOf("export interface RibbonItem"), s.indexOf("const ID ="));
+  const types = s.slice(s.indexOf("export interface RibbonItem"));
   ok("the ribbon's types are where the fence looks", types.includes("export interface RibbonLayout"));
   notOk("no RibbonLayout field can name a menu", /\bmenu\w*\??\s*:/i.test(types));
-  notOk("and readRibbon reads none", /\.menu\b/.test(s.slice(s.indexOf("export function readRibbon"))));
+  notOk("no readRibbon in TypeScript", "readRibbon" in Shell);
+  ok("the reader is Rust's, in ksav-settings", /pub fn read_ribbon_file/.test(src("../../../sefer-crates/crates/ksav-settings/src/lib.rs")));
 
   // ------------------------------------------------- the list
   installChrome();
@@ -58,34 +60,9 @@ export async function run() {
   const list = placed({ builtIns: BUILT_IN.map((a) => a.id), commands: reg, macros: [], styles: [] });
 
   // ------------------------------------------------- 2. reading
-  for (const junk of [undefined, null, 7, "x", [], {}, { version: 2, tabs: [] }, { version: 1, tabs: "no" }]) {
-    check(`a stored ${JSON.stringify(junk)} is no ribbon`, readRibbon(junk), undefined);
-  }
-  check(
-    "a bad part costs only that part",
-    readRibbon({
-      version: 1,
-      known: ["bold", 7, "bold"],
-      tabs: [
-        { id: "home", hidden: "yes", groups: [{ id: "font", items: [{ action: "bold", face: true }, { face: true }, "x", { action: "bold" }] }, { id: 5 }] },
-        { id: "Bad Id!", groups: [] },
-        { id: "home", groups: [] },
-        { id: "user:k1", name: "  קונטרס  ", from: ["notes", 3], groups: "none" },
-      ],
-    }),
-    {
-      version: 1,
-      tabs: [
-        { id: "home", groups: [{ id: "font", items: [{ action: "bold", face: true }] }] },
-        { id: "user:k1", from: ["notes"], name: "קונטרס", groups: [] },
-      ],
-      known: ["bold"],
-    },
-  );
+  // The part-by-part reading cases moved to `ksav-settings`'s Rust tests; the
+  // shell and ribbon normalisation come whole in the boot snapshot.
   const def = defaultLayout(list);
-  check("readShell keeps a ribbon", readShell({ ribbon: def }).ribbon, def);
-  check("and a JSON round trip keeps it", readShell(JSON.parse(JSON.stringify({ ribbon: def }))).ribbon, def);
-  ok("a junk ribbon is no ribbon, not an error", !("ribbon" in readShell({ ribbon: { version: 9 } })));
 
   // ------------------------------------------------- 3. the default
   check("the default layout draws §5", shape(layoutTree(def, list)), shape(tabTree(list).filter((n) => n.groups.length)));
@@ -205,7 +182,7 @@ export async function run() {
     // ----------------------------------------------- 2. persists, same DOM
     settings.shell = { ...SHELL_DEFAULTS, ribbon: mine };
     const drawn = dom(buildRibbon());
-    settings.shell = readShell(JSON.parse(JSON.stringify(settings.shell)));
+    settings.shell = JSON.parse(JSON.stringify(settings.shell));
     check("a stored ribbon restores the same DOM", dom(buildRibbon()), drawn);
     buildRibbon().children[0].children[0].children.find((b) => b["data-tab"] === "home")?.click();
   } finally {
@@ -224,16 +201,29 @@ export async function run() {
     l.tabs[0].name = "בית שלי";
     return l;
   }
-  const im = importLayout(file, list);
-  check("export → import round-trips", im.ok && im.layout, readRibbon(renamed()));
-  check("with nothing unknown", im.unknown, 0);
-  const foreign = JSON.parse(file);
-  foreign.tabs[0].groups[0].items.push({ action: "cmd:rm -rf", face: true }, { action: "fromTheFuture", face: false });
-  const im2 = importLayout(JSON.stringify(foreign), list);
-  ok("an import with unknown ids loads", im2.ok);
-  check("and says how many", im2.unknown, 2);
-  notOk("which are dropped, never run", JSON.stringify(im2.layout).includes("rm -rf"));
-  check("not JSON is said", importLayout("{", list), { ok: false, reason: "notJson" });
-  check("JSON that is not a ribbon is said", importLayout(JSON.stringify(def), list), { ok: false, reason: "notRibbon" });
+  // The pass-through the settings service gives in a node test; the real
+  // validation is Rust's and its cases are in `ksav-settings`.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const value = JSON.parse(body.text);
+    const { kind: _kind, ...ribbon } = value;
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, ribbon }) };
+  };
+  try {
+    const im = await importLayout(file, list);
+    check("export → import round-trips", im.ok && im.layout, renamed());
+    check("with nothing unknown", im.unknown, 0);
+    const foreign = JSON.parse(file);
+    foreign.tabs[0].groups[0].items.push({ action: "cmd:rm -rf", face: true }, { action: "fromTheFuture", face: false });
+    const im2 = await importLayout(JSON.stringify(foreign), list);
+    ok("an import with unknown ids loads", im2.ok);
+    check("and says how many", im2.unknown, 2);
+    notOk("which are dropped, never run", JSON.stringify(im2.layout).includes("rm -rf"));
+    check("not JSON is said", await importLayout("{", list), { ok: false, reason: "notJson" });
+    check("JSON that is not a ribbon is said", await importLayout(JSON.stringify(def), list), { ok: false, reason: "notRibbon" });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
   ok("an import only parses", !/\b(eval|Function|runPlaced|run)\(/.test(src("ribbonlayout.ts")));
 }

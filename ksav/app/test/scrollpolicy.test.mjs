@@ -23,18 +23,11 @@
 // the drawer, which is the granularity the fix lives or dies by — a machine
 // that runs a third fast wants 0.75, not a preset.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
-import {
-  wheelDistance,
-  POLICY_SURFACES,
-  SPEED_MIN,
-  SPEED_MAX,
-  SPEED_STEP,
-} from "../.tmp-test/scrollpolicy.mjs";
-import { DEFAULTS } from "../.tmp-test/settings.mjs";
+import { wheelDistance, POLICY_SURFACES } from "../.tmp-test/scrollpolicy.mjs";
 
 const HERET = dirOf(import.meta.url);
 const SRC = path.join(HERET, "..", "src");
@@ -73,20 +66,13 @@ export async function run() {
     check("...on lines too", Math.round(wheelDistance(1, 3, 17, 600, 1.3) * 10) / 10, 66.3);
     check("...and on pages", wheelDistance(2, 1, 16, 600, 1.5), 900);
 
-    // The guard: a number the keyboard can produce but a scale cannot mean —
-    // empty box, zero, negative, not-a-number — is the native 1, because the
-    // alternatives are a scroll of nothing and a scroll of *up*.
-    check("no speed at all is native", wheelDistance(0, 3, 16, 600, undefined), 3);
-    check("NaN is native", wheelDistance(0, 3, 16, 600, NaN), 3);
-    check("zero is native", wheelDistance(0, 3, 16, 600, 0), 3);
-    check("negative is native", wheelDistance(0, 3, 16, 600, -2), 3);
-    // ...while a bare-absurdity above the bound still answers what was asked:
-    // the *bound* is the drawer's min/max, not the policy's job to re-guard.
-    ok("an out-of-bounds number is still a speed", wheelDistance(0, 3, 16, 600, 9) > 0);
-
-    // The bounds the drawer holds (so the row cannot take 400 silently).
-    check("the bounds are the drawer's min/max", [SPEED_MIN, SPEED_MAX], [0.25, 4]);
-    check("the step is granular — the point of a typed number", SPEED_STEP, 0.05);
+    // An unusable stored speed is native 1 by `Writer::sane` in `ksav-settings`
+    // (see `the_limits_each_feature_used_to_clamp_belong_to_the_one_clamp`),
+    // so `wheelDistance` receives a positive finite multiplier and has no
+    // second guard. The drawer's bounds and step travel in the boot snapshot's
+    // rules with the same value.
+    check("the bounds are the drawer's min/max", [settingsBoot.rules.scrollSpeedMin, settingsBoot.rules.scrollSpeedMax], [0.25, 4]);
+    check("the step is granular — the point of a typed number", settingsBoot.rules.scrollSpeedStep, 0.05);
   }
 
   // ---------------------------------------------------- the shipped default
@@ -95,7 +81,7 @@ export async function run() {
     // The default is the native behaviour, because out of the box every other
     // desktop app's scroll is this app's scroll; the setting is for the
     // machine that is not like the machine that built it.
-    check("the shipped speed is native (1)", DEFAULTS.scrollSpeed, 1);
+    check("the shipped speed is native (1)", settingsBoot.settings.scrollSpeed, 1);
   }
 
   // ---------------------------------------------------- the drawer row
@@ -103,8 +89,8 @@ export async function run() {
   {
     // Typed in a *number* row with the policy's own bounds, not a binary or a
     // select: the granularity is the acceptance.
-    check("the row is a numberRow backed by the policy's bounds",
-      drawerSrc.includes('numberRow("scrollSpeedLabel", "scrollSpeed", SPEED_MIN, SPEED_MAX, SPEED_STEP)'),
+    check("the row is a numberRow backed by the snapshot's rules",
+      drawerSrc.includes('numberRow("scrollSpeedLabel", "scrollSpeed", rules.scrollSpeedMin, rules.scrollSpeedMax, rules.scrollSpeedStep)'),
       true);
     ok("there is a note, read in both languages", drawerSrc.includes('t("scrollSpeedNote")'));
   }

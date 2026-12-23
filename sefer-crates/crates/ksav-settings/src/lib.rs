@@ -1,18 +1,18 @@
 //! The writer's preferences — Ksav's settings fields — in the one session
 //! schema.
 //!
-//! # Why here
+//! # Why its own crate
 //!
-//! The two applications kept two stores for the same question. Girsa's is
-//! [`crate::session::Session`]: one file, clamped on load and on write, written
-//! atomically, with an unreadable file moved aside and reported. Ksav's is a
-//! `localStorage` blob (`ksav.settings`) with its own defaults, its own
-//! migrations and its clamps scattered through the features that read them
-//! (`zoom.ts`, `docs.ts`, `scrollpolicy.ts`). The merge (survey §4 step 1) keeps
-//! Girsa's store and contract and ports Ksav's fields into it, so that one Rust
-//! schema, one `sane()` and one atomic save own both.
+//! The schema is read by both applications and by the browser build. Girsa's
+//! `Session` lives in `girsa-app`, which depends on the corpus, the search
+//! index, the lanes and the link graph; the Ksav-only build and the wasm build
+//! may link none of those. So the writer's half lives here, with serde and
+//! serde_json as its only dependencies, and `girsa-app` borrows it for its
+//! `writer` block. A change to a default, a bound or a migration is one edit in
+//! one crate, and every shell — the desktop one that injects a boot snapshot,
+//! the browser one that asks wasm — reads the same answer.
 //!
-//! Everything in this module is that port:
+//! Everything in this crate is that one statement:
 //!
 //! - [`Writer`] holds every field of Ksav's `Settings` interface, typed, with
 //!   Ksav's own `DEFAULTS` as its [`Default`];
@@ -22,23 +22,66 @@
 //! - [`Writer::read_ksav`] reads an existing `ksav.settings` blob field by field
 //!   with the migrations Ksav's `loadSettings` ran (`layout: "page"` →
 //!   `pageView`, top-level page fields rescued into `newDocument`, the retired
-//!   `previewSide`/`previewFrac` dropped, `shell` made whole by `readShell`),
-//!   so an existing writer's blob loads with the same effective values;
-//! - the two fields that are *the same question* on both sides are not stored
-//!   twice: Ksav's `lang` is [`crate::session::Session::interface`], Ksav's
-//!   `theme` is [`crate::session::Look::theme`], and Ksav's `keybindings` are
-//!   [`crate::session::Session::keys`]. [`crate::session::Session::from_ksav_settings`]
-//!   is the entry point that places them.
-//!
-//! The old TypeScript store is left untouched until a shell reads the boot
-//! snapshot from this schema (merge step 3's service registry): deleting
-//! `DEFAULTS`, `loadSettings`' migration or `zoom.clamp` from the live Ksav
-//! bundle before then would change behaviour in a shell that has no Rust side
-//! to ask.
+//!   `previewSide`/`previewFrac` dropped, `shell` made whole), so an existing
+//!   writer's blob loads with the same effective values;
+//! - [`Snapshot`] is that same reader as the flat object Ksav's TypeScript
+//!   view expects, with `lang`, `theme` and `keybindings` included;
+//! - [`read_ksav_blob`] turns a stored `ksav.settings` string into a snapshot
+//!   or the reason it could not, and [`ReaderSession`] reads and patches the
+//!   `writer`, `interface`, `look.theme` and `keys` parts of the one
+//!   `session.json` while keeping every other field Girsa wrote.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+// ------------------------------------------------------------------ the words
+//
+// Spelled once, here, because this crate may not depend on `girsa-corpus`
+// (see the crate header). Same shape as `girsa_corpus::spelled`.
+macro_rules! spelled {
+    ($t:ident { $($variant:ident => $word:literal),+ $(,)? }) => {
+        impl $t {
+            /// Every variant and the word it is written as, in declared order.
+            pub const SPELLINGS: &'static [(Self, &'static str)] =
+                &[$((Self::$variant, $word)),+];
+
+            /// What this is called — in a file, on a button, and in a test.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $word),+
+                }
+            }
+
+            /// Read back what [`Self::as_str`] wrote.
+            #[must_use]
+            pub fn named(word: &str) -> Option<Self> {
+                match word {
+                    $($word => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+
+        impl ::serde::Serialize for $t {
+            fn serialize<S: ::serde::Serializer>(&self, into: S) -> Result<S::Ok, S::Error> {
+                into.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for $t {
+            fn deserialize<D: ::serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+                let word = <::std::string::String as ::serde::Deserialize>::deserialize(from)?;
+                Self::named(&word)
+                    .ok_or_else(|| <D::Error as ::serde::de::Error>::unknown_variant(
+                        &word,
+                        &[$($word),+],
+                    ))
+            }
+        }
+    };
+}
 
 // ------------------------------------------------------------------ the words
 //
@@ -52,7 +95,7 @@ pub enum PanelPlacement {
     Float,
     Pane,
 }
-girsa_corpus::spelled!(PanelPlacement {
+spelled!(PanelPlacement {
     Float => "float",
     Pane => "pane",
 });
@@ -64,7 +107,7 @@ pub enum ClickSelectsTag {
     #[default]
     Whole,
 }
-girsa_corpus::spelled!(ClickSelectsTag {
+spelled!(ClickSelectsTag {
     Body => "body",
     Whole => "whole",
 });
@@ -77,7 +120,7 @@ pub enum TabStrip {
     Auto,
     Never,
 }
-girsa_corpus::spelled!(TabStrip {
+spelled!(TabStrip {
     Always => "always",
     Auto => "auto",
     Never => "never",
@@ -90,7 +133,7 @@ pub enum ClickTarget {
     Match,
     Keep,
 }
-girsa_corpus::spelled!(ClickTarget {
+spelled!(ClickTarget {
     Match => "match",
     Keep => "keep",
 });
@@ -103,7 +146,7 @@ pub enum OutlineJump {
     Preview,
     Both,
 }
-girsa_corpus::spelled!(OutlineJump {
+spelled!(OutlineJump {
     Source => "source",
     Preview => "preview",
     Both => "both",
@@ -117,7 +160,7 @@ pub enum OpenIn {
     #[default]
     Current,
 }
-girsa_corpus::spelled!(OpenIn {
+spelled!(OpenIn {
     Reuse => "reuse",
     NewTab => "newTab",
     Current => "current",
@@ -130,7 +173,7 @@ pub enum NoteDelete {
     TwoStep,
     Immediate,
 }
-girsa_corpus::spelled!(NoteDelete {
+spelled!(NoteDelete {
     TwoStep => "twoStep",
     Immediate => "immediate",
 });
@@ -144,7 +187,7 @@ pub enum SyncMatch {
     Middle,
     Bottom,
 }
-girsa_corpus::spelled!(SyncMatch {
+spelled!(SyncMatch {
     Direction => "direction",
     Top => "top",
     Middle => "middle",
@@ -159,7 +202,7 @@ pub enum PreviewDelay {
     Relaxed,
     Manual,
 }
-girsa_corpus::spelled!(PreviewDelay {
+spelled!(PreviewDelay {
     Live => "live",
     Relaxed => "relaxed",
     Manual => "manual",
@@ -173,7 +216,7 @@ pub enum SearchScope {
     Preview,
     Both,
 }
-girsa_corpus::spelled!(SearchScope {
+spelled!(SearchScope {
     Source => "source",
     Preview => "preview",
     Both => "both",
@@ -187,7 +230,7 @@ pub enum NoteBodyHome {
     Section,
     Companion,
 }
-girsa_corpus::spelled!(NoteBodyHome {
+spelled!(NoteBodyHome {
     Inline => "inline",
     File => "file",
     Section => "section",
@@ -202,7 +245,7 @@ pub enum EditingMode {
     Vim,
     Emacs,
 }
-girsa_corpus::spelled!(EditingMode {
+spelled!(EditingMode {
     Default => "default",
     Vim => "vim",
     Emacs => "emacs",
@@ -216,7 +259,7 @@ pub enum TabCompile {
     Idle,
     OnSwitch,
 }
-girsa_corpus::spelled!(TabCompile {
+spelled!(TabCompile {
     Keep => "keep",
     Idle => "idle",
     OnSwitch => "onSwitch",
@@ -230,7 +273,7 @@ pub enum TypewriterAnchor {
     Center,
     Lower,
 }
-girsa_corpus::spelled!(TypewriterAnchor {
+spelled!(TypewriterAnchor {
     Upper => "upper",
     Center => "center",
     Lower => "lower",
@@ -243,7 +286,7 @@ pub enum Direction {
     Rtl,
     Ltr,
 }
-girsa_corpus::spelled!(Direction {
+spelled!(Direction {
     Rtl => "rtl",
     Ltr => "ltr",
 });
@@ -256,7 +299,7 @@ pub enum Engine {
     Latex,
     Context,
 }
-girsa_corpus::spelled!(Engine {
+spelled!(Engine {
     Typst => "typst",
     Latex => "latex",
     Context => "context",
@@ -269,7 +312,7 @@ pub enum Unprintable {
     Stop,
     Omit,
 }
-girsa_corpus::spelled!(Unprintable {
+spelled!(Unprintable {
     Stop => "stop",
     Omit => "omit",
 });
@@ -463,6 +506,18 @@ pub const DEFAULT_HISTORY_MB: f64 = 2.0;
 pub const SMALLEST_SNAPSHOT_MINUTES: i32 = 1;
 /// The longest.
 pub const LARGEST_SNAPSHOT_MINUTES: i32 = 60;
+/// How many snapshots a document keeps when the reader has not said.
+pub const DEFAULT_SNAPSHOT_MINUTES: i32 = 3;
+/// One step of a zoom, in tenths. The drawer's spinner and Ctrl+= share it.
+pub const ZOOM_STEP: f64 = 0.1;
+/// The slowest and fastest floating-surface wheel multiplier the drawer offers.
+///
+/// Not a clamp on what is stored: `wheelDistance` used any positive number and
+/// clamping a stored 9 would change an effective value. These are the row's
+/// bounds, and the same numbers the settings snapshot carries to the view.
+pub const SLOWEST_SCROLL_SPEED: f64 = 0.25;
+pub const FASTEST_SCROLL_SPEED: f64 = 4.0;
+pub const SCROLL_SPEED_STEP: f64 = 0.05;
 
 const QUICK_MAX: usize = 16;
 const NAME_MAX: usize = 80;
@@ -473,12 +528,12 @@ const NAME_MAX: usize = 80;
 ///
 /// [`Default`] is written out rather than derived, one line per field, so that
 /// each default is a decision somebody made and can be read in one place —
-/// exactly the rule [`crate::session::Session`] states for its own. The values
+/// exactly the rule the session states for its own. The values
 /// are Ksav's `DEFAULTS`, and the optional fields Ksav's blob simply omitted are
 /// given the value the feature that reads them treated *absent* as: absence and
 /// the default mean the same thing to the writer, so the schema says the default.
 ///
-/// The three fields that answer a question [`Session`](crate::session::Session)
+/// The three fields that answer a question `Session`
 /// already has a field for are **not** here: Ksav's `lang`, `theme` and
 /// `keybindings` are the session's `interface`, `look.theme` and `keys`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -749,7 +804,7 @@ impl Writer {
 
     /// Keep every number inside what the feature that reads it can mean.
     ///
-    /// The one place, run by [`crate::session::Session::sane`] on load and on
+    /// The one place, run by the session's `sane` on load and on
     /// write. Each bound is the one the feature itself applied before this
     /// module existed — `zoom.clamp` in `zoom.ts`, `historyLimits` and
     /// `autoInterval` in `docs.ts`, `Math.max(0, …)` in `panescroll.ts` — moved
@@ -830,7 +885,7 @@ fn boolean(raw: &Raw, key: &str) -> Option<bool> {
 }
 
 /// A stored string, or `None` for absent or another type.
-pub(crate) fn text<'a>(raw: &'a Raw, key: &str) -> Option<&'a str> {
+pub fn text<'a>(raw: &'a Raw, key: &str) -> Option<&'a str> {
     raw.get(key).and_then(serde_json::Value::as_str)
 }
 
@@ -924,7 +979,7 @@ fn key_map(value: Option<&serde_json::Value>) -> BTreeMap<String, String> {
 ///
 /// This is the session's own `keys`, which is the same table under the name
 /// Girsa gave it: *only the ones the reader changed*.
-pub(crate) fn read_keybindings(raw: &Raw) -> BTreeMap<String, String> {
+pub fn read_keybindings(raw: &Raw) -> BTreeMap<String, String> {
     key_map(raw.get("keybindings"))
 }
 
@@ -1197,9 +1252,9 @@ impl Writer {
     ///
     /// The three fields the session already holds — `lang`, `theme` and
     /// `keybindings` — are read by
-    /// [`crate::session::Session::from_ksav_settings`], which owns the merged
+    /// `Session::from_ksav_settings`, which owns the merged
     /// schema; this function reads everything else.
-    pub(crate) fn read_ksav(raw: &Raw) -> Self {
+    pub fn read_ksav(raw: &Raw) -> Self {
         let d = Self::default();
         Self {
             new_document: new_document(raw),
@@ -1312,6 +1367,390 @@ impl Writer {
                 .unwrap_or(d.typewriter_anchor),
             check_updates: boolean(raw, "checkUpdates").unwrap_or(d.check_updates),
         }
+    }
+}
+
+// ------------------------------------------------------- the browser's shape
+
+/// The interface language as Ksav wrote it: `"he"` or `"en"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Interface {
+    #[default]
+    Hebrew,
+    English,
+}
+spelled!(Interface {
+    Hebrew => "he",
+    English => "en",
+});
+
+/// The theme as Ksav wrote it: `"light"` or `"dark"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+spelled!(Theme {
+    Light => "light",
+    Dark => "dark",
+});
+
+/// Every bound the settings view needs to draw its own rows and to step a
+/// number, owned here so the view carries no copy of the rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rules {
+    pub zoom_min: f64,
+    pub zoom_max: f64,
+    pub zoom_step: f64,
+    pub zoom_default: f64,
+    pub snapshots_min: i32,
+    pub snapshots_max: i32,
+    pub snapshots_default: i32,
+    pub history_mb_min: f64,
+    pub history_mb_max: f64,
+    pub history_mb_default: f64,
+    pub snapshot_minutes_min: i32,
+    pub snapshot_minutes_max: i32,
+    pub snapshot_minutes_default: i32,
+    pub scroll_speed_min: f64,
+    pub scroll_speed_max: f64,
+    pub scroll_speed_step: f64,
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self {
+            zoom_min: SMALLEST_ZOOM,
+            zoom_max: LARGEST_ZOOM,
+            zoom_step: ZOOM_STEP,
+            zoom_default: DEFAULT_ZOOM,
+            snapshots_min: SMALLEST_SNAPSHOTS,
+            snapshots_max: LARGEST_SNAPSHOTS,
+            snapshots_default: DEFAULT_SNAPSHOTS,
+            history_mb_min: SMALLEST_HISTORY_MB,
+            history_mb_max: LARGEST_HISTORY_MB,
+            history_mb_default: DEFAULT_HISTORY_MB,
+            snapshot_minutes_min: SMALLEST_SNAPSHOT_MINUTES,
+            snapshot_minutes_max: LARGEST_SNAPSHOT_MINUTES,
+            snapshot_minutes_default: DEFAULT_SNAPSHOT_MINUTES,
+            scroll_speed_min: SLOWEST_SCROLL_SPEED,
+            scroll_speed_max: FASTEST_SCROLL_SPEED,
+            scroll_speed_step: SCROLL_SPEED_STEP,
+        }
+    }
+}
+
+/// Ksav's `Settings` object, flat: every [`Writer`] field plus the three
+/// questions the two applications ask in common.
+///
+/// This is the shape the TypeScript view holds and the boot snapshot carries.
+/// `lang`, `theme` and `keybindings` are not stored inside `writer` in the
+/// session file — they are `Session::interface`, `Look::theme` and
+/// `Session::keys` — so [`ReaderSession`] places them there on the way to disk
+/// and gathers them back on the way in.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snapshot {
+    pub lang: Interface,
+    pub theme: Theme,
+    #[serde(flatten)]
+    pub writer: Writer,
+    pub keybindings: BTreeMap<String, String>,
+}
+
+/// What a shell hands the page before the application module runs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Boot {
+    pub settings: Snapshot,
+    pub rules: Rules,
+    /// Why a stored value could not be read, if it could not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
+    /// Whether a legacy blob was written into the session file by this call.
+    ///
+    /// The desktop shell sets it after a successful migration save, which is
+    /// what tells the page the old `localStorage` copy may be removed. A boot
+    /// with nothing to migrate leaves it false.
+    #[serde(default)]
+    pub imported: bool,
+}
+
+impl Boot {
+    /// A boot answer with nothing wrong to report.
+    #[must_use]
+    pub fn ok(settings: Snapshot) -> Self {
+        Self {
+            settings,
+            rules: Rules::default(),
+            failure: None,
+            imported: false,
+        }
+    }
+
+    /// Defaults and the reason the stored value was not read.
+    #[must_use]
+    pub fn unreadable(because: &str) -> Self {
+        Self {
+            settings: Snapshot::default(),
+            rules: Rules::default(),
+            failure: Some(format!(
+                "your Ksav preferences would not read ({because}) — a fresh set is being shown"
+            )),
+            imported: false,
+        }
+    }
+}
+
+/// Read a `ksav.settings` blob — old or canonical — the way Ksav's
+/// `loadSettings` did, or say why it could not.
+///
+/// The field-by-field reading and every migration are in [`Writer::read_ksav`];
+/// this adds the three fields that live on the session in Girsa's schema and
+/// runs the one clamp. A blob that is not JSON or not an object is an error, so
+/// the shell can quarantine it and report it rather than quietly starting fresh.
+///
+/// # Errors
+///
+/// If the text is not JSON, is not an object, or is not readable as a settings
+/// blob in the shape `Settings` declared.
+pub fn read_ksav_blob(blob: &str) -> Result<Snapshot, String> {
+    let value: serde_json::Value = serde_json::from_str(blob).map_err(|e| e.to_string())?;
+    let serde_json::Value::Object(raw) = value else {
+        return Err("stored preferences are not an object".to_string());
+    };
+    Ok(Snapshot {
+        lang: match text(&raw, "lang") {
+            Some("en") => Interface::English,
+            _ => Interface::Hebrew,
+        },
+        theme: match text(&raw, "theme") {
+            Some("dark") => Theme::Dark,
+            _ => Theme::Light,
+        },
+        keybindings: read_keybindings(&raw),
+        writer: Writer::read_ksav(&raw).sane(),
+    })
+}
+
+/// Build the boot answer from an optional stored blob.
+///
+/// Absent or empty is a first run: Ksav wrote `localStorage.getItem(KEY) || "{}"`,
+/// so an empty string and a missing key both mean the defaults and neither is a
+/// failure.
+#[must_use]
+pub fn boot_from_blob(blob: Option<&str>) -> Boot {
+    match blob {
+        None | Some("") => Boot::ok(Snapshot::default()),
+        Some(text) => match read_ksav_blob(text) {
+            Ok(settings) => Boot::ok(settings),
+            Err(why) => Boot::unreadable(&why),
+        },
+    }
+}
+
+/// A ribbon layout from an exported `ksav-ribbon` file, made whole.
+///
+/// The wrapper's `kind` is what tells an import from any other JSON; the layout
+/// itself is read part by part by the same reader a stored setting uses.
+#[must_use]
+pub fn read_ribbon_file(text: &str) -> Option<RibbonLayout> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let object = value.as_object()?;
+    if object.get("kind").and_then(serde_json::Value::as_str) != Some("ksav-ribbon") {
+        return None;
+    }
+    read_ribbon(Some(&value))
+}
+
+// ---------------------------------------------------- the one session file
+
+/// The names `Session` in `girsa-app` spells its own two fields with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GirsaInterface {
+    #[default]
+    Hebrew,
+    English,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum GirsaTheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct LookView {
+    theme: GirsaTheme,
+}
+
+/// The slice of `session.json` Ksav reads, in the names Girsa writes.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+struct SessionView {
+    writer: Writer,
+    interface: GirsaInterface,
+    look: LookView,
+    keys: BTreeMap<String, String>,
+}
+
+/// Ksav's side of the one session file: the `writer` block, the interface
+/// language, the theme and the key overrides, read from and written back into
+/// a JSON object that also holds Girsa's fields.
+///
+/// It holds the whole root as [`serde_json::Value`] and replaces only its own
+/// keys, so a field this build does not know about — written by a newer Girsa
+/// or a newer Ksav — survives a Ksav save untouched. That is the same
+/// round-trip property `Session::save` gives Girsa's own fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReaderSession {
+    root: serde_json::Value,
+    last: Snapshot,
+}
+
+impl ReaderSession {
+    /// A fresh session with no file yet.
+    #[must_use]
+    pub fn fresh() -> Self {
+        Self {
+            root: serde_json::Value::Object(serde_json::Map::new()),
+            last: Snapshot::default(),
+        }
+    }
+
+    /// Read the Ksav slice out of a `session.json` body.
+    ///
+    /// Field by field through serde's own defaults, so a session written before
+    /// a field existed opens the way Girsa opens it: absent means the shipped
+    /// default. A field of the wrong type — including a `writer` that is not an
+    /// object — is an error, and the shell moves the file aside and reports it
+    /// exactly as `Session::load` does.
+    ///
+    /// # Errors
+    ///
+    /// If the text is not JSON, is not an object, or one of the fields this
+    /// reader owns has the wrong type.
+    pub fn from_session_json(text: &str) -> Result<Self, String> {
+        let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if !root.is_object() {
+            return Err("the session file is not a JSON object".to_string());
+        }
+        let view: SessionView = serde_json::from_value(root.clone()).map_err(|e| e.to_string())?;
+        let writer = view.writer.sane();
+        let last = Snapshot {
+            lang: match view.interface {
+                GirsaInterface::Hebrew => Interface::Hebrew,
+                GirsaInterface::English => Interface::English,
+            },
+            theme: match view.look.theme {
+                GirsaTheme::Dark => Theme::Dark,
+                // Girsa's `system` has no Ksav spelling, and Ksav's shipped
+                // default was light. `apply` notices when the writer never
+                // changed it and leaves `look.theme` as `system` on disk.
+                GirsaTheme::Light | GirsaTheme::System => Theme::Light,
+            },
+            writer,
+            keybindings: view.keys,
+        };
+        Ok(Self { root, last })
+    }
+
+    /// The settings this session currently holds.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        self.last.clone()
+    }
+
+    /// Write a snapshot back into the session object, clamping as it goes, and
+    /// return the settings as they were actually written.
+    ///
+    /// `writer` is replaced whole (it is this crate's schema); `interface`,
+    /// `look.theme` and `keys` are only changed when the snapshot changed them,
+    /// so a `system` theme Girsa wrote is not flattened to `light` by a Ksav
+    /// save that had nothing to say about the theme.
+    ///
+    /// # Errors
+    ///
+    /// If the snapshot cannot be serialized — a JSON value that is not
+    /// representable — which cannot happen for these types.
+    pub fn apply(&mut self, next: Snapshot) -> Result<Snapshot, String> {
+        let writer = next.writer.sane();
+        let canonical = Snapshot {
+            lang: next.lang,
+            theme: next.theme,
+            writer,
+            keybindings: next.keybindings,
+        };
+        let root = self
+            .root
+            .as_object_mut()
+            .ok_or_else(|| "the session root is not an object".to_string())?;
+        root.insert(
+            "writer".to_string(),
+            serde_json::to_value(&canonical.writer).map_err(|e| e.to_string())?,
+        );
+        root.insert(
+            "interface".to_string(),
+            serde_json::Value::String(
+                match canonical.lang {
+                    Interface::Hebrew => "hebrew",
+                    Interface::English => "english",
+                }
+                .to_string(),
+            ),
+        );
+        let existing_theme = root
+            .get("look")
+            .and_then(serde_json::Value::as_object)
+            .and_then(|look| look.get("theme"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let change_theme = canonical.theme != self.last.theme || existing_theme.is_none();
+        if existing_theme.is_none() {
+            root.insert(
+                "look".to_string(),
+                serde_json::Value::Object(serde_json::Map::new()),
+            );
+        }
+        if change_theme {
+            if let Some(look) = root
+                .get_mut("look")
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                look.insert(
+                    "theme".to_string(),
+                    serde_json::Value::String(
+                        match canonical.theme {
+                            Theme::Light => "light",
+                            Theme::Dark => "dark",
+                        }
+                        .to_string(),
+                    ),
+                );
+            }
+        }
+        root.insert(
+            "keys".to_string(),
+            serde_json::to_value(&canonical.keybindings).map_err(|e| e.to_string())?,
+        );
+        self.last = canonical.clone();
+        Ok(canonical)
+    }
+
+    /// The session file's text, pretty-printed as `Session::save` writes it.
+    ///
+    /// # Errors
+    ///
+    /// If the value cannot be serialized.
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(&self.root).map_err(|e| e.to_string())
     }
 }
 
@@ -1616,5 +2055,317 @@ mod tests {
             "the new answer wins"
         );
         assert_eq!(Writer::default().body_home(), NoteBodyHome::Inline);
+    }
+}
+
+#[cfg(test)]
+mod boot_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    #![allow(clippy::field_reassign_with_default)]
+    use super::*;
+
+    #[test]
+    fn the_snapshot_is_the_flat_shape_the_view_expects() {
+        let value = serde_json::to_value(Snapshot::default()).expect("a snapshot serializes");
+        assert_eq!(
+            value.get("lang").and_then(serde_json::Value::as_str),
+            Some("he")
+        );
+        assert_eq!(
+            value.get("theme").and_then(serde_json::Value::as_str),
+            Some("light")
+        );
+        assert_eq!(
+            value.get("editingMode").and_then(serde_json::Value::as_str),
+            Some("default")
+        );
+        assert_eq!(
+            value
+                .get("maxHistoryMB")
+                .and_then(serde_json::Value::as_f64),
+            Some(DEFAULT_HISTORY_MB)
+        );
+        assert_eq!(
+            value.get("keybindings"),
+            Some(&serde_json::Value::Object(serde_json::Map::new()))
+        );
+        assert!(value.get("writer").is_none(), "the writer fields are flat");
+    }
+
+    #[test]
+    fn a_stored_blob_becomes_a_snapshot_with_the_same_effective_values() {
+        let blob = r#"{
+            "lang": "en",
+            "theme": "dark",
+            "editingMode": "emacs",
+            "zoom": 99,
+            "layout": "page",
+            "dir": "ltr",
+            "size_pt": 13,
+            "keybindings": {"save": "Mod-s"},
+            "shell": {"collapsed": true, "quick": ["print", "print", 7]}
+        }"#;
+        let snapshot = read_ksav_blob(blob).expect("a blob Ksav wrote reads");
+        assert_eq!(snapshot.lang, Interface::English);
+        assert_eq!(snapshot.theme, Theme::Dark);
+        assert_eq!(snapshot.writer.editing_mode, EditingMode::Emacs);
+        assert_eq!(snapshot.writer.zoom, LARGEST_ZOOM, "clamped on the way in");
+        assert!(snapshot.writer.page_view, "layout: page migrated");
+        assert_eq!(
+            snapshot.writer.new_document.and_then(|page| page.dir),
+            Some(Direction::Ltr),
+            "the old page fields were rescued"
+        );
+        assert_eq!(
+            snapshot.keybindings.get("save").map(String::as_str),
+            Some("Mod-s")
+        );
+        assert!(snapshot.writer.shell.collapsed);
+        assert_eq!(snapshot.writer.shell.quick, vec!["print".to_string()]);
+    }
+
+    #[test]
+    fn an_unreadable_blob_is_an_error_not_a_silent_first_run() {
+        let bad = read_ksav_blob("{not json at all").expect_err("not JSON");
+        assert!(!bad.is_empty());
+        let not_object = read_ksav_blob("[1,2,3]").expect_err("not an object");
+        assert_eq!(not_object, "stored preferences are not an object");
+    }
+
+    #[test]
+    fn a_first_run_is_absent_or_empty_and_reports_nothing() {
+        for blob in [None, Some("")] {
+            let boot = boot_from_blob(blob);
+            assert_eq!(boot.settings, Snapshot::default());
+            assert_eq!(boot.rules, Rules::default());
+            assert!(boot.failure.is_none());
+            assert!(!boot.imported);
+        }
+    }
+
+    #[test]
+    fn an_unreadable_boot_gives_ksav_defaults_and_says_so() {
+        let boot = boot_from_blob(Some("{not json at all"));
+        assert_eq!(boot.settings, Snapshot::default());
+        let said = boot.failure.expect("the reader is told");
+        assert!(said.contains("would not read"), "{said}");
+        assert!(said.contains("fresh set"), "{said}");
+        assert_eq!(boot.settings.theme, Theme::Light);
+    }
+
+    #[test]
+    fn a_canonical_snapshot_survives_being_read_as_a_blob() {
+        let mut snapshot = Snapshot::default();
+        snapshot.lang = Interface::English;
+        snapshot.theme = Theme::Dark;
+        snapshot
+            .keybindings
+            .insert("save".to_string(), "Mod-s".to_string());
+        snapshot.writer.zoom = 1.25;
+        snapshot.writer.editing_mode = EditingMode::Vim;
+        snapshot.writer.scroll_speed = 1.3;
+        snapshot.writer.note_body_home = Some(NoteBodyHome::Companion);
+        snapshot.writer.max_snapshots = 120;
+        snapshot.writer.max_history_mb = 8.0;
+        snapshot.writer.compile_budget_s = Some(45.0);
+        snapshot
+            .writer
+            .note_body_placement
+            .insert("footnote".to_string(), NoteBodyHome::File);
+        snapshot
+            .writer
+            .hydra_keys
+            .insert("table.rowDelete".to_string(), "r".to_string());
+        snapshot.writer.minimap_at = Some(Point { x: 12.0, y: 34.0 });
+        snapshot.writer.shell.quick = vec!["print".to_string()];
+        snapshot.writer.shell.ribbon = Some(RibbonLayout {
+            version: 1,
+            tabs: vec![RibbonTab {
+                id: "home".to_string(),
+                from: None,
+                name: None,
+                hidden: None,
+                groups: vec![RibbonGroup {
+                    id: "font".to_string(),
+                    name: None,
+                    items: vec![RibbonItem {
+                        action: "bold".to_string(),
+                        face: true,
+                    }],
+                }],
+            }],
+            known: vec!["bold".to_string()],
+        });
+        let text = serde_json::to_string(&snapshot).expect("a snapshot serializes");
+        let back = read_ksav_blob(&text).expect("a canonical snapshot reads as a blob");
+        assert_eq!(back, snapshot);
+    }
+
+    #[test]
+    fn the_limits_each_feature_used_to_clamp_belong_to_the_one_clamp() {
+        // The cases `docs.test.mjs`, `zoom.test.mjs`, `scrollpolicy.test.mjs` and
+        // `compiletime.test.mjs` asserted at the point of use.
+        let blob = r#"{
+            "zoom": 0.1,
+            "sourceZoom": 9,
+            "maxSnapshots": 99999,
+            "maxHistoryMB": 99999,
+            "autoSnapshotMinutes": 999,
+            "scrollSpeed": 0,
+            "compileBudgetS": 0
+        }"#;
+        let w = read_ksav_blob(blob).expect("read").writer;
+        assert_eq!(w.zoom, SMALLEST_ZOOM);
+        assert_eq!(w.source_zoom, LARGEST_ZOOM);
+        assert_eq!(w.max_snapshots, LARGEST_SNAPSHOTS);
+        assert_eq!(w.max_history_mb, LARGEST_HISTORY_MB);
+        assert_eq!(w.auto_snapshot_minutes, LARGEST_SNAPSHOT_MINUTES);
+        assert_eq!(w.scroll_speed, 1.0, "an unusable speed is native, not zero");
+        assert_eq!(
+            w.compile_budget_s, None,
+            "an unusable budget asks the build"
+        );
+
+        let fractional = read_ksav_blob(r#"{"maxSnapshots": 12.4}"#)
+            .expect("read")
+            .writer;
+        assert_eq!(fractional.max_snapshots, 12, "a count is a whole number");
+        let tiny = read_ksav_blob(r#"{"maxHistoryMB": 0}"#)
+            .expect("read")
+            .writer;
+        assert_eq!(tiny.max_history_mb, SMALLEST_HISTORY_MB);
+    }
+
+    #[test]
+    fn the_rules_carry_every_bound_the_view_draws() {
+        let rules = Rules::default();
+        assert_eq!(rules.zoom_min, SMALLEST_ZOOM);
+        assert_eq!(rules.zoom_max, LARGEST_ZOOM);
+        assert_eq!(rules.zoom_step, ZOOM_STEP);
+        assert_eq!(rules.zoom_default, DEFAULT_ZOOM);
+        assert_eq!(rules.snapshots_default, DEFAULT_SNAPSHOTS);
+        assert_eq!(rules.snapshot_minutes_default, DEFAULT_SNAPSHOT_MINUTES);
+        assert_eq!(rules.history_mb_default, DEFAULT_HISTORY_MB);
+        let value = serde_json::to_value(&rules).expect("rules serialize");
+        assert_eq!(
+            value.get("zoomMin").and_then(serde_json::Value::as_f64),
+            Some(0.5)
+        );
+        assert_eq!(
+            value
+                .get("scrollSpeedStep")
+                .and_then(serde_json::Value::as_f64),
+            Some(0.05)
+        );
+    }
+
+    #[test]
+    fn the_reader_session_reads_girsas_fields_and_keeps_the_rest() {
+        let text = r#"{
+            "workspace": {"active": 0},
+            "text_size": 120,
+            "interface": "english",
+            "look": {"theme": "dark", "line_height": 200},
+            "keys": {"open": "Mod-o"},
+            "writer": {"zoom": 1.5, "editingMode": "vim", "shell": {"quick": ["print"]}}
+        }"#;
+        let mut session = ReaderSession::from_session_json(text).expect("a session reads");
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.lang, Interface::English);
+        assert_eq!(snapshot.theme, Theme::Dark);
+        assert_eq!(
+            snapshot.keybindings.get("open").map(String::as_str),
+            Some("Mod-o")
+        );
+        assert_eq!(snapshot.writer.zoom, 1.5);
+        assert_eq!(snapshot.writer.editing_mode, EditingMode::Vim);
+
+        let mut next = snapshot.clone();
+        next.writer.zoom = 99.0;
+        let canonical = session.apply(next).expect("applies");
+        assert_eq!(canonical.writer.zoom, LARGEST_ZOOM);
+        let body = session.to_json().expect("serializes");
+        let value: serde_json::Value = serde_json::from_str(&body).expect("valid JSON");
+        assert_eq!(
+            value["workspace"]["active"], 0,
+            "Girsa's fields are untouched"
+        );
+        assert_eq!(value["text_size"], 120);
+        assert_eq!(value["writer"]["zoom"], LARGEST_ZOOM);
+        assert_eq!(value["interface"], "english");
+        assert_eq!(value["look"]["theme"], "dark");
+        assert_eq!(value["look"]["line_height"], 200);
+        assert_eq!(value["keys"]["open"], "Mod-o");
+    }
+
+    #[test]
+    fn a_girsas_system_theme_is_not_flattened_by_a_ksav_save_that_did_not_touch_it() {
+        let text = r#"{"look": {"theme": "system"}}"#;
+        let mut session = ReaderSession::from_session_json(text).expect("a session reads");
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.theme, Theme::Light, "Ksav has no system spelling");
+        session.apply(snapshot).expect("applies");
+        let value: serde_json::Value =
+            serde_json::from_str(&session.to_json().expect("serializes")).expect("valid JSON");
+        assert_eq!(
+            value["look"]["theme"], "system",
+            "untouched by a Ksav save, so Girsa's answer survives"
+        );
+
+        let mut changed = session.snapshot();
+        changed.theme = Theme::Dark;
+        session.apply(changed).expect("applies");
+        let value: serde_json::Value =
+            serde_json::from_str(&session.to_json().expect("serializes")).expect("valid JSON");
+        assert_eq!(value["look"]["theme"], "dark", "a changed theme is written");
+    }
+
+    #[test]
+    fn a_session_file_whose_ksav_slice_is_wrong_is_an_error() {
+        assert!(ReaderSession::from_session_json(r#"{"writer": "not an object"}"#).is_err());
+        assert!(ReaderSession::from_session_json(r#"{"writer": {"zoom": "big"}}"#).is_err());
+        assert!(ReaderSession::from_session_json("[1,2,3]").is_err());
+        assert!(ReaderSession::from_session_json("not json").is_err());
+    }
+
+    #[test]
+    fn the_type_script_test_fixture_is_this_snapshot_and_these_rules() {
+        // `ksav/app/test/settings-boot.json` is what the unit suite hands
+        // `settings.ts` in place of a shell. If a default or a bound moves here
+        // and nobody regenerates it, the TypeScript suite would be asserting
+        // yesterday's numbers; this is the line that says so.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../ksav/app/test/settings-boot.json");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} reads: {e}", path.display()));
+        let fixture: Boot = serde_json::from_str(&text).expect("the fixture is a Boot");
+        assert_eq!(fixture, Boot::ok(Snapshot::default()));
+    }
+
+    #[test]
+    fn a_ribbon_file_is_read_through_the_kind_wrapper() {
+        let file = r##"{
+            "kind": "ksav-ribbon",
+            "version": 1,
+            "known": ["bold", 7, "bold"],
+            "tabs": [
+                {"id": "home", "hidden": "yes", "groups": [
+                    {"id": "font", "items": [{"action": "bold", "face": true}, {"face": true}]},
+                    {"id": 5}
+                ]},
+                {"id": "Bad Id!", "groups": []},
+                {"id": "user:k1", "name": "  קונטרס  ", "from": ["notes", 3], "groups": "none"}
+            ]
+        }"##;
+        let ribbon = read_ribbon_file(file).expect("a ribbon file");
+        assert_eq!(ribbon.known, vec!["bold".to_string()]);
+        assert_eq!(ribbon.tabs.len(), 2);
+        assert_eq!(ribbon.tabs[0].groups.len(), 1);
+        assert_eq!(ribbon.tabs[1].name.as_deref(), Some("קונטרס"));
+        assert!(
+            read_ribbon_file(r#"{"version":1,"tabs":[]}"#).is_none(),
+            "no kind"
+        );
+        assert!(read_ribbon_file("{").is_none());
     }
 }

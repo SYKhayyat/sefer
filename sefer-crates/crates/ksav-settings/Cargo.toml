@@ -1,0 +1,20 @@
+[package]
+name = "ksav-settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Ksav's writer preferences, typed once for the one session store"
+
+# No corpus, search, lane, link or filesystem. The Ksav-only build links this
+# crate (and the browser build compiles it for wasm32), so it may depend on
+# serde and nothing else from this repository. See the module header for why
+# the schema lives apart from girsa-app.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

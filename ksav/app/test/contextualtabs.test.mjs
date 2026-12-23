@@ -19,7 +19,6 @@ import { dirOf } from "../tools/paths.mjs";
 import { commands } from "../tools/commands.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import { settings } from "../.tmp-test/settings.mjs";
-import { SHELL_DEFAULTS } from "../.tmp-test/shellsettings.mjs";
 import { structureNear } from "../.tmp-test/structure.mjs";
 import { noteDepthAt } from "../.tmp-test/notes.mjs";
 import { buildRibbon, contextOf, setContext } from "../.tmp-test/shelltabs.mjs";
@@ -45,7 +44,7 @@ export async function run() {
   runtime.setRegistries(commands(), []);
   const before = settings.shell;
   try {
-    settings.shell = { ...SHELL_DEFAULTS };
+    settings.shell = { collapsed: false, quick: [] };
     setContext(null);
     const strip = buildRibbon().children[0].children[0];
     const open = () => strip.children.find((b) => b["aria-selected"] === "true")["data-tab"];

@@ -2,7 +2,6 @@ import { check, ok, notOk, installChrome, fakeView } from "./harness.mjs";
 import { commands } from "../tools/commands.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import { settings, wireSettingsWrite } from "../.tmp-test/settings.mjs";
-import { readShell } from "../.tmp-test/shellsettings.mjs";
 import { getLang, setLang, t, tf } from "../.tmp-test/i18n.mjs";
 import { currentPlaced } from "../.tmp-test/shellmenu.mjs";
 import { defaultLayout, exportLayout } from "../.tmp-test/ribbonlayout.mjs";
@@ -65,6 +64,15 @@ export async function run() {
   document.body = { append: (n) => mounted.push(n) };
   const urlWas = Object.getOwnPropertyDescriptor(globalThis, "URL");
   chrome.set("URL", { createObjectURL: () => "blob:x", revokeObjectURL() {} });
+  // Ribbon validation is Rust's (`ksav-settings`) through the settings service;
+  // in a node unit test the service is the pass-through the engine would give.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const value = JSON.parse(body.text);
+    const { kind: _kind, ...ribbon } = value;
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, ribbon }) };
+  };
 
   const writes = [];
   wireSettingsWrite({ applyChange: (k) => writes.push(k), setPageSetup() {}, rememberConfig() {} });
@@ -73,11 +81,11 @@ export async function run() {
 
   try {
     setLang("he");
-    settings.shell = { ...readShell(shellWas) };
+    settings.shell = { ...shellWas, quick: [...shellWas.quick] };
     delete settings.shell.ribbon;
     const list = currentPlaced();
     const def = defaultLayout(list);
-    const ribbon = () => readShell(settings.shell).ribbon;
+    const ribbon = () => settings.shell.ribbon;
     const find = (pred) => walk(body, pred);
     const rc = (k) => find((n) => n["data-rc"] === k)[0];
 
@@ -160,20 +168,20 @@ export async function run() {
     check("an open tab shows its groups", visibleNodes(def, new Set([home.id])).length, def.tabs.length + home.groups.length);
 
     // ------------------------------------------------- import and export
-    applyImport("not json");
+    await applyImport("not json");
     check("an import that is not JSON says so", textOf(rc("status")), t("rcImportNotJson"));
-    applyImport('{"version":1,"tabs":[]}');
+    await applyImport('{"version":1,"tabs":[]}');
     check("JSON that is not a ribbon says so", textOf(rc("status")), t("rcImportNotRibbon"));
     const before = JSON.stringify(ribbon());
     check("and neither wrote anything", JSON.stringify(ribbon()), before);
     const file = JSON.parse(exportLayout(def));
     file.tabs[0].groups[0].items.unshift({ action: "cmd:not-in-this-version", face: true });
     file.tabs = file.tabs.slice(0, 2);
-    applyImport(JSON.stringify(file));
+    await applyImport(JSON.stringify(file));
     check("an import counts what it dropped", textOf(rc("status")), tf("rcImportUnknown", "1"));
     check("and is applied at once", ribbon().tabs.map((x) => x.id), def.tabs.slice(0, 2).map((x) => x.id));
     notOk("without the unknown id", JSON.stringify(ribbon()).includes("not-in-this-version"));
-    applyImport(exportLayout(def));
+    await applyImport(exportLayout(def));
     check("a clean import says only that", textOf(rc("status")), t("rcImported"));
 
     chrome.clear();
@@ -258,6 +266,7 @@ export async function run() {
     check("and does not edit", items0().map((n) => n["data-node"]), after);
     ok("the tree had tabs to drag", dragBefore.length > 2);
   } finally {
+    globalThis.fetch = realFetch;
     setLang(lang);
     settings.shell = shellWas;
     if (urlWas) Object.defineProperty(globalThis, "URL", urlWas);

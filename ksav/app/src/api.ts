@@ -1052,6 +1052,14 @@ export interface Backend {
   scan(text: string, opts?: { signal?: AbortSignal }): Promise<ScanResult>;
   /** The engine's note index for an open document, kept edit by edit (#238). */
   notes(req: NotesRequest): Promise<NotesAnswer>;
+  /**
+   * The writer's settings, through the one schema in Rust.
+   *
+   * The boot snapshot, the one clamp on save and a ribbon file made whole are
+   * three operations of one service, so the desktop, server and browser builds
+   * answer from one implementation (`ksav-settings`).
+   */
+  settings(req: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** Check text against both lexicons plus the writer's own words. */
   /**
    * `hebrew` chooses the halves of the bundled dictionary to check against —

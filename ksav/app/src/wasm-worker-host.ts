@@ -13,6 +13,21 @@
 // dead code the bundler can see is dead, and the chunk goes with it. The only
 // build that ships the module is the offline one (`VITE_WASM=1`).
 
+let shared: Worker | null = null;
+
+/**
+ * The one engine worker of this page.
+ *
+ * The settings boot snapshot asks the wasm module one question before `main`
+ * is imported; `WasmBackend` then adopts that same worker instead of loading
+ * and compiling the 23 MB module a second time.
+ */
 export function createEngineWorker(): Worker {
-  return new Worker(new URL("./wasm-worker.ts", import.meta.url), { type: "module" });
+  if (!shared) shared = new Worker(new URL("./wasm-worker.ts", import.meta.url), { type: "module" });
+  return shared;
+}
+
+/** Let a terminated worker go, so the next `createEngineWorker` makes a fresh one. */
+export function releaseEngineWorker(worker?: Worker): void {
+  if (!worker || shared === worker) shared = null;
 }

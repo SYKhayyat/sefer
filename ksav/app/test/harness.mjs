@@ -11,6 +11,7 @@
 // this import first is enough.
 
 import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
 import { EditorState } from "@codemirror/state";
 
 // ---------------------------------------------------------------- globals
@@ -57,6 +58,20 @@ class MemoryStorage {
 }
 
 globalThis.localStorage = new MemoryStorage();
+
+// The settings boot snapshot a shell (or the wasm service) would install before
+// the application module runs. The unit suite has no shell, so it reads the
+// fixture emitted from `ksav-settings`'s defaults and rules. A module that reads
+// `settings` (or the rules the settings rows draw with) finds the same shape the
+// real boot gives it.
+if (!globalThis.__ksavSettings) {
+  globalThis.__ksavSettings = JSON.parse(
+    readFileSync(new URL("./settings-boot.json", import.meta.url), "utf8"),
+  );
+}
+
+/** The boot snapshot fixture: `{ settings, rules }`, as the shell would give it. */
+export const settingsBoot = JSON.parse(JSON.stringify(globalThis.__ksavSettings));
 
 /**
  * The smallest DOM that `drawPages` can be held to.

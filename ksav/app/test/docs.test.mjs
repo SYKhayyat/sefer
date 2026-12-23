@@ -5,7 +5,7 @@
 // disqualified the product: a store that fills up, stops saving, and says
 // nothing.
 
-import { check, ok, notOk, rejects, resetStorage } from "./harness.mjs";
+import { check, ok, notOk, rejects, resetStorage, settingsBoot } from "./harness.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
@@ -150,16 +150,18 @@ export async function run() {
   }
 
   {
-    // The count ceiling. Eighty uncapped copies of a document under one key is
-    // how the store filled in the first place.
+    // The count ceiling, read from the boot snapshot's clamped settings — the
+    // values and their bounds are `ksav-settings`'s (its Rust tests hold the
+    // clamp cases) and `docs.ts` has no second constant.
     await resetStorage();
     const doc = await docs.createDoc("t", "");
-    for (let i = 0; i < docs.MAX_SNAPSHOTS + 20; i++) {
+    const cap = settingsBoot.settings.maxSnapshots;
+    for (let i = 0; i < cap + 20; i++) {
       await docs.pushSnapshot(doc.id, `v${i}`);
     }
     const list = await docs.snapshots(doc.id);
-    check("history is capped by count", list.length, docs.MAX_SNAPSHOTS);
-    check("…and it keeps the newest", list[list.length - 1].body, `v${docs.MAX_SNAPSHOTS + 19}`);
+    check("history is capped by count", list.length, cap);
+    check("…and it keeps the newest", list[list.length - 1].body, `v${cap + 19}`);
   }
 
   {
@@ -171,7 +173,7 @@ export async function run() {
     for (let i = 0; i < 12; i++) await docs.pushSnapshot(doc.id, big + i);
     const list = await docs.snapshots(doc.id);
     const bytes = list.reduce((n, s) => n + s.body.length, 0);
-    ok(`history is capped by size (${bytes} bytes)`, bytes <= docs.MAX_HISTORY_BYTES);
+    ok(`history is capped by size (${bytes} bytes)`, bytes <= Math.round(settingsBoot.settings.maxHistoryMB * 1024 * 1024));
     ok("…and never empties itself", list.length >= 1);
     check("…and the newest survives", list[list.length - 1].body, big + 11);
   }
@@ -490,35 +492,20 @@ export async function run() {
 
   // ------------------------------------------------------------ the cadence
   //
-  // > *"Automatic snapshots, or automatic turned off and taken by hand."*
-  //
-  // Both halves were missing. The cadence was `setInterval(…, 180000)` at the
-  // bottom of `main.ts`: three minutes, written as a number, with no way to
-  // change it and no way to stop it.
+  // The cadence arithmetic moved into `boot.ts`'s `scheduleAutoSnapshots`, fed
+  // by `settings.autoSnapshot` and the already-clamped `autoSnapshotMinutes`
+  // from the boot snapshot. The old `docs.autoInterval` cases (off, on, bounds,
+  // nonsense, default) are `ksav-settings`'s clamp tests now.
   {
-    check("off means off", docs.autoInterval(false, 3), null);
-    check("on means minutes", docs.autoInterval(true, 5), 5 * 60_000);
-    // An absent field is *on*. It is what every settings file written before
-    // this existed says, and those writers have had automatic snapshots all
-    // along — reading a missing field as a preference nobody expressed would
-    // silently switch the feature off for all of them.
-    check("an unset switch is on", docs.autoInterval(undefined, undefined), 3 * 60_000);
-    check("…at the shipped cadence", docs.autoInterval(undefined, undefined) / 60_000, docs.DEFAULT_SNAPSHOT_MINUTES);
-    // Clamped rather than refused: the row is a spinner, and a typed 999 should
-    // give the longest gap on offer rather than silently keeping the old one.
-    check("too often is the floor", docs.autoInterval(true, 0), docs.MIN_SNAPSHOT_MINUTES * 60_000);
-    check("too rare is the ceiling", docs.autoInterval(true, 999), docs.MAX_SNAPSHOT_MINUTES * 60_000);
-    check("and nonsense is the default", docs.autoInterval(true, NaN), docs.DEFAULT_SNAPSHOT_MINUTES * 60_000);
-    ok(
-      "the shipped cadence is inside the bounds",
-      docs.DEFAULT_SNAPSHOT_MINUTES >= docs.MIN_SNAPSHOT_MINUTES &&
-        docs.DEFAULT_SNAPSHOT_MINUTES <= docs.MAX_SNAPSHOT_MINUTES,
-    );
+    const boot = srcOf("boot.ts");
+    ok("the cadence reads the two settings", /settings\.autoSnapshot/.test(boot) && /settings\.autoSnapshotMinutes/.test(boot));
+    ok("and a false switch keeps no timer", /settings\.autoSnapshot === false/.test(boot));
     check(
-      "and three minutes is still three minutes, as it was before it was a setting",
-      docs.autoInterval(true, docs.DEFAULT_SNAPSHOT_MINUTES),
-      180000,
+      "the shipped cadence is still three minutes",
+      settingsBoot.settings.autoSnapshotMinutes,
+      settingsBoot.rules.snapshotMinutesDefault,
     );
+    check("three minutes is still 180000 ms", settingsBoot.rules.snapshotMinutesDefault * 60_000, 180000);
   }
 
   await rejects(

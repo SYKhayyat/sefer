@@ -41,6 +41,9 @@
 /// away from a `setup` closure — see the table in its header.
 mod scheme;
 
+/// The writer's preferences: the shell's half of the one session store.
+mod settings;
+
 /// A document's link, opened outside the application (#202). Its own module for
 /// the same reason: the scheme list is a policy question, and it is asked of the
 /// shell as well as of the page.
@@ -1206,6 +1209,8 @@ macro_rules! ksav_commands {
             ksav_dictionary_read,
             ksav_dictionary_write,
             ksav_dictionary_where,
+            settings::ksav_settings_boot,
+            settings::ksav_settings_save,
             ksav_open_external
             $(, $extra),*
         ]
@@ -1278,6 +1283,7 @@ pub fn run() {
                 .build(),
         )
         .manage(AllowedPaths::default())
+        .manage(settings::SettingsHold::default())
         .manage(DeskHold::default())
         // `ksav://insert?packet=…`, and the pairing with Girsa (spec.md §10.6).
         .plugin(tauri_plugin_deep_link::init())
@@ -1288,6 +1294,11 @@ pub fn run() {
             // the editor: a window that opens larger than the screen is the
             // first thing a writer sees and the first thing they judge.
             fit_window_to_monitor(app);
+
+            // The reader's one session file, read before the page asks for its
+            // boot snapshot. A file that will not read is moved aside and the
+            // page reports it; see `settings::keep_aside`.
+            settings::install(app);
 
             // How long this build will wait for a compile, in the page's hands.
             //

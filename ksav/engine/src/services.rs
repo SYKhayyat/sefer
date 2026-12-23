@@ -166,6 +166,9 @@ const fn svc(
 pub const SERVICES: &[Service] = &[
     svc("compile", Post, "/compile", Layout, All, crate::compile_request),
     svc("assemble", Post, "/assemble", Quick, All, crate::assemble_request),
+    // The writer's preferences: schema, defaults, migrations and the one clamp,
+    // in `ksav-settings` so the wasm and desktop builds answer with the same rules.
+    svc("settings", Post, "/settings", Quick, All, crate::settings::request),
     // The export, by the document's own engine; `/compile` stays the Typst preview.
     svc("build", Post, "/build", Work, All, crate::build::build_request),
     // Running TeX is loopback-only (#292); `build` itself still answers the

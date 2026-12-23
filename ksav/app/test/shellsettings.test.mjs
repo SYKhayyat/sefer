@@ -1,41 +1,37 @@
 // The `shell` settings (#233; `docs/ui-architecture.md` §7).
 //
-// What is held here: there is one shell, so the setting holds only what the
-// writer changes about it — collapsed, Quick Access, their ribbon; the stored
-// blob is read field by field (one bad field costs that field, not the others);
-// `shellsettings.ts` imports nothing, because `settings.ts` calls it while it is
-// itself still being evaluated; and a change to the setting redraws the header.
+// The defaults, the field-by-field reader and the ribbon's id/name/item rules
+// moved to `ksav-settings` (Rust) when the one session store landed; their cases
+// live in `sefer-crates/crates/ksav-settings/src/lib.rs` (`a_stored_shell_is_made_
+// whole_field_by_field`, `a_stored_ribbon_is_read_part_by_part`). What is held
+// here is the TypeScript side: the boot snapshot carries a whole shell, the
+// module that used to hold a second copy holds only the types, and a change to
+// the setting still redraws the header.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import * as S from "../.tmp-test/shellsettings.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
 
-const { readShell, SHELL_DEFAULTS } = S;
 const src = (f) => readFileSync(path.join(dirOf(import.meta.url), "..", "src", f), "utf8");
 
 export async function run() {
-  check("nothing stored is the defaults", readShell(undefined), { ...SHELL_DEFAULTS });
-  for (const junk of [null, 7, "tabs", [], true]) {
-    check(`a stored ${JSON.stringify(junk)} is the defaults`, readShell(junk), { ...SHELL_DEFAULTS });
-  }
-  check("the ribbon opens expanded, with nothing added to Quick Access", SHELL_DEFAULTS, { collapsed: false, quick: [] });
+  check("the boot snapshot's shell is whole", settingsBoot.settings.shell, {
+    collapsed: false,
+    quick: [],
+  });
+  notOk("no SHELL_DEFAULTS in TypeScript", "SHELL_DEFAULTS" in S);
+  notOk("no readShell in TypeScript", "readShell" in S);
+  notOk("no readRibbon in TypeScript", "readRibbon" in S);
   notOk("there is no choice of shell", "SHELL_VARIANTS" in S);
 
-  // Field by field: a blob with one bad field keeps its good ones.
-  check(
-    "a bad field costs only that field",
-    readShell({ collapsed: "yes", quick: ["bold", 7, "", "bold", "x".repeat(201), "nikud"] }),
-    { collapsed: false, quick: ["bold", "nikud"] },
-  );
-  check("a stored shell from before is just the defaults", readShell({ variant: "menus", menubar: "always", labels: "names" }), { ...SHELL_DEFAULTS });
-  check("every field survives a round trip", readShell({ collapsed: true, quick: ["print"] }), { collapsed: true, quick: ["print"] });
-  check("Quick Access is a row, not a ribbon", readShell({ quick: Array.from({ length: 40 }, (_, i) => "a" + i) }).quick.length, 16);
-
-  // The boot fence: `settings.ts` runs this inside its module-scope read.
+  // The boot fence: this module is types only and imports nothing.
   ok("shellsettings.ts imports nothing", !/^\s*import\b/m.test(src("shellsettings.ts")));
-  ok("loadSettings reads the shell through readShell", /s\.shell = readShell\(raw\.shell\)/.test(src("settings.ts")));
+  ok(
+    "and settings.ts reads the shell straight from the snapshot",
+    /installed\(\)|injected\(\)\.settings/.test(src("settings.ts")),
+  );
 
   // The redraw: a change to `shell` rebuilds the header, keeping the scroll.
   const main = src("main.ts");

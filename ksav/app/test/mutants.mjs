@@ -479,7 +479,7 @@ const MUTANTS = [
     red: /✗ reload/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/settings.ts", from: "  try {\n    localStorage.setItem(KEY, JSON.stringify(settings));", to: "  try {\n    if (Math.random() < 2) return; localStorage.setItem(KEY, JSON.stringify(settings));" }],
+    steps: [{ replace: "src/settings.ts", from: "  try {\n    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));", to: "  try {\n    if (Math.random() < 2) return; localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));" }],
   },
   {
     id: "toggles-chip-on-looks-off",

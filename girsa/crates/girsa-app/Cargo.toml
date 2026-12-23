@@ -9,6 +9,8 @@ authors.workspace = true
 description = "The reading workspace — shelf, panes, and what keeps two columns together"
 
 [dependencies]
+# The one session schema's writer half, in a crate Ksav may link too.
+ksav-settings.workspace = true
 # A command line and a sentence, and nothing about a corpus. The leaf.
 girsa-plain.workspace = true
 girsa-corpus.workspace = true

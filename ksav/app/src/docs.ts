@@ -122,77 +122,16 @@ const LEGACY_DOC_PREFIX = "ksav.doc.";
 const LEGACY_HISTORY_KEY = "ksav.history";
 
 /**
- * How much history one document keeps.
- *
- * Both a count and a byte ceiling, because either alone is wrong: fifty
- * snapshots of a sefer is tens of megabytes, and a byte cap alone would let a
- * one-line document accumulate snapshots without end.
+ * The two ceilings a writer may move are `maxSnapshots` and `maxHistoryMB` in
+ * the boot snapshot, clamped once by `Writer::sane` in `ksav-settings`. The
+ * history code reads those values directly; there is no second bound here.
  */
-export const MAX_SNAPSHOTS = 50;
-export const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
-
-/**
- * The two ceilings a writer may move, with the shipped values as their defaults.
- *
- * Both were judgement calls written as constants, which is the shape this
- * repository has a standing rule about: fifty is somebody's guess at how many
- * restore points a sefer wants, and two megabytes is somebody's guess at what a
- * browser's storage will bear. A writer with a 400-page sefer and a writer
- * keeping a page of notes want different answers and neither could say so.
- *
- * Read through here rather than off `settings` directly so that `trim` has one
- * definition of what the ceiling is — including the clamping, which is a fact
- * about the feature and not about the row that sets it. Zero snapshots is not
- * on offer: a history of nothing is a feature switched off by arithmetic, and
- * turning it off is what `snapshotEvery: null` already means.
- */
-export function historyLimits(s: {
-  maxSnapshots?: number;
-  maxHistoryMB?: number;
-}): { count: number; bytes: number } {
-  const count = Math.min(500, Math.max(1, Math.round(s.maxSnapshots ?? MAX_SNAPSHOTS)));
-  const mb = Math.min(200, Math.max(0.25, s.maxHistoryMB ?? MAX_HISTORY_BYTES / (1024 * 1024)));
-  return { count, bytes: Math.round(mb * 1024 * 1024) };
-}
 
 /** What one document's history costs, for a surface that says so. */
 export function historyCost(list: readonly Snapshot[]): { count: number; bytes: number } {
   return { count: list.length, bytes: list.reduce((n, s) => n + s.body.length, 0) };
 }
 
-/**
- * How often a snapshot is taken by itself, if at all.
- *
- * > *"Automatic snapshots, or automatic turned off and taken by hand."*
- *
- * The cadence was `window.setInterval(… , 180000)` at the bottom of `main.ts`:
- * three minutes, written as a number, with no way to change it and no way to
- * stop it. A writer who wants their history to mean *the points I chose* — which
- * is what a history is for, and why every version-control system in the world
- * has a commit button rather than a clock — had nothing to turn off.
- *
- * Returns milliseconds, or `null` for *off, take them by hand*. The bounds are
- * here rather than in the settings row because they are a fact about the
- * feature: under a minute the store is being written to faster than anybody
- * types a paragraph, and over an hour it is not an automatic history, it is an
- * ambush. A number outside them is clamped rather than refused — the row is a
- * spinner, and a typed `999` should give the writer the longest gap on offer,
- * not silently keep the old one.
- */
-export const MIN_SNAPSHOT_MINUTES = 1;
-export const MAX_SNAPSHOT_MINUTES = 60;
-export const DEFAULT_SNAPSHOT_MINUTES = 3;
-
-export function autoInterval(on: boolean | undefined, minutes: number | undefined): number | null {
-  // `undefined` is *on*: it is what every settings file written before this
-  // existed says, and those writers have been getting automatic snapshots for
-  // as long as the feature has been there. An absent field must never be read
-  // as a preference the writer never expressed.
-  if (on === false) return null;
-  const m = Number.isFinite(minutes) ? (minutes as number) : DEFAULT_SNAPSHOT_MINUTES;
-  const clamped = Math.min(MAX_SNAPSHOT_MINUTES, Math.max(MIN_SNAPSHOT_MINUTES, m));
-  return Math.round(clamped * 60_000);
-}
 
 /**
  * Remember a document's own page setup (B26).
@@ -492,7 +431,7 @@ export async function snapshots(docId: string): Promise<Snapshot[]> {
  *
  * `refreshBaseline` wants exactly one snapshot — the newest — and it runs on
  * boot and on every document open. Reaching it through `snapshots()` deserialized
- * the *whole* `HistoryRecord`, which is bounded by `MAX_HISTORY_BYTES` (a
+ * the *whole* `HistoryRecord`, which is bounded by `maxHistoryMB` (a
  * ceiling, not a small number). This key holds just that one body, so the hot
  * read pays for one snapshot rather than the entire history.
  */
@@ -522,7 +461,12 @@ export async function clearHistory(docId: string): Promise<void> {
 
 /** Trim a history to the count and byte ceilings, oldest first. */
 function trim(list: Snapshot[]): Snapshot[] {
-  const limit = historyLimits(settings);
+  // Both ceilings come from the boot snapshot, already clamped by
+  // `Writer::sane`; zero is not on offer there.
+  const limit = {
+    count: settings.maxSnapshots,
+    bytes: Math.round(settings.maxHistoryMB * 1024 * 1024),
+  };
   let kept = list.slice(-limit.count);
   let bytes = kept.reduce((n, s) => n + s.body.length, 0);
   // Always keep the newest snapshot, even if it alone is over the ceiling:

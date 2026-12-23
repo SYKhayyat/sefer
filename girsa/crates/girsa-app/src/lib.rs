@@ -87,10 +87,10 @@ pub mod trouble;
 // feeds the browser build — had already drifted three ways.
 pub mod view;
 pub mod workspace;
-// The writer's preferences — Ksav's settings fields — in the one session
-// schema. See the module header for why it lives beside `session` rather than
-// in Ksav's own store.
-pub mod writer;
+// The writer's preferences — Ksav's settings fields — moved into `ksav-settings`
+// so the Ksav-only and wasm builds, which link no corpus, may read the same
+// schema. The alias keeps `girsa_app::writer::…` as the path inside this tree.
+pub use ksav_settings as writer;
 
 pub use arrangement::Arrangement;
 pub use beside::{Beside, Joined, Place, Relation};

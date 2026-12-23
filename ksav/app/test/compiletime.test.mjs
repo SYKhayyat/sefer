@@ -29,7 +29,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { ROOT } from "../tools/paths.mjs";
 import { facts } from "../tools/facts.mjs";
-import { check, ok } from "./harness.mjs";
+import { check, ok, notOk } from "./harness.mjs";
 import {
   compileDeadlineMs,
   budgetFromSettings,
@@ -139,24 +139,14 @@ export async function run() {
   check("and over the shell", compileDeadlineMs({ __ksavCompileTimeoutMs: 5_000 }), 45_000);
   check("seconds, not milliseconds", compileDeadlineMs({}), 45_000);
 
-  // A number the writer cannot mean is refused rather than clamped: a cleared
-  // number input reads as `NaN`, and taking it at its word would abandon every
-  // compile instantly — the failure mode this setting exists to prevent, with a
-  // worse symptom than a slow compile.
-  for (const [what, v] of [
-    ["NaN (a cleared box)", NaN],
-    ["zero", 0],
-    ["negative", -30],
-    ["Infinity", Infinity],
-    ["a non-numeric string", "soon"],
-  ]) {
-    budgetFromSettings(() => v);
-    check(`${what} falls back to the build's number`, compileDeadlineMs({}), 20_000);
-  }
-  // A numeric string is a number, though: the box writes numbers, and a blob
-  // hand-edited to hold `"45"` means forty-five seconds.
-  budgetFromSettings(() => "45");
-  check("a numeric string is read as seconds", compileDeadlineMs({}), 45_000);
+  // A number the writer cannot mean is `None` in the boot snapshot: the
+  // positivity rule (`usable`/`chosenSeconds`) moved to `Writer::sane` in
+  // `ksav-settings`, and its cases are its Rust tests. What is left here is that
+  // the reader trusts the value the snapshot gave it.
+  budgetFromSettings(() => null);
+  check("an unset budget (null in the snapshot) falls back to the build's number", compileDeadlineMs({}), 20_000);
+  const compiletimeTs = readFileSync(path.join(ROOT, "ksav/app/src/compiletime.ts"), "utf8");
+  notOk("chosenSeconds does not re-run the positivity clamp", /usable\(raw\)/.test(compiletimeTs.slice(compiletimeTs.indexOf("function chosenSeconds"))));
   budgetFromSettings(() => undefined);
 
   // --------------------------------------------------- the row and its words

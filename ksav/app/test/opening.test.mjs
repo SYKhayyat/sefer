@@ -32,7 +32,7 @@
 // and the routes it serves moved to `tabstrip.ts` in the wave-2 carve; the
 // fence follows the code, and the prohibition did not loosen with it.)
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, settingsBoot } from "./harness.mjs";
 import { nowhere } from "./source.mjs";
 import * as tabs from "../.tmp-test/tabs.mjs";
 import * as panes from "../.tmp-test/panes.mjs";
@@ -147,7 +147,7 @@ export async function run() {
   // ------------------------------------------------------------- the setting
 
   {
-    const shipped = settings.DEFAULTS ?? {};
+    const shipped = settingsBoot.settings;
     // The default is UAT item 34's answer, and the reason it moved is written
     // down in `Settings.openIn`: two reports about the same act, disagreeing.
     // *"Opening a document replaces the one I had open"* is answered by the

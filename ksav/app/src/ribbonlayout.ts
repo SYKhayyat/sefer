@@ -12,7 +12,8 @@
 
 import { MAX_FACE, TABS, tabTree, type PlacedAction, type TabGroup, type TabId } from "./placement";
 import { hasKey, t } from "./i18n";
-import { readRibbon, type RibbonGroup, type RibbonLayout, type RibbonTab } from "./shellsettings";
+import type { RibbonGroup, RibbonLayout, RibbonTab } from "./shellsettings";
+import { readRibbonFile } from "./settingsipc";
 
 /** One tab as the renderer draws it: a default tab, or a layout's. */
 export interface ShownTab {
@@ -178,7 +179,7 @@ export type Imported =
  * ever looked up in the placed list. Commands the sender's version did not
  * have are added as any migration adds them.
  */
-export function importLayout(text: string, list: readonly PlacedAction[]): Imported {
+export async function importLayout(text: string, list: readonly PlacedAction[]): Promise<Imported> {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -187,7 +188,9 @@ export function importLayout(text: string, list: readonly PlacedAction[]): Impor
     return { ok: false, reason: "notJson" };
   }
   const kind = raw && typeof raw === "object" ? (raw as { kind?: unknown }).kind : undefined;
-  const layout = kind === MARK ? readRibbon(raw) : undefined;
+  // The wrapper and the part-by-part reading are `ksav-settings`'s; ask Rust
+  // through the settings service, never a second TypeScript reader.
+  const layout = kind === MARK ? ((await readRibbonFile(text)) as RibbonLayout | null) : null;
   if (!layout) return { ok: false, reason: "notRibbon" };
   const m = migrate(layout, list);
   return { ok: true, layout: m.layout, added: m.added, unknown: m.dropped.length };

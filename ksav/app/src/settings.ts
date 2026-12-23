@@ -2,9 +2,11 @@
 //
 // These are app settings, not document settings — everything that describes how
 // *this person* likes to work, plus the page setup that goes on the compile
-// request. They are small, they must be readable synchronously while the chrome
-// is being built, and losing them costs nothing but a re-tick, so localStorage
-// is exactly right for them. (Documents are another matter entirely; see
+// request. They must be readable synchronously while the chrome is being built,
+// so this module is a **thin view over the boot snapshot** the shell (desktop)
+// or the wasm settings service (browser) installed before `main` was imported.
+// The schema, defaults, migrations and the one clamp are `ksav-settings` in
+// Rust; nothing here restates them. (Documents are another matter entirely; see
 // `store.ts` for why they are not here.)
 
 import type { DocConfig } from "./api";
@@ -13,7 +15,8 @@ import { makeWiring } from "./wiring";
 import * as runtime from "./runtime";
 import type { Lang } from "./i18n";
 import { budgetFromSettings } from "./compiletime";
-import { readShell, SHELL_DEFAULTS, type ShellSettings } from "./shellsettings";
+import type { ShellSettings } from "./shellsettings";
+import { SETTINGS_KEY, saveSnapshot, type SettingsBoot, type SettingsRules } from "./settingsipc";
 
 // `Layout` and `PreviewSide` are gone (#434, #450): the pane tree owns how the
 // window is divided, and `pageView` is the one thing `Layout` still meant. A
@@ -214,9 +217,9 @@ export interface Settings {
   keepMenuPosition?: boolean;
   /**
    * The furniture: which shell is drawn and how (#233, `ui-architecture.md` §7).
-   * Always whole once loaded — `loadSettings` runs it through `readShell`.
+   * Always whole: the boot snapshot's `shell` was normalised by `ksav-settings`.
    */
-  shell?: ShellSettings;
+  shell: ShellSettings;
   /**
    * Let the context strip appear in plain prose as well as in structure.
    *
@@ -567,9 +570,8 @@ export interface Settings {
    * a big sefer is tens of megabytes, and a byte cap alone would let a one-line
    * document accumulate restore points without end. Both were constants in
    * `docs.ts` — judgement calls with the shipped value as the only value — and
-   * both are here now with those values as their defaults. `docs.historyLimits`
-   * clamps them, because what a sane ceiling is belongs to the feature rather
-   * than to the row that sets it.
+   * both are here now with those values as their defaults. `Writer::sane` in
+   * `ksav-settings` clamps them once, before the boot snapshot reaches this view.
    */
   maxSnapshots?: number;
   maxHistoryMB?: number;
@@ -583,8 +585,8 @@ export interface Settings {
    * `setInterval` at the bottom of `main.ts` — not a setting, not a number
    * anybody could see, and not switchable off — and "by hand" existed only as a
    * button inside the history panel, which is a door you have to already be
-   * behind. The rule for what the pair means is `docs.autoInterval`; this is
-   * only where the answer is kept.
+   * behind. `boot.ts`'s `scheduleAutoSnapshots` reads the pair; `Writer::sane`
+   * clamps the minutes before the snapshot arrives.
    */
   autoSnapshot?: boolean;
   /** Minutes between automatic snapshots. Ignored when `autoSnapshot` is off. */
@@ -666,91 +668,6 @@ export interface Settings {
  *  the licence notice are the same set of embedded files seen from two ends, and
  *  the engine is the end that actually embeds them. */
 export { BUNDLED_FONTS } from "./engine.gen";
-
-export const DEFAULTS: Settings = {
-  // No page setup here any more. It used to spread `DOC_DEFAULTS` — the
-  // engine's own `DocConfig::default()`, generated so the two sides could not
-  // disagree — into this object, which put a second copy of every page field
-  // beside the document's own. The generated defaults are still the one source;
-  // they are read by `defaultPageSetup()`, which is what a document falls back
-  // to, and by nothing else.
-  //
-  // `newDocument` is absent, which is the honest starting state: a writer who
-  // has never pressed *set as default* has expressed no opinion about what a new
-  // document looks like, and the shipped defaults answer for them.
-  lang: "he",
-  theme: "light",
-  zoom: 1,
-  sourceZoom: 1,
-  fitWidth: true,
-  autoSnapshot: true,
-  autoSnapshotMinutes: 3,
-  editingMode: "default",
-  tabCompile: "keep",
-  focusMode: false,
-  typewriter: false,
-  typewriterAnchor: "center",
-  scrollSpeed: 1,
-  checkUpdates: true,
-  autocomplete: true,
-  autoPairBrackets: true,
-  autoPairQuotes: false,
-  showWhitespace: false,
-  clickSelectsTag: "whole",
-  indentView: false,
-  dimOutsideTag: 55,
-  minimap: false,
-  minimapColors: false,
-  minimapAt: undefined,
-  indentAmount: 2,
-  indentMinWords: 4,
-  indentPercent: 50,
-  keepMenuPosition: false,
-  shell: { ...SHELL_DEFAULTS },
-  proseStrip: false,
-  spellcheck: true,
-  spellcheckComments: false,
-  spellModernHebrew: true,
-  spellTalmudicHebrew: true,
-  tabStrip: "always",
-  syncScroll: true,
-  followCaret: true,
-  clickToPreview: true,
-  // On, which is what it has always effectively been: this direction had no gate
-  // at all, so turning it into a setting must not turn it into a setting that
-  // starts off.
-  clickToSource: true,
-  clickTarget: "match",
-  // What it did before it was a choice, so an existing writer notices nothing
-  // until they ask for more.
-  outlineJump: "source",
-  // Not the old behaviour, and deliberately: the old behaviour is the reported
-  // bug. `reuse` costs a writer who works in one document nothing — the sefer
-  // they open is not already in a tab, so they get the one tab they had — and
-  // gives the writer with two seforim their arrangement back.
-  openIn: "current",
-  // The destination per the spec, held back to the old behaviour until the
-  // stops have been felt. See the field's own note.
-  noteDelete: "twoStep",
-  // `direction`, and not `middle`, which is what it shipped as. The report is
-  // about reading rather than about preference: a fixed anchor is wrong in one
-  // of the two directions and the writer notices it every time they scroll back.
-  syncMatch: "direction",
-  syncDeadZone: 6,
-  syncSettleMs: 150,
-  syncExact: true,
-  previewDelay: "live",
-  // What the application has always searched. A new scope is an option, not a
-  // change of what happens to a writer who never opens the settings.
-  searchScope: "source",
-  searchCaseSensitive: false,
-  // On, which is what the item asks for. The lint stays as the surface for
-  // anybody who turns it off.
-  renumberAuto: true,
-  renumberReport: true,
-  deferGrouped: false,
-  autosaveFile: true,
-};
 
 /** The page-setup subset that goes on a compile request. */
 /**
@@ -842,108 +759,37 @@ export const PAGE_FIELDS = [
   "separate_volume",
 ] as const;
 
-const KEY = "ksav.settings";
-
 /**
  * What the last load could not read, if anything.
  *
- * Not decoration. Every preference a writer had ever set was being thrown away
- * on every single boot — see [`loadSettings`] — and the reason it survived for
- * as long as it did is that the failure had nowhere to go. A load that falls
- * back to the defaults is a load that has silently un-chosen everything the
- * person chose, and it has to be able to say so.
+ * The boot snapshot carries it. A load that falls back to the defaults is a
+ * load that has silently un-chosen everything the person chose, and it has to
+ * be able to say so.
  */
-let loadFailure: string | null = null;
+function injected(): SettingsBoot {
+  const boot = globalThis.__ksavSettings;
+  if (boot && typeof boot === "object" && boot.settings && boot.rules) return boot;
+  // A node tool that bundles a module importing this one (a pure rule script)
+  // has no shell and does no boot. It gets an empty view rather than a crash;
+  // every real window — desktop, server, wasm — has the snapshot installed by
+  // `start.ts` before this module is evaluated.
+  if (typeof window === "undefined") {
+    return { settings: {}, rules: {} as SettingsRules };
+  }
+  throw new Error("settings boot snapshot missing — the shell did not inject it");
+}
 
 /** Why the stored preferences could not be read, or null if they were. */
 export function settingsLoadFailure(): string | null {
-  return loadFailure;
+  return injected().failure ?? null;
 }
 
-/**
- * The preferences as stored, with the shipped defaults underneath.
- *
- * # The bug this function was
- *
- * `PAGE_FIELDS` is declared with `const`, **below** this function, and this
- * function is called at module scope by the `settings` binding below. A `const`
- * is in its temporal dead zone until its own declaration is evaluated, so
- * `for (const key of PAGE_FIELDS)` threw `ReferenceError: Cannot access
- * 'PAGE_FIELDS' before initialization` — on every boot, in every build, since
- * the day page setup was split out of this object.
- *
- * The `catch` then did what it says: returned the defaults. It was written for
- * a corrupted or hand-edited JSON blob, and it absorbed a *programming error*
- * with exactly the same shrug. So **no preference has ever survived a reload**:
- * not the theme, not the layout, not prose mode, not spell-check, not the
- * keybindings, not the editing mode. The settings drawer was honest for the
- * length of one session — `settings` is mutated in place and the drawer reads
- * it — and every reload quietly un-chose all of it.
- *
- * That is why "emacs mode does nothing" was reported. The mode was never
- * applied, because `settings.editingMode` was `"default"` by the time `boot`
- * looked at it. It is also, almost certainly, why a reopened document "went
- * into prose mode" and why the preview came back left-to-right.
- *
- * Two things changed, and the second matters more than the first:
- *
- *   - `PAGE_FIELDS` moved above this function, so there is no dead zone.
- *   - The `catch` no longer treats every failure as a bad blob. Unreadable JSON
- *     is expected and recoverable; anything else is a defect, and it is
- *     recorded so [`settingsLoadFailure`] can put it in front of a person
- *     rather than leaving them to notice their preferences evaporating.
- */
-export function loadSettings(): Settings {
-  let raw: Record<string, unknown>;
-  try {
-    raw = JSON.parse(localStorage.getItem(KEY) || "{}") as Record<string, unknown>;
-  } catch (e) {
-    // The one failure this fallback was written for: a blob that is not JSON.
-    // Nothing can be rescued from it, and the defaults are the right answer.
-    loadFailure = e instanceof Error ? e.message : String(e);
-    return { ...DEFAULTS };
-  }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    loadFailure = "stored preferences are not an object";
-    return { ...DEFAULTS };
-  }
-
-  loadFailure = null;
-  const s = { ...DEFAULTS, ...raw } as Settings & Record<string, unknown>;
-  // `layout` is retired (#434): the pane tree divides the window and `pageView`
-  // is the one thing the old value could still mean. A blob that said `"page"`
-  // and has no `pageView` of its own keeps that answer once; `"one"` was already
-  // rewritten to `"source"` by an earlier build, so it means nothing now. The
-  // field is dropped rather than carried forever. `previewSide` and `previewFrac`
-  // went with it (#450): the tree keeps each split's own fraction, and no code
-  // read the side.
-  if (s.pageView === undefined && raw.layout === "page") s.pageView = true;
-  delete s.layout;
-  delete s.previewSide;
-  delete s.previewFrac;
-
-  // A settings blob written before page setup stopped living here has the
-  // thirty page fields at its top level. They meant *what a new document
-  // starts like* — that is what `set as default` wrote — so that is where
-  // they go, and the top-level copies are dropped rather than left to be read
-  // by something that no longer should.
-  //
-  // `readPageSetup` does the same validation it does for a document, so a
-  // hand-edited or corrupted blob cannot put a string where a number belongs
-  // on the next compile request.
-  if (!s.newDocument) {
-    const rescued = readPageSetup(raw);
-    if (rescued) s.newDocument = rescued;
-  }
-  for (const key of PAGE_FIELDS) delete s[key];
-  // Whole and valid, field by field: a blob from before the shell settings has
-  // none, and a hand-edited one may have a variant this build does not draw.
-  s.shell = readShell(raw.shell);
-  return s;
-}
+/** The bounds and defaults the settings rows and zoom keys read. */
+export const rules: SettingsRules = injected().rules;
 
 /** The live settings object. Mutated in place; call `saveSettings` after. */
-export const settings: Settings = loadSettings();
+const bootSettings: unknown = injected().settings;
+export const settings = bootSettings as Settings;
 
 // The one setting a *transport* reads: `compiletime.ts` cannot import this file
 // (that would close the `transports → api → settings` loop), so it takes a
@@ -996,18 +842,84 @@ export function reportSettingsWriteFailures(tell: (why: string) => void): void {
   if (writeFailure) tell(writeFailure);
 }
 
-export function saveSettings() {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(settings));
-    writeFailure = null;
-  } catch (e) {
-    const why = String((e as Error)?.message ?? e);
-    const first = writeFailure === null;
-    writeFailure = why;
-    if (first) onWriteFailure?.(why);
-  }
+function desktop(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+function failed(why: string): void {
+  const first = writeFailure === null;
+  writeFailure = why;
+  if (first) onWriteFailure?.(why);
+}
+
+function kept(): void {
+  writeFailure = null;
+}
+
+/** Copy a clamped snapshot back over the live view, keeping its identity. */
+function adopt(next: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(next)) Reflect.set(settings, key, value);
+}
+
+function snapshotObject(): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(settings)) as Record<string, unknown>;
+}
+
+let saving = false;
+let dirty = false;
+
+/**
+ * Hand the settings to Rust once, and the latest one after it if more arrived
+ * while the answer was out. The desktop writes the session file; the browser
+ * build keeps localStorage as its store and lets the wasm/server rules clamp
+ * the answer on its way back.
+ */
+function handOver(): void {
+  if (saving) {
+    dirty = true;
+    return;
+  }
+  saving = true;
+  void saveSnapshot(snapshotObject())
+    .then((next) => {
+      if (next) {
+        adopt(next);
+        if (!desktop()) {
+          try {
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+          } catch {
+            /* silent: the synchronous write above already reported a full store */
+          }
+        }
+      }
+      if (desktop()) kept();
+    })
+    .catch((e: unknown) => {
+      if (desktop()) failed(String((e as Error)?.message ?? e));
+    })
+    .finally(() => {
+      saving = false;
+      if (dirty) {
+        dirty = false;
+        handOver();
+      }
+    });
+}
+
+export function saveSettings() {
+  if (desktop()) {
+    handOver();
+    return;
+  }
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    kept();
+  } catch (e) {
+    failed(String((e as Error)?.message ?? e));
+    return;
+  }
+  handOver();
+}
 
 /** A document's own page setup, where it has said anything (B26). */
 export type PageSetup = Partial<Pick<DocConfig, (typeof PAGE_FIELDS)[number]>>;

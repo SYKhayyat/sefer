@@ -3131,6 +3131,13 @@
       "reach": "all"
     },
     {
+      "name": "settings",
+      "method": "post",
+      "path": "/settings",
+      "cost": "quick",
+      "reach": "all"
+    },
+    {
       "name": "build",
       "method": "post",
       "path": "/build",

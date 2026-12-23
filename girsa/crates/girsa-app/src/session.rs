@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::trouble::{refuse, Code};
 use crate::workspace::Workspace;
-use crate::writer::Writer;
+use ksav_settings::Writer;
 
 /// Everything the app remembers.
 ///
@@ -769,38 +769,33 @@ impl Session {
     /// never quietly look like a first run.
     #[must_use]
     pub fn from_ksav_settings(blob: &str) -> (Self, Option<String>) {
-        let unreadable = |because: &str| {
-            refuse(
-                Code::Unreadable,
-                format!(
-                    "your Ksav preferences would not read ({because}) — a fresh set is being \
-                     shown"
-                ),
-            )
-        };
-        let raw = match serde_json::from_str::<serde_json::Value>(blob) {
-            Ok(serde_json::Value::Object(raw)) => raw,
-            Ok(_) => {
-                return (
-                    Self::ksav_defaults(),
-                    Some(unreadable("stored preferences are not an object")),
-                );
-            }
-            Err(e) => return (Self::ksav_defaults(), Some(unreadable(&e.to_string()))),
-        };
         let mut session = Self::ksav_defaults();
-        session.writer = Writer::read_ksav(&raw);
-        session.interface = match crate::writer::text(&raw, "lang") {
-            Some("en") => Language::English,
-            _ => Language::Hebrew,
-        };
-        session.look.theme = match crate::writer::text(&raw, "theme") {
-            Some("dark") => Theme::Dark,
-            _ => Theme::Light,
-        };
-        session.keys = crate::writer::read_keybindings(&raw);
-        session.sane();
-        (session, None)
+        match ksav_settings::read_ksav_blob(blob) {
+            Ok(snapshot) => {
+                session.writer = snapshot.writer;
+                session.interface = match snapshot.lang {
+                    ksav_settings::Interface::English => Language::English,
+                    ksav_settings::Interface::Hebrew => Language::Hebrew,
+                };
+                session.look.theme = match snapshot.theme {
+                    ksav_settings::Theme::Dark => Theme::Dark,
+                    ksav_settings::Theme::Light => Theme::Light,
+                };
+                session.keys = snapshot.keybindings;
+                session.sane();
+                (session, None)
+            }
+            Err(why) => {
+                let said = refuse(
+                    Code::Unreadable,
+                    format!(
+                        "your Ksav preferences would not read ({why}) — a fresh set is being \
+                         shown"
+                    ),
+                );
+                (session, Some(said))
+            }
+        }
     }
 
     /// A fresh session with the one default that is Ksav's rather than Girsa's:

@@ -15,6 +15,7 @@
 export const SERVICE_PATHS = [
   "/compile",
   "/assemble",
+  "/settings",
   "/build",
   "/build-tex",
   "/jump",

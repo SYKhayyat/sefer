@@ -18,9 +18,8 @@ import { t, tf } from "./i18n";
 
 import { whoHolds } from "./bindings";
 import { keybindings } from "./keyhint";
-import { settings, saveSettings, docConfig, type Field, type PageSetup } from "./settings";
+import { settings, saveSettings, docConfig, rules, type Field, type PageSetup } from "./settings";
 import type { ValueOf } from "./settings";
-import { SPEED_MIN, SPEED_MAX, SPEED_STEP } from "./scrollpolicy";
 import type { Settings } from "./settings";
 import { hasKey } from "./i18n";
 import { defersBody, BODY_HOMES, type BodyHome } from "./deferred";
@@ -39,7 +38,6 @@ import * as spellN from "./spell";
 import * as settings_ from "./settings";
 import { BUNDLED_FONTS } from "./engine.gen";
 import * as fonts from "./fonts";
-import * as zoomu from "./zoom";
 import { glyphBtn } from "./dom";
 import { panelHead } from "./panels";
 import { runFullSpellCheck } from "./spellcheck";
@@ -765,8 +763,8 @@ export function buildSettingsDrawer(): HTMLElement {
     // Two zooms, named for the two things they zoom. The bounds and the step are
     // `zoom.ts`'s, not four numbers typed into two calls: they are a fact about
     // what a zoom is, and the keyboard has to agree with the panel about them.
-    numberRow("zoomSource", "sourceZoom", zoomu.MIN, zoomu.MAX, zoomu.STEP),
-    numberRow("zoom", "zoom", zoomu.MIN, zoomu.MAX, zoomu.STEP),
+    numberRow("zoomSource", "sourceZoom", rules.zoomMin, rules.zoomMax, rules.zoomStep),
+    numberRow("zoom", "zoom", rules.zoomMin, rules.zoomMax, rules.zoomStep),
     // Which of the two a Ctrl+= lands on is not guessable from the rows above,
     // and it is the whole reason there is one pair of keys rather than two.
     el("div", { class: "set-note" }, [t("zoomNote")]),
@@ -774,8 +772,8 @@ export function buildSettingsDrawer(): HTMLElement {
     numberRow(
       "autoSnapshotMinutes",
       "autoSnapshotMinutes",
-      docs.MIN_SNAPSHOT_MINUTES,
-      docs.MAX_SNAPSHOT_MINUTES,
+      rules.snapshotMinutesMin,
+      rules.snapshotMinutesMax,
       1,
     ),
     el("div", { class: "set-note" }, [snapshotNote()]),
@@ -805,7 +803,7 @@ export function buildSettingsDrawer(): HTMLElement {
     // #120: the wheels of the floating surfaces, in the writer's own number.
     // Typed rather than slid, because the answer this thing exists for is
     // granular — a touchpad that runs a third fast wants 0.75, not a preset.
-    numberRow("scrollSpeedLabel", "scrollSpeed", SPEED_MIN, SPEED_MAX, SPEED_STEP),
+    numberRow("scrollSpeedLabel", "scrollSpeed", rules.scrollSpeedMin, rules.scrollSpeedMax, rules.scrollSpeedStep),
     el("div", { class: "set-note" }, [t("scrollSpeedNote")]),
     checkRow("autocompleteLabel", "autocomplete"),
     checkRow("autoPairBracketsLabel", "autoPairBrackets"),

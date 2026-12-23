@@ -110,7 +110,10 @@ export async function renderHistory() {
   // number is measured off the same list the rows are drawn from, so it cannot
   // disagree with what is on screen.
   const cost = docs.historyCost(snaps);
-  const limit = docs.historyLimits(settings);
+  const limit = {
+    count: settings.maxSnapshots,
+    bytes: Math.round(settings.maxHistoryMB * 1024 * 1024),
+  };
   const clear = el("button", { class: "sc-key" }, [t("historyClear")]);
   clear.addEventListener("click", () => {
     if (!runtime.currentDoc) return;
