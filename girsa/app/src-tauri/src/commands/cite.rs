@@ -12,6 +12,14 @@ use girsa_corpus::segment::SegmentId;
 
 use crate::{clipboard, hold, post, Copied, Shared, State};
 
+service! {
+    who_cites_service, "who_cites", "cite",
+    call: who_cites,
+    required { reference: String }
+    optional { }
+    order { reference }
+}
+
 /// Which of your own documents cite this place (spec.md §10.4).
 ///
 /// Only possible because the documents store **refs**: this is a scan, not a
@@ -32,7 +40,6 @@ use crate::{clipboard, hold, post, Copied, Shared, State};
 /// So the reading happens with no guard held, and the guard is taken twice:
 /// once for the personal path, and once for the registry rows, which are
 /// already in memory and cost a string parse each.
-#[tauri::command(async)]
 pub(crate) fn who_cites(
     shared: tauri::State<'_, Shared>,
     reference: String,
@@ -93,11 +100,18 @@ fn read_documents(
     Ok(())
 }
 
+service! {
+    linkify_service, "linkify", "cite",
+    call: linkify,
+    required { text: String }
+    optional { }
+    order { text }
+}
+
 /// The citations in a piece of prose — **the certain ones** (spec.md §10.5).
 ///
 /// Everything ambiguous stays plain text. See `girsa_desk::citing` for the three
 /// rules and why each of them refuses more than it accepts.
-#[tauri::command(async)]
 pub(crate) fn linkify(
     shared: tauri::State<'_, Shared>,
     text: String,
@@ -112,6 +126,14 @@ pub(crate) fn linkify(
     Ok(girsa_desk::linkify(lexicon, &text))
 }
 
+service! {
+    cite_open_service, "cite_open", "cite",
+    call: cite_open,
+    required { reference: String }
+    optional { }
+    order { reference }
+}
+
 /// Where a citation in your own writing goes (W19, spec.md §10.5).
 ///
 /// The reader clicked words the pane drew as a link, and this turns the ref
@@ -119,7 +141,6 @@ pub(crate) fn linkify(
 /// [`crate::post::landing`] a `girsa://` link from another application takes,
 /// on purpose: a citation resolves to one place whether it was clicked in Ksav
 /// or in a note of your own, and two resolutions would drift.
-#[tauri::command(async)]
 pub(crate) fn cite_open(
     shared: tauri::State<'_, Shared>,
     reference: String,
@@ -127,6 +148,14 @@ pub(crate) fn cite_open(
     let place: girsa_ref::Ref = reference.parse().map_err(|e| format!("{e}"))?;
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     post::landing(&mut state, &place)
+}
+
+service! {
+    ksav_presence_service, "ksav_presence", "cite",
+    plain: ksav_presence,
+    required { }
+    optional { }
+    order {  }
 }
 
 /// Whether Ksav is there (spec.md §10.6 — *presence*).
@@ -162,9 +191,16 @@ pub(crate) fn cite_open(
 /// and the shared workspace forbids `unsafe` rather than merely denying it. The
 /// field says what it is now, which is the pid for a person reading the file,
 /// and staleness stays here where it works.
-#[tauri::command(async)]
 pub(crate) fn ksav_presence() -> girsa_post::Presence {
     girsa_post::presence(girsa_post::App::Ksav)
+}
+
+service! {
+    send_to_ksav_service, "send_to_ksav", "cite",
+    call: send_to_ksav,
+    required { from: String, from_char: usize }
+    optional { to: String, to_char: usize, note: String }
+    order { from, to, from_char, to_char, note }
 }
 
 /// Send a selection straight into the open Ksav document.
@@ -192,7 +228,6 @@ pub(crate) fn ksav_presence() -> girsa_post::Presence {
 ///
 /// The packet is built under the guard, which is what the guard is for, and the
 /// guard is gone before the socket is opened.
-#[tauri::command(async)]
 pub(crate) fn send_to_ksav(
     shared: tauri::State<'_, Shared>,
     from: String,
@@ -236,9 +271,16 @@ pub(crate) fn send_to_ksav(
     })
 }
 
+service! {
+    set_cite_style_service, "set_cite_style", "cite",
+    call: set_cite_style,
+    required { style: String }
+    optional { }
+    order { style }
+}
+
 /// How citations print. A preference, and it moves nothing: the document
 /// stores the ref.
-#[tauri::command(async)]
 pub(crate) fn set_cite_style(
     shared: tauri::State<'_, Shared>,
     style: String,

@@ -7,6 +7,14 @@
 
 use crate::{Shared, State};
 
+service! {
+    luach_service, "luach", "luach",
+    call: luach,
+    required { year: i32, month: u32, day: u32, hour: u8 }
+    optional { }
+    order { year, month, day, hour }
+}
+
 /// What day it is, and what is being learned on it (`girsa_app::luach`).
 ///
 /// **The window says which day**, and that is the whole of why this takes three
@@ -18,7 +26,6 @@ use crate::{Shared, State};
 ///
 /// Each limud is marked for whether its sefer is actually on this shelf, so the
 /// window can offer the daf without promising a sefer nobody imported.
-#[tauri::command(async)]
 pub(crate) fn luach(
     shared: tauri::State<'_, Shared>,
     year: i32,
@@ -42,12 +49,19 @@ pub(crate) fn luach(
     Ok(luach)
 }
 
+service! {
+    convert_date_service, "convert_date", "luach",
+    bare: convert_date,
+    required { mode: String, year: i32, month: u32, day: u32 }
+    optional { }
+    order { mode, year, month, day }
+}
+
 /// Convert a date between the civil and Hebrew calendars (H3).
 ///
 /// `mode` is `"civil"` or `"hebrew"`; anything else is refused by name. An
 /// impossible date — 30 February, Adar II in a common year — is refused rather
 /// than nudged to the nearest day that exists.
-#[tauri::command(async)]
 pub(crate) fn convert_date(
     mode: String,
     year: i32,
@@ -67,6 +81,14 @@ pub(crate) fn convert_date(
     answer.map_err(|e| girsa_app::trouble::refuse(girsa_app::trouble::Code::NoSuch, e))
 }
 
+service! {
+    set_shemos_service, "set_shemos", "luach",
+    call: set_shemos,
+    required { shemos: String }
+    optional { }
+    order { shemos }
+}
+
 /// How the shemos are written (`girsa_app::shemos`).
 ///
 /// > *"i would like if you could add a feature that every יהוה or אל or אלהים
@@ -76,7 +98,6 @@ pub(crate) fn convert_date(
 /// of one. Every sefer solves it by changing a letter, and so does this — on
 /// the page, in the search results, in a quote and in an export, which is three
 /// surfaces more than Otzaria's own setting covers.
-#[tauri::command(async)]
 pub(crate) fn set_shemos(shared: tauri::State<'_, Shared>, shemos: String) -> Result<(), String> {
     let Some(shemos) = girsa_app::shemos::Shemos::named(&shemos) else {
         // Refused by name rather than defaulted, for the reason `set_pointing`
@@ -94,12 +115,19 @@ pub(crate) fn set_shemos(shared: tauri::State<'_, Shared>, shemos: String) -> Re
     Ok(())
 }
 
+service! {
+    set_day_turns_at_service, "set_day_turns_at", "luach",
+    call: set_day_turns_at,
+    required { hour: u8 }
+    optional { }
+    order { hour }
+}
+
 /// The hour the daf turns over, where the reader is standing.
 ///
 /// Refused outside 0–23 rather than clamped, for the reason `set_shemos` gives:
 /// a window sending 25 has a wiring bug, and a silently clamped 23 is how it
 /// would never be found.
-#[tauri::command(async)]
 pub(crate) fn set_day_turns_at(shared: tauri::State<'_, Shared>, hour: u8) -> Result<(), String> {
     if hour > 23 {
         return Err(girsa_app::trouble::refuse(

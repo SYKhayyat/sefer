@@ -30,11 +30,26 @@ fn desk_rows(state: &State) -> Vec<DeskRow> {
         .collect()
 }
 
+service! {
+    desks_service, "desks", "desks",
+    call: desks,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// The arrangements the reader has named (`Session::desks`).
-#[tauri::command(async)]
 pub(crate) fn desks(shared: tauri::State<'_, Shared>) -> Result<Vec<DeskRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     Ok(desk_rows(&state))
+}
+
+service! {
+    desk_keep_service, "desk_keep", "desks",
+    call: desk_keep,
+    required { name: String, over: bool }
+    optional { }
+    order { name, over }
 }
 
 /// Keep how the seforim are laid out right now, under a name.
@@ -42,7 +57,6 @@ pub(crate) fn desks(shared: tauri::State<'_, Shared>) -> Result<Vec<DeskRow>, St
 /// Overwrites a desk of the same name rather than minting `sugya (2)`: a reader
 /// typing a name they already used means *this one, as it is now*, and a second
 /// desk with a number after it is a thing nobody asked for and has to clean up.
-#[tauri::command(async)]
 pub(crate) fn desk_keep(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -73,6 +87,14 @@ pub(crate) fn desk_keep(
     Ok(desk_rows(&state))
 }
 
+service! {
+    desk_open_service, "desk_open", "desks",
+    call: desk_open,
+    required { name: String, discard: bool }
+    optional { }
+    order { name, discard }
+}
+
 /// Sit down at one.
 ///
 /// **The arrangement on screen is written back first** — when there is
@@ -93,7 +115,6 @@ pub(crate) fn desk_keep(
 /// `discard` is the window saying it asked. Without it, an unnamed arrangement
 /// is a refusal ([`Code::NotKept`]) rather than a loss, and the reader gets the
 /// obvious offer: name this one first.
-#[tauri::command(async)]
 pub(crate) fn desk_open(
     shared: tauri::State<'_, Shared>,
     name: String,
@@ -121,12 +142,19 @@ pub(crate) fn desk_open(
     Ok(desk_rows(&state))
 }
 
+service! {
+    desk_forget_service, "desk_forget", "desks",
+    call: desk_forget,
+    required { name: String }
+    optional { }
+    order { name }
+}
+
 /// Forget one.
 ///
 /// The arrangement on screen is untouched, even when it is the desk being
 /// forgotten: *stop keeping this* is not *close everything*, and a reader who
 /// meant the second one can close the panes.
-#[tauri::command(async)]
 pub(crate) fn desk_forget(
     shared: tauri::State<'_, Shared>,
     name: String,

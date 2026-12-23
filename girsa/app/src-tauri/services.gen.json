@@ -1,0 +1,1517 @@
+{
+  "services": [
+    {
+      "name": "buffers",
+      "family": "buffer",
+      "params": []
+    },
+    {
+      "name": "buffer_open",
+      "family": "buffer",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "buffer_save",
+      "family": "buffer",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "text",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "buffer_rename",
+      "family": "buffer",
+      "params": [
+        {
+          "name": "from",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "to",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "text",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "over",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "buffer_write_to",
+      "family": "buffer",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "text",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "into",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "source_markup",
+      "family": "buffer",
+      "params": [
+        {
+          "name": "from",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "from_char",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "to",
+          "optional": true,
+          "rust": "String"
+        },
+        {
+          "name": "to_char",
+          "optional": true,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "buffer_to_ksav",
+      "family": "buffer",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "text",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "chain_walk",
+      "family": "chain",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "direction",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "depth",
+          "optional": true,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "chain_forks",
+      "family": "chain",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "who_cites",
+      "family": "cite",
+      "params": [
+        {
+          "name": "reference",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "linkify",
+      "family": "cite",
+      "params": [
+        {
+          "name": "text",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "cite_open",
+      "family": "cite",
+      "params": [
+        {
+          "name": "reference",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "ksav_presence",
+      "family": "cite",
+      "params": []
+    },
+    {
+      "name": "send_to_ksav",
+      "family": "cite",
+      "params": [
+        {
+          "name": "from",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "from_char",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "to",
+          "optional": true,
+          "rust": "String"
+        },
+        {
+          "name": "to_char",
+          "optional": true,
+          "rust": "usize"
+        },
+        {
+          "name": "note",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "set_cite_style",
+      "family": "cite",
+      "params": [
+        {
+          "name": "style",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "fix",
+      "family": "corrections",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "from_char",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "to_char",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "now",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "kind",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "note",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "unfix",
+      "family": "corrections",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "patch",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "set_showing",
+      "family": "corrections",
+      "params": [
+        {
+          "name": "showing",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "fixes",
+      "family": "corrections",
+      "params": [
+        {
+          "name": "slug",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "desks",
+      "family": "desks",
+      "params": []
+    },
+    {
+      "name": "desk_keep",
+      "family": "desks",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "over",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "desk_open",
+      "family": "desks",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "discard",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "desk_forget",
+      "family": "desks",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "export_sefer",
+      "family": "export",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "format",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "into",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "moved",
+      "family": "following",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "pick",
+      "family": "following",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "luach",
+      "family": "luach",
+      "params": [
+        {
+          "name": "year",
+          "optional": false,
+          "rust": "i32"
+        },
+        {
+          "name": "month",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "day",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "hour",
+          "optional": false,
+          "rust": "u8"
+        }
+      ]
+    },
+    {
+      "name": "convert_date",
+      "family": "luach",
+      "params": [
+        {
+          "name": "mode",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "year",
+          "optional": false,
+          "rust": "i32"
+        },
+        {
+          "name": "month",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "day",
+          "optional": false,
+          "rust": "u32"
+        }
+      ]
+    },
+    {
+      "name": "set_shemos",
+      "family": "luach",
+      "params": [
+        {
+          "name": "shemos",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "set_day_turns_at",
+      "family": "luach",
+      "params": [
+        {
+          "name": "hour",
+          "optional": false,
+          "rust": "u8"
+        }
+      ]
+    },
+    {
+      "name": "mefarshim",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "pair_alongside",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "work",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "on",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "choose_mefaresh",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "work",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "on",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "choose_the_usual",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "mefarshim_at",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "open_sefer",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "sefer_lines",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "from",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "count",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "sefer_contents",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "typed",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "sefer_index_of",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "sefer_indices_of",
+      "family": "mefarshim",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "ats",
+          "optional": false,
+          "rust": "Vec<String>"
+        }
+      ]
+    },
+    {
+      "name": "open_tab",
+      "family": "panes",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "again",
+          "optional": true,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "start_page",
+      "family": "panes",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "set_start_page",
+      "family": "panes",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": true,
+          "rust": "SegmentId"
+        }
+      ]
+    },
+    {
+      "name": "keep_mefarshim",
+      "family": "panes",
+      "params": [
+        {
+          "name": "shelf",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "forget_mefarshim",
+      "family": "panes",
+      "params": [
+        {
+          "name": "shelf",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "open_set",
+      "family": "panes",
+      "params": []
+    },
+    {
+      "name": "split",
+      "family": "panes",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        },
+        {
+          "name": "axis",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "follow",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "move_pane",
+      "family": "panes",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        },
+        {
+          "name": "into",
+          "optional": true,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "close_pane",
+      "family": "panes",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        }
+      ]
+    },
+    {
+      "name": "close_tab",
+      "family": "panes",
+      "params": [
+        {
+          "name": "index",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "focus",
+      "family": "panes",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        }
+      ]
+    },
+    {
+      "name": "set_follows",
+      "family": "panes",
+      "params": [
+        {
+          "name": "pane",
+          "optional": false,
+          "rust": "PaneId"
+        },
+        {
+          "name": "leader",
+          "optional": true,
+          "rust": "PaneId"
+        }
+      ]
+    },
+    {
+      "name": "set_ratio",
+      "family": "panes",
+      "params": [
+        {
+          "name": "split",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "ratio",
+          "optional": false,
+          "rust": "u16"
+        }
+      ]
+    },
+    {
+      "name": "turn_split",
+      "family": "panes",
+      "params": [
+        {
+          "name": "split",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "swap_split",
+      "family": "panes",
+      "params": [
+        {
+          "name": "split",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "move_tab",
+      "family": "panes",
+      "params": [
+        {
+          "name": "from",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "to",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "set_pointing",
+      "family": "panes",
+      "params": [
+        {
+          "name": "pointing",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "commentators",
+      "family": "people",
+      "params": [
+        {
+          "name": "typed",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "proof_page",
+      "family": "proof",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "u32"
+        }
+      ]
+    },
+    {
+      "name": "set_proof_level",
+      "family": "proof",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "level",
+          "optional": false,
+          "rust": "u8"
+        }
+      ]
+    },
+    {
+      "name": "query_keep",
+      "family": "questions",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "typed",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "queries",
+      "family": "questions",
+      "params": []
+    },
+    {
+      "name": "query_recall",
+      "family": "questions",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "query_forget",
+      "family": "questions",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "folders",
+      "family": "questions",
+      "params": []
+    },
+    {
+      "name": "folder_edit",
+      "family": "questions",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "does",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "member",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "title",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "folder_forget",
+      "family": "questions",
+      "params": [
+        {
+          "name": "name",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "tags",
+      "family": "questions",
+      "params": []
+    },
+    {
+      "name": "export_layer",
+      "family": "questions",
+      "params": [
+        {
+          "name": "into",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "suspects",
+      "family": "queue",
+      "params": [
+        {
+          "name": "limit",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "suspect_at",
+      "family": "queue",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "suspect_decide",
+      "family": "queue",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "decision",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "save_report",
+      "family": "report",
+      "params": [
+        {
+          "name": "content",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_reading",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_read_page",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "width",
+          "optional": false,
+          "rust": "f32"
+        },
+        {
+          "name": "height",
+          "optional": false,
+          "rust": "f32"
+        },
+        {
+          "name": "glyphs",
+          "optional": false,
+          "rust": "Vec<DrawnRow>"
+        }
+      ]
+    },
+    {
+      "name": "scan_ocr_page",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "width",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "height",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "png",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_words",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "scan_fix",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "word",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "says",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_mark",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "from_word",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "to_word",
+          "optional": false,
+          "rust": "usize"
+        },
+        {
+          "name": "label",
+          "optional": true,
+          "rust": "String"
+        },
+        {
+          "name": "colour",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_marks",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "scan_gap",
+      "family": "scans",
+      "params": []
+    },
+    {
+      "name": "scan_at",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "scan_map",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "scheme",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "anchors",
+          "optional": false,
+          "rust": "Vec<AnchorRow>"
+        },
+        {
+          "name": "of",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_forget",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_page_of",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "written",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_copy",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "check_for_update",
+      "family": "updates",
+      "params": []
+    },
+    {
+      "name": "open_releases",
+      "family": "updates",
+      "params": []
+    },
+    {
+      "name": "yours",
+      "family": "yours",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "notes",
+      "family": "yours",
+      "params": []
+    },
+    {
+      "name": "note_write",
+      "family": "yours",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "text",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "title",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "clip_here",
+      "family": "yours",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "from_char",
+          "optional": true,
+          "rust": "usize"
+        },
+        {
+          "name": "to_char",
+          "optional": true,
+          "rust": "usize"
+        }
+      ]
+    },
+    {
+      "name": "note_read",
+      "family": "yours",
+      "params": [
+        {
+          "name": "note",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "note_edit",
+      "family": "yours",
+      "params": [
+        {
+          "name": "note",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "does",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "value",
+          "optional": true,
+          "rust": "String"
+        },
+        {
+          "name": "text",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "note_forget",
+      "family": "yours",
+      "params": [
+        {
+          "name": "note",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "mark_here",
+      "family": "yours",
+      "params": [
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "from_char",
+          "optional": true,
+          "rust": "usize"
+        },
+        {
+          "name": "to_char",
+          "optional": true,
+          "rust": "usize"
+        },
+        {
+          "name": "label",
+          "optional": true,
+          "rust": "String"
+        },
+        {
+          "name": "colour",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "mark_forget",
+      "family": "yours",
+      "params": [
+        {
+          "name": "mark",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "marks_in",
+      "family": "yours",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "bookmarks",
+      "family": "yours",
+      "params": []
+    }
+  ]
+}

@@ -290,7 +290,9 @@ fn variants_in(path: &Path, name: &str) -> usize {
     total
 }
 
-/// Every `#[tauri::command]` under the shell's source directory, recursively.
+/// Every command of the window's surface under the shell's source directory,
+/// recursively — the remaining `#[tauri::command]` declarations plus the
+/// `service!` declarations that moved onto the registry.
 ///
 /// This counted `lib.rs` alone, and so did `tools/readme-numbers.sh` — two lists
 /// with the same blind spot, which is the one arrangement that cannot catch
@@ -301,7 +303,9 @@ fn variants_in(path: &Path, name: &str) -> usize {
 /// tool that exists to correct it (#72).
 ///
 /// A directory because the shell is a directory now. The attribute is matched at
-/// the head of a line, for the reason in [`measurements`].
+/// the head of a line, for the reason in [`measurements`]. `girsa_call` is the
+/// registry's one transport command, not a command of the window's surface, so
+/// it is left out — the same subtraction `tools/readme-numbers.sh` makes.
 fn commands_in(dir: &Path) -> usize {
     let mut total = 0;
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -314,10 +318,28 @@ fn commands_in(dir: &Path) -> usize {
         if path.is_dir() {
             total += commands_in(&path);
         } else if path.extension().is_some_and(|x| x == "rs") {
-            total += read(&path)
-                .lines()
-                .filter(|line| line.trim_start().starts_with("#[tauri::command"))
-                .count();
+            let body = read(&path);
+            let lines: Vec<&str> = body.lines().collect();
+            for (at, line) in lines.iter().enumerate() {
+                let trimmed = line.trim_start();
+                if trimmed.starts_with("#[tauri::command") {
+                    // The function name is on one of the next few lines (the
+                    // attribute and doc comments are all that sit above it).
+                    let called = lines[at..].iter().find_map(|later| {
+                        let rest = later.split_once("fn ").map(|(_, r)| r)?;
+                        let name: String = rest
+                            .chars()
+                            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                            .collect();
+                        (!name.is_empty()).then_some(name)
+                    });
+                    if called.as_deref() != Some("girsa_call") {
+                        total += 1;
+                    }
+                } else if trimmed.starts_with("service!") {
+                    total += 1;
+                }
+            }
         }
     }
     total

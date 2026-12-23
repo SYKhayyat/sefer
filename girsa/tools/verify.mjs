@@ -144,12 +144,21 @@ const GATE = [
   // guard, demand the test fail — is `node tools/mutation.mjs`, run by hand
   // because each mutation recompiles its crate. See docs/coverage.md.
   { lane: "window", at: ".", say: "coverage", run: ["node", "tools/check-coverage.mjs"] },
-  // The command surface: the `#[tauri::command]` declarations, the
-  // `generate_handler!` list that registers them, the `call<>` sites in
-  // `api.ts`, and the browser shim's `case "…"` labels — four lists of the same
-  // 138 names, kept in step until now by whoever last renamed something. Its
-  // own self-test runs as the next step, because a check whose failure has
-  // never been observed is a check nobody knows works.
+  // The command surface: the remaining `#[tauri::command]` declarations, the
+  // `generate_handler!` list that registers them, the service registry facts,
+  // the `call<>` and `svc.` sites in `api.ts`, and the browser shim's
+  // `case "…"` labels — all of them lists of the same 161 names, kept in step
+  // by `tools/commands.mjs`. Its own self-test runs as the next step, because a
+  // check whose failure has never been observed is a check nobody knows works.
+  // The generated TypeScript half of the service registry: the Rust facts are
+  // the source, and a stale `services.gen.ts` is a red check rather than a
+  // command that throws `invalid args` at a click.
+  {
+    lane: "window",
+    at: "app",
+    say: "services",
+    run: ["node", "tools/emit-services.mjs", "--check"],
+  },
   { lane: "window", at: ".", say: "commands", run: ["node", "tools/commands.mjs"] },
   {
     lane: "window",

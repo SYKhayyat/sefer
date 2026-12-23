@@ -11,6 +11,14 @@ use girsa_corpus::segment::SegmentId;
 
 use crate::{hold, Shared, State};
 
+service! {
+    moved_service, "moved", "following",
+    call: moved,
+    required { pane: PaneId, at: String }
+    optional { }
+    order { pane, at }
+}
+
 /// A pane moved. Record it, and say where the panes following it have to go.
 ///
 /// This is W9's acceptance in one function. The answer for each follower is a
@@ -23,7 +31,6 @@ use crate::{hold, Shared, State};
 /// tenth instance of needing: every scroll event lands here, a cache miss is a
 /// tens-of-megabytes read, and holding the guard across them queued every other
 /// command in the window behind a mouse wheel.
-#[tauri::command(async)]
 pub(crate) fn moved(
     shared: tauri::State<'_, Shared>,
     pane: PaneId,
@@ -81,9 +88,16 @@ pub(crate) fn moved(
     Ok(moves)
 }
 
+service! {
+    pick_service, "pick", "following",
+    call: pick,
+    required { pane: PaneId, at: String }
+    optional { }
+    order { pane, at }
+}
+
 /// The corresponding place in every pane beside `pane`, without changing which
 /// panes follow it (#106).
-#[tauri::command(async)]
 pub(crate) fn pick(
     shared: tauri::State<'_, Shared>,
     pane: PaneId,

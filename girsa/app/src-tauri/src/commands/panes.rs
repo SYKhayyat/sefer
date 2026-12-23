@@ -11,7 +11,14 @@ use serde::Serialize;
 
 use crate::{Shared, State};
 
-#[tauri::command(async)]
+service! {
+    open_tab_service, "open_tab", "panes",
+    call: open_tab,
+    required { slug: String }
+    optional { again: bool }
+    order { slug, again }
+}
+
 pub(crate) fn open_tab(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -56,8 +63,15 @@ pub(crate) fn open_tab(
     Ok(pane)
 }
 
+service! {
+    start_page_service, "start_page", "panes",
+    call: start_page,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 /// The declared start page for a sefer, if the reader has set one (C12).
-#[tauri::command(async)]
 pub(crate) fn start_page(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -68,9 +82,16 @@ pub(crate) fn start_page(
     girsa_app::starts::start_of(&state.starts, &shelf, &slug).map_err(|e| e.to_string())
 }
 
+service! {
+    set_start_page_service, "set_start_page", "panes",
+    call: set_start_page,
+    required { slug: String }
+    optional { at: SegmentId }
+    order { slug, at }
+}
+
 /// Set or clear a sefer's declared start page (C12). `None` returns it to the
 /// last position the session remembers.
-#[tauri::command(async)]
 pub(crate) fn set_start_page(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -84,6 +105,14 @@ pub(crate) fn set_start_page(
         .map_err(|e| e.to_string())
 }
 
+service! {
+    keep_mefarshim_service, "keep_mefarshim", "panes",
+    call: keep_mefarshim,
+    required { shelf: String }
+    optional { }
+    order { shelf }
+}
+
 /// Keep the mefarshim open beside the sefer being read, for one of the shelves
 /// it stands on (#44).
 ///
@@ -91,7 +120,6 @@ pub(crate) fn set_start_page(
 /// was already opened this way, and every refusal — nothing to keep, a shelf
 /// this sefer is not on, a layer that will not take the write — are
 /// `girsa_app::gedolah::keep`'s. The window reads the result off `state`.
-#[tauri::command(async)]
 pub(crate) fn keep_mefarshim(
     shared: tauri::State<'_, Shared>,
     shelf: String,
@@ -115,10 +143,17 @@ pub(crate) fn keep_mefarshim(
     Ok(())
 }
 
+service! {
+    forget_mefarshim_service, "forget_mefarshim", "panes",
+    call: forget_mefarshim,
+    required { shelf: String }
+    optional { }
+    order { shelf }
+}
+
 /// Stop keeping any mefarshim for a shelf. Answers whether it had any.
 ///
 /// The columns that are open stay open: see `girsa_app::gedolah::forget`.
-#[tauri::command(async)]
 pub(crate) fn forget_mefarshim(
     shared: tauri::State<'_, Shared>,
     shelf: String,
@@ -156,12 +191,19 @@ pub(crate) struct OpenSefer {
     here: bool,
 }
 
+service! {
+    open_set_service, "open_set", "panes",
+    call: open_set,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// Every sefer that is open, most recently read first.
 ///
 /// The open set is not the tab strip — see `girsa_app::workspace::Workspace`.
 /// A tab holding a Gemara, its Rashi and its Tosafos is one entry in the strip
 /// and three seforim that are open, and the strip cannot say so.
-#[tauri::command(async)]
 pub(crate) fn open_set(shared: tauri::State<'_, Shared>) -> Result<Vec<OpenSefer>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let here = state
@@ -188,7 +230,14 @@ pub(crate) fn open_set(shared: tauri::State<'_, Shared>) -> Result<Vec<OpenSefer
         .collect())
 }
 
-#[tauri::command(async)]
+service! {
+    split_service, "split", "panes",
+    call: split,
+    required { pane: PaneId, axis: String, slug: String, follow: bool }
+    optional { }
+    order { pane, axis, slug, follow }
+}
+
 pub(crate) fn split(
     shared: tauri::State<'_, Shared>,
     pane: PaneId,
@@ -207,6 +256,14 @@ pub(crate) fn split(
     Ok(new)
 }
 
+service! {
+    move_pane_service, "move_pane", "panes",
+    call: move_pane,
+    required { pane: PaneId }
+    optional { into: usize }
+    order { pane, into }
+}
+
 /// Move a pane into another tab (A12).
 ///
 /// > *"make me be able to move from tab into another tab."*
@@ -215,7 +272,6 @@ pub(crate) fn split(
 /// anything moved, so the window can tell *there was nowhere to go* from *it
 /// went* — see `girsa_app::workspace::Workspace::move_pane`, which holds the
 /// two refusals.
-#[tauri::command(async)]
 pub(crate) fn move_pane(
     shared: tauri::State<'_, Shared>,
     pane: PaneId,
@@ -227,7 +283,14 @@ pub(crate) fn move_pane(
     Ok(moved)
 }
 
-#[tauri::command(async)]
+service! {
+    close_pane_service, "close_pane", "panes",
+    call: close_pane,
+    required { pane: PaneId }
+    optional { }
+    order { pane }
+}
+
 pub(crate) fn close_pane(shared: tauri::State<'_, Shared>, pane: PaneId) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.close(pane);
@@ -235,8 +298,15 @@ pub(crate) fn close_pane(shared: tauri::State<'_, Shared>, pane: PaneId) -> Resu
     Ok(())
 }
 
+service! {
+    close_tab_service, "close_tab", "panes",
+    call: close_tab,
+    required { index: usize }
+    optional { }
+    order { index }
+}
+
 /// Close a whole tab, from the tab strip, without opening it first (W40).
-#[tauri::command(async)]
 pub(crate) fn close_tab(shared: tauri::State<'_, Shared>, index: usize) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.close_tab(index);
@@ -244,7 +314,14 @@ pub(crate) fn close_tab(shared: tauri::State<'_, Shared>, index: usize) -> Resul
     Ok(())
 }
 
-#[tauri::command(async)]
+service! {
+    focus_service, "focus", "panes",
+    call: focus,
+    required { pane: PaneId }
+    optional { }
+    order { pane }
+}
+
 pub(crate) fn focus(shared: tauri::State<'_, Shared>, pane: PaneId) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.focus(pane);
@@ -252,7 +329,14 @@ pub(crate) fn focus(shared: tauri::State<'_, Shared>, pane: PaneId) -> Result<()
     Ok(())
 }
 
-#[tauri::command(async)]
+service! {
+    set_follows_service, "set_follows", "panes",
+    call: set_follows,
+    required { pane: PaneId }
+    optional { leader: PaneId }
+    order { pane, leader }
+}
+
 pub(crate) fn set_follows(
     shared: tauri::State<'_, Shared>,
     pane: PaneId,
@@ -264,7 +348,14 @@ pub(crate) fn set_follows(
     Ok(())
 }
 
-#[tauri::command(async)]
+service! {
+    set_ratio_service, "set_ratio", "panes",
+    call: set_ratio,
+    required { split: usize, ratio: u16 }
+    optional { }
+    order { split, ratio }
+}
+
 pub(crate) fn set_ratio(
     shared: tauri::State<'_, Shared>,
     split: usize,
@@ -276,6 +367,14 @@ pub(crate) fn set_ratio(
     Ok(())
 }
 
+service! {
+    turn_split_service, "turn_split", "panes",
+    call: turn_split,
+    required { split: usize }
+    optional { }
+    order { split }
+}
+
 /// Turn the split this pane stands in, side by side to stacked and back.
 ///
 /// > *"Tabs should be splittable in any way and movable, like we want in
@@ -284,7 +383,6 @@ pub(crate) fn set_ratio(
 /// Answers whether there was a split to turn, so the window can leave the
 /// control off a pane standing alone rather than offering a gesture that does
 /// nothing. See [`girsa_app::workspace::Workspace::turn_split`].
-#[tauri::command(async)]
 pub(crate) fn turn_split(shared: tauri::State<'_, Shared>, split: usize) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let turned = state.session.workspace.turn_split(split).is_some();
@@ -292,8 +390,15 @@ pub(crate) fn turn_split(shared: tauri::State<'_, Shared>, split: usize) -> Resu
     Ok(turned)
 }
 
+service! {
+    swap_split_service, "swap_split", "panes",
+    call: swap_split,
+    required { split: usize }
+    optional { }
+    order { split }
+}
+
 /// Swap the two halves of the split this pane stands in.
-#[tauri::command(async)]
 pub(crate) fn swap_split(shared: tauri::State<'_, Shared>, split: usize) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let swapped = state.session.workspace.swap_split(split);
@@ -301,8 +406,15 @@ pub(crate) fn swap_split(shared: tauri::State<'_, Shared>, split: usize) -> Resu
     Ok(swapped)
 }
 
+service! {
+    move_tab_service, "move_tab", "panes",
+    call: move_tab,
+    required { from: usize, to: usize }
+    optional { }
+    order { from, to }
+}
+
 /// Move a tab along the strip — the drag half of *movable*.
-#[tauri::command(async)]
 pub(crate) fn move_tab(
     shared: tauri::State<'_, Shared>,
     from: usize,
@@ -314,7 +426,14 @@ pub(crate) fn move_tab(
     Ok(moved)
 }
 
-#[tauri::command(async)]
+service! {
+    set_pointing_service, "set_pointing", "panes",
+    call: set_pointing,
+    required { pointing: String }
+    optional { }
+    order { pointing }
+}
+
 pub(crate) fn set_pointing(
     shared: tauri::State<'_, Shared>,
     pointing: String,

@@ -14,8 +14,15 @@ use girsa_app::view::{
     WordRow,
 };
 
+service! {
+    scan_service, "scan", "scans",
+    call: scan,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 /// Open a scan into a pane.
-#[tauri::command(async)]
 pub(crate) fn scan(shared: tauri::State<'_, Shared>, slug: String) -> Result<ScanView, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.sefer(&slug)?;
@@ -56,8 +63,15 @@ pub(crate) fn scan(shared: tauri::State<'_, Shared>, slug: String) -> Result<Sca
 // the sugya they were on, and the only cost of stopping is the page it was on.
 // ---------------------------------------------------------------------------
 
+service! {
+    scan_reading_service, "scan_reading", "scans",
+    call: scan_reading,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 /// How far a scan has been read.
-#[tauri::command(async)]
 pub(crate) fn scan_reading(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -89,8 +103,15 @@ pub(crate) fn scan_reading(
     })
 }
 
+service! {
+    scan_read_page_service, "scan_read_page", "scans",
+    call: scan_read_page,
+    required { slug: String, page: usize, width: f32, height: f32, glyphs: Vec<DrawnRow> }
+    optional { }
+    order { slug, page, width, height, glyphs }
+}
+
 /// Take the glyphs the window read off one page of a PDF and make words of them.
-#[tauri::command(async)]
 pub(crate) fn scan_read_page(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -148,12 +169,19 @@ pub(crate) fn scan_read_page(
     scan_reading(shared, slug)
 }
 
+service! {
+    scan_ocr_page_service, "scan_ocr_page", "scans",
+    call: scan_ocr_page,
+    required { slug: String, page: usize, width: u32, height: u32, png: String }
+    optional { }
+    order { slug, page, width, height, png }
+}
+
 /// Look at the picture instead, for a page that carries no text of its own.
 ///
 /// `png` arrives **base64**. As `Vec<u8>` it was a JSON array of numbers: a
 /// multi-MB page render became millions of boxed values inside the exact
 /// serialization this job promised never to make the reader wait for.
-#[tauri::command(async)]
 pub(crate) fn scan_ocr_page(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -190,8 +218,15 @@ pub(crate) fn scan_ocr_page(
     scan_reading(shared, slug)
 }
 
+service! {
+    scan_words_service, "scan_words", "scans",
+    call: scan_words,
+    required { slug: String, page: usize }
+    optional { }
+    order { slug, page }
+}
+
 /// What is on a page, for drawing a highlight over the photograph.
-#[tauri::command(async)]
 pub(crate) fn scan_words(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -207,12 +242,19 @@ pub(crate) fn scan_words(
     }))
 }
 
+service! {
+    scan_fix_service, "scan_fix", "scans",
+    call: scan_fix,
+    required { slug: String, page: usize, word: usize, says: String }
+    optional { }
+    order { slug, page, word, says }
+}
+
 /// Correct a word on a page, by its ink rather than by where it is in the text.
 ///
 /// The whole of W26 in one call: what is written down is the rectangle, so the
 /// correction is still on the same word after the page has been read again by
 /// something better (`girsa-scan/tests/the_image_is_ground_truth.rs`).
-#[tauri::command(async)]
 pub(crate) fn scan_fix(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -254,6 +296,14 @@ pub(crate) fn scan_fix(
     scan_words(shared, slug, page)
 }
 
+service! {
+    scan_mark_service, "scan_mark", "scans",
+    call: scan_mark,
+    required { slug: String, page: usize, from_word: usize, to_word: usize }
+    optional { label: String, colour: String }
+    order { slug, page, from_word, to_word, label, colour }
+}
+
 /// Highlight a run of words on a page, by the ink they sit on (W24, W26).
 ///
 /// A page is one segment and carries no text, so the character span every other
@@ -266,7 +316,6 @@ pub(crate) fn scan_fix(
 /// One rectangle per line rather than one for the run: the bounding box of a
 /// highlight spanning three lines also covers the ends of the lines it passes
 /// through, and redrawing from it would grow the mark by words nobody chose.
-#[tauri::command(async)]
 pub(crate) fn scan_mark(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -310,8 +359,15 @@ pub(crate) fn scan_mark(
     scan_marks(shared, slug, page)
 }
 
+service! {
+    scan_marks_service, "scan_marks", "scans",
+    call: scan_marks,
+    required { slug: String, page: usize }
+    optional { }
+    order { slug, page }
+}
+
 /// The highlights on a page, with the words each one covers **now**.
-#[tauri::command(async)]
 pub(crate) fn scan_marks(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -362,6 +418,14 @@ pub(crate) fn scan_marks(
     Ok(rows)
 }
 
+service! {
+    scan_gap_service, "scan_gap", "scans",
+    call: scan_gap,
+    required { }
+    optional { }
+    order {  }
+}
+
 /// What a search over this shelf cannot see — spec.md §9.7's results header, and
 /// the two things it never used to include (B7).
 ///
@@ -369,7 +433,6 @@ pub(crate) fn scan_marks(
 /// them and none for the reader's own writing. A note written this morning and a
 /// typo fixed last night are equally absent from the index and were equally
 /// unmentioned, which is the state a bochur is in every single day.
-#[tauri::command(async)]
 pub(crate) fn scan_gap(shared: tauri::State<'_, Shared>) -> Result<Option<GapRow>, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
@@ -431,8 +494,15 @@ fn view_of(shelf: &Shelf, sefer: &Open, scan: &girsa_scan::Scan, at: usize) -> S
     }
 }
 
+service! {
+    scan_at_service, "scan_at", "scans",
+    call: scan_at,
+    required { slug: String, page: usize }
+    optional { }
+    order { slug, page }
+}
+
 /// What is printed on a page.
-#[tauri::command(async)]
 pub(crate) fn scan_at(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -462,8 +532,15 @@ pub(crate) fn scan_at(
     })
 }
 
+service! {
+    scan_map_service, "scan_map", "scans",
+    call: scan_map,
+    required { slug: String, scheme: String, anchors: Vec<AnchorRow> }
+    optional { of: String }
+    order { slug, scheme, anchors, of }
+}
+
 /// Say which page is which daf — the once-per-sefer chore (spec.md §6.3).
-#[tauri::command(async)]
 pub(crate) fn scan_map(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -533,8 +610,15 @@ pub(crate) fn scan_map(
     scan(shared, slug)
 }
 
+service! {
+    scan_forget_service, "scan_forget", "scans",
+    call: scan_forget,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
 /// Take a mapping back — better no mareh makom than a wrong one.
-#[tauri::command(async)]
 pub(crate) fn scan_forget(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -549,12 +633,19 @@ pub(crate) fn scan_forget(
     scan(shared, slug)
 }
 
+service! {
+    scan_page_of_service, "scan_page_of", "scans",
+    call: scan_page_of,
+    required { slug: String, written: String }
+    optional { }
+    order { slug, written }
+}
+
 /// The page a place is printed on — the *go to daf* box.
 ///
 /// `None` where this scan does not carry it, and never the nearest page it
 /// does: a scan opened one daf away with the header naming the daf that was
 /// asked for is wrong in the way nobody checks.
-#[tauri::command(async)]
 pub(crate) fn scan_page_of(
     shared: tauri::State<'_, Shared>,
     slug: String,
@@ -579,12 +670,19 @@ pub(crate) fn scan_page_of(
     Ok(girsa_ref::Address::parse(&written).and_then(|address| scan.page_of(&address)))
 }
 
+service! {
+    scan_copy_service, "scan_copy", "scans",
+    call: scan_copy,
+    required { slug: String, page: usize }
+    optional { }
+    order { slug, page }
+}
+
 /// Ctrl+C on a page of a scan: the mareh makom, in the three flavours.
 ///
 /// There is nothing to quote — the importer will not invent Hebrew it cannot
 /// read — so what goes down is the citation and the ref. `girsa-ksav` writes
 /// that as a mareh makom rather than as an empty quote block.
-#[tauri::command(async)]
 pub(crate) fn scan_copy(
     shared: tauri::State<'_, Shared>,
     slug: String,

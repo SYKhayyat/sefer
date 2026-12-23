@@ -6,15 +6,15 @@
 //
 // # Why this exists
 //
-// `app/src/api.ts` opens with a sentence — *"Every function here is one Tauri
-// command"* — and nothing checked it. There are four lists of the same thing:
-// the `#[tauri::command]` declarations under `app/src-tauri/src/` (one file
-// `lib.rs` until #68 began splitting it, so this reads the whole directory),
-// the `tauri::generate_handler![…]` list that registers them, the
-// `call<T>("…")` sites in `app/src/api.ts` that reach them, and the browser
-// shim's `case "…"` labels. They agree today (139 / 139 / 139 / 87), which is
-// why nobody has had to notice, and they are kept in step by the fact that every
-// rename so far was done by someone who remembered all of them.
+// `app/src/api.ts` opens with a sentence about every function reaching one
+// command, and nothing checked it. The surface is two sets now: commands still
+// declared with `#[tauri::command]` under `app/src-tauri/src/` and registered
+// in `tauri::generate_handler![…]`, and commands moved onto the service
+// registry (`services.rs`, serialised to `services.gen.json` and emitted as
+// `app/src/services.gen.ts`). The window reaches the first with
+// `call<T>("…")` and the second with `call<T>(svc.name(…))`, and the browser
+// shim's `case "…"` labels name the same commands. All of them are kept in step
+// here rather than by whoever last renamed something.
 //
 // That is the same shape as the shortcut card and the Ksav fixture: an artifact
 // that is correct because a person was careful, and that no program reads. Both
@@ -40,10 +40,12 @@
 // `Channel` or `CommandScope` is **given** by the framework rather than passed by
 // the window, so it is not an argument at all and has no JS key.
 //
-// What is still unchecked, and is a different thing: argument *types*. `{ slug }`
-// where the parameter is a `String` is checked here; `{ slug: 7 }` is not, because
-// the value comes from TypeScript's own types and from `girsa_app`'s serde types,
-// which are tested in `girsa_app`.
+// Argument *types* for the remaining Tauri commands are still unchecked here:
+// `{ slug }` where the parameter is a `String` is checked; `{ slug: 7 }` is not,
+// because the value comes from TypeScript's own types and from `girsa_app`'s
+// serde types, which are tested in `girsa_app`. The generated `services.gen.ts`
+// carries the registry types, so a migrated command's keys and basic types are
+// checked by `tsc` at the call site as well as here.
 //
 // # The fence behind each command, which is a different question
 //
@@ -84,6 +86,11 @@ const ROOT = path.resolve(HERE, "..");
 const SHELL = "app/src-tauri/src/lib.rs";
 const SHELL_DIR = "app/src-tauri/src";
 const WINDOW = "app/src/api.ts";
+const SERVICES_JSON = "app/src-tauri/services.gen.json";
+const SERVICES_TS = "app/src/services.gen.ts";
+
+/** The one Tauri command that reaches the migrated registry. */
+const TRANSPORT = "girsa_call";
 
 /** A command name, as both sides spell it. */
 const NAME = /^[a-z][a-z0-9_]*$/;
@@ -153,6 +160,10 @@ function calledIn(window) {
     if (after) found.push(after[1]);
   }
   for (const m of window.matchAll(/\bcall\s*\(\s*"([a-z0-9_]+)"/g)) found.push(m[1]);
+  // A migrated command is called through the generated typed constructor:
+  // `call<...>(svc.split({ pane, axis, slug, follow }))`. The name is the
+  // property, not a string; the pairing is generated from the Rust registry.
+  for (const m of window.matchAll(/\bsvc\s*\.\s*([a-z0-9_]+)\s*\(/g)) found.push(m[1]);
   return found;
 }
 
@@ -167,6 +178,55 @@ function calledIn(window) {
  */
 function devCasedIn(window) {
   return [...window.matchAll(/case\s+"([a-z0-9_]+)"/g)].map((m) => m[1]);
+}
+
+/** The migrated services, as the shell's own Rust table serialised them. */
+async function serviceFacts() {
+  const raw = await readFile(path.join(ROOT, SERVICES_JSON), "utf8");
+  const facts = JSON.parse(raw);
+  if (!Array.isArray(facts.services)) {
+    throw new Error(SERVICES_JSON + ": services is not a list");
+  }
+  return facts.services;
+}
+
+/** The registry's parameter tables, in the shape `paramsIn` returns. */
+function serviceParamsIn(services) {
+  const found = new Map();
+  for (const service of services) {
+    found.set(service.name, {
+      renameAll: "camelCase",
+      params: (service.params ?? []).map((p) => ({
+        name: p.name,
+        type: p.optional ? `Option<${p.rust}>` : p.rust,
+      })),
+    });
+  }
+  return found;
+}
+
+/** The parameters of both sets: the remaining Tauri commands and the registry. */
+function mergedParams(shell, services) {
+  const params = paramsIn(shell);
+  for (const [name, shape] of serviceParamsIn(services)) params.set(name, shape);
+  return params;
+}
+
+/**
+ * The facts artefact against the Rust table it was serialised from.
+ *
+ * The count is the declaration-count check Ksav's `tools/facts.mjs` keeps: it
+ * cannot see a renamed service, which is the Rust test's job, but it does catch
+ * a service added or removed without the artefact being re-blessed.
+ */
+function registryDrift(shell, services) {
+  const rows = [...shell.matchAll(/::SERVICE,/g)].length;
+  if (rows === services.length) return [];
+  return [
+    `the registry table names ${rows} services, ${SERVICES_JSON} has ${services.length} — ` +
+      `rewrite the artefact with GIRSA_BLESS=1 cargo test --lib ` +
+      `the_committed_services_are_this_crates_services, then regenerate the app's copy`,
+  ];
 }
 
 /**
@@ -294,6 +354,44 @@ function argsIn(window) {
     }
     sites.push({ name, keys: keysOf(arg.slice(1, end)) });
   }
+  for (const site of serviceSitesIn(window)) sites.push(site);
+  return sites;
+}
+
+/**
+ * The keys each `svc.name(…)` site passes, for the migrated set.
+ *
+ * The generated `svc` table has one typed constructor per registry service;
+ * reading its call sites here is what lets the same shape check cover both
+ * halves of the surface while the migration is in progress.
+ */
+function serviceSitesIn(window) {
+  const sites = [];
+  for (const m of window.matchAll(/\bsvc\s*\.\s*([a-z0-9_]+)\s*\(/g)) {
+    const name = m[1];
+    const open = m.index + m[0].length - 1;
+    let i = open + 1;
+    while (i < window.length && /\s/.test(window[i])) i++;
+    if (window[i] === ")") {
+      sites.push({ name, keys: [] });
+      continue;
+    }
+    if (window[i] !== "{") {
+      sites.push({ name, keys: null });
+      continue;
+    }
+    let level = 0;
+    let end = -1;
+    for (let j = i; j < window.length; j++) {
+      const ch = window[j];
+      if ("{([".includes(ch)) level++;
+      else if ("})]".includes(ch) && --level === 0) {
+        end = j;
+        break;
+      }
+    }
+    sites.push({ name, keys: end >= 0 ? keysOf(window.slice(i + 1, end)) : null });
+  }
   return sites;
 }
 
@@ -407,13 +505,21 @@ async function shellSources() {
   return { files: found, text: texts.join("\n") };
 }
 
-/** The four lists, once, from source text. */
-function surface(shell, window, declaredText = shell) {
+/** The lists, once, from source text and the registry's facts. */
+function surface(shell, window, declaredText = shell, services = []) {
+  const serviceNames = services.map((service) => service.name);
+  const declaredNames = declaredIn(declaredText);
+  const handlerNames = registeredIn(shell);
   return {
-    declared: declaredIn(declaredText),
-    registered: registeredIn(shell),
+    declared: [...declaredNames.filter((name) => name !== TRANSPORT), ...serviceNames],
+    registered: [...handlerNames.filter((name) => name !== TRANSPORT), ...serviceNames],
     called: calledIn(window),
     devCased: devCasedIn(window),
+    services: serviceNames,
+    transport: {
+      declared: declaredNames.includes(TRANSPORT),
+      registered: handlerNames.includes(TRANSPORT),
+    },
   };
 }
 
@@ -562,7 +668,7 @@ async function register() {
  * measured rather than believed: a body that names no `girsa_*` function is a
  * body that kept a decision.
  */
-function bodiesIn(shell) {
+function bodiesIn(shell, serviceNames = []) {
   const bodies = new Map();
   const declarations =
     /#\[tauri::command[^\]]*\]\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-z0-9_]+)/g;
@@ -577,6 +683,30 @@ function bodiesIn(shell) {
         if (depth === 0) {
           bodies.set(m[1], shell.slice(open, at + 1));
           break;
+        }
+      }
+    }
+  }
+  // A migrated command keeps its typed function but loses `#[tauri::command]`;
+  // its body is still the place that says whether it forwards to a girsa_*
+  // function or is declared plumbing. Read it by its name, from the same
+  // service list the registry carries.
+  const wanted = new Set(serviceNames);
+  if (wanted.size > 0) {
+    const plain = /(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+([a-z0-9_]+)\s*\(/g;
+    for (const m of shell.matchAll(plain)) {
+      if (!wanted.has(m[1]) || bodies.has(m[1])) continue;
+      const open = shell.indexOf("{", m.index + m[0].length);
+      if (open < 0) continue;
+      let depth = 0;
+      for (let at = open; at < shell.length; at++) {
+        if (shell[at] === "{") depth++;
+        else if (shell[at] === "}") {
+          depth--;
+          if (depth === 0) {
+            bodies.set(m[1], shell.slice(open, at + 1));
+            break;
+          }
         }
       }
     }
@@ -601,10 +731,14 @@ function forwardedBy(body) {
  *   unwatched;
  * - an `unwatched` row whose function has gained a test is red.
  */
-function adapterDrift(shell, tests, manifest) {
+function adapterDrift(shell, tests, manifest, services = []) {
   const problems = [];
-  const declared = declaredIn(shell);
-  const bodies = bodiesIn(shell);
+  const serviceNames = services.map((service) => service.name);
+  const declared = [
+    ...declaredIn(shell).filter((name) => name !== TRANSPORT),
+    ...serviceNames,
+  ];
+  const bodies = bodiesIn(shell, serviceNames);
   const plumbing = new Set(manifest.plumbing ?? []);
   const unwatched = new Set(manifest.unwatched ?? []);
   const forwarded = new Map();
@@ -652,17 +786,27 @@ function adapterDrift(shell, tests, manifest) {
 }
 
 /** The names, then the argument names — one report, one exit code. */
-function everything(shell, window, declaredText = shell) {
-  return [
-    ...drift(surface(shell, window, declaredText)),
-    ...shapeDrift(paramsIn(declaredText), argsIn(window)),
+function everything(shell, window, declaredText = shell, services = []) {
+  const problems = [
+    ...drift(surface(shell, window, declaredText, services)),
+    ...shapeDrift(mergedParams(shell, services), argsIn(window)),
+    ...registryDrift(shell, services),
   ];
+  const shellSurface = surface(shell, window, declaredText, services);
+  if (!shellSurface.transport.declared) {
+    problems.push(`${TRANSPORT}: the registry's one transport command is not declared`);
+  }
+  if (!shellSurface.transport.registered) {
+    problems.push(`${TRANSPORT}: the registry's one transport command is not registered`);
+  }
+  return problems;
 }
 
 function say(s, shapes) {
   const source = {
     declared: `${SHELL_DIR}/**/*.rs`,
-    registered: "tauri::generate_handler![]",
+    services: `${SERVICES_JSON}, ${SERVICES_TS}`,
+    registered: "tauri::generate_handler![] + SERVICES",
     called: WINDOW,
     "dev cases": `${WINDOW}, public/dev/ fixtures`,
   };
@@ -671,6 +815,7 @@ function say(s, shapes) {
   process.stdout.write(
     "the command surface\n" +
       row("declared", s.declared) +
+      row("services", s.services) +
       row("registered", s.registered) +
       row("called", s.called) +
       row("dev cases", s.devCased) +
@@ -689,7 +834,13 @@ function say(s, shapes) {
 async function where(name) {
   if (!NAME.test(name)) throw new Error(`--where takes a command name, not ${name}`);
   const sources = await shellSources();
-  const files = [sources.files, WINDOW, "app/src/main.ts"].flat();
+  const files = [
+    sources.files,
+    WINDOW,
+    SERVICES_JSON,
+    SERVICES_TS,
+    "app/src/main.ts",
+  ].flat();
   let found = 0;
   for (const rel of files) {
     let text;
@@ -710,10 +861,10 @@ async function where(name) {
 }
 
 /** Break each list in turn and demand the check report it. */
-async function selfTest(shell, window) {
+async function selfTest(shell, window, services) {
   const clean = [
-    ...everything(shell, window),
-    ...adapterDrift(shell, await testFiles(), await register()).problems,
+    ...everything(shell, window, shell, services),
+    ...adapterDrift(shell, await testFiles(), await register(), services).problems,
   ];
   // Each case names a real command and breaks one list in one direction, so a
   // failure here is the check being wrong about the tree it is standing in.
@@ -726,9 +877,9 @@ async function selfTest(shell, window) {
     ],
     [
       "a declaration nothing registers",
-      shell.replace(/\bsuspects,/, ""),
+      shell.replace(/\bcommands::settings::settings,\n/, ""),
       window,
-      "suspects: declared, never registered",
+      "settings: declared, never registered",
     ],
     [
       "a dev case left behind by a rename",
@@ -758,7 +909,7 @@ async function selfTest(shell, window) {
     [
       "a parameter the window never passes",
       shell,
-      window.replace(/call<Text>\("open_sefer", \{ slug \}\)/, 'call<Text>("open_sefer", {})'),
+      window.replace(/svc\.open_sefer\(\{ slug \}\)/, "svc.open_sefer({})"),
       "open_sefer: the shell needs `slug`",
     ],
     [
@@ -775,6 +926,48 @@ async function selfTest(shell, window) {
       `${shell}\n#[tauri::command]\nasync fn ghost_optional(seen: Option<String>) {}\n`,
       `${window}\nexport async function ghostOptional(): Promise<void> {\n  return call<void>("ghost_optional");\n}\n`,
       "!ghost_optional: the shell needs",
+    ],
+  ];
+  // The registry half, with the same two rules the Tauri declarations are held
+  // to: a service the window never calls is drift, and an argument key that
+  // does not match the registry's own table is drift. The shell text stays the
+  // real one so the transport and the registry table are still present.
+  const ghost = {
+    name: "ghost_service",
+    family: "ghost",
+    params: [{ name: "slug", optional: false, rust: "String" }],
+  };
+  const withRows = (rows) =>
+    "#[tauri::command(async)]\n" +
+    "fn girsa_call(shared: tauri::State<'_, Shared>, name: String, input: String) " +
+    "-> Result<String, String> { services::call(&name, shared, &input) }\n" +
+    "fn build() { .invoke_handler(tauri::generate_handler![girsa_call,]) }\n" +
+    "pub(crate) const SERVICES: &[Service] = &[\n" +
+    rows.map((row) => `    ${row},`).join("\n") +
+    "\n];\n";
+  const ghostRow = "crate::commands::ghost::ghost_service::SERVICE";
+  const serviceCases = [
+    [
+      "a registry service the window never calls",
+      withRows([ghostRow]),
+      "",
+      [ghost],
+      "ghost_service: declared, never called",
+    ],
+    [
+      "a registry key the window does not pass",
+      withRows([ghostRow]),
+      "export async function ghostSvc(): Promise<void> {\n" +
+        "  return call<void>(svc.ghost_service({}));\n}\n",
+      [ghost],
+      "ghost_service: the shell needs `slug`",
+    ],
+    [
+      "a service table that disagrees with the facts artefact",
+      withRows([]),
+      "",
+      [ghost],
+      "the registry table names 0 services",
     ],
   ];
   // The debt register, which is a different rule over different inputs and so is
@@ -863,7 +1056,7 @@ async function selfTest(shell, window) {
 
   let escaped = 0;
   for (const [what, rs, ts, expected] of cases) {
-    const got = everything(rs, ts);
+    const got = everything(rs, ts, rs, services);
     const caught = expected.startsWith("!")
       ? !got.some((line) => line.startsWith(expected.slice(1)))
       : got.some((line) => line.startsWith(expected));
@@ -898,7 +1091,19 @@ async function selfTest(shell, window) {
       }\n`,
     );
   }
-  const all = cases.length + debtCases.length + adapterCases.length;
+  for (const [what, rs, ts, svcs, expected] of serviceCases) {
+    const got = everything(rs, ts, rs, svcs);
+    const caught = expected.startsWith("!")
+      ? !got.some((line) => line.startsWith(expected.slice(1)))
+      : got.some((line) => line.startsWith(expected));
+    if (!caught) escaped++;
+    process.stdout.write(
+      `${caught ? "caught " : "ESCAPED"}  ${what}\n   wanted: ${expected}\n   got:    ${
+        got.length ? got.join(" | ") : "(nothing)"
+      }\n`,
+    );
+  }
+  const all = cases.length + serviceCases.length + debtCases.length + adapterCases.length;
   process.stdout.write(
     `\nself-test: ${all - escaped}/${all} caught; the unbroken tree reports ${
       clean.length ? `${clean.length} problem(s)` : "no drift"
@@ -907,14 +1112,16 @@ async function selfTest(shell, window) {
   return escaped === 0 && clean.length === 0;
 }
 
-const [sources, window] = await Promise.all([
+const [sources, window, services] = await Promise.all([
   shellSources(),
   readFile(path.join(ROOT, WINDOW), "utf8"),
+  serviceFacts(),
 ]);
 const shell = sources.text;
+const serviceNames = services.map((service) => service.name);
 
 if (process.argv.includes("--self-test")) {
-  process.exit((await selfTest(shell, window)) ? 0 : 1);
+  process.exit((await selfTest(shell, window, services)) ? 0 : 1);
 }
 
 // The register, printed rather than written: the tool owns the rule, the file is
@@ -922,9 +1129,9 @@ if (process.argv.includes("--self-test")) {
 // can be silenced by a command line rather than by a test.
 if (process.argv.includes("--register")) {
   const tests = await testFiles();
-  const declared = surface(shell, window).declared;
+  const declared = surface(shell, window, shell, services).declared;
   const unfenced = unfencedIn(declared, tests);
-  const bodies = bodiesIn(shell);
+  const bodies = bodiesIn(shell, serviceNames);
   const plumbing = [...new Set(declared)]
     .filter((name) => forwardedBy(bodies.get(name) ?? "").length === 0)
     .sort();
@@ -969,13 +1176,13 @@ if (at >= 0) {
   process.exit((await where(process.argv[at + 1])) ? 0 : 1);
 }
 
-const s = surface(shell, window);
+const s = surface(shell, window, shell, services);
 const tests = await testFiles();
 const manifest = await register();
 const debt = debtDrift(s.declared, tests, manifest.unfenced ?? []);
-const adapter = adapterDrift(shell, tests, manifest);
-const problems = [...everything(shell, window), ...debt, ...adapter.problems];
-const shapes = shapesSeen(paramsIn(shell), argsIn(window));
+const adapter = adapterDrift(shell, tests, manifest, services);
+const problems = [...everything(shell, window, shell, services), ...debt, ...adapter.problems];
+const shapes = shapesSeen(mergedParams(shell, services), argsIn(window));
 shapes.unfenced = unfencedIn(s.declared, tests).length;
 shapes.plumbing = adapter.plumbingCount;
 shapes.forwarded = adapter.forwarded.size;

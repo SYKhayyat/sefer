@@ -11,13 +11,20 @@ use girsa_corpus::segment::SegmentId;
 
 use crate::{Shared, State};
 
+service! {
+    fix_service, "fix", "corrections",
+    call: fix,
+    required { at: String, from_char: usize, to_char: usize, now: String, kind: String }
+    optional { note: String }
+    order { at, from_char, to_char, now, kind, note }
+}
+
 /// Correct a typo from where you are reading (spec.md §7.5).
 ///
 /// The offsets are the ones the pane reports for a highlight — the same call
 /// Ctrl+C makes — so there is nothing for the reader to look up and nothing to
 /// navigate to. What comes back is the one line, redrawn, so the window does
 /// not rebuild the sefer around them while they are reading it.
-#[tauri::command(async)]
 pub(crate) fn fix(
     shared: tauri::State<'_, Shared>,
     at: String,
@@ -74,8 +81,15 @@ pub(crate) fn fix(
     })
 }
 
+service! {
+    unfix_service, "unfix", "corrections",
+    call: unfix,
+    required { at: String, patch: String }
+    optional { }
+    order { at, patch }
+}
+
 /// Take a correction back.
-#[tauri::command(async)]
 pub(crate) fn unfix(
     shared: tauri::State<'_, Shared>,
     at: String,
@@ -117,12 +131,19 @@ pub(crate) fn unfix(
     })
 }
 
+service! {
+    set_showing_service, "set_showing", "corrections",
+    call: set_showing,
+    required { showing: String }
+    optional { }
+    order { showing }
+}
+
 /// *Show as printed / show corrected* (spec.md §7.1).
 ///
 /// Three states rather than two, because a scanning error and an emendation are
 /// different claims — see [`girsa_fix::Showing`]. Everything open is re-read,
 /// which the window does by drawing again.
-#[tauri::command(async)]
 pub(crate) fn set_showing(shared: tauri::State<'_, Shared>, showing: String) -> Result<(), String> {
     let showing = girsa_fix::Showing::named(&showing)
         .ok_or_else(|| refuse(Code::NoSuch, format!("no such setting: {showing}")))?;
@@ -134,7 +155,14 @@ pub(crate) fn set_showing(shared: tauri::State<'_, Shared>, showing: String) -> 
     Ok(())
 }
 
-#[tauri::command(async)]
+service! {
+    fixes_service, "fixes", "corrections",
+    call: fixes,
+    required { }
+    optional { slug: String }
+    order { slug }
+}
+
 pub(crate) fn fixes(
     shared: tauri::State<'_, Shared>,
     slug: Option<String>,
