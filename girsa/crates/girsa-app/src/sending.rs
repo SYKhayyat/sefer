@@ -1717,7 +1717,6 @@ mod tests {
     #[test]
     fn a_selection_copied_from_a_branch_work_carries_the_printed_citation() {
         use girsa_corpus::import::{Segment, SegmentKind};
-        use girsa_corpus::segment::Ordinal;
 
         let dir = std::env::temp_dir().join(format!("girsa-sending-tur-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
