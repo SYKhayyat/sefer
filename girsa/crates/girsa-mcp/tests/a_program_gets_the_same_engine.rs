@@ -721,6 +721,42 @@ fn a_link_that_only_says_connected_somehow_says_so_on_the_row() {
 }
 
 #[test]
+fn the_commentary_pinned_first_for_a_sefer_comes_first_for_a_program_too() {
+    // D4. The pin is a preference in the reader's own layer, and the window's
+    // panel already moves that sefer to the front. A program asking `links`
+    // about the same line is owed the same order — and the same list, since a
+    // pin changes order and never inclusion.
+    let personal = std::env::temp_dir().join(format!("girsa-mcp-pinned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&personal);
+    std::fs::create_dir_all(&personal).expect("a personal layer");
+    let mut pins = girsa_app::pinned::Pinned::default();
+    pins.of.insert(
+        "mishnah-berakhot".into(),
+        "bartenura-on-mishnah-berakhot".into(),
+    );
+    pins.save(&personal).expect("the pin is written");
+    let mut server = Server::open(shelf().root(), &personal, shelf().index())
+        .expect("the server opens over a personal layer with a pin in it");
+    handshake(&mut server);
+    let here = at("mishnah-berakhot", &["1", "1"]);
+    let answer = tool(&mut server, "links", json!({"id": here}));
+    assert_eq!(answer["pinned"], json!("bartenura-on-mishnah-berakhot"));
+    assert_eq!(answer["pinned_read"], json!(true));
+    let rows = answer["links"].as_array().expect("links");
+    assert!(!rows.is_empty());
+    assert_eq!(
+        rows[0]["sefer"],
+        json!("bartenura-on-mishnah-berakhot"),
+        "the pinned commentary is first for the program as it is for the reader"
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row["sefer"] == json!("rambam-on-mishnah-berakhot")),
+        "the other commentary on this line is still listed"
+    );
+}
+
+#[test]
 fn the_semantic_lane_is_its_own_tool_and_discloses_its_coverage() {
     // BUILDER.md W30's sibling clause: *the MCP surface must refuse and disclose
     // partial coverage exactly as the UI does.* An agent is the caller least able

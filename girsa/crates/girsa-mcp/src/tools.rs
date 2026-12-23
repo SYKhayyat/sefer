@@ -396,7 +396,10 @@ pub fn catalogue(writable: bool) -> Value {
     `mishnah`, `tosefta`, `talmud`, `midrash`, `halacha`, `responsa`, `kabbalah`, \
     `chasidut`, `machshava`, `mussar`, `siddur`, `other`), and `classes` groups the \
     whole answer that way — each class with its count and the sefarim inside it with \
-    theirs — before `limit` cuts the rows.",
+    theirs — before `limit` cuts the rows. `pinned` is the commentary you pinned \
+    first for this base sefer, if any: its rows come first here as they do in the \
+    window, because the pin is a preference in your own layer and changes order, \
+    never inclusion.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1559,7 +1562,23 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         .sefer(id.work())
         .map_err(|e| format!("{} will not open: {e}", id.work()))?;
     let at = sefer.standing(&id);
-    let touching = girsa_app::links::touching(&server.shelf, server.shelf.repairs(), &at);
+    let mut touching = girsa_app::links::touching(&server.shelf, server.shelf.repairs(), &at);
+    // The commentary the reader pinned first for this base sefer comes first
+    // here too (D4). The pin is a preference in their own layer
+    // (`personal/pinned.json`), and a program asking the same engine is
+    // entitled to the order the window shows — it changes order and never
+    // inclusion, so a row the lens or the corpus dropped is not brought back.
+    let (pinned, why) = girsa_app::pinned::Pinned::load(&server.personal);
+    if let Some(said) = &why {
+        eprintln!("{said}");
+    }
+    let first = pinned
+        .at(id.work())
+        .filter(|work| server.shelf.work(work).is_some())
+        .map(str::to_string);
+    touching.links = girsa_app::pinned::pinned_first(&pinned, id.work(), touching.links, |link| {
+        first.as_deref() == Some(link.work.as_str())
+    });
     let shown: Vec<Value> = touching
         .links
         .iter()
@@ -1624,6 +1643,10 @@ fn links(server: &Server, args: &Value) -> Result<Value, String> {
         "total": touching.links.len(),
         "showing": shown.len(),
         "not_shown": touching.links.len().saturating_sub(shown.len()),
+        // The commentary pinned first for this base sefer, if any (D4): the
+        // same name the window's star lights, and the row it moved to the top.
+        "pinned": first,
+        "pinned_read": why.is_none(),
         // D2, E3: what kinds of sefer speak on this line and who inside each
         // class — counted over every row, not only the ones `limit` let
         // through, so a capped list still says what the whole panel holds. The
