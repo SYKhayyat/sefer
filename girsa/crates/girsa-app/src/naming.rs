@@ -53,6 +53,25 @@ use girsa_corpus::standing::Moved;
 use crate::session::Language;
 use crate::shelf::Shelf;
 
+/// What to call a work, in the language the window is in, falling back to its
+/// slug.
+///
+/// The rule [`Naming::named`] applies to a place, for a caller that has a work
+/// slug and no segment id: a folder's whole-sefer member, a citation's near
+/// miss, the lane's embedding progress. One function, so those three cannot
+/// answer *which of a sefer's two names* differently.
+#[must_use]
+pub fn work_title(shelf: &Shelf, slug: &str, language: Language) -> String {
+    shelf.work(slug).map_or_else(
+        || slug.to_string(),
+        |work| {
+            language
+                .work_title(&work.he_title, &work.en_title, slug)
+                .to_string()
+        },
+    )
+}
+
 /// A segment, named and placed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Naming {
@@ -94,16 +113,13 @@ impl Naming {
         address: Option<String>,
     ) -> Self {
         let slug = id.work();
-        let title = titles.map_or_else(String::new, |(he, en)| {
-            language.title_of(he, en).trim().to_string()
-        });
+        let title = titles.map_or_else(
+            || slug.to_string(),
+            |(he, en)| language.work_title(he, en, slug).to_string(),
+        );
         Self {
             work: slug.to_string(),
-            title: if title.is_empty() {
-                slug.to_string()
-            } else {
-                title
-            },
+            title,
             address: address.unwrap_or_else(|| id.address()),
             written: when.written(),
             era: when.era.map(|era| era.he().to_string()),

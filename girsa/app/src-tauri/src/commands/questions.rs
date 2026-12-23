@@ -190,17 +190,7 @@ pub(crate) fn folders(shared: tauri::State<'_, Shared>) -> Result<Vec<FolderRow>
                         // The language the window is in, by the same rule the
                         // place rows above use — a member that is a whole sefer
                         // was still printed in Hebrew inside an English window.
-                        said: shelf.work(slug).map_or_else(
-                            || slug.clone(),
-                            |work| {
-                                let said = language.title_of(&work.he_title, &work.en_title).trim();
-                                if said.is_empty() {
-                                    slug.clone()
-                                } else {
-                                    said.to_string()
-                                }
-                            },
-                        ),
+                        said: girsa_app::naming::work_title(&shelf, slug, language),
                         work: Some(slug.clone()),
                         at: None,
                     },

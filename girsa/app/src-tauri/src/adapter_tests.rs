@@ -1751,6 +1751,133 @@ fn the_lane_embed_job_runs_on_its_own_thread_and_stops_when_told() {
 }
 
 #[test]
+fn the_embedding_job_names_its_sefer_in_the_window_language() {
+    use tauri::Manager;
+
+    let personal = fresh_personal("lane-embed-language");
+    let mut state = fixture_state(&personal, false);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let adjacency = {
+        let shelf = state.shelf().expect("a fixture shelf");
+        let lane = girsa_lane::Lane::with(
+            &personal,
+            Arc::new(SlowEmbedder {
+                calls: Arc::clone(&calls),
+                delay: std::time::Duration::from_millis(1),
+            }),
+        );
+        let root = shelf.root().to_path_buf();
+        let mut adjacency = girsa_nearby::Adjacency::with(&root, lane, &shelf);
+        // One sefer, so the one batch's event names the one sefer.
+        adjacency
+            .choose(
+                girsa_lane::Chosen::nothing().with_work("bavli/berakhot"),
+                &shelf,
+            )
+            .expect("the selection saves");
+        adjacency
+    };
+    state.lane = Some(Arc::new(std::sync::RwLock::new(adjacency)));
+    let heard: Arc<std::sync::Mutex<Vec<(String, girsa_app::view::LaneProgress)>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&heard);
+    state.lane_events = Some(Arc::new(move |event, progress| {
+        sink.lock()
+            .expect("the recorder is not poisoned")
+            .push((event.to_string(), progress));
+    }));
+
+    let app = app(state);
+    let shared = app.state::<Shared>().clone();
+    crate::commands::settings::set_language(shared.clone(), girsa_app::session::Language::English)
+        .expect("english is a language");
+    crate::commands::lane::lane_embed(shared.clone()).expect("the job starts");
+    let working = {
+        let state = shared.lock().expect("the state is not poisoned");
+        Arc::clone(&state.working)
+    };
+    let waited = std::time::Instant::now();
+    while working.load(Ordering::SeqCst) && waited.elapsed() < std::time::Duration::from_secs(5) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(
+        !working.load(Ordering::SeqCst),
+        "the job thread never let go of the claim"
+    );
+    let events = heard.lock().expect("the recorder is not poisoned");
+    let embedded = events
+        .iter()
+        .find(|(event, progress)| event == "lane-embed" && progress.doing == "embed")
+        .expect("the job never reported a batch");
+    assert_eq!(
+        embedded.1.what, "Berakhot",
+        "the embedding job named its sefer in Hebrew inside an English window"
+    );
+}
+
+#[test]
+fn a_citation_near_miss_names_the_sefer_in_the_window_language() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("landing-language", false);
+    let shared = built.state::<Shared>().clone();
+    let landing = girsa_search::citation::Landing {
+        typed: "Berakhot 99a".to_string(),
+        resolution: girsa_ref::resolve::Resolution::Unresolved,
+        places: Vec::new(),
+        near: vec![girsa_search::citation::NearMiss::AddressNotThere {
+            reference: "girsa:bavli/berakhot/99a:1".parse().expect("a ref"),
+            work: "bavli/berakhot".to_string(),
+        }],
+        more_spellings: 0,
+        bare: false,
+    };
+    let state = shared.lock().expect("the state");
+    let shelf = state.shelf().expect("the fixture shelf");
+    let english = crate::commands::search::landing_row(
+        &landing,
+        Some(&*shelf),
+        girsa_app::session::Language::English,
+        girsa_cite::CiteStyle::HebrewFull,
+    );
+    let english = serde_json::to_value(&english).expect("the row serializes");
+    assert_eq!(
+        english["near"][0]["work"],
+        serde_json::json!("Berakhot"),
+        "a near miss was named in Hebrew inside an English window: {english}"
+    );
+    let hebrew = crate::commands::search::landing_row(
+        &landing,
+        Some(&*shelf),
+        girsa_app::session::Language::Hebrew,
+        girsa_cite::CiteStyle::HebrewFull,
+    );
+    let hebrew = serde_json::to_value(&hebrew).expect("the row serializes");
+    assert_eq!(hebrew["near"][0]["work"], serde_json::json!("ברכות"));
+}
+
+#[test]
+fn the_lane_names_its_seforim_in_the_window_language() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("lane-titles-language", false);
+    let shared = built.state::<Shared>().clone();
+    let state = shared.lock().expect("the state");
+    let shelf = state.shelf().expect("the fixture shelf");
+    let slugs = vec!["bavli/berakhot".to_string(), "no/such/sefer".to_string()];
+    let english =
+        crate::commands::lane::lane_titles(&shelf, &slugs, girsa_app::session::Language::English);
+    assert_eq!(english["bavli/berakhot"], "Berakhot");
+    assert_eq!(
+        english["no/such/sefer"], "no/such/sefer",
+        "a sefer the shelf does not have is still named by its slug"
+    );
+    let hebrew =
+        crate::commands::lane::lane_titles(&shelf, &slugs, girsa_app::session::Language::Hebrew);
+    assert_eq!(hebrew["bavli/berakhot"], "ברכות");
+}
+
+#[test]
 fn a_search_and_the_lane_status_answer_while_the_embedding_job_is_inside_the_model() {
     use tauri::Manager;
 

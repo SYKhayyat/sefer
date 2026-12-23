@@ -386,6 +386,24 @@ impl Language {
         }
     }
 
+    /// Which of a sefer's two titles to print, falling back to its slug.
+    ///
+    /// [`Language::title_of`]'s rule and one step past it: a work the corpus
+    /// gave no name, or a blank one, is at least known by its slug — never by
+    /// nothing, because a row with no name on it is a row a reader cannot act
+    /// on. The one rule, asked wherever a work is named for the window and
+    /// there is no segment id to hand: a folder's whole-sefer member, a
+    /// citation's near miss, the lane's embedding progress.
+    #[must_use]
+    pub fn work_title<'a>(self, he: &'a str, en: &'a str, slug: &'a str) -> &'a str {
+        let said = self.title_of(he, en).trim();
+        if said.is_empty() {
+            slug
+        } else {
+            said
+        }
+    }
+
     /// What the document's `lang` and `dir` should be.
     #[must_use]
     pub const fn tag(self) -> &'static str {
@@ -985,7 +1003,21 @@ mod tests {
         // The corpus has works with one title and not the other. A row with no
         // name on it is worse than a row named in the wrong language.
         assert_eq!(Language::English.title_of("ברכות", ""), "ברכות");
+        assert_eq!(
+            Language::English.work_title("ברכות", "   ", "bavli/berakhot"),
+            "ברכות"
+        );
         assert_eq!(Language::Hebrew.title_of("   ", "Berakhot"), "Berakhot");
+        // And with no name in either language the slug is the name, in the
+        // language the window is in like every other title.
+        assert_eq!(
+            Language::English.work_title("ברכות", "Berakhot", "bavli/berakhot"),
+            "Berakhot"
+        );
+        assert_eq!(
+            Language::Hebrew.work_title("", "", "bavli/berakhot"),
+            "bavli/berakhot"
+        );
     }
 
     #[test]

@@ -560,7 +560,8 @@ pub(crate) fn find(
                 // The place the words also name, offered above the hits and
                 // taken by nothing — the resolver was the best thing in this
                 // engine and it was behind a sigil nothing taught.
-                landing: landing.map(|landing| landing_row(&landing, shelf.as_deref(), style)),
+                landing: landing
+                    .map(|landing| landing_row(&landing, shelf.as_deref(), language, style)),
                 picked: pick.as_str(),
                 semantic,
                 fell_back,
@@ -581,7 +582,7 @@ pub(crate) fn find(
             unpriced: Vec::new(),
             instrument: None,
             refused: None,
-            landing: Some(landing_row(&landing, shelf.as_deref(), style)),
+            landing: Some(landing_row(&landing, shelf.as_deref(), language, style)),
             picked: pick.as_str(),
             semantic,
             fell_back,
@@ -692,9 +693,10 @@ impl FoundPage {
 /// One function, because it is built in two places now — the Citation mode's
 /// whole answer, and the offer that sits above an ordinary word search — and two
 /// copies would be two ideas of what a place looks like.
-fn landing_row(
+pub(crate) fn landing_row(
     landing: &girsa_search::citation::Landing,
     shelf: Option<&Shelf>,
+    language: girsa_app::session::Language,
     style: girsa_cite::CiteStyle,
 ) -> LandingRow {
     // **A place, not an id.** The panel printed `girsa:bavli/shabbat/31a` three
@@ -733,10 +735,14 @@ fn landing_row(
         .collect();
     // A sefer by the name on its spine where the shelf has one, and by its
     // slug where it does not — which is every sefer that is not on the shelf.
+    // **In the language the window is in**, by the one rule every caller of a
+    // work's name uses: these rows were printed in Hebrew inside an English
+    // window while the search results beside them were in English.
     let called = |slug: &str| {
-        shelf
-            .and_then(|shelf| shelf.work(slug))
-            .map_or_else(|| slug.to_string(), |work| work.he_title.clone())
+        shelf.map_or_else(
+            || slug.to_string(),
+            |shelf| girsa_app::naming::work_title(shelf, slug, language),
+        )
     };
     LandingRow {
         typed: landing.typed.clone(),

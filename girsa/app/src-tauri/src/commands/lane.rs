@@ -54,6 +54,28 @@ fn claim_the_job(shared: &tauri::State<'_, Shared>) -> Result<Working, String> {
 const BRING_EVENT: &str = "lane-bring";
 const EMBED_EVENT: &str = "lane-embed";
 
+/// What to call each sefer in the lane, by its slug, in the language the
+/// window is in.
+///
+/// The embedding job runs on its own thread and names the sefer it is working
+/// on in its progress events; a reader with the window in English was being
+/// told the Hebrew title there and the English one everywhere else.
+pub(crate) fn lane_titles(
+    shelf: &girsa_app::shelf::Shelf,
+    slugs: &[String],
+    language: girsa_app::session::Language,
+) -> HashMap<String, String> {
+    slugs
+        .iter()
+        .map(|slug| {
+            (
+                slug.clone(),
+                girsa_app::naming::work_title(shelf, slug, language),
+            )
+        })
+        .collect()
+}
+
 fn lane_row(state: &State) -> Result<LaneRow, String> {
     let lane = state
         .lane
@@ -80,16 +102,26 @@ fn lane_row(state: &State) -> Result<LaneRow, String> {
         model: settings.model.as_ref().map(|dir| dir.display().to_string()),
         may_fetch: settings.may_fetch,
         everything: lane.lane().chosen().is_everything(),
-        chosen: coverage
-            .chosen
-            .iter()
-            .map(|covered| CoveredRow {
-                slug: covered.slug.clone(),
-                title: covered.title.clone(),
-                wanted: covered.wanted,
-                embedded: covered.embedded,
-            })
-            .collect(),
+        chosen: {
+            // The coverage rows are named here rather than printed as the lane
+            // stored them: `girsa-nearby` has no session to ask which language
+            // the window is in, so its own title is the Hebrew one.
+            let language = state.session.language;
+            let shelf = state.shelf().ok();
+            coverage
+                .chosen
+                .iter()
+                .map(|covered| CoveredRow {
+                    slug: covered.slug.clone(),
+                    title: shelf.as_deref().map_or_else(
+                        || covered.slug.clone(),
+                        |shelf| girsa_app::naming::work_title(shelf, &covered.slug, language),
+                    ),
+                    wanted: covered.wanted,
+                    embedded: covered.embedded,
+                })
+                .collect()
+        },
         outside: coverage.outside.len(),
         other_model: coverage.other_model.clone(),
         offer: ModelOffer {
@@ -430,17 +462,7 @@ pub(crate) fn lane_embed(shared: tauri::State<'_, Shared>) -> Result<(), String>
             ));
         }
         let slugs = girsa_nearby::adjacent::in_the_lane(&shelf, held.lane().chosen());
-        let titles: HashMap<String, String> = slugs
-            .iter()
-            .map(|slug| {
-                (
-                    slug.clone(),
-                    shelf
-                        .work(slug)
-                        .map_or_else(|| slug.clone(), |work| work.he_title.clone()),
-                )
-            })
-            .collect();
+        let titles = lane_titles(&shelf, &slugs, state.session.language);
         (
             held.for_thread(),
             shelf.root().to_path_buf(),
