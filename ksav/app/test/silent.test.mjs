@@ -137,7 +137,13 @@ function silentCatches() {
  * dismissal, and telling `AbortError` from a refusal turned them into catches
  * that say what went wrong. A catch that rethrows is not silent.
  */
-const TOTAL = 52;
+// 60 after the merge step 2 session store (merge-session): `settingsipc.ts`
+// added eight catches that answer a default — a browser storage that cannot be
+// read, written or quarantined, a blob that will not parse, a save or ribbon
+// the shell did not answer, and the legacy-key write that has nowhere to
+// report. Five of the eight carried the reason in prose but no `silent:`
+// marker; each now says why silence is the honest answer where the catch is.
+const TOTAL = 60;
 
 export async function run() {
   const silent = silentCatches();

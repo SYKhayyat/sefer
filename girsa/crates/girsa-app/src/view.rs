@@ -973,7 +973,7 @@ pub struct ProofPage {
 
 /// One generated credit line on a book's page. The label key is the window's;
 /// the value is the record's own words.
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct CreditRow {
     /// `source`, `edition`, `provenance`, `license`.
     pub of: &'static str,

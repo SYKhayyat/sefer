@@ -120,6 +120,14 @@ const INVENTORY = {
   // `adoptDictionary`), so there is nothing left for this call site to report.
   "src/spell.ts:write": "guarded; the supplied callback reports its own failure through setStatus",
 
+  // --- added by the one session store (merge-session) ------------------------
+  // `saveSnapshot` returns a promise whose `then`/`catch`/`finally` chain is
+  // written right below the call and reports a failed save through `failed()`.
+  "src/settings.ts:saveSnapshot": "guarded; the chain beside it catches and reports a failed save",
+  // The boot snapshot: the catch below logs the failure and boots anyway, which
+  // is why the app still opens on the defaults.
+  "src/start.ts:bootSettings": "guarded; its own catch reports the failure and still imports main",
+
   // --- no promise at all ------------------------------------------------------
   // These return a number, a boolean, or nothing. `void f()` on a value that is
   // not a promise discards nothing that can reject, and wrapping one would be

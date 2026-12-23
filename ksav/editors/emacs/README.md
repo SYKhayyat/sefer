@@ -66,6 +66,7 @@ That is the whole install. `.ksav` files now open in `ksav-mode`:
 | `C-c C-n` | start a new document from one of the engine's templates |
 | `C-c C-r` | show where the line at point printed on the page |
 | `C-c C-k` | stop the engine |
+| `C-c C-,` | show the writer's preferences as the engine has them (`settings`) |
 
 **Writing**
 

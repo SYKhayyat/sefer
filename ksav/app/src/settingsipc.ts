@@ -61,6 +61,7 @@ function readStored(): string | null {
   try {
     return localStorage.getItem(SETTINGS_KEY);
   } catch {
+    /* silent: a storage that cannot be read reads as no preference saved */
     return null;
   }
 }
@@ -86,6 +87,7 @@ function quarantine(raw: string): string | null {
     localStorage.removeItem(SETTINGS_KEY);
     return "localStorage " + UNREADABLE_KEY;
   } catch {
+    /* silent: a storage that cannot write leaves the original blob where it was */
     return null;
   }
 }
@@ -203,7 +205,7 @@ function bootFromFixture(legacy: string | null): SettingsBoot {
       });
     }
   } catch {
-    /* fall through to the failure answer below */
+    /* silent: a blob that will not parse falls through to the failure answer below */
   }
   return {
     settings: fixture.settings,
@@ -275,6 +277,7 @@ export async function saveSnapshot(
       ? (next as Record<string, unknown>)
       : null;
   } catch {
+    /* silent: a save that did not answer leaves the live setting unchanged */
     return null;
   }
 }
@@ -289,6 +292,7 @@ export async function readRibbonFile(text: string): Promise<unknown | null> {
     const answer = parseService(body);
     return answer.ribbon ?? null;
   } catch {
+    /* silent: an unreadable ribbon validates to nothing; the caller keeps its own */
     return null;
   }
 }

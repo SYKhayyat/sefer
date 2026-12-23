@@ -139,6 +139,7 @@ wrong exactly when a Hebrew paragraph happens to begin with a command name."
     (define-key map (kbd "C-c C-w") #'ksav-correct-word)
     (define-key map (kbd "C-c C-r") #'ksav-reveal)
     (define-key map (kbd "C-c C-k") #'ksav-stop)
+    (define-key map (kbd "C-c C-,") #'ksav-settings)
     ;; The library beside Ksav.
     (define-key map (kbd "C-c C-g i") #'ksav-inbox)
     (define-key map (kbd "C-c C-g y") #'ksav-yank-source)

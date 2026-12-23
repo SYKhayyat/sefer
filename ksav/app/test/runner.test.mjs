@@ -336,8 +336,13 @@ export function nothingIsCopiedBackIn() {
   //   - `mutants.mjs` **writes** a deliberate bug into an engine `.rs` file,
   //     runs a fence, and restores the file. It reads no value out of the Rust;
   //     the mutant must make a check red, or the mutant run fails.
+  //   - `ribbonlayout.test.mjs` asks one yes/no question of the shared
+  //     `sefer-crates/crates/ksav-settings` source: does the ribbon reader live
+  //     there (`pub fn read_ribbon_file`) rather than in TypeScript. It reads no
+  //     value out of the Rust and nothing it reads reaches the bundle; the
+  //     TypeScript half is asserted on the line beside it.
   {
-    const allowed = ["facts.mjs", "docfacts.mjs", "wire.test.mjs", "skips.test.mjs", "openlink.test.mjs", "mutants.mjs"];
+    const allowed = ["facts.mjs", "docfacts.mjs", "wire.test.mjs", "skips.test.mjs", "openlink.test.mjs", "mutants.mjs", "ribbonlayout.test.mjs"];
     const guilty = files
       .filter(([f]) => !allowed.includes(path.basename(f)))
       .filter(([, s]) => /\.rs"|\.rs'|\.rs`/.test(s))

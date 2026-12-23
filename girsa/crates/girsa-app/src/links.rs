@@ -893,6 +893,7 @@ mod tests {
             work: "rambam/berakhot".into(),
             he_title: "רמב\"ם".into(),
             en_title: "Rambam".into(),
+            class: "other",
             address: String::new(),
             span: None,
             gone: false,

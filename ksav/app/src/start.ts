@@ -16,6 +16,8 @@ void bootSettings()
   .catch((e: unknown) => {
     console.error("could not read the writer's settings:", e);
   })
-  .finally(() => {
-    void import("./main");
-  });
+  .finally(() =>
+    import("./main").catch((e: unknown) => {
+      console.error("could not start the window:", e);
+    }),
+  );

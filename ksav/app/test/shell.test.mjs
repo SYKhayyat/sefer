@@ -300,7 +300,11 @@ export async function run() {
     check(
       "both halves export the same thing",
       Object.keys(realHost).sort(),
-      ["createEngineWorker"],
+      // `releaseEngineWorker` joined in the merge step 2 session store: the
+      // settings boot asks the wasm module one question before `main`, and the
+      // host caches that worker so the backend adopts it instead of loading
+      // the 23 MB module a second time; a terminated worker is let go by name.
+      ["createEngineWorker", "releaseEngineWorker"],
     );
     const config = await readFile(path.resolve(SRC, "..", "vite.config.ts"), "utf8");
     ok("and the alias is still wired", config.includes("wasm-worker-host"));

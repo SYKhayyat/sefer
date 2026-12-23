@@ -381,6 +381,22 @@ browser's editor uses the same `scan' service for asynchronous work, while
 CodeMirror-only decoration paths remain synchronous in TypeScript."
   (ksav-call "scan" `((text . ,text))))
 
+(defun ksav-settings ()
+  "Show the writer's preferences as the engine has them.
+
+Asks the `settings' service for its boot snapshot: the defaults, migrations and
+the one clamp live in `ksav-settings', so what is shown here is what the window
+would be handed, rules and read report included."
+  (interactive)
+  (let ((answer (ksav-ask "settings" '((op . "boot")))))
+    (with-current-buffer (get-buffer-create "*ksav settings*")
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (pp answer)
+        (goto-char (point-min)))
+      (special-mode)
+      (display-buffer (current-buffer)))))
+
 (defun ksav--utf16-positions (text)
   "A function from a UTF-16 offset in TEXT to its buffer position.
 

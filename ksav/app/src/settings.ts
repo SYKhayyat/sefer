@@ -573,8 +573,8 @@ export interface Settings {
    * both are here now with those values as their defaults. `Writer::sane` in
    * `ksav-settings` clamps them once, before the boot snapshot reaches this view.
    */
-  maxSnapshots?: number;
-  maxHistoryMB?: number;
+  maxSnapshots: number;
+  maxHistoryMB: number;
   autosaveFile?: boolean; // write back to the bound file on a timer, not only on Ctrl+S
   /**
    * Take a snapshot on a timer, or leave the history to the writer's own hand.
@@ -648,7 +648,7 @@ export interface Settings {
   // multiple of what the platform delivered. 1 is native — what every desktop
   // app does — and anything else is the writer's answer to the touchpad this
   // machine really has. See `scrollpolicy.ts`.
-  scrollSpeed?: number;
+  scrollSpeed: number;
   // Dim everything but the paragraph being written, and keep the caret line
   // vertically centred.
   focusMode?: boolean;
