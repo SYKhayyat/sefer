@@ -111,6 +111,39 @@ export async function run() {
   check("folding a heading keeps every following section until the next heading", foldedRows(above, 2, 4, new Set(["above:פרק ד"])).map((r) => [r.index, r.above, r.row]), [[2, true, true], [3, false, true]]);
   check("a folded heading is remembered by its readable title across a seam", headingKey(above[0]), "above:פרק ד");
 
+  // A fetched stretch always carries its containing heading on its first line,
+  // and the pane keeps the previous stretch beside it. At that seam the
+  // heading was already said, so it must not be drawn a second time — and a
+  // folded heading must not suddenly reveal a seam line in the middle of its
+  // body either.
+  const seam = [
+    { id: "1", address: "1", above: "פרק ד" },
+    { id: "2", address: "2" },
+    { id: "3", address: "3", above: "פרק ד" },
+    { id: "4", address: "4" },
+  ];
+  check(
+    "a stretch beginning in the same perek does not repeat the heading at the seam",
+    foldedRows(seam, 2, 4, new Set()).map((r) => [r.index, r.above, r.row]),
+    [[2, false, true], [3, false, true]],
+  );
+  check(
+    "and a folded heading hides the seam line rather than showing its heading again",
+    foldedRows(seam, 2, 4, new Set(["above:פרק ד"])).map((r) => [r.index, r.above, r.row]),
+    [],
+  );
+  const later = [
+    { id: "1", address: "1", above: "פרק ד" },
+    { id: "2", address: "2" },
+    { id: "3", address: "3", above: "פרק ה" },
+    { id: "4", address: "4" },
+  ];
+  check(
+    "while a stretch that begins a new perek still says which one",
+    foldedRows(later, 2, 4, new Set()).map((r) => [r.index, r.above, r.row]),
+    [[2, true, true], [3, false, true]],
+  );
+
 
   // ------------------------------------------------ it stops (the finding)
   //

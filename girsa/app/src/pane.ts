@@ -211,11 +211,16 @@ export function foldedRows(
   to: number,
   collapsed: ReadonlySet<string>,
 ): FoldRow[] {
+  // What heading was already on the page before this stretch begins. Scanning
+  // from `from - 1`, not `from`: a fetched stretch always leaves `above` on
+  // its first line, and treating that line's own copy as the context made the
+  // seam draw the perek's heading a second time instead of dropping it as the
+  // one the reader can already see.
   let said = "";
-  for (let i = from; i >= 0; i -= 1) {
+  for (let i = from - 1; i >= 0; i -= 1) {
     const held = lines[i]?.above;
     if (held) {
-      said = i === from ? "" : held;
+      said = held;
       break;
     }
   }
