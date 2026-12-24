@@ -4,6 +4,12 @@ The working brief for whoever picks Ksav up next. Read it start to finish before
 touching anything; it is short on purpose and every paragraph is here because
 something went wrong without it.
 
+## How the work is done now (2026-12-24)
+
+Claude directs and verifies; free-pi writers write the code. Read
+[`docs/crew/README.md`](docs/crew/README.md) first: how to run a writer, the build
+limits, and what is still unfinished.
+
 ## Latest — 2026-12-16: the instruments, and what they found
 
 This pass was **not** about features. It built the machinery that finds defects, and
