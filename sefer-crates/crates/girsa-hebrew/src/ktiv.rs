@@ -37,13 +37,24 @@ pub(crate) fn spellings(word: &str) -> Vec<String> {
 
     let mut out: Vec<String> = Vec::new();
 
-    // Chaser: take an internal mater out.
-    for i in 1..letters.len() - 1 {
-        if MATRES.contains(&letters[i]) {
-            let mut candidate = letters.clone();
-            candidate.remove(i);
-            push_unique(&mut out, candidate.into_iter().collect(), word);
-        }
+    // Chaser: leave out any subset of the internal matres, all at once —
+    // `קידושין` reaches `קדשין`, not only the spellings one letter away.
+    let matres: Vec<usize> = (1..letters.len() - 1)
+        .filter(|&i| MATRES.contains(&letters[i]))
+        .collect();
+    for mask in 1u32..(1u32 << matres.len()) {
+        let candidate: Vec<char> = letters
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                !matres
+                    .iter()
+                    .enumerate()
+                    .any(|(bit, at)| at == i && mask & (1 << bit) != 0)
+            })
+            .map(|(_, c)| *c)
+            .collect();
+        push_unique(&mut out, candidate.into_iter().collect(), word);
     }
 
     // Male: put one in.
@@ -93,5 +104,16 @@ mod tests {
         // שו"ע is an abbreviation. Its ו is not a mater lectionis, and
         // rewriting it would be nonsense.
         assert!(spellings("שו\"ע").is_empty());
+    }
+
+    #[test]
+    fn every_mater_may_be_left_out_at_once() {
+        // spec.md §9.6: `קידושין` reaches `קדשין` — both the י and the ו
+        // are left out together, not one at a time.
+        assert!(
+            spellings("קידושינ").contains(&"קדשינ".to_string()),
+            "קידושינ offered {:?}",
+            spellings("קידושינ")
+        );
     }
 }
