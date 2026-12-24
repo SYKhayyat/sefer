@@ -27,7 +27,7 @@
 //! would keep naming a sefer that has been read cover to cover.
 
 use std::collections::BTreeMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read as _, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use girsa_corpus::import::slug_dir;
