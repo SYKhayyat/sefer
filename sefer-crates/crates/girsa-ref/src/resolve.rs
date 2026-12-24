@@ -189,19 +189,30 @@ fn resolve_reading(
                 None => continue,
             }
         };
-        let span = match (span, &context.address) {
-            (Some((from, to)), Some(here)) => Some((from.completed_against(here), to)),
-            (s, _) => s,
-        };
-
         let refs = works
             .into_iter()
             .map(|work| {
                 let path: Vec<String> = work.slug.split('/').map(str::to_string).collect();
-                match &span {
-                    Some((from, Some(to))) => Ref::span(path, from.clone(), to.clone()),
-                    Some((from, None)) => Ref::point(path, from.clone()),
-                    None => Ref::whole_work(path),
+                // A partial address is completed against the reader's place
+                // only in the sefer the reader is standing in. A citation that
+                // names another sefer says where it points on its own:
+                // `Berakhot 2a` while standing in Orach Chayim 121:3 is
+                // Berakhot 2a, not Berakhot 121:2a.
+                let here = if context.work.as_deref() == Some(path.as_slice()) {
+                    context.address.as_ref()
+                } else {
+                    None
+                };
+                match (&span, here) {
+                    (Some((from, Some(to))), Some(here)) => {
+                        Ref::span(path, completed_in_context(from.clone(), here), to.clone())
+                    }
+                    (Some((from, Some(to))), None) => Ref::span(path, from.clone(), to.clone()),
+                    (Some((from, None)), Some(here)) => {
+                        Ref::point(path, completed_in_context(from.clone(), here))
+                    }
+                    (Some((from, None)), None) => Ref::point(path, from.clone()),
+                    (None, _) => Ref::whole_work(path),
                 }
             })
             .collect();
@@ -215,13 +226,31 @@ fn resolve_reading(
             return Resolution::Exact(match to {
                 // The range survives: the reader asked for a span, and dropping
                 // its end would open only the first place it names.
-                Some(to) => Ref::span(work.clone(), from.completed_against(here), to),
-                None => Ref::point(work.clone(), from.completed_against(here)),
+                Some(to) => Ref::span(work.clone(), completed_in_context(from, here), to),
+                None => Ref::point(work.clone(), completed_in_context(from, here)),
             });
         }
     }
 
     Resolution::Unresolved
+}
+
+/// Complete a partial address against where the reader is standing.
+///
+/// Only a plain number is a partial in the sense spec.md §4.3 means — "see
+/// se'if 5" while standing in siman 1. A daf is a complete address of its own,
+/// and completing `ב.` against a context of `121:3` turns it into the
+/// siman-and-se'if `121:2a`, a place that does not exist and resolves anyway.
+fn completed_in_context(partial: Address, here: &Address) -> Address {
+    if partial
+        .levels()
+        .iter()
+        .all(|level| level.as_number().is_some())
+    {
+        partial.completed_against(here)
+    } else {
+        partial
+    }
 }
 
 /// Read an address, or a range of two.
@@ -951,6 +980,58 @@ mod tests {
             r.exact().map(ToString::to_string),
             Some("girsa:shulchan-arukh/orach-chayim/121:5-7".into()),
             "a bare range while standing in a sefer must not collapse to a point"
+        );
+    }
+
+    #[test]
+    fn a_citation_that_names_another_sefer_is_not_completed_against_the_readers_place() {
+        // While standing in Orach Chayim 121:3, `Berakhot 2a` is Berakhot 2a.
+        // Completed blindly against a two-level context address it became
+        // `girsa:bavli/berakhot/121:2a` — a place-shaped thing that is not a
+        // place, and that resolves.
+        let context = Context {
+            work: Some(vec!["shulchan-arukh".into(), "orach-chayim".into()]),
+            address: Address::parse("121:3"),
+        };
+        for written in ["ברכות ב.", "ברכות 2a", "Berakhot 2a", "ברכות ב:"] {
+            let r = resolve_in_context(&lexicon(), written, &context);
+            let text = r.exact().map(ToString::to_string);
+            assert!(
+                text.as_deref()
+                    .is_some_and(|t| t.starts_with("girsa:bavli/berakhot/")),
+                "{written} landed on {text:?}"
+            );
+            assert!(
+                !text.as_deref().unwrap_or_default().ends_with(":2a"),
+                "{written} was completed against Orach Chayim: {text:?}"
+            );
+        }
+        assert_eq!(
+            resolve_in_context(&lexicon(), "Berakhot 2a", &context)
+                .exact()
+                .map(ToString::to_string),
+            Some("girsa:bavli/berakhot/2a".into())
+        );
+
+        // A daf is a complete address of its own even in the same sefer, so
+        // standing on 2a:1 and citing `ברכות ב.` is 2a and not `2a:2a`.
+        let in_berakhot = Context {
+            work: Some(vec!["bavli".into(), "berakhot".into()]),
+            address: Address::parse("2a:1"),
+        };
+        assert_eq!(
+            resolve_in_context(&lexicon(), "ברכות ב.", &in_berakhot)
+                .exact()
+                .map(ToString::to_string),
+            Some("girsa:bavli/berakhot/2a".into())
+        );
+
+        // A plain number in the same sefer is still a partial.
+        assert_eq!(
+            resolve_in_context(&lexicon(), "שו\"ע או\"ח סעיף ה", &context)
+                .exact()
+                .map(ToString::to_string),
+            Some("girsa:shulchan-arukh/orach-chayim/121:5".into())
         );
     }
 
