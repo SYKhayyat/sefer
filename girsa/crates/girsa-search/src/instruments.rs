@@ -87,6 +87,7 @@ pub fn value_of(word: &str) -> Option<u32> {
     let mut total = 0u32;
     let mut letters = 0usize;
     for c in word.chars() {
+        let c = girsa_hebrew::fold_final(c);
         let (_, value) = VALUES.iter().find(|(letter, _)| *letter == c)?;
         total = total.checked_add(*value)?;
         letters += 1;
@@ -519,6 +520,15 @@ mod tests {
         assert_eq!(value_of("שו\"ע"), None);
         assert_eq!(value_of("berakhot"), None);
         assert_eq!(value_of(""), None);
+    }
+
+    #[test]
+    fn a_final_letter_counts_as_its_plain_value() {
+        // Standard gematria never gives a final letter a value of its own:
+        // שלום is 376 and מלך is 90. `value_of` is a public word-to-number
+        // function, so it must accept the letters a reader actually writes.
+        assert_eq!(value_of("שלום"), Some(376));
+        assert_eq!(value_of("מלך"), Some(90));
     }
 
     #[test]
