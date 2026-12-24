@@ -1,0 +1,18 @@
+Fix GitHub issues of the Ksav project (a Hebrew sefer editor).
+
+Your own git worktree (work only here): ~/.cache/ksav-crew/w-debt   (branch work/ds2-debt)
+Issues, in the order to do them: ~/.cache/ksav-crew/pi/debt-issues.md   (316 323 312 313 314 310 318)
+
+Rules:
+- Read AGENTS.md / CONTRIBUTING in the repo if present and follow the existing style. Root-cause fixes, no workarounds, short comments.
+- Do each issue completely. Never narrow the work to save time.
+- Builds and tests are slow and the machine is shared by five agents: write all of an issue's code first (better: all the related issues), then build/test ONCE, only the tests you touched (node test/run.mjs <name>; cargo test <name>). No full suite; CI runs it later. Every fix still gets a regression test.
+- Cargo: always CARGO_TARGET_DIR=/tmp/claude-1000/s/843171278020/scratchpad/target-ds and nice. Never cargo clean, never pkill.
+- One git commit per issue, message "fix(area): what (#N)". Never push, never use gh, never touch other directories or branches. No web search, no images, no subagents.
+- Tools: export PATH=/tmp/texlive-result/bin:$PATH for TeX; KSAV_CHROMIUM=/nix/store/b3zmxxdfbv1q13fy1vkgxaszmnkwkf0z-chromium-151.0.7922.137/bin/chromium for browser tests.
+- The issue may be stale or wrong: check the current code first. If it is already fixed, or needs a product decision from the owner, do not invent work: say so in the report.
+
+After EACH issue append to ~/.cache/ksav-crew/pi/debt-report.md:
+## #N FIXED | PARTIAL | ALREADY-FIXED | NEEDS-OWNER | GAVE-UP
+commit: <hash>  test: <name>  left: <what is still missing, or nothing>
+When all are reported, create ~/.cache/ksav-crew/pi/debt-done containing "ok".

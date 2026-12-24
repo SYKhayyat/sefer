@@ -1,0 +1,6 @@
+## #44 PARTIAL
+commit: 184a97f1  test: print_export  left: shemos-kedoshim replacement is not implemented: the issue does not say which names are replaced or with what text (ה׳ vs י״י, ק vs hyphen, whether ambiguous words like אל are touched), and guessing it is a silent halachic error. Nikud/taamim stripping is complete for PDF, print, HTML/Word and /build, per-export and never persisted.
+## #69 FIXED
+commit: a6e5a28e  test: heading_templates  left: nothing (headings and lists, template קידומת/סיומת and counter מספור/התחלה/כיוון/צעדים per level/depth, TOC inclusion knob; settings_live updated and passing).
+## #66 NEEDS-OWNER
+commit: none  test: none  left: needs cross-repo work and two owner decisions, so no Ksav-side code was invented. The parser and name table the issue asks to share already exist in sefer-crates/girsa-ref (resolve, Lexicon, Address, daf, numerals); what does not exist anywhere in this repo or in girsa-post's routes is (1) a Girsa endpoint to fetch the text of a resolved ref (only /where-from, /linkify, /refresh, /search exist), (2) a shared lexicon accessor or pin bump, and (3) an owner decision on insertion shape — whole-masechet/section text, combined source-sheet block syntax for "(a, b)", and how an ambiguous bare "2a" is asked. Implementing a second parser/name table in Ksav would be the drift the issue itself rules out.

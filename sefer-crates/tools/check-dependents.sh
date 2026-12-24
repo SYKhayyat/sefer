@@ -263,7 +263,7 @@ override_took() {
   if [[ ${#elsewhere[@]} -gt 0 ]]; then
     echo "== $name: the path override did NOT take — these came from elsewhere:"
     printf '     %s\n' "${elsewhere[@]}"
-    echo "     (so the build below would have checked the pinned commit, not this tree)"
+    echo "     (so the build below would have checked some other copy, not this tree)"
     return 1
   fi
   echo "== $name: $found girsa package(s), all resolved to this checkout"

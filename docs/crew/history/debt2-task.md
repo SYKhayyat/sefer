@@ -1,0 +1,5 @@
+Two regressions in your commit 7a71c231 (#313). Worktree: ~/.cache/ksav-crew/w-debt (branch work/ds2-debt).
+1. ksav--unwrap in ksav/editors/emacs/ksav.el now asks the engine for EVERY non-empty buffer. Plain-text .ksav files (most of them) must open without any engine call: ask only when the trimmed text starts with "{". The engine still decides by the magic.
+2. write_back in ksav/engine/src/docfile.rs re-serializes through serde_json without preserve_order, so saving reorders the file's keys. Keep the file's key order (check whether the other writers of this format rely on anything; if enabling serde_json preserve_order changes other output such as generated files or snapshots, preserve order another way).
+Add a regression test for each, then run only those (cargo with CARGO_TARGET_DIR=/tmp/claude-1000/s/843171278020/scratchpad/target-ds and nice; other agents are building). One commit "fix(emacs): ... (#313)". Never push, no gh, no web, no subagents.
+When done append a short report to ~/.cache/ksav-crew/pi/debt-report.md and create ~/.cache/ksav-crew/pi/debt2-done containing "ok".

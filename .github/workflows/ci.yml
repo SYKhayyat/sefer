@@ -25,11 +25,11 @@
 # every `working-directory`, `workspaces` and `cache-dependency-path` in both
 # files.
 #
-# The manifests now pin those crates by commit (`ksav/engine/Cargo.toml`), so
-# cargo fetches them like any other dependency and a plain checkout resolves.
-# The five steps and the prefix are gone with them. Note what that means for a
-# red build: a failure here is now a failure in *this* repository, where before
-# a change to the other one could turn this file red without a commit landing
+# The shared crates now live at `sefer-crates/` inside this repository and the
+# manifests reach them by path, so a plain checkout resolves them. The five
+# steps and the prefix are gone with them. Note what that means for a red
+# build: a failure here is now a failure in *this* repository, where before a
+# change to another checkout could turn this file red without a commit landing
 # anywhere near it.
 #
 # # One runner
@@ -1204,7 +1204,14 @@ jobs:
   dependents:
     name: sefer-crates dependents
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Three workspaces built from cold, twice each (build, then test). Debug info
+    # is what filled the runner's disk (the linker died with a bus error) and
+    # nothing here reads it.
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1

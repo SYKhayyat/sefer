@@ -361,8 +361,8 @@ success on a machine with no browser, which is a check that passes because it
 could not find its input, the exact thing rule 7 forbids. `EYES_REQUIRED=1` makes
 a missing browser a failure.
 
-CI checks out Ksav beside this repository to catch drift between what Girsa
-writes and what the pen asserts on. That is deliberately **not** something your
+CI runs the packet fixture check against Ksav in this repository to catch drift
+between what Girsa writes and what the pen asserts on. That is deliberately **not** something your
 machine does on every change, which is why the local gate and CI are not the same
 list.
 
