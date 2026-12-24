@@ -267,20 +267,30 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
     // name in half and loses the citation. Try the range reading, and fall back
     // rather than fail.
     //
-    // The rule is [`crate::reference`]'s rule, so what this hands back is what
-    // the parser gives back when it is read out of a document again. The
-    // asymmetry is the corpus's: `Abarbanel on Torah, Exodus 27:20:1-14` opens
-    // on a *named* level, because a commentary on Chumash is divided by book
-    // before anything numbered, and 11,806 distinct citations here are shaped
-    // that way. What is never named is the closing end.
+    // The rule is [`crate::reference`]'s rule, asked rather than restated, so
+    // what this hands back is what the parser gives back when it is read out of
+    // a document again. The asymmetry is the corpus's: `Abarbanel on Torah,
+    // Exodus 27:20:1-14` opens on a *named* level, because a commentary on
+    // Chumash is divided by book before anything numbered, and 11,806 distinct
+    // citations here are shaped that way. The closing end is either written
+    // short and numeric (`…1-14`, `33b:21-22`) or names the same sections the
+    // start names and then counts (`Exodus:27:20:1-Exodus:27:20:5`) — the shape
+    // `girsa-cite` prints for a span that opens on a named section. Without
+    // the second case that printed citation was read as one point with a level
+    // called `1-Exodus`, which is a different ref with the same spelling.
     for (at, _) in rest.match_indices('-') {
         let (from, to) = rest.split_at(at);
         let (Some(from), Some(to)) = (
             parse_address(from, reading),
-            numbered_address(&to[1..], reading),
+            parse_address(&to[1..], reading),
         ) else {
             continue;
         };
+        let split =
+            crate::reference::numbered(&to) || crate::reference::same_named_head(&from, &to);
+        if !split {
+            continue;
+        }
         return Some(if from == to {
             (from, None)
         } else {
@@ -288,16 +298,6 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
         });
     }
     Some((parse_address(rest, reading)?, None))
-}
-
-/// An address read from a citation, every level of which is a number or a daf.
-fn numbered_address(rest: &str, reading: Reading) -> Option<Address> {
-    let address = parse_address(rest, reading)?;
-    address
-        .levels()
-        .iter()
-        .all(Level::is_numbered)
-        .then_some(address)
 }
 
 /// Words that name a division rather than being part of the address.
@@ -1168,6 +1168,27 @@ mod tests {
             );
         }
         assert!(!r.candidates().is_empty(), "the citation still resolves");
+    }
+
+    #[test]
+    fn a_span_whose_end_names_the_same_sections_as_its_start_is_a_span() {
+        // `girsa-cite` prints a span that opens on a named section with the
+        // section named at both ends. The ref reader already read that back
+        // as a span; the resolver did not, and handed back a *point* with a
+        // level called `1-Exodus` — a different ref that prints identically.
+        let r = resolve(&lexicon(), "ברכות Exodus 27:20:1-Exodus 27:20:5");
+        let exact = r.exact().expect("one place");
+        let expected: Ref = "girsa:bavli/berakhot/Exodus:27:20:1-Exodus:27:20:5"
+            .parse()
+            .expect("a ref");
+        assert!(exact.is_span(), "read as one point: {exact}");
+        assert_eq!(exact, &expected);
+
+        // The short numeric end keeps working.
+        let short = resolve(&lexicon(), "ברכות Exodus 27:20:1-14");
+        let exact = short.exact().expect("one place");
+        assert!(exact.is_span());
+        assert_eq!(exact.to_string(), "girsa:bavli/berakhot/Exodus:27:20:1-14");
     }
 
     #[test]

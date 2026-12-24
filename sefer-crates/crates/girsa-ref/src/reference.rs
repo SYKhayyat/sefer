@@ -252,7 +252,7 @@ fn parse_range(tail: &str) -> Option<(Address, Option<Address>)> {
 }
 
 /// Whether every level is a number or a daf.
-fn numbered(address: &Address) -> bool {
+pub(crate) fn numbered(address: &Address) -> bool {
     address
         .levels()
         .iter()
@@ -261,7 +261,7 @@ fn numbered(address: &Address) -> bool {
 
 /// Whether both addresses begin with the same named sections and the end then
 /// counts inside them.
-fn same_named_head(from: &Address, to: &Address) -> bool {
+pub(crate) fn same_named_head(from: &Address, to: &Address) -> bool {
     let (from_head, _) = named_head(from);
     let (to_head, to_tail) = named_head(to);
     !from_head.is_empty()

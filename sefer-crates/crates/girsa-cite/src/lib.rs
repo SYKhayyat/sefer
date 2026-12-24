@@ -407,6 +407,41 @@ mod tests {
     }
 
     #[test]
+    fn a_span_that_opens_on_a_named_section_reads_back_as_the_same_span() {
+        // HebrewFull and HebrewShort print the section names at both ends of
+        // a span, and the resolver read that back as a point with a level
+        // called `1-Exodus` — a different ref spelled the same way.
+        let mut lexicon = Lexicon::default();
+        lexicon.add(
+            girsa_ref::Work {
+                slug: "avi-ezer".into(),
+                he_title: "אבי עזר".into(),
+                en_title: "Avi Ezer".into(),
+            },
+            &["אבי עזר", "Avi Ezer"],
+        );
+        let sefer = Sefer::new("אבי עזר", "Avi Ezer");
+        let reference: Ref = "girsa:avi-ezer/Exodus:27:20:1-Exodus:27:20:5"
+            .parse()
+            .expect("a ref");
+        assert!(reference.is_span());
+        for style in [
+            CiteStyle::HebrewShort,
+            CiteStyle::HebrewFull,
+            CiteStyle::English,
+        ] {
+            let printed = cite(&sefer, &reference, style);
+            match resolve(&lexicon, &printed) {
+                Resolution::Exact(back) => assert_eq!(
+                    back, reference,
+                    "{printed:?} ({style:?}) read back as a different ref"
+                ),
+                other => panic!("{printed:?} ({style:?}) did not read back: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn a_ref_to_a_whole_sefer_is_its_name() {
         // The trailing slash is the ref saying it has no address —
         // `girsa:bavli/berakhot` without it means the work `bavli` at a
