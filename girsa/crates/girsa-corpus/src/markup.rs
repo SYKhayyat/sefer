@@ -27,24 +27,38 @@
 #[must_use]
 pub fn words(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut tag = String::new();
-    let mut in_tag = false;
-    for c in s.chars() {
-        match c {
-            '<' => {
-                in_tag = true;
-                tag.clear();
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '<' {
+            out.push(c);
+            continue;
+        }
+        // Only a `<` that starts a tag name opens one. A less-than followed by
+        // a space, a digit or nothing at all is text, and the scan must not
+        // swallow the rest of the line looking for a `>` that ends no tag.
+        let opens_a_tag = chars
+            .peek()
+            .is_some_and(|n| n.is_ascii_alphabetic() || matches!(n, '/' | '!' | '?'));
+        if !opens_a_tag {
+            out.push('<');
+            continue;
+        }
+        let mut tag = String::new();
+        let mut closed = false;
+        for inner in chars.by_ref() {
+            if inner == '>' {
+                closed = true;
+                break;
             }
-            '>' => {
-                if in_tag {
-                    in_tag = false;
-                    if is_break(&tag) {
-                        out.push(' ');
-                    }
-                }
-            }
-            _ if in_tag => tag.push(c),
-            _ => out.push(c),
+            tag.push(inner);
+        }
+        if !closed {
+            // A truncated tag is not markup that can be taken off without
+            // losing the words after it; keep what was written.
+            out.push('<');
+            out.push_str(&tag);
+        } else if is_break(&tag) {
+            out.push(' ');
         }
     }
     out.trim().to_string()
