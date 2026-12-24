@@ -1485,32 +1485,32 @@ fn a_library_changed_after_it_was_unpacked_is_refused_and_told_why() {
     .unwrap();
 
     let out = place.build(&[]);
-    let said = said(&out);
+    let refusal = said(&out);
 
     assert!(
         !out.status.success(),
-        "a tree that is not the content its record names was built from:\n{said}"
+        "a tree that is not the content its record names was built from:\n{refusal}"
     );
     assert!(
-        said.contains("is not the library that was unpacked into it"),
-        "the refusal does not say what happened:\n{said}"
+        refusal.contains("is not the library that was unpacked into it"),
+        "the refusal does not say what happened:\n{refusal}"
     );
     assert!(
-        said.contains(&content),
-        "the refusal does not name the content hash the record expected:\n{said}"
+        refusal.contains(&content),
+        "the refusal does not name the content hash the record expected:\n{refusal}"
     );
     assert!(
-        said.contains("on disk:") && said.contains("content sha256"),
-        "the refusal does not name the content hash that is there:\n{said}"
+        refusal.contains("on disk:") && refusal.contains("content sha256"),
+        "the refusal does not name the content hash that is there:\n{refusal}"
     );
     assert!(
         place.ran().is_empty(),
-        "a step was run over a tree that was refused:\n{said}"
+        "a step was run over a tree that was refused:\n{refusal}"
     );
     assert_eq!(
         place.reads(),
         before,
-        "the shelf reads differently after the refusal:\n{said}"
+        "the shelf reads differently after the refusal:\n{refusal}"
     );
 
     // And the plan refuses the same thing without writing anything: a plan
