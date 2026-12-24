@@ -302,10 +302,14 @@ fn ends_the_sentence(text: &str, trailing: usize) -> bool {
     }
     match words.next() {
         Some(before) if girsa_ref::resolve::is_section_word(before) => {
-            !matches!(girsa_hebrew::normalize(before).as_str(), "דפ" | "daf")
+            return !matches!(girsa_hebrew::normalize(before).as_str(), "דפ" | "daf");
         }
-        _ => false,
+        _ => {}
     }
+    // The mark is the sentence's unless the last word with its mark is a
+    // Hebrew daf: `ברכות ב.` is daf 2a, but `Orach Chayim 1:3.` and
+    // `Berakhot 2a.` end an address and a sentence, not an amud.
+    girsa_ref::daf::parse(word).is_none()
 }
 
 /// The same citation with a leading prefix letter taken off its first word.
