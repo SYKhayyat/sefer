@@ -34,6 +34,7 @@ import {
   foldedRows,
   framedAt,
   grown,
+  headingBefore,
   headingKey,
   nextPlace,
   topRowAt,
@@ -581,6 +582,24 @@ export async function run() {
   check("the heading itself is never hidden by its own fold", foldHiding(foldable, 0, closed), null);
   check("and a later section keeps its fold to itself", foldHiding(foldable, 4, new Set(["above:פרק ה"])), "above:פרק ה");
   ok("a jump opens the fold it is about to land inside", pane.includes("foldHiding(this.lines, index, this.folded)"));
+
+  // The upward edge redraws only the new chunk above the page. The old page's
+  // first row may still carry the seam heading that the fetched chunk repeats;
+  // the heading before the seam is what tells a real section boundary from a
+  // repeat the reader can already see.
+  check("the heading in force before a line is the last one said above it", headingBefore(seam, 2), "פרק ד");
+  check("a line that starts a new perek has the old one before it", headingBefore(later, 2), "פרק ד");
+  check("with no heading before the first line there is nothing to repeat", headingBefore(seam, 0), "");
+  check(
+    "a seam line carrying the heading already in force is the repeat to drop",
+    seam[2].above === headingBefore(seam, 2),
+    true,
+  );
+  check(
+    "a seam line carrying a new heading is not",
+    later[2].above === headingBefore(later, 2),
+    false,
+  );
 
   // --- a find jump says where it landed -------------------------------------
   //

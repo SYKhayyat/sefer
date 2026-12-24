@@ -168,6 +168,24 @@ export function added(have: Drawn, want: Drawn): Drawn {
   return { from: have.to, to: want.to };
 }
 
+/**
+ * The containing heading in force immediately before one line.
+ *
+ * Rust empties repeated `above` values inside a fetched stretch, so the last
+ * non-empty one before a line is the heading the reader has already been told.
+ * A seam line that repeats it does not need to be drawn again.
+ */
+export function headingBefore(
+  lines: readonly (Line | undefined)[],
+  index: number,
+): string {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const held = lines[i]?.above;
+    if (held) return held;
+  }
+  return "";
+}
+
 /** Which heading a line carries, and the key a fold is remembered under. */
 export function headingKey(line: Pick<Line, "id" | "above" | "kind"> | undefined): string {
   if (!line) return "";
@@ -216,14 +234,7 @@ export function foldedRows(
   // its first line, and treating that line's own copy as the context made the
   // seam draw the perek's heading a second time instead of dropping it as the
   // one the reader can already see.
-  let said = "";
-  for (let i = from - 1; i >= 0; i -= 1) {
-    const held = lines[i]?.above;
-    if (held) {
-      said = held;
-      break;
-    }
-  }
+  let said = headingBefore(lines, from);
   let active: string | null = null;
   for (let i = from - 1; i >= 0; i -= 1) {
     const line = lines[i];
@@ -1380,7 +1391,21 @@ export class PaneView {
         this.body.append(fragment);
       }
     } else {
-      this.holdingPlace(() => this.body.prepend(fragment));
+      // The chunk above repeats the heading in force where it ends. The old
+      // page's first row may still carry that heading as its own element, and
+      // prepending the fresh chunk would leave the reader two headings for one
+      // perek. Take the old seam heading off in the same measured change.
+      const seam = this.lines[this.from];
+      const seamHead =
+        seam && seam.above === headingBefore(this.lines, this.from)
+          ? this.body.querySelector<HTMLElement>(
+              `:scope > .line-above[data-head-for="${cssEscape(seam.id)}"]`,
+            )
+          : null;
+      this.holdingPlace(() => {
+        seamHead?.remove();
+        this.body.prepend(fragment);
+      });
       this.from = want.from;
       if (want.to !== this.to) {
         // Nothing to correct: what goes is below the fold, and the reader is at
