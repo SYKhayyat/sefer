@@ -573,6 +573,31 @@ impl Widened {
             .iter()
             .map(|word| self.position(matching, word))
             .collect();
+        let mut whole: Vec<Alternative> = Vec::new();
+        if self
+            .rungs
+            .contains(&Rung::Forms(VariantKind::AbbreviationExpanded))
+            && plan.words.len() > 1
+        {
+            // The table is symmetric over *phrases* (`שולחן ערוך` ↔ `שו"ע`),
+            // but the positions above are one word each and neither half of a
+            // written-out name is a key by itself. Look the phrase up whole, so
+            // the short form on the page is reachable from the long form that
+            // produced it as well as the other way round.
+            for form in girsa_hebrew::expansions_of(&plan.words.join(" ")) {
+                let words: Vec<String> = girsa_hebrew::normalize(&form)
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                if words.is_empty() {
+                    continue;
+                }
+                let alternative = Alternative::of(matching, &words);
+                if !whole.iter().any(|seen| seen.forms == alternative.forms) {
+                    whole.push(alternative);
+                }
+            }
+        }
         let together = if self.rungs.contains(&Rung::Proximity) {
             // One step, to the whole passage: spec.md §9.6's
             // "[widen to same passage — 19]". Half-steps through intermediate
@@ -585,6 +610,7 @@ impl Widened {
         Widening {
             applied: self.rungs.clone(),
             positions,
+            whole,
             together,
             matching,
             base: self.base.shape(),
@@ -706,6 +732,11 @@ pub struct Widening {
     pub applied: Vec<Rung>,
     /// One per typed word.
     pub positions: Vec<Position>,
+    /// Alternatives for **the whole query**, where a rung names the phrase
+    /// rather than one word of it. An abbreviation table entry is keyed on a
+    /// whole written-out name (`שולחן ערוך`), so its short form (`שו"ע`) is not
+    /// an alternative at either single position.
+    pub whole: Vec<Alternative>,
     /// How the words relate, after any proximity rung.
     pub together: Together,
     /// How each word is matched. Unchanged by the ladder.
@@ -755,6 +786,7 @@ impl Widening {
         Self {
             applied: Vec::new(),
             positions,
+            whole: Vec::new(),
             together: base.shape(),
             matching: Match::Word,
             base: base.shape(),
@@ -768,7 +800,9 @@ impl Widening {
     /// are decoration.
     #[must_use]
     pub fn changes_anything(&self) -> bool {
-        self.together != self.base || self.positions.iter().any(Position::was_widened)
+        self.together != self.base
+            || !self.whole.is_empty()
+            || self.positions.iter().any(Position::was_widened)
     }
 
     /// How many forms were added beyond the words as typed.
@@ -777,7 +811,8 @@ impl Widening {
         self.positions
             .iter()
             .map(|p| p.alternatives.len().saturating_sub(1))
-            .sum()
+            .sum::<usize>()
+            + self.whole.len()
     }
 
     /// Whether an indexed word is one of the forms this widening asked for.
@@ -788,6 +823,11 @@ impl Widening {
                 .alternatives
                 .iter()
                 .any(|alt| alt.forms.iter().any(|f| f.matches(self.matching, indexed)))
+        }) || self.whole.iter().any(|alternative| {
+            alternative
+                .forms
+                .iter()
+                .any(|f| f.matches(self.matching, indexed))
         })
     }
 
@@ -817,11 +857,18 @@ impl Widening {
             Together::Phrase => "one after the other".to_string(),
             Together::Near { words } => format!("within {words} words of each other"),
         };
+        let written = words.join(" ");
+        let written = if self.whole.is_empty() {
+            written
+        } else {
+            let others: Vec<&str> = self.whole.iter().map(|a| a.shown.as_str()).collect();
+            format!("{written} (or {})", others.join(", "))
+        };
         let how: Vec<&str> = self.applied.iter().map(|r| r.label()).collect();
         if how.is_empty() {
-            format!("{}, {where_}", words.join(" "))
+            format!("{written}, {where_}")
         } else {
-            format!("{}, {where_} — {}", words.join(" "), how.join(", "))
+            format!("{written}, {where_} — {}", how.join(", "))
         }
     }
 }
