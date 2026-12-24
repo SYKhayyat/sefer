@@ -4,7 +4,7 @@ Working tree: `~/.cache/ksav-crew/w-uatprint` · branch `work/uatprint`.
 Engine binary: `~/.cache/ksav-crew/uat-bin/ksav serve 127.0.0.1:7905`.
 Repros: `ksav/app/test/rules/uat-uatprint.mjs` (run with
 `KSAV_SCAN_URL=http://127.0.0.1:7905 KSAV_DEV_URL=http://127.0.0.1:7915
-KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome node
+KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome node
 test/rules/uat-uatprint.mjs`). Engine entries have repro checks that stay red
 until the engine is fixed; the app entries were fixed in `ksav/app` and their
 checks pass.

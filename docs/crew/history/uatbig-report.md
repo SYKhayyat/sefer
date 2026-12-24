@@ -5,7 +5,7 @@ Worktree: `~/.cache/ksav-crew/w-uatbig`. Engine: the prebuilt binary
 this tree's `src/` built with `npx vite build` (no cargo, no `build:lex`: the
 checked-in wasm lexer was unchanged) and served by a static+proxy server on
 `127.0.0.1:7911` that forwards API routes to 7910. Driven through headless
-Chrome at `/etc/profiles/per-user/shaul/bin/google-chrome` with real clicks and
+Chrome at `/etc/profiles/per-user/$USER/bin/google-chrome` with real clicks and
 key presses.
 
 Document used: `avodah-zarah-mishnayos.org` from
@@ -16,7 +16,7 @@ Hebrew with niqqud.
 Repro file: `ksav/app/test/rules/uat-uatbig.mjs`
 
     cd ksav/app
-    KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome \
+    KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome \
     KSAV_DEV_URL=http://127.0.0.1:7911 node test/rules/uat-uatbig.mjs
 
 Final result: 11/11 assertions passed.

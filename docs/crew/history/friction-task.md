@@ -1,6 +1,6 @@
 # Task friction: rewriting a document by hand must be smooth
 
-Work only in ~/.cache/ksav-crew/w-friction (branch work/friction). Release engine: ~/.cache/ksav-crew/uat-bin/ksav serve 127.0.0.1:7951 ; KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome-stable.
+Work only in ~/.cache/ksav-crew/w-friction (branch work/friction). Release engine: ~/.cache/ksav-crew/uat-bin/ksav serve 127.0.0.1:7951 ; KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome-stable.
 After app edits rebuild with npx vite build only (no cargo, so no build:lex) and serve your dist in front of that engine. See ~/.cache/ksav-crew/pi/kbrowser-report.md for how the last run did this.
 
 ksav/app/test/rules/retype.mjs rewrites corpus documents by hand. ~/.cache/ksav-crew/pi/kbrowser-report.md says its remaining NOT FAITHFUL rows are

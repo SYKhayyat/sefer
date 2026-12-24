@@ -50,7 +50,7 @@ Started: merging 13 waiting branches in order, resolving conflicts, then running
   - `services.test.mjs`: README's API table was missing `POST /settings` → added row.
   - `shell.test.mjs`: `wasm-worker-host.ts` and its stub both gained `releaseEngineWorker` (merge-session's cached worker); expected export list updated to both names, still an equality check between halves.
   - `silent.test.mjs`: 5 catches in `settingsipc.ts` had prose but no `silent:` marker; added the markers; declared total 52 → 60 with the reason written beside it.
-- Second full run with `KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome`: **215 files · 16,871 passed, 0 failed**. (Without `KSAV_CHROMIUM` six browser files cannot start Chrome here and assert nothing; that is this machine's browser path, not the tree.)
+- Second full run with `KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome`: **215 files · 16,871 passed, 0 failed**. (Without `KSAV_CHROMIUM` six browser files cannot start Chrome here and assert nothing; that is this machine's browser path, not the tree.)
 
 ## Girsa Rust checks (after merge, all under flock with CARGO_TARGET_DIR=target-girsa)
 

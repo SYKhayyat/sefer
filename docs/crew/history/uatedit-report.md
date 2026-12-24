@@ -7,7 +7,7 @@ Method: the built binary at `~/.cache/ksav-crew/uat-bin/ksav` was run
 as `serve 127.0.0.1:7902`; the front end was rebuilt from this tree with
 `npx vite build` and served through a local static server proxying the engine
 on 7912 (the dev server's CORS origin). Headless Chrome at
-`/etc/profiles/per-user/shaul/bin/google-chrome` drove real clicks and key
+`/etc/profiles/per-user/$USER/bin/google-chrome` drove real clicks and key
 presses: Hebrew with niqqud, mixed Hebrew/Latin, lists, tables, formatting,
 selection, copy/paste, undo/redo, find/replace and folding. Every action was
 read back from the DOM, the CodeMirror document and element geometry — no

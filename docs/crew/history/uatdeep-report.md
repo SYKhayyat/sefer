@@ -8,7 +8,7 @@ on 127.0.0.1:7955. Nothing was run through cargo; no engine source was changed.
 
 Repro file: `ksav/app/test/rules/uat-uatdeep.mjs`
 Run with:
-`cd ksav/app && KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome KSAV_DEV_URL=http://127.0.0.1:7955 node test/rules/uat-uatdeep.mjs`
+`cd ksav/app && KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome KSAV_DEV_URL=http://127.0.0.1:7955 node test/rules/uat-uatdeep.mjs`
 
 Final result: 12/12 assertions passed.
 

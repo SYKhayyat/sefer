@@ -6,6 +6,6 @@ In the real app, put every construct (emphasis, bold, italic, underline, sizes, 
 
 Also save a PNG of each distinct situation to ~/.cache/ksav-crew/pi/looks-shots/ with a descriptive name (do not open or inspect them yourself; the coordinator looks at them).
 
-Built binary: ~/.cache/ksav-crew/uat-bin/ksav, run `serve 127.0.0.1:7907` (stop only your own process by pid). Headless Chrome: /etc/profiles/per-user/shaul/bin/google-chrome, with the helpers of ksav/app/test/rules/noteswriter.mjs. Put repros in ksav/app/test/rules/uat-uatlooks.mjs and fix each family in ksav/app, one commit each; verify with npm run build:lex && npx vite build. Do NOT run cargo: report engine bugs with the repro. No new controls or redesign: list matters of taste in the report for the owner. Never push, gh, web, subagents, bare git stash or pkill.
+Built binary: ~/.cache/ksav-crew/uat-bin/ksav, run `serve 127.0.0.1:7907` (stop only your own process by pid). Headless Chrome: /etc/profiles/per-user/$USER/bin/google-chrome, with the helpers of ksav/app/test/rules/noteswriter.mjs. Put repros in ksav/app/test/rules/uat-uatlooks.mjs and fix each family in ksav/app, one commit each; verify with npm run build:lex && npx vite build. Do NOT run cargo: report engine bugs with the repro. No new controls or redesign: list matters of taste in the report for the owner. Never push, gh, web, subagents, bare git stash or pkill.
 
 Write your report as you go to ~/.cache/ksav-crew/pi/uatlooks-report.md

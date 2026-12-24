@@ -1,6 +1,6 @@
 # kapp report — work/kapp
 
-Final gate in this worktree (`KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome node tests`): **214 files, 16156 passed, 0 failed**. `npx tsc --noEmit` and `npx eslint src` are clean. `npm run build:lex` was not needed (the lex build was already current). `npm run build` (Vite `dist/`) was not run, so the five browser-driven files below skip explicitly instead of reporting zero assertions.
+Final gate in this worktree (`KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome node tests`): **214 files, 16156 passed, 0 failed**. `npx tsc --noEmit` and `npx eslint src` are clean. `npm run build:lex` was not needed (the lex build was already current). `npm run build` (Vite `dist/`) was not run, so the five browser-driven files below skip explicitly instead of reporting zero assertions.
 
 No changes were made under `ksav/engine`. No UI changes were made, and none are needed.
 

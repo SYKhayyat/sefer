@@ -4,7 +4,7 @@ Worker: `uatnav` on `work/uatnav` (worktree `~/.cache/ksav-crew/w-uatnav`).
 Date: 2026-12-23.
 Engine: `~/.cache/ksav-crew/uat-bin/ksav serve 127.0.0.1:7930` (my port 7908 was already held by the `uatlooks` proxy when I started, so I used 7930/7931; I stopped only my own processes: `uatnav-serve.pid`, `uatnav-proxy.pid`).
 Front end: built from this worktree with `npx vite build` and served through the static+proxy server on `http://127.0.0.1:7931`.
-Driver: headless Chrome at `/etc/profiles/per-user/shaul/bin/google-chrome` via `playwright-core`, real mouse clicks and real `page.keyboard` presses. No screenshots, no `look_at_image`.
+Driver: headless Chrome at `/etc/profiles/per-user/$USER/bin/google-chrome` via `playwright-core`, real mouse clicks and real `page.keyboard` presses. No screenshots, no `look_at_image`.
 
 Repro suite: `ksav/app/test/rules/uat-uatnav.mjs` (28 checks, all green after the fixes; committed first as `5a20c966`).
 My changes were front-end only; no cargo was run. `npx tsc --noEmit` reports only a pre-existing error in `src/scanmirror.ts` (`editorKey` unused), unrelated to these changes.

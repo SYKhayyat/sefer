@@ -24,6 +24,6 @@ You are the only one allowed to build here. Always run cargo like this (other se
     CARGO_TARGET_DIR=~/.cache/ksav-crew/w-kmerge/ksav/engine/target cargo test -j 2 --test model
 Run only the test files you touch; when they all pass, run clippy --all-targets -- -D warnings, then the whole
 cargo test --no-fail-fast once, then in ksav/app: npm run build:lex, npx tsc --noEmit, npx eslint src, and
-KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome node test/run.mjs. Fix what these find.
+KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome node test/run.mjs. Fix what these find.
 Never push, gh, web, subagents, bare git stash or pkill.
 Report to ~/.cache/ksav-crew/pi/kfix2-report.md (per failure: cause, and whether code or expectation changed).

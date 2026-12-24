@@ -7,7 +7,7 @@ static-plus-proxy server on 7913 forwarding the engine routes to 7903) for
 verifying each fix. No cargo was run.
 
 Repro file: `ksav/app/test/rules/uat-uatfiles.mjs`
-(`KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome KSAV_DEV_URL=http://127.0.0.1:7913 node test/rules/uat-uatfiles.mjs`).
+(`KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome KSAV_DEV_URL=http://127.0.0.1:7913 node test/rules/uat-uatfiles.mjs`).
 
 ## 1. Switching tabs after a derived notes window shows the other tab's document
 

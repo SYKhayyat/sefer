@@ -1,0 +1,1 @@
+Owner ruling 23 Dec (give to the next writer after docxout finishes): Export Word writes the real .docx (replace the HTML .doc path, label "Word (.docx)", update tests/dictionaries). Then add ODT and EPUB export the same way, from the document model, with menu entries following the existing export entries.

@@ -2,7 +2,7 @@
 
 Worktree `~/.cache/ksav-crew/w-uatnotes`, branch `work/uatnotes`.
 Repros in `ksav/app/test/rules/uat-uatnotes.mjs` (each case named in the entry).
-Run: `KSAV_DEV_URL=http://127.0.0.1:7878 KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome node test/rules/uat-uatnotes.mjs`
+Run: `KSAV_DEV_URL=http://127.0.0.1:7878 KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome node test/rules/uat-uatnotes.mjs`
 
 The app under the repro is the worktree's `dist/` served statically with the API
 proxied to `ksav serve 127.0.0.1:7901`. Engine: the release binary.

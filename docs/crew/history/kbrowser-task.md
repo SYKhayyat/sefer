@@ -2,7 +2,7 @@
 
 Work only in ~/.cache/ksav-crew/w-kbrowser (branch work/kbrowser). A fresh release engine with today's app embedded is at ~/.cache/ksav-crew/uat-bin/ksav:
 run it as `~/.cache/ksav-crew/uat-bin/ksav serve 127.0.0.1:7941` and point checks at it with KSAV_DEV_URL=http://127.0.0.1:7941
-KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome-stable. After changing app code, rebuild the front end
+KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome-stable. After changing app code, rebuild the front end
 (npm run build:lex && npx vite build in ksav/app) and serve your dist in front of the same engine. Do NOT run cargo.
 
 1. node test/rules/noteswriter.mjs gives 118/125. Failures (log: ~/.cache/ksav-crew/br-noteswriter.log):

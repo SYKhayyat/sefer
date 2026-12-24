@@ -6,7 +6,7 @@ Repros in `ksav/app/test/rules/uat-uatfind.mjs` (each case named in the entry).
 Run:
 
     KSAV_DEV_URL=http://127.0.0.1:7919 \
-    KSAV_CHROMIUM=/etc/profiles/per-user/shaul/bin/google-chrome \
+    KSAV_CHROMIUM=/etc/profiles/per-user/$USER/bin/google-chrome \
     node test/rules/uat-uatfind.mjs
 
 The app under the repro is the worktree's `dist/` (`npx vite build`), served by
