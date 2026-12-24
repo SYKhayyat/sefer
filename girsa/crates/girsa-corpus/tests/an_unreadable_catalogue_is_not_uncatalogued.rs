@@ -45,6 +45,6 @@ fn an_unreadable_catalogue_is_an_error_and_not_absent() {
 #[test]
 fn a_catalogue_that_is_not_there_has_nothing_to_remove() {
     let dir = scratch("missing");
-    assert_eq!(import::uncatalogue(&dir, "user/anything").unwrap(), false);
+    assert!(!import::uncatalogue(&dir, "user/anything").unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
