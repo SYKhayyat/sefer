@@ -135,8 +135,12 @@ pub fn deep_link(app: App, url: &str) -> Option<Errand> {
     // `girsa:bavli/berakhot/2a:1` — a bare ref, which is the form a citation
     // in a document carries.
     let Some(rest) = rest.strip_prefix("//") else {
+        // The scheme is folded, so the bare ref has to carry the folded one:
+        // `Ref::from_str` requires lower-case `girsa:`, and a PDF viewer that
+        // shouted the scheme would otherwise hand the resolver a string it
+        // refuses after this function had already accepted the link.
         return (app == App::Girsa && !rest.is_empty()).then(|| Errand::Open {
-            reference: url.to_string(),
+            reference: format!("{scheme}:{rest}"),
             index: None,
             mark: None,
             mode: None,
@@ -371,9 +375,12 @@ mod tests {
             "gIrSa:bavli/berakhot/2a:1",
         ] {
             match deep_link(App::Girsa, shouted) {
-                // The ref is the URL as it arrived: the resolver is handed what was
-                // handed to us, not a version of it we have altered.
-                Some(Errand::Open { reference, .. }) => assert_eq!(reference, shouted),
+                // Only the scheme is folded; everything after the colon is kept
+                // byte for byte, and the folded scheme is what the ref parser
+                // requires.
+                Some(Errand::Open { reference, .. }) => {
+                    assert_eq!(reference, "girsa:bavli/berakhot/2a:1");
+                }
                 other => panic!("{shouted} was refused: {other:?}"),
             }
         }
@@ -388,6 +395,31 @@ mod tests {
         // And not a scheme that merely starts the same way.
         assert_eq!(deep_link(App::Girsa, "girsaX:bavli/berakhot/2a:1"), None);
         assert_eq!(deep_link(App::Girsa, "girsa"), None);
+    }
+
+    /// A bare ref whose scheme was shouted by a PDF viewer still has to name a
+    /// ref the resolver can parse. Accepting it while keeping the upper-case
+    /// scheme handed the caller a string `Ref::from_str` refuses, so the link
+    /// was taken and then silently dropped.
+    #[test]
+    fn a_shouted_bare_ref_names_a_ref_the_resolver_can_parse() {
+        let parsed = match deep_link(App::Girsa, "GIRSA:bavli/berakhot/2a:1") {
+            Some(Errand::Open {
+                reference,
+                index,
+                mark,
+                mode,
+            }) => {
+                assert_eq!(index, None);
+                assert_eq!(mark, None);
+                assert_eq!(mode, None);
+                reference
+            }
+            other => panic!("the link was refused: {other:?}"),
+        };
+        assert_eq!(parsed, "girsa:bavli/berakhot/2a:1");
+        let reference: girsa_ref::Ref = parsed.parse().expect("a canonical girsa: ref");
+        assert_eq!(reference.work_slug(), "bavli/berakhot");
     }
 
     /// A corrupted link is refused, not turned into a different valid-looking ref.

@@ -485,6 +485,14 @@ fn the_two_doors_into_a_citation_escape_the_same_characters() {
         escape::content("*Rashi* on _Genesis_"),
         girsa_ksav::escape("*Rashi* on _Genesis_")
     );
+    // Two-character comment openers and raw-text backticks are not in the
+    // ten-character table, and both doors have to neutralise them alike.
+    let comments = "ראה // כאן /* גם כאן */ `ועוד`";
+    assert_eq!(
+        escape::content(comments),
+        girsa_ksav::escape(comments),
+        "the two doors disagree about comment or raw syntax"
+    );
 }
 
 /// The buffer Girsa wrote reads back as the document it is.
@@ -516,6 +524,34 @@ fn the_buffer_girsa_wrote_reads_back_with_its_structure_intact() {
         )),
         "the mekor did not come back as a citation: {blocks:#?}"
     );
+}
+
+/// A quote that contains Typst's comment or raw syntax still prints every word.
+///
+/// `escape` escaped the ten single-character markers but not the two-character
+/// comment openers (`//`, `/*`) or the raw-text backtick. In content mode `//`
+/// runs to the end of the line and eats the closing bracket, `/* */` silently
+/// comments words out, and an unclosed backtick swallows the rest of the file.
+#[test]
+fn a_quote_with_typst_comment_or_raw_syntax_prints_all_its_words() {
+    for (text, words) in [
+        ("ראה // כאן", vec!["ראה", "כאן"]),
+        ("ראה /* כאן */ שם", vec!["ראה", "כאן", "שם"]),
+        ("ראה `כאן` שם", vec!["ראה", "כאן", "שם"]),
+        ("ראה `כאן שם", vec!["ראה", "כאן", "שם"]),
+    ] {
+        let mut packet = SourcePacket::from_json(PACKET).expect("a packet");
+        packet.text = text.into();
+        let json = packet.to_json().expect("serializes");
+        let markup = insert(&json, CitationPlacement::Mekor).expect("Ksav reads it");
+        let lines = probe::lines(&render(&markup), 1.0);
+        for word in words {
+            assert!(
+                on_the_page(word, &lines),
+                "{word:?} from {text:?} is not on the page: {markup}"
+            );
+        }
+    }
 }
 
 // ---------------------------------------------------------------- the drift

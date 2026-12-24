@@ -216,7 +216,8 @@ pub struct Cited {
 #[must_use]
 pub fn cited_in(markup: &str) -> Vec<Cited> {
     let mut out = Vec::new();
-    for at in keys_in(markup) {
+    for key in keys_in(markup) {
+        let at = key.at;
         let rest = &markup[at + KEY.len()..];
         let Some(open) = rest.find('"') else { break };
         let after = &rest[open + 1..];
@@ -225,8 +226,10 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
         if !found.starts_with("girsa:") {
             continue;
         }
-        let rest = &after[close + 1..];
-        let args = call_args(rest);
+        // From the opening of the call's argument list, not from after the
+        // ref: named arguments may be written in any order, and reading only
+        // what followed the ref lost `תווים:`/`מילים:` when they came first.
+        let args = call_args(&markup[key.args_from..]);
         out.push(Cited {
             reference: found.to_string(),
             range: range_in(args),
@@ -236,9 +239,9 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
     out
 }
 
-/// The arguments of the call this `מקור:` sits in, after the ref string, up to
-/// the `)` that closes it — and never past that into the citation's body,
-/// where the words of prose could hold anything.
+/// The arguments of the call this `מקור:` sits in, from just after its
+/// opening `(` up to the `)` that closes it — and never past that into the
+/// citation's body, where the words of prose could hold anything.
 fn call_args(rest: &str) -> &str {
     let mut depth = 1usize;
     let mut in_string = false;
@@ -298,10 +301,26 @@ const KEY: &str = "מקור:";
 /// One scanner, for the same reason [`cited_in`] gives: two answers to *which
 /// of these is a citation* would disagree the first time either grew an
 /// argument, and this one is asked by both walks.
-fn keys_in(markup: &str) -> Vec<usize> {
+/// One `מקור:` key and where its call's argument list starts.
+struct Key {
+    at: usize,
+    args_from: usize,
+}
+
+fn keys_in(markup: &str) -> Vec<Key> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mode {
+        Content,
+        Code,
+    }
     let mut out = Vec::new();
-    let bytes = markup.as_bytes();
-    let mut parens = 0usize;
+    // Which mode each open delimiter put us in. Typst has two: content, where
+    // `"` is a gershayim and `(` is a parenthesis, and code, where they are a
+    // string and an argument list. Treating every quote as a string delimiter
+    // let one שו"ע in a quote hide every citation after it. Each frame also
+    // remembers where just after its opening `(` is, so the whole argument
+    // list can be read whatever order its named arguments were written in.
+    let mut stack: Vec<(Mode, usize)> = Vec::new();
     let mut in_string = false;
     let mut at = 0usize;
     while at < markup.len() {
@@ -311,28 +330,110 @@ fn keys_in(markup: &str) -> Vec<usize> {
             at += 1;
             continue;
         }
-        match bytes[at] {
-            b'\\' => {
-                // The escape covers whatever follows it, however wide.
-                at += 1;
-                while at < markup.len() && !markup.is_char_boundary(at) {
+        let Some(ch) = markup[at..].chars().next() else {
+            break;
+        };
+        if in_string {
+            match ch {
+                '\\' => {
+                    at += ch.len_utf8();
+                    if let Some(next) = markup[at..].chars().next() {
+                        at += next.len_utf8();
+                    }
+                }
+                '"' => {
+                    in_string = false;
                     at += 1;
                 }
-                at += 1;
-                continue;
+                _ => at += ch.len_utf8(),
             }
-            b'"' => in_string = !in_string,
-            b'(' if !in_string => parens += 1,
-            b')' if !in_string => parens = parens.saturating_sub(1),
-            _ => {
-                if parens > 0 && !in_string && markup[at..].starts_with(KEY) {
-                    out.push(at);
-                    at += KEY.len();
-                    continue;
+            continue;
+        }
+        if ch == '\\' {
+            // The escape covers whatever follows it, however wide.
+            at += ch.len_utf8();
+            if let Some(next) = markup[at..].chars().next() {
+                at += next.len_utf8();
+            }
+            continue;
+        }
+        if stack.last().map(|frame| frame.0) == Some(Mode::Code) {
+            match ch {
+                '"' => {
+                    in_string = true;
+                    at += 1;
+                }
+                '(' => {
+                    at += 1;
+                    stack.push((Mode::Code, at));
+                }
+                ')' => {
+                    if stack.last().map(|frame| frame.0) == Some(Mode::Code) {
+                        stack.pop();
+                    }
+                    at += 1;
+                }
+                '[' => {
+                    stack.push((Mode::Content, at));
+                    at += 1;
+                }
+                ']' => {
+                    if stack.last().map(|frame| frame.0) == Some(Mode::Content) {
+                        stack.pop();
+                    }
+                    at += 1;
+                }
+                _ => {
+                    if markup[at..].starts_with(KEY) {
+                        let args_from = stack.last().map_or(at, |frame| frame.1);
+                        out.push(Key { at, args_from });
+                        at += KEY.len();
+                        continue;
+                    }
+                    at += ch.len_utf8();
                 }
             }
+            continue;
         }
-        at += 1;
+        // Content mode. A command name after `#` may open code arguments or a
+        // content body; everything else is words, including quotes and parens.
+        match ch {
+            '#' => {
+                at += ch.len_utf8();
+                loop {
+                    let Some(name) = markup[at..].chars().next() else {
+                        break;
+                    };
+                    if name == '_' || name.is_alphanumeric() {
+                        at += name.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+                match markup[at..].chars().next() {
+                    Some('(') => {
+                        at += 1;
+                        stack.push((Mode::Code, at));
+                    }
+                    Some('[') => {
+                        stack.push((Mode::Content, at));
+                        at += 1;
+                    }
+                    _ => {}
+                }
+            }
+            '[' => {
+                stack.push((Mode::Content, at));
+                at += 1;
+            }
+            ']' => {
+                if stack.last().map(|frame| frame.0) == Some(Mode::Content) {
+                    stack.pop();
+                }
+                at += 1;
+            }
+            _ => at += ch.len_utf8(),
+        }
     }
     out
 }
@@ -362,8 +463,8 @@ pub fn retargeted(markup: &str, mut moved: impl FnMut(&str) -> Option<String>) -
     // How much of `markup` is already in `out`. The offsets from `keys_in` are
     // into the whole document, so there is only the one of them now.
     let mut written = 0usize;
-    for found in keys_in(markup) {
-        let after_key = found + KEY.len();
+    for key in keys_in(markup) {
+        let after_key = key.at + KEY.len();
         let tail = &markup[after_key..];
         let Some(open) = tail.find('"') else { break };
         let after_open = &tail[open + 1..];
@@ -627,6 +728,7 @@ pub fn escape(s: &str) -> String {
     let mut at_line_start = true;
     let mut digits = 0usize;
     for c in s.chars() {
+        let mut escaped = false;
         match c {
             '\n' => {
                 at_line_start = true;
@@ -636,19 +738,24 @@ pub fn escape(s: &str) -> String {
             _ => {
                 if at_line_start && LINE_STARTS.contains(&c) {
                     out.push('\\');
+                    escaped = true;
                 }
                 if c.is_ascii_digit() && (at_line_start || digits > 0) {
                     digits += 1;
                 } else {
                     if c == '.' && digits > 0 {
                         out.push('\\');
+                        escaped = true;
                     }
                     digits = 0;
                 }
                 at_line_start = false;
             }
         }
-        if MARKUP.contains(&c) {
+        // `//` and `/*` open comments anywhere in a content body, and a
+        // backtick opens raw text. Left unescaped they silently eat the words
+        // after them — including the closing bracket — rather than rendering.
+        if !escaped && (MARKUP.contains(&c) || c == '`' || c == '/') {
             out.push('\\');
         }
         out.push(c);
@@ -903,6 +1010,27 @@ mod tests {
     }
 
     #[test]
+    fn named_arguments_before_the_ref_do_not_hide_the_range_or_words() {
+        // Named arguments may be written in any order. Scanning only after the
+        // ref found no `תווים:`/`מילים:` when they came before it, so a quoted
+        // half-se'if read back as a whole-place citation.
+        let markup = concat!(
+            "#מראה_מקום(מילים: \"כארי\", תווים: \"4-8\", ",
+            "מקור: \"girsa:shulchan-arukh/orach-chayim/1:1\")[שו\"ע]"
+        );
+        let cited = cited_in(markup);
+        assert_eq!(cited.len(), 1, "{markup}");
+        assert_eq!(
+            cited[0].range,
+            Some(Range {
+                from: 4,
+                to: Some(8)
+            })
+        );
+        assert_eq!(cited[0].was.as_deref(), Some("כארי"));
+    }
+
+    #[test]
     fn a_citation_with_no_ref_behind_it_still_prints() {
         // Linkified prose and a citation typed by hand have no ref until
         // somebody resolves one. The command takes both shapes rather than
@@ -1113,6 +1241,28 @@ mod retargeting {
     }
 
     #[test]
+    fn comment_openers_and_backticks_in_a_quote_are_escaped() {
+        // Typst reads `//` and `/*` as comments anywhere in a content body and
+        // a backtick as the start of raw text. Unescaped, each eats the words
+        // after it — including the quote's own closing bracket.
+        let out = escape("ראה // כאן /* גם כאן */ `ועוד`");
+        let mut escaped = false;
+        for c in out.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if c == '\\' {
+                escaped = true;
+                continue;
+            }
+            assert!(c != '/' && c != '`', "unescaped {c:?} in {out}");
+        }
+        assert!(out.contains("\\/\\/"));
+        assert!(out.contains("\\`"));
+    }
+
+    #[test]
     fn a_number_that_opens_a_line_does_not_open_a_list() {
         // `1.` is Typst's other enum syntax. A digit cannot carry a backslash,
         // so the dot takes it.
@@ -1136,6 +1286,50 @@ mod retargeting {
             retargeted(&markup, |_| Some("girsa:bavli/berakhot/99a:9".into())),
             markup,
             "somebody else's words are not this function's to rewrite"
+        );
+    }
+
+    #[test]
+    fn a_gershayim_in_a_quote_does_not_hide_the_citation_after_it() {
+        // A double quote in a content body is an ordinary character in Typst —
+        // it is the gershayim of שו"ע — and it must not be read as opening a
+        // string literal that swallows the citation after it.
+        let document = format!(
+            "{}\n{}\n",
+            quote_block("וכתב בשו\"ע כך"),
+            mekor(
+                "שו\"ע א' א'",
+                Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+                None
+            )
+        );
+        assert_eq!(cited_in(&document).len(), 1, "{document}");
+        assert_eq!(
+            refs_in(&document),
+            ["girsa:shulchan-arukh/orach-chayim/1:1"]
+        );
+    }
+
+    #[test]
+    fn a_printed_display_with_a_gershayim_does_not_hide_the_next_citation() {
+        // The same defect one step earlier: the display of the first citation
+        // ends in a content body, and a quote there is prose too.
+        let document = format!(
+            "{}\n{}\n",
+            mekor(
+                "שו\"ע א' א'",
+                Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+                None
+            ),
+            mekor("ברכות ב'.", Some("girsa:bavli/berakhot/2a:1"), None)
+        );
+        assert_eq!(cited_in(&document).len(), 2, "{document}");
+        assert_eq!(
+            refs_in(&document),
+            [
+                "girsa:shulchan-arukh/orach-chayim/1:1",
+                "girsa:bavli/berakhot/2a:1"
+            ]
         );
     }
 

@@ -23,6 +23,9 @@ getrandom = "0.3"
 # only sends does not compile a listener it never opens.
 tiny_http = { version = "0.12", optional = true }
 
+[dev-dependencies]
+girsa-ref.workspace = true
+
 [features]
 default = ["serve"]
 serve = ["dep:tiny_http"]
