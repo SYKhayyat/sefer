@@ -188,7 +188,7 @@ impl Lenses {
                     Some(refuse(
                         Code::Unreadable,
                         format!(
-                            "the lenses you saved would not read ({e}) — {}, and the shipped five                              are being shown",
+                            "the lenses you saved would not read ({e}) — {}, and the shipped five are being shown",
                             keep_aside(&path)
                         ),
                     )),
@@ -202,7 +202,7 @@ impl Lenses {
                 Some(refuse(
                     Code::Unreadable,
                     format!(
-                        "the lenses you saved would not read ({e}) — {}, and the shipped five                          are being shown",
+                        "the lenses you saved would not read ({e}) — {}, and the shipped five are being shown",
                         keep_aside(&path)
                     ),
                 )),
