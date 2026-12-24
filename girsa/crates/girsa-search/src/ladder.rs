@@ -392,6 +392,11 @@ impl Form {
             }
             pattern.push_str(&escape(&c.to_string()));
         }
+        // A geresh is also written at the *end* of an abbreviation (`תוספ'`),
+        // and the rule this pattern stands for — `bare(indexed) == bare(word)`
+        // — already reaches it. Without the trailing mark the search missed
+        // the word the highlighter marked.
+        pattern.push_str("[\"']?");
         Self {
             pattern,
             regex: true,
