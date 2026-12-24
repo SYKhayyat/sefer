@@ -63,4 +63,4 @@ pub use variants::{variants, variants_with, VariantKind, VariantSet};
 ///
 /// This tracks [`normalize`] only. [`variants`] is applied at query time, so
 /// changing it changes results without invalidating anything on disk.
-pub const NORMALIZER_VERSION: u32 = 1;
+pub const NORMALIZER_VERSION: u32 = 2;
