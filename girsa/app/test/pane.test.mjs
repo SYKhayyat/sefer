@@ -30,6 +30,7 @@ import {
   added,
   byLine,
   cutRuns,
+  foldHiding,
   foldedRows,
   framedAt,
   grown,
@@ -560,6 +561,27 @@ export async function run() {
   // one of them, but the row was not in the document yet: `scrollTo` only
   // redraws a line near the edge of the window, and this one was in its centre.
   // The blank page stayed blank until the reader scrolled.
+  // --- a jump to a line inside a folded heading opens the fold ---------------
+  //
+  // The line is loaded and `byId` knows its index, but folding has kept it out
+  // of the document. `scrollTo` found no `[data-id]` for it and returned
+  // silently, so following a link, a search hit or the contents into a perek
+  // the reader had folded did nothing at all.
+  const foldable = [
+    { id: "h", address: "1", above: "פרק ד" },
+    { id: "a", address: "2" },
+    { id: "b", address: "3" },
+    { id: "c", address: "4", above: "פרק ה" },
+    { id: "d", address: "5" },
+  ];
+  const closed = new Set(["above:פרק ד"]);
+  check("a line inside a folded heading names the fold that hides it", foldHiding(foldable, 1, closed), "above:פרק ד");
+  check("and so does the last line of its hidden body", foldHiding(foldable, 2, closed), "above:פרק ד");
+  check("a line under an open heading has no fold to open", foldHiding(foldable, 1, new Set()), null);
+  check("the heading itself is never hidden by its own fold", foldHiding(foldable, 0, closed), null);
+  check("and a later section keeps its fold to itself", foldHiding(foldable, 4, new Set(["above:פרק ה"])), "above:פרק ה");
+  ok("a jump opens the fold it is about to land inside", pane.includes("foldHiding(this.lines, index, this.folded)"));
+
   const fracAt = pane.indexOf("goToFraction(through: number): void {");
   const fracEnd = pane.indexOf("  /** Move this pane because", fracAt);
   const frac = fracAt >= 0 && fracEnd > fracAt ? pane.slice(fracAt, fracEnd) : "";

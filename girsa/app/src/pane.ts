@@ -260,6 +260,43 @@ export function foldedRows(
   return out;
 }
 
+/**
+ * The fold that hides one loaded line, if a fold hides it.
+ *
+ * A jump is given a segment id, and folding may have kept that line out of the
+ * document: `foldedRows` never drew it. `scrollTo` then found no element to
+ * scroll to and returned silently, so following a link, a search hit or a
+ * contents row into a perek the reader had folded did nothing at all. This is
+ * the question *which fold must be opened for this line to be on the page*,
+ * answered by the same rules `foldedRows` uses.
+ */
+export function foldHiding(
+  lines: readonly (Line | undefined)[],
+  index: number,
+  collapsed: ReadonlySet<string>,
+): string | null {
+  const line = lines[index];
+  if (!line || line.kind === "heading") return null;
+  let said = "";
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const held = lines[i]?.above;
+    if (held) {
+      said = held;
+      break;
+    }
+  }
+  // The line itself starts a new section, so it is drawn as a heading row.
+  if (line.above && line.above !== said) return null;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const previous = lines[i];
+    if (!previous) continue;
+    const key = headingKey(previous);
+    if (!key) continue;
+    return collapsed.has(key) ? key : null;
+  }
+  return null;
+}
+
 /** One drawn line's place in the scroll content, measured once per DOM change. */
 export interface RowSpan {
   id: string;
@@ -1660,7 +1697,12 @@ export class PaneView {
     if (!this.text || ids.length === 0) return;
     const index = this.byId.get(ids[0]);
     if (index === undefined) return;
-    if (index < this.from + 5 || index >= this.to - 5) this.render(index);
+    // A line the reader has folded away is loaded and indexed, but not in the
+    // document. Open the fold that hides it, or the jump finds nothing to land
+    // on and does nothing at all.
+    const hiding = foldHiding(this.lines, index, this.folded);
+    if (hiding !== null) this.folded.delete(hiding);
+    if (hiding !== null || index < this.from + 5 || index >= this.to - 5) this.render(index);
 
     const target = this.body.querySelector<HTMLElement>(`[data-id="${cssEscape(ids[0])}"]`);
     if (!target) return;
@@ -1906,7 +1948,9 @@ export class PaneView {
   markWord(id: string, fromChar: number, toChar: number): DOMRect | null {
     const at = this.byId.get(id);
     if (at === undefined) return null;
-    if (at < this.from + 5 || at >= this.to - 5) this.render(at);
+    const hiding = foldHiding(this.lines, at, this.folded);
+    if (hiding !== null) this.folded.delete(hiding);
+    if (hiding !== null || at < this.from + 5 || at >= this.to - 5) this.render(at);
     const line = this.body.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
     const words = line?.querySelector<HTMLElement>(".line-text");
     if (!line || !words) return null;
