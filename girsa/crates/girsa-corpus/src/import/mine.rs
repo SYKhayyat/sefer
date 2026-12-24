@@ -552,7 +552,10 @@ pub fn paragraphs(text: &str) -> Vec<RawSegment> {
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .collect();
-    let pieces: Vec<String> = if by_blank.len() > 1 {
+    // Whether the file has a blank line is the question, not how many
+    // non-empty pieces the split happened to produce: one paragraph with
+    // blank lines around it is still a paragraph, not one segment per line.
+    let pieces: Vec<String> = if text.contains("\n\n") {
         by_blank
             .iter()
             .map(|p| p.split('\n').map(str::trim).collect::<Vec<_>>().join(" "))
