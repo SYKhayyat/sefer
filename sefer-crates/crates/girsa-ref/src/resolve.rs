@@ -149,7 +149,8 @@ fn resolve_reading(
     context: &Context,
     reading: Reading,
 ) -> Resolution {
-    let citation = citation.trim();
+    // A citation quoted or bracketed in prose arrives with its wrappers on.
+    let citation = trim_token_punctuation(citation.trim());
     if citation.is_empty() {
         return Resolution::Unresolved;
     }
@@ -189,19 +190,30 @@ fn resolve_reading(
                 None => continue,
             }
         };
-        let span = match (span, &context.address) {
-            (Some((from, to)), Some(here)) => Some((from.completed_against(here), to)),
-            (s, _) => s,
-        };
-
         let refs = works
             .into_iter()
             .map(|work| {
                 let path: Vec<String> = work.slug.split('/').map(str::to_string).collect();
-                match &span {
-                    Some((from, Some(to))) => Ref::span(path, from.clone(), to.clone()),
-                    Some((from, None)) => Ref::point(path, from.clone()),
-                    None => Ref::whole_work(path),
+                // A partial address is completed against the reader's place
+                // only in the sefer the reader is standing in. A citation that
+                // names another sefer says where it points on its own:
+                // `Berakhot 2a` while standing in Orach Chayim 121:3 is
+                // Berakhot 2a, not Berakhot 121:2a.
+                let here = if context.work.as_deref() == Some(path.as_slice()) {
+                    context.address.as_ref()
+                } else {
+                    None
+                };
+                match (&span, here) {
+                    (Some((from, Some(to))), Some(here)) => {
+                        Ref::span(path, completed_in_context(from.clone(), here), to.clone())
+                    }
+                    (Some((from, Some(to))), None) => Ref::span(path, from.clone(), to.clone()),
+                    (Some((from, None)), Some(here)) => {
+                        Ref::point(path, completed_in_context(from.clone(), here))
+                    }
+                    (Some((from, None)), None) => Ref::point(path, from.clone()),
+                    (None, _) => Ref::whole_work(path),
                 }
             })
             .collect();
@@ -215,13 +227,31 @@ fn resolve_reading(
             return Resolution::Exact(match to {
                 // The range survives: the reader asked for a span, and dropping
                 // its end would open only the first place it names.
-                Some(to) => Ref::span(work.clone(), from.completed_against(here), to),
-                None => Ref::point(work.clone(), from.completed_against(here)),
+                Some(to) => Ref::span(work.clone(), completed_in_context(from, here), to),
+                None => Ref::point(work.clone(), completed_in_context(from, here)),
             });
         }
     }
 
     Resolution::Unresolved
+}
+
+/// Complete a partial address against where the reader is standing.
+///
+/// Only a plain number is a partial in the sense spec.md §4.3 means — "see
+/// se'if 5" while standing in siman 1. A daf is a complete address of its own,
+/// and completing `ב.` against a context of `121:3` turns it into the
+/// siman-and-se'if `121:2a`, a place that does not exist and resolves anyway.
+fn completed_in_context(partial: Address, here: &Address) -> Address {
+    if partial
+        .levels()
+        .iter()
+        .all(|level| level.as_number().is_some())
+    {
+        partial.completed_against(here)
+    } else {
+        partial
+    }
 }
 
 /// Read an address, or a range of two.
@@ -237,20 +267,30 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
     // name in half and loses the citation. Try the range reading, and fall back
     // rather than fail.
     //
-    // The rule is [`crate::reference`]'s rule, so what this hands back is what
-    // the parser gives back when it is read out of a document again. The
-    // asymmetry is the corpus's: `Abarbanel on Torah, Exodus 27:20:1-14` opens
-    // on a *named* level, because a commentary on Chumash is divided by book
-    // before anything numbered, and 11,806 distinct citations here are shaped
-    // that way. What is never named is the closing end.
-    for (at, _) in rest.match_indices('-') {
+    // The rule is [`crate::reference`]'s rule, asked rather than restated, so
+    // what this hands back is what the parser gives back when it is read out of
+    // a document again. The asymmetry is the corpus's: `Abarbanel on Torah,
+    // Exodus 27:20:1-14` opens on a *named* level, because a commentary on
+    // Chumash is divided by book before anything numbered, and 11,806 distinct
+    // citations here are shaped that way. The closing end is either written
+    // short and numeric (`…1-14`, `33b:21-22`) or names the same sections the
+    // start names and then counts (`Exodus:27:20:1-Exodus:27:20:5`) — the shape
+    // `girsa-cite` prints for a span that opens on a named section. Without
+    // the second case that printed citation was read as one point with a level
+    // called `1-Exodus`, which is a different ref with the same spelling.
+    for (at, mark) in rest.match_indices(crate::reference::RANGE_MARKS) {
         let (from, to) = rest.split_at(at);
         let (Some(from), Some(to)) = (
             parse_address(from, reading),
-            numbered_address(&to[1..], reading),
+            parse_address(&to[mark.len()..], reading),
         ) else {
             continue;
         };
+        let split =
+            crate::reference::numbered(&to) || crate::reference::same_named_head(&from, &to);
+        if !split {
+            continue;
+        }
         return Some(if from == to {
             (from, None)
         } else {
@@ -258,16 +298,6 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
         });
     }
     Some((parse_address(rest, reading)?, None))
-}
-
-/// An address read from a citation, every level of which is a number or a daf.
-fn numbered_address(rest: &str, reading: Reading) -> Option<Address> {
-    let address = parse_address(rest, reading)?;
-    address
-        .levels()
-        .iter()
-        .all(Level::is_numbered)
-        .then_some(address)
 }
 
 /// Words that name a division rather than being part of the address.
@@ -521,13 +551,7 @@ fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
             continue;
         }
 
-        if let Some(n) = split_label_and_number(token) {
-            flush_name!();
-            levels.push(Level::number(n));
-            continue;
-        }
-
-        if let Some(n) = numerals::parse(token) {
+        if let Some(n) = label_or_number(token, tokens.get(nth + 1).map(String::as_str)) {
             flush_name!();
             levels.push(Level::number(n));
             continue;
@@ -585,7 +609,11 @@ fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
 /// only an interior one separates.
 fn split_tokens(rest: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for word in rest.split_whitespace() {
+    for raw in rest.split_whitespace() {
+        let word = trim_token_punctuation(raw);
+        if word.is_empty() {
+            continue;
+        }
         if word.ends_with(':') || word.ends_with('.') {
             out.push(word.to_string());
             continue;
@@ -597,6 +625,88 @@ fn split_tokens(rest: &str) -> Vec<String> {
         );
     }
     out
+}
+
+/// Strip the punctuation a citation wears when it sits inside prose.
+///
+/// A citation pasted from a sentence arrives as `(Berakhot 2a).` or
+/// `Shulchan Arukh, Orach Chayim 1:1.` The bracket and the sentence's full
+/// stop are not part of the address: left on, `2a)` and `1:1.` fell through to
+/// the named-level branch and the citation did not resolve at all. A full stop
+/// or colon is kept only where it is notation — `ב.` is daf 2a and `ב:` is daf
+/// 2b — because those marks are the daf's own spelling.
+fn trim_token_punctuation(word: &str) -> &str {
+    let mut s = word.trim_start_matches(['(', '[', '{', '"', '“', '”', '‘', '’', '\'', '`']);
+    loop {
+        let Some(last) = s.chars().next_back() else {
+            break;
+        };
+        let head = &s[..s.len() - last.len_utf8()];
+        match last {
+            ')' | ']' | '}' | '"' | '“' | '”' | '`' | ',' | ';' | '!' | '?' => s = head,
+            '‘' | '’' | '\'' => {
+                // A geresh at the end of a Hebrew word is a numeral mark
+                // (`א'`, `סי'`), not a closing quotation mark.
+                if head
+                    .chars()
+                    .next_back()
+                    .is_some_and(girsa_hebrew::is_hebrew_letter)
+                {
+                    break;
+                }
+                s = head;
+            }
+            '.' | ':' => {
+                if crate::daf::parse(s).is_some() {
+                    break;
+                }
+                // `2a.` and `1:1.` are a daf or an address followed by a full
+                // stop; `Introduction.` is a section name and keeps its dot.
+                if crate::daf::parse(head).is_some()
+                    || head
+                        .chars()
+                        .any(|c| c.is_ascii_digit() || c == ':' || c == '"' || c == '\'')
+                {
+                    s = head;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    s
+}
+
+/// Read a token that is either a label-and-number (`פ"ד`, perek 4) or a
+/// canonical numeral that happens to start with one of the label letters
+/// (`מ"ב`, 42).
+///
+/// `מ"ב`, `ס"ד` and `פ"ה` are ordinary simanim — 42, 64 and 85 — and reading
+/// them as labels turned every one of them into siman 2, 4 and 5: `שו"ע
+/// או"ח מ"ב סעיף א'` resolved to `2:1`. A label token is kept only when the
+/// next token is itself a label-and-number that cannot be a numeral (`ה"א`,
+/// halacha 1), which is the perek-halacha chain `פ"ד ה"א`.
+fn label_or_number(token: &str, next: Option<&str>) -> Option<u32> {
+    match (split_label_and_number(token), numerals::parse(token)) {
+        (Some(label), Some(number)) => {
+            if next.is_some_and(is_label_only) {
+                Some(label)
+            } else {
+                Some(number)
+            }
+        }
+        (Some(label), None) => Some(label),
+        (None, Some(number)) => Some(number),
+        (None, None) => None,
+    }
+}
+
+/// A token that can only be read as a label-and-number, like `ה"א` = halacha 1.
+fn is_label_only(token: &str) -> bool {
+    crate::daf::parse(token).is_none()
+        && split_label_and_number(token).is_some()
+        && numerals::parse(token).is_none()
 }
 
 /// `פ"ד` → 4. `קכ"א` → None, because its head is two letters and it is 121.
@@ -866,6 +976,50 @@ mod tests {
     }
 
     #[test]
+    fn a_citation_wrapped_in_sentence_punctuation_is_still_read() {
+        // Citations are written inside sentences. The closing bracket and the
+        // sentence's full stop were left on the last token, which then fell
+        // through to the named-level branch and resolved to nothing at all.
+        for written in [
+            "Berakhot 2a.",
+            "Berakhot 2a;",
+            "Berakhot 2a!",
+            "Berakhot 2a?",
+            "Berakhot 2a:",
+            "(Berakhot 2a)",
+            "[Berakhot 2a]",
+            "\"Berakhot 2a\"",
+        ] {
+            assert_eq!(resolved(written), "girsa:bavli/berakhot/2a", "{written}");
+        }
+        assert_eq!(resolved("Berakhot 2a:1."), "girsa:bavli/berakhot/2a:1");
+        assert_eq!(
+            resolved("Berakhot 2a:1-2b:4."),
+            "girsa:bavli/berakhot/2a:1-2b:4"
+        );
+        assert_eq!(
+            resolved("Shulchan Arukh, Orach Chayim 1:1."),
+            "girsa:shulchan-arukh/orach-chayim/1:1"
+        );
+        assert_eq!(
+            resolved("Shulchan Arukh, Orach Chayim 1:1-3:1."),
+            "girsa:shulchan-arukh/orach-chayim/1:1-3:1"
+        );
+
+        // A parenthesized daf must keep its amud: `(ב.)` was read as siman 2,
+        // a real place and the wrong one.
+        assert_eq!(resolved("ברכות (ב.)"), "girsa:bavli/berakhot/2a");
+        assert_eq!(resolved("ברכות ב.;"), "girsa:bavli/berakhot/2a");
+        assert_eq!(resolved("ברכות ב:"), "girsa:bavli/berakhot/2b");
+
+        // A named level ending in a full stop keeps it.
+        assert_eq!(
+            resolved("ברכות ב. Introduction. ג'"),
+            "girsa:bavli/berakhot/2a:Introduction.:3"
+        );
+    }
+
+    #[test]
     fn a_daf_reads_in_every_notation() {
         for written in ["ברכות ב.", "ברכות ב ע\"א", "Berakhot 2a"] {
             assert_eq!(resolved(written), "girsa:bavli/berakhot/2a", "{written}");
@@ -955,6 +1109,58 @@ mod tests {
     }
 
     #[test]
+    fn a_citation_that_names_another_sefer_is_not_completed_against_the_readers_place() {
+        // While standing in Orach Chayim 121:3, `Berakhot 2a` is Berakhot 2a.
+        // Completed blindly against a two-level context address it became
+        // `girsa:bavli/berakhot/121:2a` — a place-shaped thing that is not a
+        // place, and that resolves.
+        let context = Context {
+            work: Some(vec!["shulchan-arukh".into(), "orach-chayim".into()]),
+            address: Address::parse("121:3"),
+        };
+        for written in ["ברכות ב.", "ברכות 2a", "Berakhot 2a", "ברכות ב:"] {
+            let r = resolve_in_context(&lexicon(), written, &context);
+            let text = r.exact().map(ToString::to_string);
+            assert!(
+                text.as_deref()
+                    .is_some_and(|t| t.starts_with("girsa:bavli/berakhot/")),
+                "{written} landed on {text:?}"
+            );
+            assert!(
+                !text.as_deref().unwrap_or_default().ends_with(":2a"),
+                "{written} was completed against Orach Chayim: {text:?}"
+            );
+        }
+        assert_eq!(
+            resolve_in_context(&lexicon(), "Berakhot 2a", &context)
+                .exact()
+                .map(ToString::to_string),
+            Some("girsa:bavli/berakhot/2a".into())
+        );
+
+        // A daf is a complete address of its own even in the same sefer, so
+        // standing on 2a:1 and citing `ברכות ב.` is 2a and not `2a:2a`.
+        let in_berakhot = Context {
+            work: Some(vec!["bavli".into(), "berakhot".into()]),
+            address: Address::parse("2a:1"),
+        };
+        assert_eq!(
+            resolve_in_context(&lexicon(), "ברכות ב.", &in_berakhot)
+                .exact()
+                .map(ToString::to_string),
+            Some("girsa:bavli/berakhot/2a".into())
+        );
+
+        // A plain number in the same sefer is still a partial.
+        assert_eq!(
+            resolve_in_context(&lexicon(), "שו\"ע או\"ח סעיף ה", &context)
+                .exact()
+                .map(ToString::to_string),
+            Some("girsa:shulchan-arukh/orach-chayim/121:5".into())
+        );
+    }
+
+    #[test]
     fn an_unknown_sefer_is_unresolved_rather_than_the_nearest_match() {
         assert_eq!(resolved("קרן אורה על נדרים ב."), "UNRESOLVED");
         assert_eq!(resolved(""), "UNRESOLVED");
@@ -990,12 +1196,92 @@ mod tests {
     }
 
     #[test]
+    fn a_span_whose_end_names_the_same_sections_as_its_start_is_a_span() {
+        // `girsa-cite` prints a span that opens on a named section with the
+        // section named at both ends. The ref reader already read that back
+        // as a span; the resolver did not, and handed back a *point* with a
+        // level called `1-Exodus` — a different ref that prints identically.
+        let r = resolve(&lexicon(), "ברכות Exodus 27:20:1-Exodus 27:20:5");
+        let exact = r.exact().expect("one place");
+        let expected: Ref = "girsa:bavli/berakhot/Exodus:27:20:1-Exodus:27:20:5"
+            .parse()
+            .expect("a ref");
+        assert!(exact.is_span(), "read as one point: {exact}");
+        assert_eq!(exact, &expected);
+
+        // The short numeric end keeps working.
+        let short = resolve(&lexicon(), "ברכות Exodus 27:20:1-14");
+        let exact = short.exact().expect("one place");
+        assert!(exact.is_span());
+        assert_eq!(exact.to_string(), "girsa:bavli/berakhot/Exodus:27:20:1-14");
+    }
+
+    #[test]
+    fn a_range_written_with_an_en_dash_or_a_maqaf_is_a_range() {
+        for written in [
+            "Berakhot 2a\u{2013}4a",
+            "Berakhot 2a\u{2014}4a",
+            "Berakhot 2a\u{05BE}4a",
+        ] {
+            assert_eq!(resolved(written), "girsa:bavli/berakhot/2a-4a", "{written}");
+        }
+        assert_eq!(resolved("ברכות ב.\u{2013}ד."), "girsa:bavli/berakhot/2a-4a");
+        // `כסלו-טבת` stays one named level whichever mark writes its hyphen.
+        assert_eq!(
+            resolved("ברכות כסלו\u{2013}טבת 5"),
+            "girsa:bavli/berakhot/כסלו\u{2013}טבת:5"
+        );
+
+        // And the ref reader writes the same range back.
+        let r: Ref = "girsa:bavli/berakhot/2a\u{2013}4a".parse().expect("a ref");
+        assert!(r.is_span());
+        assert_eq!(r.from().to_string(), "2a");
+        assert_eq!(r.to().map(ToString::to_string).as_deref(), Some("4a"));
+    }
+
+    #[test]
     fn a_hyphenated_section_name_is_not_torn_in_half() {
         // `כסלו-טבת` is one section of one sefer. Split on the hyphen it is two
         // words, neither of which is an address, and the citation is lost.
         assert_eq!(
             resolved("ברכות כסלו-טבת 5"),
             "girsa:bavli/berakhot/כסלו-טבת:5"
+        );
+    }
+
+    #[test]
+    fn a_gershayim_numeral_that_starts_with_a_label_letter_is_a_number() {
+        // מ"ב is 42, not perek 2; ס"ד is 64, not perek 4; פ"ה is 85, not
+        // perek 5. Reading these as label-and-number tokens turned every such
+        // siman into a different, real, wrong place.
+        assert_eq!(
+            resolved("שו\"ע או\"ח מ\"ב"),
+            "girsa:shulchan-arukh/orach-chayim/42"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח מ\"ב סעיף א'"),
+            "girsa:shulchan-arukh/orach-chayim/42:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן ס\"ד"),
+            "girsa:shulchan-arukh/orach-chayim/64"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח ס\"ד סעיף א"),
+            "girsa:shulchan-arukh/orach-chayim/64:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח פ\"ה"),
+            "girsa:shulchan-arukh/orach-chayim/85"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח מ\"ט"),
+            "girsa:shulchan-arukh/orach-chayim/49"
+        );
+        // The label chain `פ"ד ה"א` is still perek 4 halacha 1.
+        assert_eq!(
+            resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
+            "girsa:mishneh-torah/tefilah/4:1"
         );
     }
 
