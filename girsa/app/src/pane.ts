@@ -1962,6 +1962,15 @@ export class PaneView {
       this.body.scrollTop +=
         line.getBoundingClientRect().top - this.body.getBoundingClientRect().top - 8;
     }
+    // A find jump is a move, and says where it moved to. The hush keeps its
+    // scroll event from reporting this later, so without these two the header
+    // went on naming the line the reader had left.
+    this.where.textContent = row?.address ?? addressOf(line);
+    this.topAt = id;
+    if (this.reportTimer !== null) {
+      window.clearTimeout(this.reportTimer);
+      this.reportTimer = null;
+    }
 
     // A range over the characters themselves, so the mark is on the word and
     // not on the line — and so its rectangle is where the box opens.

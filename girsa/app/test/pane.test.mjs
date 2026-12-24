@@ -582,6 +582,20 @@ export async function run() {
   check("and a later section keeps its fold to itself", foldHiding(foldable, 4, new Set(["above:פרק ה"])), "above:פרק ה");
   ok("a jump opens the fold it is about to land inside", pane.includes("foldHiding(this.lines, index, this.folded)"));
 
+  // --- a find jump says where it landed -------------------------------------
+  //
+  // `scrollTo` wrote the destination's address into the pane header and
+  // remembered it as the top line. `markWord` scrolled and drew its selection
+  // but did neither, and its hush kept the scroll event from reporting it. So
+  // pressing Enter on a find result moved the page while the header went on
+  // naming the line the reader had left.
+  const markAt = pane.indexOf("  markWord(id: string, fromChar: number, toChar: number): DOMRect | null {");
+  const markEnd = pane.indexOf("  /**\n   * Mark **every** place", markAt);
+  const markWord = markAt >= 0 && markEnd > markAt ? pane.slice(markAt, markEnd) : "";
+  ok("markWord is where this guard looks", markWord.length > 0);
+  ok("a find jump puts the landed line's address in the header", markWord.includes("this.where.textContent"));
+  ok("and remembers it as the line the reader is on", markWord.includes("this.topAt"));
+
   const fracAt = pane.indexOf("goToFraction(through: number): void {");
   const fracEnd = pane.indexOf("  /** Move this pane because", fracAt);
   const frac = fracAt >= 0 && fracEnd > fracAt ? pane.slice(fracAt, fracEnd) : "";
