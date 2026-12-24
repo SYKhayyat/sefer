@@ -552,4 +552,24 @@ export async function run() {
   const hushEnd = pane.indexOf("  private highlight(", hushAt);
   const hush = hushAt >= 0 && hushEnd > hushAt ? pane.slice(hushAt, hushEnd) : "";
   ok("which clears the timer still running", hush.includes("window.clearTimeout(this.quietTimer)"));
+
+  // --- a fraction jump redraws the window its fetch filled -------------------
+  //
+  // `goToFraction` renders the window *before* asking for its lines, so the
+  // page it builds is a window of holes. When the lines landed it scrolled to
+  // one of them, but the row was not in the document yet: `scrollTo` only
+  // redraws a line near the edge of the window, and this one was in its centre.
+  // The blank page stayed blank until the reader scrolled.
+  const fracAt = pane.indexOf("goToFraction(through: number): void {");
+  const fracEnd = pane.indexOf("  /** Move this pane because", fracAt);
+  const frac = fracAt >= 0 && fracEnd > fracAt ? pane.slice(fracAt, fracEnd) : "";
+  ok("goToFraction is where this guard looks", frac.length > 0);
+  const thenAt = frac.indexOf(".then(() => {");
+  const after = thenAt >= 0 ? frac.slice(thenAt) : "";
+  const redraw = after.indexOf("this.render(at)");
+  const landing = after.indexOf("this.scrollTo([line.id], false)");
+  ok(
+    "after a fraction jump's lines land, the filled window is drawn before the scroll",
+    redraw >= 0 && landing > redraw,
+  );
 }

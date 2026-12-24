@@ -1571,6 +1571,11 @@ export class PaneView {
     void this.load(Math.max(0, at - WINDOW / 2), WINDOW)
       .then(() => {
         if (!this.navigation.current(ticket)) return;
+        // Drawn **after** the fetch, not only before it: the render above
+        // happened while the window was still holes, and its centre line was
+        // not near enough an edge for `scrollTo` to redraw it. The pane stayed
+        // blank after the lines arrived.
+        this.render(at);
         const line = this.lines[at];
         if (line) this.scrollTo([line.id], false);
       })
