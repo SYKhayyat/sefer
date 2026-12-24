@@ -451,6 +451,61 @@ fn buffers_save_open_rename_and_copy_out_with_the_refusals_the_drawer_expects() 
 }
 
 #[test]
+fn a_copy_out_will_not_leave_the_folder_the_reader_chose_for_a_name_with_a_drive_in_it() {
+    use tauri::Manager;
+
+    let (app, personal) = fixture_app("buffers-write-outside", false);
+    let shared = app.state::<Shared>().clone();
+    let into = personal.join("תיקיית יעד עם רווחים");
+    let escaped_name = format!("C:girsa-buffer-escape-{}", std::process::id());
+    // `C:name.ksav` is a drive-relative path on Windows, so `join` drops the
+    // folder it was joined to and the copy lands in whatever directory the
+    // process happens to be standing in. That is outside the one the reader
+    // picked, which is the whole promise of `into`.
+    let escaped = std::env::current_dir()
+        .expect("the test process has a working directory")
+        .join(format!("{escaped_name}.ksav"));
+    let _ = std::fs::remove_file(&escaped);
+    let said = crate::commands::buffer::buffer_write_to(
+        shared.clone(),
+        escaped_name,
+        "לא אמור להיכתב".to_string(),
+        into.display().to_string(),
+    )
+    .refused("a name with a drive prefix is not a document name");
+    let left_outside = escaped.exists();
+    let _ = std::fs::remove_file(&escaped);
+    assert!(
+        !left_outside,
+        "the copy was written outside the chosen folder: {}",
+        escaped.display()
+    );
+    assert_eq!(
+        refusal(&said),
+        Some(girsa_app::trouble::Code::NoSuch),
+        "{said}"
+    );
+
+    // A Hebrew name in a Hebrew folder with spaces is an ordinary copy and
+    // must still work.
+    let written = crate::commands::buffer::buffer_write_to(
+        shared,
+        "שיעור ראשון".to_string(),
+        "תוכן".to_string(),
+        into.display().to_string(),
+    )
+    .expect("a Hebrew name in a Hebrew folder with spaces is still a copy");
+    assert_eq!(
+        std::fs::read_to_string(&written).expect("the copy is readable"),
+        "תוכן"
+    );
+    assert!(
+        std::path::Path::new(&written).starts_with(&into),
+        "the copy did not land in the chosen folder: {written}"
+    );
+}
+
+#[test]
 fn desks_keep_be_refused_and_forget_the_arrangement_they_were_given() {
     use tauri::Manager;
 

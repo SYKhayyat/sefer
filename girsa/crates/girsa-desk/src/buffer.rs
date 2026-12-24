@@ -71,24 +71,33 @@ impl Buffer {
         personal.join(EXTENSION)
     }
 
+    /// Whether a name is one file name in the drawer and nothing else.
+    ///
+    /// The one rule every caller that turns a document name into a path uses:
+    /// [`Buffer::path`] for the drawer's own files, and the shell's copy-out
+    /// for the folder the reader chose. A colon is in the list because on
+    /// Windows `C:name` is a drive-relative path, and `folder.join(name)`
+    /// silently drops the folder for it.
+    #[must_use]
+    pub fn is_a_name(name: &str) -> bool {
+        let trimmed = name.trim();
+        !trimmed.is_empty()
+            && trimmed != "."
+            && trimmed != ".."
+            && !trimmed.contains(['/', '\\', ':', '\0'])
+            && !trimmed.starts_with('.')
+    }
+
     /// The file a name maps to.
     ///
     /// # Errors
     ///
     /// If the name would land anywhere but in that directory.
     pub fn path(personal: &Path, name: &str) -> Result<PathBuf, BufferError> {
-        let trimmed = name.trim();
-        // Every one of these is a way out of the directory, and the list is
-        // written as a property rather than a blocklist: a name is a *file
-        // name*, so anything that is not one is refused.
-        let is_a_name = !trimmed.is_empty()
-            && trimmed != "."
-            && trimmed != ".."
-            && !trimmed.contains(['/', '\\', ':', '\0'])
-            && !trimmed.starts_with('.');
-        if !is_a_name {
+        if !Self::is_a_name(name) {
             return Err(BufferError::BadName(name.to_string()));
         }
+        let trimmed = name.trim();
         Ok(Self::dir(personal).join(format!("{trimmed}.{EXTENSION}")))
     }
 

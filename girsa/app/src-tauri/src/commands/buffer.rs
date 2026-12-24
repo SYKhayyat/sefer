@@ -163,13 +163,16 @@ pub(crate) fn buffer_write_to(
             "no folder was chosen",
         ));
     }
-    let named = name.trim();
-    if named.is_empty() || named.contains(['/', '\\']) {
+    // The same rule `Buffer::path` applies to the drawer's own files. A colon
+    // is the one a Windows reader meets without trying: `C:name` is a
+    // drive-relative path, so `folder.join` drops the folder the reader chose.
+    if !girsa_desk::Buffer::is_a_name(&name) {
         return Err(girsa_app::trouble::refuse(
             girsa_app::trouble::Code::NoSuch,
             format!("`{name}` is not a name for a document"),
         ));
     }
+    let named = name.trim();
     // The lock is not held across the write, and the write is not a truncating
     // one. Two separate reasons, one call:
     //
