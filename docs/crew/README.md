@@ -1,5 +1,7 @@
 # How we work: Claude directing free-pi writers
 
+**A new chat: start with [`NEXT.md`](NEXT.md).**
+
 Written 2026-12-24. Claude Code directs and verifies; several `free-pi-cli` writers
 write the code. The driver is `drive.py`, past tasks and reports are in `history/`.
 
