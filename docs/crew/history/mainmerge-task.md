@@ -1,0 +1,8 @@
+# Task: merge origin/main into this branch
+
+Cwd: ~/.cache/ksav-crew/w-mainmerge, branch work/ds12-mainmerge (equals work/overnight, 49064c00). origin/main is already fetched and is 36 commits ahead. Run `git merge origin/main` and resolve every conflict so that BOTH sides' behaviour survives. Read each side's commits (git log) before choosing. Never resolve by taking one side wholesale, never delete or weaken a test to pass; raise a budget only after cutting waste, with a comment. Generated files (engine.gen.ts, facts.gen.json, lexicon-he-product.txt, ksav.el blocks) are regenerated with their generator, not hand-merged.
+
+Then verify: in ksav/engine cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test --no-fail-fast, cargo build --release; in ksav/app npm run fixtures, node tools/emit-emacs.mjs, npx tsc --noEmit, npx eslint src, node test/run.mjs, node test/rules/typfile.mjs, node test/rules/marksprint.mjs. Commit the merge and any fixes. Never push, never gh, web or subagents.
+
+Env: export CARGO_TARGET_DIR=~/.cache/ksav-crew/target CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false PATH=~/.cache/ksav-crew/texlive/bin:$PATH ; use nice. Resolve everything before building. Start every cargo command as `flock ~/.cache/ksav-crew/build.lock <command>`. Check df -h / first; stop if under 20G. Never cargo clean or pkill. Put temporary files under ~/.cache/ksav-crew, names starting mm-.
+Report to ~/.cache/ksav-crew/pi/mainmerge-report.md (each conflict and how resolved; what ran with counts). Start the report early. Create ~/.cache/ksav-crew/pi/mainmerge-done as your last step.

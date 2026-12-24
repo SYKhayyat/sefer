@@ -1,0 +1,2 @@
+# Task: audit open issues against this tree (read only, no builds, change no source file)
+For every file in issues/*.md decide from the code, tests and git log of this worktree whether the issue is DONE (its title's claim is now false), PARTIAL, or OPEN. A commit message claiming a fix is not proof: find the code and the test that holds it. For DONE give a closing comment of 2-4 lines citing commit and test. For PARTIAL list exactly what is left, with files. Write ~/.cache/ksav-crew/pi/audit-report.md, one section per issue, saving as you go.
