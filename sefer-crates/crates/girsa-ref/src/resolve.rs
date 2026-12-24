@@ -949,7 +949,7 @@ mod tests {
         let r = resolve_in_context(&lexicon(), "סעיף ה-ז", &context);
         assert_eq!(
             r.exact().map(ToString::to_string),
-            Some("girsa:shulchan-arukh/orach-chayim/121:5-6".into()),
+            Some("girsa:shulchan-arukh/orach-chayim/121:5-7".into()),
             "a bare range while standing in a sefer must not collapse to a point"
         );
     }
