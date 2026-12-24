@@ -91,11 +91,21 @@ fn shelf(name: &str) -> PathBuf {
         mapping: girsa_corpus::work::Mapping::ManyToOne,
     }];
 
-    let index: String = [berakhot, shabbat, orach_chayim, rashi]
+    let works = [berakhot, shabbat, orach_chayim, rashi];
+    let index: String = works
         .iter()
         .map(|work| format!("{}\n", serde_json::to_string(work).expect("a work")))
         .collect();
     std::fs::write(root.join("works/index.jsonl"), index).expect("the catalogue");
+    for work in &works {
+        let dir = import::work_dir(&root, &work.slug);
+        std::fs::create_dir_all(&dir).expect("a work directory");
+        std::fs::write(
+            dir.join("work.json"),
+            serde_json::to_string(work).expect("a work"),
+        )
+        .expect("the work record");
+    }
 
     let lexicon = "ברכות\tbavli/berakhot\tברכות\tBerakhot\n\
                    שבת\tbavli/shabbat\tשבת\tShabbat\n\
