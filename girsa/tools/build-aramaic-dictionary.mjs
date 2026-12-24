@@ -41,7 +41,7 @@
 
 /* eslint-disable no-console */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -352,6 +352,20 @@ function main(argv) {
 }
 
 const here = fileURLToPath(import.meta.url);
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(here)) {
+/** Whether this file is the script node was asked to run, whatever spelling of its path it was given. */
+function invokedDirectly() {
+  if (typeof process.argv[1] !== "string") return false;
+  const real = (p) => {
+    try {
+      return realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const a = real(process.argv[1]);
+  const b = real(here);
+  return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+if (invokedDirectly()) {
   process.exitCode = main(process.argv.slice(2));
 }
