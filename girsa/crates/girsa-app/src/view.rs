@@ -2318,16 +2318,19 @@ mod tests {
             anchors: Vec::new(),
         };
         let mut layer = girsa_fix::Layer::nowhere();
-        layer
-            .add(girsa_fix::Patch::new(
-                id,
-                0..5,
-                "ראשון",
-                "ראשון!",
-                girsa_fix::Kind::Ocr,
-                "me",
-            ))
-            .expect("takes it");
+        assert!(
+            layer
+                .add(girsa_fix::Patch::new(
+                    id,
+                    0..5,
+                    "ראשון",
+                    "ראשון!",
+                    girsa_fix::Kind::Ocr,
+                    "me",
+                ))
+                .is_ok(),
+            "the layer takes the correction"
+        );
         let sefer = crate::Open::corrected(
             crate::shelf::tests::work("s"),
             vec![segment.clone()],
