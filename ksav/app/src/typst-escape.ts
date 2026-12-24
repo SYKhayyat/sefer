@@ -43,12 +43,15 @@ export function typstString(s: string): string {
  */
 export function typstContent(s: string): string {
   let out = "";
-  for (const c of s) {
+  const chars = [...s];
+  for (const [i, c] of chars.entries()) {
     // `//` and `/*` open comments anywhere in a content body and a backtick
     // opens raw text — each eats the rest of the quote, closing bracket and
     // all. They are escaped here rather than added to `MARKUP_ESCAPES`, which
     // is the engine's list of single-character markers.
-    if (MARKUP_ESCAPES.includes(c) || c === "`" || c === "/") out += "\\";
+    // A slash on its own is ordinary text.
+    const opensComment = c === "/" && (chars[i + 1] === "/" || chars[i + 1] === "*" || chars[i - 1] === "/");
+    if (MARKUP_ESCAPES.includes(c) || c === "`" || opensComment) out += "\\";
     out += c;
   }
   return out;

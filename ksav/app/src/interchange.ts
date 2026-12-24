@@ -435,7 +435,7 @@ export function render(source: string, d: Dialect): string {
           if (
             src[i] === "\\" &&
             i + 1 < to &&
-            (MARKUP_ESCAPES.includes(src[i + 1]) || src[i + 1] === "(")
+            (MARKUP_ESCAPES.includes(src[i + 1]) || "(/`".includes(src[i + 1]))
           ) {
             out += src[i + 1];
             i += 2;

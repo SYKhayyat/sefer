@@ -73,7 +73,12 @@ fn a_notarikon_scan_pages_like_any_other_search() {
     write_work(&root, &work, &["מאימתי קורין", "משה קטן"]);
 
     let index = SearchIndex::in_memory().expect("an index in memory");
-    let bar = Bar::new(index, Catalogue::of(std::slice::from_ref(&work)), &root, None);
+    let bar = Bar::new(
+        index,
+        Catalogue::of(std::slice::from_ref(&work)),
+        &root,
+        None,
+    );
     let chips = Chips {
         mode: Mode::Instruments,
         sounding: Sounding::Rashei,

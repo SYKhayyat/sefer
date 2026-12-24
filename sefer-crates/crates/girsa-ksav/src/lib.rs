@@ -724,8 +724,13 @@ pub fn escape(s: &str) -> String {
     // that would close an enum marker is told from every other dot.
     let mut at_line_start = true;
     let mut digits = 0usize;
-    for c in s.chars() {
+    let mut chars = s.chars().peekable();
+    let mut previous = None;
+    while let Some(c) = chars.next() {
         let mut escaped = false;
+        let opens_comment =
+            c == '/' && (matches!(chars.peek(), Some('/' | '*')) || previous == Some('/'));
+        previous = Some(c);
         match c {
             '\n' => {
                 at_line_start = true;
@@ -752,7 +757,8 @@ pub fn escape(s: &str) -> String {
         // `//` and `/*` open comments anywhere in a content body, and a
         // backtick opens raw text. Left unescaped they silently eat the words
         // after them — including the closing bracket — rather than rendering.
-        if !escaped && (MARKUP.contains(&c) || c == '`' || c == '/') {
+        // A slash on its own is ordinary text.
+        if !escaped && (MARKUP.contains(&c) || c == '`' || opens_comment) {
             out.push('\\');
         }
         out.push(c);

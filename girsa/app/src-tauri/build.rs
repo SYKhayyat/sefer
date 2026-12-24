@@ -26,6 +26,10 @@ fn link_the_windows_manifest_into_the_test_binary() {
     }
 }
 
+/// Only Windows links a manifest into anything.
+#[cfg(not(windows))]
+fn link_the_windows_manifest_into_the_test_binary() {}
+
 /// The build that produced a window with no application in it.
 ///
 /// > *"`cargo build --release -p girsa-shell` — the command this document's own

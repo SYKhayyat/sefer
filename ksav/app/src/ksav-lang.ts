@@ -1168,7 +1168,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     }
     const last = Math.min(text.length - 1, w.to);
     for (let i = Math.max(0, base); i < last; i++) {
-      if (text[i] !== "\\" || !MARKUP_ESCAPES.includes(text[i + 1])) continue;
+      if (text[i] !== "\\" || !(MARKUP_ESCAPES + "/`").includes(text[i + 1])) continue;
       if (replaced[i - base]) continue;
       ranges.push({ from: i, to: i + 1, deco: hide, side: -1 });
     }

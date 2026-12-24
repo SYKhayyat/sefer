@@ -54,11 +54,16 @@ pub const MARKUP: &[char] = &['#', '[', ']', '\\', '$', '*', '_', '<', '>', '@']
 #[must_use]
 pub fn content(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        // `/` is escaped everywhere because `//` and `/*` open comments in a
-        // content body, and a backtick opens raw text; neither is a single
-        // character in `MARKUP`, and both silently eat the rest of the quote.
-        if MARKUP.contains(&c) || c == '`' || c == '/' {
+    let mut chars = s.chars().peekable();
+    let mut previous = None;
+    while let Some(c) = chars.next() {
+        // `//` and `/*` open comments in a content body, and a backtick opens
+        // raw text; all of them silently eat the rest of the quote. A slash on
+        // its own (a date, `f/3.5`) is ordinary text and stays as typed.
+        let opens_comment =
+            c == '/' && (matches!(chars.peek(), Some('/' | '*')) || previous == Some('/'));
+        previous = Some(c);
+        if MARKUP.contains(&c) || c == '`' || opens_comment {
             out.push('\\');
         }
         out.push(c);
