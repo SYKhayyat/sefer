@@ -188,10 +188,10 @@ impl Arrangement {
     /// happened.
     #[must_use]
     pub fn load(path: &Path) -> (Self, Option<String>) {
-        let Ok(body) = std::fs::read_to_string(path) else {
+        let Ok(body) = std::fs::read(path) else {
             return (Self::default(), None);
         };
-        match serde_json::from_str(&body) {
+        match serde_json::from_slice(&body) {
             Ok(arrangement) => (arrangement, None),
             Err(e) => {
                 let aside = path.with_extension("json.unreadable");
@@ -301,6 +301,26 @@ mod tests {
         assert!(std::fs::read_to_string(&aside)
             .unwrap()
             .contains("not json"));
+    }
+
+    #[test]
+    fn a_torn_arrangement_file_is_kept_aside_and_not_read_as_a_first_run() {
+        // A crash mid-write can leave bytes that are not valid UTF-8 in a
+        // Hebrew shelf name. Reading it as *no file yet* showed the shipped
+        // shelf, and the next drag wrote that empty arrangement over every
+        // shelf the reader had made.
+        let dir = std::env::temp_dir().join("girsa-arrangement-torn");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shelf.json");
+        let aside = path.with_extension("json.unreadable");
+        std::fs::write(&path, [b'{', 0xd7]).unwrap();
+
+        let (arrangement, trouble) = Arrangement::load(&path);
+        assert_eq!(arrangement, Arrangement::default());
+        assert!(trouble.is_some(), "the reader is told");
+        assert!(aside.is_file(), "the reader's bytes are still here");
+        assert!(!path.exists(), "and out of the next save's way");
     }
 
     #[test]
