@@ -216,7 +216,8 @@ pub struct Cited {
 #[must_use]
 pub fn cited_in(markup: &str) -> Vec<Cited> {
     let mut out = Vec::new();
-    for at in keys_in(markup) {
+    for key in keys_in(markup) {
+        let at = key.at;
         let rest = &markup[at + KEY.len()..];
         let Some(open) = rest.find('"') else { break };
         let after = &rest[open + 1..];
@@ -225,8 +226,10 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
         if !found.starts_with("girsa:") {
             continue;
         }
-        let rest = &after[close + 1..];
-        let args = call_args(rest);
+        // From the opening of the call's argument list, not from after the
+        // ref: named arguments may be written in any order, and reading only
+        // what followed the ref lost `תווים:`/`מילים:` when they came first.
+        let args = call_args(&markup[key.args_from..]);
         out.push(Cited {
             reference: found.to_string(),
             range: range_in(args),
@@ -236,9 +239,9 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
     out
 }
 
-/// The arguments of the call this `מקור:` sits in, after the ref string, up to
-/// the `)` that closes it — and never past that into the citation's body,
-/// where the words of prose could hold anything.
+/// The arguments of the call this `מקור:` sits in, from just after its
+/// opening `(` up to the `)` that closes it — and never past that into the
+/// citation's body, where the words of prose could hold anything.
 fn call_args(rest: &str) -> &str {
     let mut depth = 1usize;
     let mut in_string = false;
@@ -298,7 +301,13 @@ const KEY: &str = "מקור:";
 /// One scanner, for the same reason [`cited_in`] gives: two answers to *which
 /// of these is a citation* would disagree the first time either grew an
 /// argument, and this one is asked by both walks.
-fn keys_in(markup: &str) -> Vec<usize> {
+/// One `מקור:` key and where its call's argument list starts.
+struct Key {
+    at: usize,
+    args_from: usize,
+}
+
+fn keys_in(markup: &str) -> Vec<Key> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Mode {
         Content,
@@ -308,8 +317,10 @@ fn keys_in(markup: &str) -> Vec<usize> {
     // Which mode each open delimiter put us in. Typst has two: content, where
     // `"` is a gershayim and `(` is a parenthesis, and code, where they are a
     // string and an argument list. Treating every quote as a string delimiter
-    // let one שו"ע in a quote hide every citation after it.
-    let mut stack: Vec<Mode> = Vec::new();
+    // let one שו"ע in a quote hide every citation after it. Each frame also
+    // remembers where just after its opening `(` is, so the whole argument
+    // list can be read whatever order its named arguments were written in.
+    let mut stack: Vec<(Mode, usize)> = Vec::new();
     let mut in_string = false;
     let mut at = 0usize;
     while at < markup.len() {
@@ -346,35 +357,36 @@ fn keys_in(markup: &str) -> Vec<usize> {
             }
             continue;
         }
-        if stack.last() == Some(&Mode::Code) {
+        if stack.last().map(|frame| frame.0) == Some(Mode::Code) {
             match ch {
                 '"' => {
                     in_string = true;
                     at += 1;
                 }
                 '(' => {
-                    stack.push(Mode::Code);
                     at += 1;
+                    stack.push((Mode::Code, at));
                 }
                 ')' => {
-                    if stack.last() == Some(&Mode::Code) {
+                    if stack.last().map(|frame| frame.0) == Some(Mode::Code) {
                         stack.pop();
                     }
                     at += 1;
                 }
                 '[' => {
-                    stack.push(Mode::Content);
+                    stack.push((Mode::Content, at));
                     at += 1;
                 }
                 ']' => {
-                    if stack.last() == Some(&Mode::Content) {
+                    if stack.last().map(|frame| frame.0) == Some(Mode::Content) {
                         stack.pop();
                     }
                     at += 1;
                 }
                 _ => {
                     if markup[at..].starts_with(KEY) {
-                        out.push(at);
+                        let args_from = stack.last().map_or(at, |frame| frame.1);
+                        out.push(Key { at, args_from });
                         at += KEY.len();
                         continue;
                     }
@@ -400,22 +412,22 @@ fn keys_in(markup: &str) -> Vec<usize> {
                 }
                 match markup[at..].chars().next() {
                     Some('(') => {
-                        stack.push(Mode::Code);
                         at += 1;
+                        stack.push((Mode::Code, at));
                     }
                     Some('[') => {
-                        stack.push(Mode::Content);
+                        stack.push((Mode::Content, at));
                         at += 1;
                     }
                     _ => {}
                 }
             }
             '[' => {
-                stack.push(Mode::Content);
+                stack.push((Mode::Content, at));
                 at += 1;
             }
             ']' => {
-                if stack.last() == Some(&Mode::Content) {
+                if stack.last().map(|frame| frame.0) == Some(Mode::Content) {
                     stack.pop();
                 }
                 at += 1;
@@ -451,8 +463,8 @@ pub fn retargeted(markup: &str, mut moved: impl FnMut(&str) -> Option<String>) -
     // How much of `markup` is already in `out`. The offsets from `keys_in` are
     // into the whole document, so there is only the one of them now.
     let mut written = 0usize;
-    for found in keys_in(markup) {
-        let after_key = found + KEY.len();
+    for key in keys_in(markup) {
+        let after_key = key.at + KEY.len();
         let tail = &markup[after_key..];
         let Some(open) = tail.find('"') else { break };
         let after_open = &tail[open + 1..];
@@ -995,6 +1007,27 @@ mod tests {
         }
         // And a quote that has words still has both halves.
         assert!(to_ksav(&packet(), CitationPlacement::Mekor).contains("#ציטוט["));
+    }
+
+    #[test]
+    fn named_arguments_before_the_ref_do_not_hide_the_range_or_words() {
+        // Named arguments may be written in any order. Scanning only after the
+        // ref found no `תווים:`/`מילים:` when they came before it, so a quoted
+        // half-se'if read back as a whole-place citation.
+        let markup = concat!(
+            "#מראה_מקום(מילים: \"כארי\", תווים: \"4-8\", ",
+            "מקור: \"girsa:shulchan-arukh/orach-chayim/1:1\")[שו\"ע]"
+        );
+        let cited = cited_in(markup);
+        assert_eq!(cited.len(), 1, "{markup}");
+        assert_eq!(
+            cited[0].range,
+            Some(Range {
+                from: 4,
+                to: Some(8)
+            })
+        );
+        assert_eq!(cited[0].was.as_deref(), Some("כארי"));
     }
 
     #[test]
