@@ -3321,6 +3321,9 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         refused:
           say("browserSearch"),
         landing: null,
+        picked: "regular",
+        semantic: null,
+        fell_back: null,
       } as T;
     // The semantic lane in a browser build: **off, and saying so.** It cannot
     // be anything else — there is no model and no personal layer out here — and
@@ -3334,6 +3337,10 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "lane_state":
       return {
         state: "off",
+        enabled: false,
+        available: false,
+        vectors_persisted: null,
+        needs_full_reindex: [],
         said: null,
         coverage: NOTHING_YET,
         model: null,
