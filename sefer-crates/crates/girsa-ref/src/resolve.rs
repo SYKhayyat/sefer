@@ -657,13 +657,18 @@ fn trim_token_punctuation(word: &str) -> &str {
                 s = head;
             }
             '.' | ':' => {
-                if crate::daf::parse(s).is_some() {
+                // Look at the last token, not the whole citation: an
+                // abbreviated title carries its own geresh, and `ב"ק ב:` is
+                // still a daf with a side even though the word before it holds
+                // a gershayim.
+                let last_word = s.split_whitespace().next_back().unwrap_or(s);
+                if crate::daf::parse(last_word).is_some() {
                     break;
                 }
                 // `2a.` and `1:1.` are a daf or an address followed by a full
                 // stop; `Introduction.` is a section name and keeps its dot.
-                if crate::daf::parse(head).is_some()
-                    || head
+                if crate::daf::parse(stem_of(last_word)).is_some()
+                    || stem_of(last_word)
                         .chars()
                         .any(|c| c.is_ascii_digit() || c == ':' || c == '"' || c == '\'')
                 {
@@ -676,6 +681,11 @@ fn trim_token_punctuation(word: &str) -> &str {
         }
     }
     s
+}
+
+/// Strip the `.` or `:` off a word to see the level before the mark.
+fn stem_of(word: &str) -> &str {
+    word.strip_suffix(['.', ':']).unwrap_or(word)
 }
 
 /// Read a token that is either a label-and-number (`פ"ד`, perek 4) or a
