@@ -49,4 +49,19 @@ export function run() {
     "a different links panel is a different point",
     sameReturn(first, { ...first, linksOpen: false }),
   );
+
+  // Closing one tab used to clear every tab's back history, not just the tab
+  // that closed. The stacks after the closed index also have to move down with
+  // their tabs.
+  const closing = new Backs();
+  closing.push(0, point("a", { tab: 0 }));
+  closing.push(1, point("b", { tab: 1, pane: 5 }));
+  closing.push(2, point("c", { tab: 2, pane: 6 }));
+  closing.closed(0);
+  check("closing the first tab drops its own back history", closing.peek(0).at, "b");
+  check("the next tab's history moves down with it", closing.peek(1).at, "c");
+  check("and the closed tab's own history is gone", closing.peek(2), null);
+  closing.closed(1);
+  check("closing the last tab leaves the earlier one alone", closing.peek(0).at, "b");
+  check("and has no stack of its own", closing.peek(1), null);
 }

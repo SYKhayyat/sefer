@@ -65,6 +65,21 @@ export class Backs {
     return this.stacks.get(tab)?.length ?? 0;
   }
 
+  /**
+   * One tab was closed at this index. Its own stack goes, and every tab after
+   * it moves down one with its history — closing one tab is not a reason to
+   * forget where the reader was in all the others.
+   */
+  closed(at: number): void {
+    const moved = new Map<number, ReturnPoint[]>();
+    for (const [tab, stack] of this.stacks) {
+      if (tab === at) continue;
+      moved.set(tab > at ? tab - 1 : tab, stack);
+    }
+    this.stacks.clear();
+    for (const [tab, stack] of moved) this.stacks.set(tab, stack);
+  }
+
   clear(tab?: number): void {
     if (tab === undefined) this.stacks.clear();
     else this.stacks.delete(tab);
