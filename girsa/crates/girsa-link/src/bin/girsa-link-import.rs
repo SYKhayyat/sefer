@@ -162,6 +162,16 @@ fn main() -> std::process::ExitCode {
         }
     }
 
+    // A test that has to look at the shelf between the cache invalidation and
+    // the first input read can hold the importer here with a sentinel file.
+    // The variable is absent in ordinary runs, so the wait is never taken.
+    if let Some(hold) = std::env::var_os("GIRSA_LINK_IMPORT_HOLD") {
+        let hold = std::path::PathBuf::from(hold);
+        while hold.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     // Which of a `commentary` row's two ends is the commentary. Read off the
     // work index, because the row itself does not say and Sefaria writes it
     // both ways round — see `girsa_link::orient`.

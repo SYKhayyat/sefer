@@ -49,22 +49,19 @@ fn an_import_that_stops_after_its_first_flush_leaves_the_incoming_half_unknown()
     fs::write(corpus.join("links/inbound.built"), "GENERATED\n").unwrap();
     fs::write(corpus.join("links/companions.jsonl"), "# old\n").unwrap();
 
-    // Hold the importer before its first flush, at the input it has to read.
-    // It has not touched a shard yet; if it waits to invalidate until after
-    // the flush, the old built marker is still lying there now.
-    let csv = corpus.join("sefaria/links/links0.csv");
-    let body = fs::read(&csv).unwrap();
-    fs::remove_file(&csv).unwrap();
-    assert!(std::process::Command::new("mkfifo")
-        .arg(&csv)
-        .status()
-        .unwrap()
-        .success());
+    // Hold the importer before its first flush, after it has invalidated the
+    // derived caches and before it reads the input. It has not touched a shard
+    // yet; if it waits to invalidate until after the flush, the old built
+    // marker is still lying there now. The sentinel file is the portable hold:
+    // a POSIX FIFO is not visible to a native process on Windows.
+    let hold = dir.join("hold");
+    fs::write(&hold, "hold\n").unwrap();
     let library = dir.join("library");
     fs::create_dir_all(&library).unwrap();
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_girsa-link-import"))
         .arg(&corpus)
         .arg(&library)
+        .env("GIRSA_LINK_IMPORT_HOLD", &hold)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -101,14 +98,10 @@ fn an_import_that_stops_after_its_first_flush_leaves_the_incoming_half_unknown()
         "the old outgoing graph is still whole while the import has not published"
     );
 
-    // Release the input and let the import finish. The incoming half stays
+    // Release the hold and let the import finish. The incoming half stays
     // unknown until girsa-link-types rebuilds it; there is never a built marker
     // over a graph it was not built from.
-    {
-        use std::io::Write as _;
-        let mut pipe = fs::OpenOptions::new().write(true).open(&csv).unwrap();
-        pipe.write_all(&body).unwrap();
-    }
+    fs::remove_file(&hold).unwrap();
     let status = child.wait().expect("waits");
     assert!(status.success(), "fixture import succeeds: {status}");
     assert!(!corpus.join("links/inbound.built").exists());
