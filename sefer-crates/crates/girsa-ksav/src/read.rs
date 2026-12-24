@@ -301,6 +301,7 @@ pub fn read(markup: &str) -> Vec<Block> {
         pending: Vec::new(),
         notes: 0,
         nesting: 0,
+        splits: true,
     };
     let text = reader.run(None, 0);
     reader.flush(text);
@@ -347,6 +348,11 @@ struct Reader<'a> {
     /// single list. This is the one that bounds the stack. See
     /// [`NESTING_LIMIT`].
     nesting: u8,
+    /// Whether a blank line ends a paragraph here. True at the top of a
+    /// document and false inside a content body: a blank line within a quote,
+    /// a list item or a cell is layout inside that block, not a boundary that
+    /// cuts its words into a separate paragraph emitted after it.
+    splits: bool,
 }
 
 impl Reader<'_> {
@@ -400,7 +406,7 @@ impl Reader<'_> {
                     self.at += 1;
                     // A blank line ends a paragraph. One newline is a line
                     // break inside one.
-                    if self.peek() == Some('\n') && close.is_none() {
+                    if self.peek() == Some('\n') && close.is_none() && self.splits {
                         let taken = std::mem::take(&mut text);
                         self.flush(taken);
                     } else {
@@ -595,6 +601,7 @@ impl Reader<'_> {
             pending: Vec::new(),
             notes: self.notes,
             nesting: self.nesting + 1,
+            splits: false,
         };
         let trailing = inner.run(None, depth);
         inner.notes_out();
@@ -1117,6 +1124,25 @@ mod tests {
         // never opened a bracket used to underflow the nesting count.
         assert_eq!(read("#טבלה(עמודות: 2])"), vec![]);
         assert_eq!(read("#כותרת(רמה: 4])"), vec![]);
+    }
+
+    #[test]
+    fn a_quote_spanning_a_blank_line_stays_one_quote_in_order() {
+        // A blank line inside a content body is layout inside the quote, not
+        // two documents. Split out as a paragraph it came back *after* the
+        // quote it had been cut from, with the words out of order.
+        assert_eq!(
+            read("#ציטוט[פסקה ראשונה\n\nפסקה שנייה]"),
+            vec![Block::Quote("פסקה ראשונה\nפסקה שנייה".into())]
+        );
+        assert_eq!(
+            read("#רשימה(פריט[ראשון\n\nשני])"),
+            vec![Block::Item {
+                depth: 0,
+                ordinal: None,
+                text: "ראשון\nשני".into()
+            }]
+        );
     }
 
     #[test]
