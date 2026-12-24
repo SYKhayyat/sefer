@@ -824,14 +824,16 @@ async function unzip(archive, into) {
   const sevenZip = ["7z", ["x", "-y", `-o${into}`, archive]];
   let candidates = [tar, zip, rar, winzip];
   if (named.endsWith(".rar")) candidates = [rar, unrar, sevenZip];
-  else if (named.endsWith(".zip")) {
-    // Windows first: the `unzip` a shell puts on PATH there can be BusyBox,
-    // which reads the archive's UTF-8 names through the local code page and
-    // writes `אוצריא` as `×א×•×¦×¨×™×א` — it exits 0, and the library is then
-    // not a library. PowerShell is the extractor that reads them as written.
-    candidates = process.platform === "win32" ? [winzip, zip, tar] : [zip, tar, winzip];
-  } else if (/\.(tar|tar\.gz|tgz|tar\.xz|tar\.bz2|tar\.zst)$/.test(named)) {
+  else if (named.endsWith(".zip")) candidates = [zip, tar, winzip];
+  else if (/\.(tar|tar\.gz|tgz|tar\.xz|tar\.bz2|tar\.zst)$/.test(named)) {
     candidates = [tar, sevenZip, zip, rar, winzip];
+  }
+  // On Windows the `unzip` a shell puts on PATH can be BusyBox, which reads
+  // the archive's UTF-8 names through the local code page and writes `אוצריא`
+  // as `×א×•×¦×¨×™×א` — it exits 0, and the library is then not a library.
+  // PowerShell is the extractor there that reads the names as written.
+  if (process.platform === "win32" && named.endsWith(".zip")) {
+    candidates = [winzip, zip, tar];
   }
 
   // The child's locale, so a UTF-8 name in the archive is read as a UTF-8
