@@ -625,7 +625,7 @@ impl Bar {
             Instrument::Dilug { letters, skips } => {
                 let letters = letters.clone();
                 let skips = skips.clone();
-                return self.over_the_text(&instrument, chips, Marker::Nothing, |work| {
+                return self.over_the_text(&instrument, chips, paging, Marker::Nothing, |work| {
                     let stream = Stream::of(work.segments.iter().map(|s| s.text.as_str()));
                     let mut at: Vec<usize> = stream
                         .dilug(&letters, &skips)
@@ -643,6 +643,7 @@ impl Bar {
                 return self.over_the_text(
                     &instrument,
                     chips,
+                    paging,
                     Marker::Notarikon {
                         letters: letters.clone(),
                         at,
@@ -704,6 +705,7 @@ impl Bar {
         &self,
         instrument: &Instrument,
         chips: &Chips,
+        paging: Paging,
         marker: Marker,
         found: impl Fn(&import::ImportedWork) -> Vec<usize>,
     ) -> Result<Answer, Refusal> {
@@ -747,7 +749,15 @@ impl Bar {
             }
         }
         let total = hits.len();
-        let mut results = self.assembled(instrument.describe(), hits, total, marker, None)?;
+        // A scan is still a result list: the page is the slice asked for, and
+        // the total is the count over the whole scan. Ignoring the page made
+        // every page return all of it.
+        let page: Vec<Hit> = hits
+            .into_iter()
+            .skip(paging.from)
+            .take(paging.size)
+            .collect();
+        let mut results = self.assembled(instrument.describe(), page, total, marker, None)?;
         results.instrument = Some(instrument.clone());
         Ok(Answer::Segments {
             results: Box::new(results),

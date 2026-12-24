@@ -1669,6 +1669,54 @@ impl SearchIndex {
     /// alternative of exactly one word, so it comes down this same path and
     /// builds the same `TermQuery`/`PhraseQuery` W12 built.
     fn build(&self, wide: &Widening, max_expansions: u32) -> Result<Box<dyn Query>, IndexError> {
+        let main = self.build_positions(wide, max_expansions)?;
+        if wide.whole.is_empty() {
+            return Ok(main);
+        }
+        // A phrase-level alternative is an *or* against the whole typed
+        // query: `שולחן ערוך` or its abbreviation `שו"ע`, not one word of it.
+        let mut clauses: Clauses = Vec::with_capacity(wide.whole.len() + 1);
+        clauses.push((Occur::Should, main));
+        for alternative in &wide.whole {
+            clauses.push((
+                Occur::Should,
+                self.whole_alternative(wide.matching, alternative, wide.together, max_expansions)?,
+            ));
+        }
+        Ok(Box::new(BooleanQuery::new(clauses)))
+    }
+
+    /// One whole-query alternative, related the way the typed words were.
+    fn whole_alternative(
+        &self,
+        matching: Match,
+        alternative: &Alternative,
+        together: Together,
+        max_expansions: u32,
+    ) -> Result<Box<dyn Query>, IndexError> {
+        let forms = &alternative.forms;
+        if let [only] = forms.as_slice() {
+            return self.one_form(only);
+        }
+        match together {
+            Together::Anywhere => {
+                let mut clauses: Clauses = Vec::with_capacity(forms.len());
+                for form in forms {
+                    clauses.push((Occur::Must, self.one_form(form)?));
+                }
+                Ok(Box::new(BooleanQuery::new(clauses)))
+            }
+            Together::Phrase => self.in_a_row(matching, forms, 0, max_expansions),
+            Together::Near { words: gap } => self.in_gap(forms, gap, max_expansions),
+        }
+    }
+
+    /// The typed positions, related the way the reader asked.
+    fn build_positions(
+        &self,
+        wide: &Widening,
+        max_expansions: u32,
+    ) -> Result<Box<dyn Query>, IndexError> {
         let positions = &wide.positions;
         let single = positions.len() == 1;
         match wide.together {
