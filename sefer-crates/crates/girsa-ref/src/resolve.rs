@@ -551,13 +551,7 @@ fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
             continue;
         }
 
-        if let Some(n) = split_label_and_number(token) {
-            flush_name!();
-            levels.push(Level::number(n));
-            continue;
-        }
-
-        if let Some(n) = numerals::parse(token) {
+        if let Some(n) = label_or_number(token, tokens.get(nth + 1).map(String::as_str)) {
             flush_name!();
             levels.push(Level::number(n));
             continue;
@@ -682,6 +676,37 @@ fn trim_token_punctuation(word: &str) -> &str {
         }
     }
     s
+}
+
+/// Read a token that is either a label-and-number (`פ"ד`, perek 4) or a
+/// canonical numeral that happens to start with one of the label letters
+/// (`מ"ב`, 42).
+///
+/// `מ"ב`, `ס"ד` and `פ"ה` are ordinary simanim — 42, 64 and 85 — and reading
+/// them as labels turned every one of them into siman 2, 4 and 5: `שו"ע
+/// או"ח מ"ב סעיף א'` resolved to `2:1`. A label token is kept only when the
+/// next token is itself a label-and-number that cannot be a numeral (`ה"א`,
+/// halacha 1), which is the perek-halacha chain `פ"ד ה"א`.
+fn label_or_number(token: &str, next: Option<&str>) -> Option<u32> {
+    match (split_label_and_number(token), numerals::parse(token)) {
+        (Some(label), Some(number)) => {
+            if next.is_some_and(is_label_only) {
+                Some(label)
+            } else {
+                Some(number)
+            }
+        }
+        (Some(label), None) => Some(label),
+        (None, Some(number)) => Some(number),
+        (None, None) => None,
+    }
+}
+
+/// A token that can only be read as a label-and-number, like `ה"א` = halacha 1.
+fn is_label_only(token: &str) -> bool {
+    crate::daf::parse(token).is_none()
+        && split_label_and_number(token).is_some()
+        && numerals::parse(token).is_none()
 }
 
 /// `פ"ד` → 4. `קכ"א` → None, because its head is two letters and it is 121.
@@ -1198,6 +1223,42 @@ mod tests {
         assert_eq!(
             resolved("ברכות כסלו-טבת 5"),
             "girsa:bavli/berakhot/כסלו-טבת:5"
+        );
+    }
+
+    #[test]
+    fn a_gershayim_numeral_that_starts_with_a_label_letter_is_a_number() {
+        // מ"ב is 42, not perek 2; ס"ד is 64, not perek 4; פ"ה is 85, not
+        // perek 5. Reading these as label-and-number tokens turned every such
+        // siman into a different, real, wrong place.
+        assert_eq!(
+            resolved("שו\"ע או\"ח מ\"ב"),
+            "girsa:shulchan-arukh/orach-chayim/42"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח מ\"ב סעיף א'"),
+            "girsa:shulchan-arukh/orach-chayim/42:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן ס\"ד"),
+            "girsa:shulchan-arukh/orach-chayim/64"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח ס\"ד סעיף א"),
+            "girsa:shulchan-arukh/orach-chayim/64:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח פ\"ה"),
+            "girsa:shulchan-arukh/orach-chayim/85"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח מ\"ט"),
+            "girsa:shulchan-arukh/orach-chayim/49"
+        );
+        // The label chain `פ"ד ה"א` is still perek 4 halacha 1.
+        assert_eq!(
+            resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
+            "girsa:mishneh-torah/tefilah/4:1"
         );
     }
 
