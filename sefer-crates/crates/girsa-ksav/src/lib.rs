@@ -728,8 +728,8 @@ pub fn escape(s: &str) -> String {
     let mut previous = None;
     while let Some(c) = chars.next() {
         let mut escaped = false;
-        let opens_comment =
-            c == '/' && (matches!(chars.peek(), Some('/' | '*')) || previous == Some('/'));
+        let opens_comment = c == '/'
+            && (matches!(chars.peek(), Some('/' | '*')) || matches!(previous, Some('/' | '*')));
         previous = Some(c);
         match c {
             '\n' => {

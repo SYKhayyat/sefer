@@ -60,8 +60,8 @@ pub fn content(s: &str) -> String {
         // `//` and `/*` open comments in a content body, and a backtick opens
         // raw text; all of them silently eat the rest of the quote. A slash on
         // its own (a date, `f/3.5`) is ordinary text and stays as typed.
-        let opens_comment =
-            c == '/' && (matches!(chars.peek(), Some('/' | '*')) || previous == Some('/'));
+        let opens_comment = c == '/'
+            && (matches!(chars.peek(), Some('/' | '*')) || matches!(previous, Some('/' | '*')));
         previous = Some(c);
         if MARKUP.contains(&c) || c == '`' || opens_comment {
             out.push('\\');

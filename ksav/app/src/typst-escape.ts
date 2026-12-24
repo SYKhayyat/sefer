@@ -50,7 +50,7 @@ export function typstContent(s: string): string {
     // all. They are escaped here rather than added to `MARKUP_ESCAPES`, which
     // is the engine's list of single-character markers.
     // A slash on its own is ordinary text.
-    const opensComment = c === "/" && (chars[i + 1] === "/" || chars[i + 1] === "*" || chars[i - 1] === "/");
+    const opensComment = c === "/" && (chars[i + 1] === "/" || chars[i + 1] === "*" || chars[i - 1] === "/" || chars[i - 1] === "*");
     if (MARKUP_ESCAPES.includes(c) || c === "`" || opensComment) out += "\\";
     out += c;
   }
