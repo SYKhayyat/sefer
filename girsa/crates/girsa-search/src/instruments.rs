@@ -103,6 +103,7 @@ pub fn value_of(word: &str) -> Option<u32> {
 pub fn atbash(text: &str) -> String {
     text.chars()
         .map(|c| {
+            let c = girsa_hebrew::fold_final(c);
             VALUES
                 .iter()
                 .position(|(letter, _)| *letter == c)
@@ -558,9 +559,20 @@ mod tests {
     #[test]
     fn atbash_is_its_own_inverse() {
         assert_eq!(atbash("אבג"), "תשר");
-        assert_eq!(atbash(&atbash("ששך")), "ששך");
+        // Final letters come back as their medial form, because a final form
+        // is positional rather than a different letter.
+        assert_eq!(atbash(&atbash("ששך")), "ששכ");
         // Real: Jeremiah's ששך for בבל.
+        assert_eq!(atbash("ששך"), "בבל");
         assert_eq!(atbash("ששכ"), "בבל");
+    }
+
+    #[test]
+    fn atbash_maps_final_letters_as_their_plain_form() {
+        // A final letter is the same letter as its medial form, so atbash
+        // must transform it rather than leave it standing.
+        assert_eq!(atbash("שלום"), atbash("שלומ"));
+        assert_eq!(atbash("מלך"), atbash("מלכ"));
     }
 
     #[test]
