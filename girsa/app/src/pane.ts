@@ -1839,17 +1839,17 @@ export class PaneView {
     // character; read the chosen words across one as a space rather than
     // gluing the two lines together.
     const words: string[] = [];
-    let at = 0;
+    let offset = 0;
     for (const run of line.runs) {
       if (run.style === "break") {
-        if (at > chosen.fromChar && at < chosen.toChar) words.push(" ");
+        if (offset > chosen.fromChar && offset < chosen.toChar) words.push(" ");
         continue;
       }
       const chars = Array.from(run.text);
-      const from = Math.max(chosen.fromChar, at);
-      const to = Math.min(chosen.toChar, at + chars.length);
-      if (to > from) words.push(chars.slice(from - at, to - at).join(""));
-      at += chars.length;
+      const from = Math.max(chosen.fromChar, offset);
+      const to = Math.min(chosen.toChar, offset + chars.length);
+      if (to > from) words.push(chars.slice(from - offset, to - offset).join(""));
+      offset += chars.length;
     }
     if (!words.join("").trim()) return null;
     return {
