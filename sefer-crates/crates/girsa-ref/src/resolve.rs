@@ -278,11 +278,11 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
     // `girsa-cite` prints for a span that opens on a named section. Without
     // the second case that printed citation was read as one point with a level
     // called `1-Exodus`, which is a different ref with the same spelling.
-    for (at, _) in rest.match_indices('-') {
+    for (at, mark) in rest.match_indices(crate::reference::RANGE_MARKS) {
         let (from, to) = rest.split_at(at);
         let (Some(from), Some(to)) = (
             parse_address(from, reading),
-            parse_address(&to[1..], reading),
+            parse_address(&to[mark.len()..], reading),
         ) else {
             continue;
         };
@@ -1214,6 +1214,29 @@ mod tests {
         let exact = short.exact().expect("one place");
         assert!(exact.is_span());
         assert_eq!(exact.to_string(), "girsa:bavli/berakhot/Exodus:27:20:1-14");
+    }
+
+    #[test]
+    fn a_range_written_with_an_en_dash_or_a_maqaf_is_a_range() {
+        for written in [
+            "Berakhot 2a\u{2013}4a",
+            "Berakhot 2a\u{2014}4a",
+            "Berakhot 2a\u{05BE}4a",
+        ] {
+            assert_eq!(resolved(written), "girsa:bavli/berakhot/2a-4a", "{written}");
+        }
+        assert_eq!(resolved("ברכות ב.\u{2013}ד."), "girsa:bavli/berakhot/2a-4a");
+        // `כסלו-טבת` stays one named level whichever mark writes its hyphen.
+        assert_eq!(
+            resolved("ברכות כסלו\u{2013}טבת 5"),
+            "girsa:bavli/berakhot/כסלו\u{2013}טבת:5"
+        );
+
+        // And the ref reader writes the same range back.
+        let r: Ref = "girsa:bavli/berakhot/2a\u{2013}4a".parse().expect("a ref");
+        assert!(r.is_span());
+        assert_eq!(r.from().to_string(), "2a");
+        assert_eq!(r.to().map(ToString::to_string).as_deref(), Some("4a"));
     }
 
     #[test]

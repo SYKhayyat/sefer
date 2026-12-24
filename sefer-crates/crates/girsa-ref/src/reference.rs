@@ -191,6 +191,10 @@ impl FromStr for Ref {
     }
 }
 
+/// The ways a hyphen is written in a Hebrew or English range: ASCII hyphen,
+/// en dash, em dash, and the Hebrew maqaf.
+pub(crate) const RANGE_MARKS: [char; 4] = ['-', '\u{2013}', '\u{2014}', '\u{05BE}'];
+
 /// `2a:1-2b:4` → two addresses; `1:1` → one; `orach-chayim:240:1` → one.
 ///
 /// # The hyphen is the only genuinely ambiguous character in the grammar
@@ -227,9 +231,10 @@ impl FromStr for Ref {
 /// levels, and so cannot. `Ki-Tisa:1-3` splits at the second hyphen and only
 /// there.
 fn parse_range(tail: &str) -> Option<(Address, Option<Address>)> {
-    for (at, _) in tail.match_indices('-') {
+    for (at, mark) in tail.match_indices(RANGE_MARKS) {
         let (from, to) = tail.split_at(at);
-        let (Some(from), Some(to)) = (Address::parse(from), Address::parse(&to[1..])) else {
+        let (Some(from), Some(to)) = (Address::parse(from), Address::parse(&to[mark.len()..]))
+        else {
             continue;
         };
         // A closing end is written short and numeric (`…1-14`, `33b:21-22`)
