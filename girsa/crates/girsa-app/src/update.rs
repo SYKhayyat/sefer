@@ -197,10 +197,7 @@ pub enum UpdateError {
     },
     #[error("this updater does not know how to hand an installer to {0}")]
     UnsupportedTarget(String),
-    #[error(
-        "could not hand {installer} to {program}: {why}. Run it by hand: \
-         {program} {installer}"
-    )]
+    #[error("could not start the installer {installer}: {why}. Run it by hand: {program}")]
     Handoff {
         installer: String,
         program: String,
@@ -452,12 +449,47 @@ fn launch_command(target: &str, installer: &Path) -> Result<(Command, String), U
 }
 
 /// A command as the line a person could run by hand.
+///
+/// Each part is quoted when it holds whitespace or a character a shell would
+/// read as syntax. The installer is on a USB stick the reader labelled, often
+/// in a folder with spaces in its name — `C:\\My USB\\Girsa Setup.exe` on
+/// Windows — and an unquoted line naming it is not a line that can be run.
 fn describe(command: &Command) -> String {
-    let mut parts = vec![command.get_program().to_string_lossy().into_owned()];
+    let mut parts = vec![quoted(&command.get_program().to_string_lossy())];
     for arg in command.get_args() {
-        parts.push(arg.to_string_lossy().into_owned());
+        parts.push(quoted(&arg.to_string_lossy()));
     }
     parts.join(" ")
+}
+
+/// One part of a command line, quoted when it would otherwise split or be read
+/// as syntax.
+fn quoted(part: &str) -> String {
+    let needs = part.is_empty()
+        || part.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\''
+                        | '&'
+                        | '|'
+                        | '<'
+                        | '>'
+                        | '^'
+                        | '('
+                        | ')'
+                        | '%'
+                        | '!'
+                        | ';'
+                        | '$'
+                        | '`'
+                )
+        });
+    if needs {
+        format!("\"{}\"", part.replace('"', "\\\""))
+    } else {
+        part.to_string()
+    }
 }
 
 /// Whether a manifest's `file` is one name in the folder — no separator, no
@@ -837,5 +869,34 @@ mod tests {
             launch_command("plan9", appimage),
             Err(UpdateError::UnsupportedTarget(_))
         ));
+    }
+
+    #[test]
+    fn a_hand_over_in_a_folder_with_spaces_is_quoted_and_the_failure_names_it_once() {
+        let installer = Path::new("C:\\כונן נייד\\My USB\\Girsa_0.2.0_x64-setup.exe");
+        let (_command, said) =
+            launch_command("windows-x86_64", installer).expect("Windows runs the exe");
+        let quoted = said.contains(&format!("\"{}\"", installer.display()));
+
+        let refused = UpdateError::Handoff {
+            installer: installer.display().to_string(),
+            program: said.clone(),
+            why: "The system cannot find the file specified.".to_string(),
+        };
+        let message = refused.to_string();
+        let runs = message.ends_with(&format!("Run it by hand: {said}"));
+        assert!(
+            quoted && runs,
+            "the hand-over line is not a line that can be run by hand (quoted={quoted}, \
+             installer named once={runs}): said={said:?}; message={message:?}"
+        );
+
+        let msi = Path::new("C:\\כונן נייד\\My USB\\Girsa_0.2.0_x64_en-US.msi");
+        let (_command, said_msi) =
+            launch_command("windows-x86_64", msi).expect("Windows runs the msi");
+        assert!(
+            said_msi.contains(&format!("\"{}\"", msi.display())),
+            "the installer argument of msiexec is not quoted: {said_msi}"
+        );
     }
 }
