@@ -288,24 +288,32 @@ export function foldHiding(
 ): string | null {
   const line = lines[index];
   if (!line || line.kind === "heading") return null;
+  // Walk the rules `foldedRows` applies up to this line, so the two cannot
+  // disagree about which heading is in force.
   let said = "";
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const held = lines[i]?.above;
-    if (held) {
-      said = held;
-      break;
+  let active: string | null = null;
+  const settle = (row: Line | undefined): void => {
+    if (!row) return;
+    const above = !!row.above && row.above !== said;
+    if (above) said = row.above ?? "";
+    const heading = row.kind === "heading";
+    if (above && !heading) {
+      const key = headingKey(row);
+      active = collapsed.has(key) ? key : null;
+      return;
     }
-  }
-  // The line itself starts a new section, so it is drawn as a heading row.
-  if (line.above && line.above !== said) return null;
-  for (let i = index - 1; i >= 0; i -= 1) {
-    const previous = lines[i];
-    if (!previous) continue;
-    const key = headingKey(previous);
-    if (!key) continue;
+    if (heading) {
+      const key = headingKey(row);
+      active = collapsed.has(key) ? key : null;
+    }
+  };
+  for (let i = 0; i < index; i += 1) settle(lines[i]);
+  const own = !!line.above && line.above !== said;
+  if (own) {
+    const key = headingKey(line);
     return collapsed.has(key) ? key : null;
   }
-  return null;
+  return active;
 }
 
 /** One drawn line's place in the scroll content, measured once per DOM change. */

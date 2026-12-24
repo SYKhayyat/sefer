@@ -579,8 +579,24 @@ export async function run() {
   check("a line inside a folded heading names the fold that hides it", foldHiding(foldable, 1, closed), "above:פרק ד");
   check("and so does the last line of its hidden body", foldHiding(foldable, 2, closed), "above:פרק ד");
   check("a line under an open heading has no fold to open", foldHiding(foldable, 1, new Set()), null);
-  check("the heading itself is never hidden by its own fold", foldHiding(foldable, 0, closed), null);
+  check(
+    "a heading line itself stays visible when its fold is closed",
+    foldHiding([{ id: "h", address: "1", kind: "heading", above: "פרק ד" }, { id: "a", address: "2" }], 0, closed),
+    null,
+  );
   check("and a later section keeps its fold to itself", foldHiding(foldable, 4, new Set(["above:פרק ה"])), "above:פרק ה");
+  check(
+    "the first line under a folded above-heading is hidden by that fold too",
+    foldHiding(
+      [
+        { id: "x", address: "1", above: "A" },
+        { id: "y", address: "2" },
+      ],
+      0,
+      new Set(["above:A"]),
+    ),
+    "above:A",
+  );
   ok("a jump opens the fold it is about to land inside", pane.includes("foldHiding(this.lines, index, this.folded)"));
 
   // The upward edge redraws only the new chunk above the page. The old page's
