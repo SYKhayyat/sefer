@@ -29,7 +29,7 @@
 //! file for exactly that reason: an ordinal that could be handed out twice
 //! would point two different things at one name, permanently.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use girsa_corpus::era;
@@ -95,6 +95,11 @@ pub struct Note {
     /// The next ordinal that may be minted at the end. Never goes down, so an
     /// ordinal is never handed out twice.
     next: u32,
+    /// Child ordinals whose paragraph has been removed. `next` retires the
+    /// top-level ordinals, but a child is picked by looking for a free index
+    /// under its parent, so without this a deleted `#3.1` would be handed to
+    /// the next paragraph written after `#3`.
+    spent: BTreeSet<Ordinal>,
     paras: Vec<Para>,
 }
 
@@ -112,6 +117,7 @@ impl Note {
             when,
             edited: when,
             next: 2,
+            spent: BTreeSet::new(),
             paras: Vec::new(),
         }
     }
@@ -190,7 +196,9 @@ impl Note {
         let mut k = 1u32;
         let ordinal = loop {
             let candidate = parent.child(k);
-            if !self.paras.iter().any(|p| *p.id.ordinal() == candidate) {
+            if !self.spent.contains(&candidate)
+                && !self.paras.iter().any(|p| *p.id.ordinal() == candidate)
+            {
                 break candidate;
             }
             k = k.saturating_add(1);
@@ -220,9 +228,19 @@ impl Note {
     /// Take a paragraph out. Its ordinal is retired, not reused.
     pub fn remove(&mut self, id: &SegmentId) -> bool {
         let before = self.paras.len();
+        let removed = self
+            .paras
+            .iter()
+            .find(|p| p.id == *id)
+            .map(|p| p.id.ordinal().clone());
         self.paras.retain(|p| p.id != *id);
         let gone = self.paras.len() != before;
         if gone {
+            if let Some(ordinal) = removed {
+                if ordinal.depth() > 1 {
+                    self.spent.insert(ordinal);
+                }
+            }
             self.touched();
         }
         gone
@@ -385,6 +403,9 @@ impl Note {
         out.push_str(&format!("when: {}\n", self.when));
         out.push_str(&format!("edited: {}\n", self.edited));
         out.push_str(&format!("next: {}\n", self.next));
+        for ordinal in &self.spent {
+            out.push_str(&format!("spent: {ordinal}\n"));
+        }
         for tag in &self.tags {
             out.push_str(&format!("tag: {}\n", one_line(tag)));
         }
@@ -438,6 +459,14 @@ impl Note {
                     "when" => note.when = value.parse().unwrap_or(note.when),
                     "edited" => note.edited = value.parse().unwrap_or(note.edited),
                     "next" => note.next = value.parse().unwrap_or(note.next),
+                    "spent" => match parse_ordinal(value) {
+                        Some(ordinal) => {
+                            note.spent.insert(ordinal);
+                        }
+                        None => {
+                            trouble.push(format!("{slug}: `{value}` is not an ordinal of a note"));
+                        }
+                    },
                     "tag" => {
                         if !value.is_empty() {
                             note.tags.push(value.to_string());
@@ -895,6 +924,20 @@ impl Notes {
     }
 }
 
+/// A dotted ordinal written in a note's header, such as `3.1`.
+fn parse_ordinal(text: &str) -> Option<Ordinal> {
+    let mut numbers = Vec::new();
+    for part in text.split('.') {
+        numbers.push(part.parse::<u32>().ok()?);
+    }
+    let first = *numbers.first()?;
+    let mut ordinal = Ordinal::root(first);
+    for number in &numbers[1..] {
+        ordinal = ordinal.child(*number);
+    }
+    Some(ordinal)
+}
+
 /// Whether a note's file has moved on since the shelf entry derived from it.
 ///
 /// # The loop this closes
@@ -1035,6 +1078,28 @@ pub(crate) mod tests {
         let again = note.append("משהו אחר");
         assert_ne!(again, last, "an ordinal may not be minted twice");
         assert_eq!(again.to_string(), "girsa:note/מאימתי/5#5");
+    }
+
+    #[test]
+    fn a_deleted_child_paragraph_does_not_give_its_name_back() {
+        // `next` keeps a top-level ordinal from being handed out twice. A
+        // child ordinal was chosen by looking for the first free index under
+        // its parent, so deleting `#3.1` let the next paragraph written after
+        // `#3` take that permanent name over somebody else's words.
+        let mut note = note();
+        let second = note.paras()[1].id.clone();
+        let child = note.insert_after(&second, "אחת").expect("takes");
+        assert_eq!(child.to_string(), "girsa:note/מאימתי/3.1#3.1");
+        assert!(note.remove(&child));
+
+        let again = note.insert_after(&second, "אחרת").expect("takes");
+        assert_ne!(again, child, "a retired child ordinal was minted twice");
+        assert_eq!(again.to_string(), "girsa:note/מאימתי/3.2#3.2");
+
+        // And the retirement survives the note being written and read back.
+        let (back, trouble) = Note::parse(&note.slug, &note.to_text());
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(back, note);
     }
 
     #[test]
