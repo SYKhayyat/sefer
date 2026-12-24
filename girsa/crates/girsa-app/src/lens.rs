@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::links::Link;
 use crate::shelf::Shelf;
+use crate::trouble::{refuse, Code};
 
 /// One saved filter over the link graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +158,16 @@ pub fn path_in(personal: &Path) -> PathBuf {
     personal.join("lenses.json")
 }
 
+/// Move a damaged lenses file aside and say where it went.
+fn keep_aside(path: &Path) -> String {
+    let aside = path.with_extension("json.unreadable");
+    if std::fs::rename(path, &aside).is_ok() {
+        format!("it is at {}", aside.display())
+    } else {
+        "it could not be moved aside either".to_string()
+    }
+}
+
 impl Lenses {
     /// Read yours, or start from the five that ship.
     ///
@@ -166,12 +177,36 @@ impl Lenses {
     #[must_use]
     pub fn load(personal: &Path) -> (Self, Option<String>) {
         let path = path_in(personal);
-        let Ok(body) = std::fs::read_to_string(&path) else {
-            return (Self::default(), None);
+        let body = match std::fs::read(&path) {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            Err(e) => {
+                return (
+                    Self::default(),
+                    Some(refuse(
+                        Code::Unreadable,
+                        format!(
+                            "the lenses you saved would not read ({e}) — {}, and the shipped five                              are being shown",
+                            keep_aside(&path)
+                        ),
+                    )),
+                );
+            }
         };
-        match serde_json::from_str::<Self>(&body) {
+        match serde_json::from_slice::<Self>(&body) {
             Ok(lenses) => (lenses, None),
-            Err(e) => (Self::default(), Some(format!("{}: {e}", path.display()))),
+            Err(e) => (
+                Self::default(),
+                Some(refuse(
+                    Code::Unreadable,
+                    format!(
+                        "the lenses you saved would not read ({e}) — {}, and the shipped five                          are being shown",
+                        keep_aside(&path)
+                    ),
+                )),
+            ),
         }
     }
 
@@ -325,5 +360,12 @@ mod tests {
         let (back, trouble) = Lenses::load(&dir);
         assert_eq!(back, Lenses::default());
         assert!(trouble.is_some());
+        // The damaged file is kept rather than left where the next save writes
+        // the shipped five over the lens the reader built.
+        assert!(
+            dir.join("lenses.json.unreadable").is_file(),
+            "the damaged file is kept"
+        );
+        assert!(!path_in(&dir).exists(), "and moved out of the save's way");
     }
 }

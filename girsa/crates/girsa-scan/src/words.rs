@@ -27,7 +27,7 @@
 //! would keep naming a sefer that has been read cover to cover.
 
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read as _, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use girsa_corpus::import::slug_dir;
@@ -85,29 +85,39 @@ impl Words {
 
         let mut by_page = BTreeMap::new();
         let mut lines = 0usize;
-        if let Ok(body) = std::fs::read_to_string(&path) {
-            for (line, text) in body.lines().enumerate() {
-                if text.trim().is_empty() {
-                    continue;
-                }
-                lines += 1;
-                match serde_json::from_str::<Read>(text) {
-                    // Last line for a page wins: this is a log, not a table.
-                    Ok(read) => {
-                        by_page.insert(read.page, read);
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                // Bytes, not `read_to_string`: a crash can stop an append in
+                // the middle of a Hebrew letter, and refusing the whole file
+                // over that one torn line used to forget every page read
+                // before it. Splitting on the newline byte is safe mid-tear,
+                // because a newline never appears inside a multi-byte letter.
+                let body = String::from_utf8_lossy(&bytes);
+                for (line, text) in body.lines().enumerate() {
+                    if text.trim().is_empty() {
+                        continue;
                     }
-                    Err(e) => trouble.push(format!(
-                        "{}:{} will not read: {e}",
-                        path.display(),
-                        line + 1
-                    )),
+                    lines += 1;
+                    match serde_json::from_str::<Read>(text) {
+                        // Last line for a page wins: this is a log, not a table.
+                        Ok(read) => {
+                            by_page.insert(read.page, read);
+                        }
+                        Err(e) => trouble.push(format!(
+                            "{}:{} will not read: {e}",
+                            path.display(),
+                            line + 1
+                        )),
+                    }
                 }
             }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => trouble.push(format!("{}: {e}", path.display())),
         }
 
         let mut fixes: BTreeMap<usize, Vec<Fix>> = BTreeMap::new();
-        match std::fs::read_to_string(&fixes_path) {
-            Ok(body) => match serde_json::from_str(&body) {
+        match std::fs::read(&fixes_path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(read) => fixes = read,
                 // A file that will not parse is **moved aside** rather than
                 // left in place to be overwritten by the next correction. The
@@ -243,9 +253,21 @@ impl Words {
                 serde_json::to_string(&read).map_err(|e| WordsError::Malformed(e.to_string()))?;
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
+                .read(true)
                 .append(true)
                 .open(&path)
                 .map_err(WordsError::io(&path))?;
+            // A torn last line from a crash has no newline; writing straight
+            // after it would glue this page to the broken line and lose both.
+            let mut last = [0u8; 1];
+            if file.metadata().map_err(WordsError::io(&path))?.len() > 0 {
+                file.seek(SeekFrom::End(-1))
+                    .map_err(WordsError::io(&path))?;
+                file.read_exact(&mut last).map_err(WordsError::io(&path))?;
+                if last[0] != b'\n' {
+                    file.write_all(b"\n").map_err(WordsError::io(&path))?;
+                }
+            }
             writeln!(file, "{line}").map_err(WordsError::io(&path))?;
             self.written += 1;
         }
@@ -535,6 +557,52 @@ mod tests {
 
     fn page_blank(n: usize) -> Read {
         Read::new(n, Reader::Embedded, Vec::new())
+    }
+
+    #[test]
+    fn a_tear_inside_a_multibyte_character_costs_its_page_and_nothing_else() {
+        // A crash can stop an append in the middle of a Hebrew letter, leaving
+        // bytes no `read_to_string` will accept. That used to make the whole
+        // readings file vanish silently, so every page read before the tear was
+        // forgotten and reported as unread again.
+        let dir = scratch("torn-utf8");
+        let path = Words::dir_in(&dir, "user/x");
+        std::fs::create_dir_all(&path).expect("a directory");
+        let mut body = Vec::new();
+        body.extend_from_slice(b"{\"page\":1,\"by\":\"embedded\",\"words\":[]}\n");
+        // `ב` is D7 91, and only its first byte survives.
+        body.extend_from_slice(b"{\"page\":2,\"by\":\"embedded\",\"words\":[{\"text\":\"\xd7");
+        body.extend_from_slice(b"\n{\"page\":3,\"by\":\"embedded\",\"words\":[]}\n");
+        std::fs::write(path.join("pages.jsonl"), &body).expect("writes");
+
+        let (words, trouble) = Words::open(&dir, "user/x");
+        assert_eq!(words.pages_read(), 2, "the intact pages survive the tear");
+        assert!(words.has(1));
+        assert!(words.has(3));
+        assert_eq!(trouble.len(), 1, "{trouble:?}");
+        assert!(trouble[0].contains(":2"), "{trouble:?}");
+    }
+
+    #[test]
+    fn a_page_read_after_a_torn_line_is_not_lost_with_it() {
+        let dir = scratch("torn-then-record");
+        let path = Words::dir_in(&dir, "user/x");
+        std::fs::create_dir_all(&path).expect("a directory");
+        std::fs::write(
+            path.join("pages.jsonl"),
+            b"{\"page\":1,\"by\":\"embedded\",\"words\":[]}\n{\"page\":2,\"by\":\"emb",
+        )
+        .expect("writes");
+        let (mut words, _) = Words::open(&dir, "user/x");
+        words
+            .record(Read::new(3, Reader::Embedded, Vec::new()))
+            .expect("writes");
+
+        let (back, trouble) = Words::open(&dir, "user/x");
+        assert_eq!(back.pages_read(), 2, "{trouble:?}");
+        assert!(back.has(1));
+        assert!(back.has(3));
+        assert_eq!(trouble.len(), 1, "{trouble:?}");
     }
 
     #[test]

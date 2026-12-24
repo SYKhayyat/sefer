@@ -625,9 +625,23 @@ impl Log {
         // batch, paid for ever by every writer, for that sliver.
         let mut file = std::fs::OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(&self.path)
             .map_err(|e| self.io(e))?;
+        // A crash can leave the last line torn and without its newline. An
+        // append immediately after that would join the new record to the torn
+        // one, so the next correct record would be lost with it. Starting a
+        // new line first costs only the record the crash already took.
+        let mut last = [0u8; 1];
+        if file.metadata().map_err(|e| self.io(e))?.len() > 0 {
+            use std::io::{Read, Seek, SeekFrom};
+            file.seek(SeekFrom::End(-1)).map_err(|e| self.io(e))?;
+            file.read_exact(&mut last).map_err(|e| self.io(e))?;
+            if last[0] != b'\n' {
+                file.write_all(b"\n").map_err(|e| self.io(e))?;
+            }
+        }
         file.write_all(body.as_bytes()).map_err(|e| self.io(e))?;
         file.flush().map_err(|e| self.io(e))
     }
@@ -840,6 +854,25 @@ mod tests {
             "{:?}",
             live.trouble
         );
+    }
+
+    #[test]
+    fn a_write_after_a_torn_line_is_not_lost_with_it() {
+        // A crash leaves an incomplete last line with no newline. The next
+        // record appended used to be glued onto the torn line, so one crash
+        // took the next honest write too.
+        let path = scratch("torn-then-append");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            b"{\"id\":\"a\",\"says\":\"one\"}\n{\"id\":\"b\",\"say",
+        )
+        .unwrap();
+        let log = Log::at(path);
+        log.append(&thing("c", "three")).unwrap();
+        let live = log.live("a thing", |t: &Thing| t.id.clone());
+        assert_eq!(live.records, vec![thing("a", "one"), thing("c", "three")]);
+        assert_eq!(live.trouble.len(), 1, "only the torn line is lost");
     }
 
     #[test]

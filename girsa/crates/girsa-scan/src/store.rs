@@ -65,8 +65,8 @@ impl Scans {
         let mut trouble = Vec::new();
         let mut by_slug = BTreeMap::new();
 
-        match std::fs::read_to_string(&path) {
-            Ok(body) => match serde_json::from_str::<File>(&body) {
+        match std::fs::read(&path) {
+            Ok(body) => match serde_json::from_slice::<File>(&body) {
                 Ok(file) => {
                     for (slug, written) in file.scans {
                         match written.into_paging() {

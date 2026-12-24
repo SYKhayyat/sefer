@@ -313,10 +313,10 @@ impl Languages {
     #[must_use]
     pub fn load(personal: &Path) -> (Self, Option<String>) {
         let path = languages_path_in(personal);
-        let Ok(body) = std::fs::read_to_string(&path) else {
+        let Ok(body) = std::fs::read(&path) else {
             return (Self::default(), None);
         };
-        match serde_json::from_str::<Self>(&body) {
+        match serde_json::from_slice::<Self>(&body) {
             Ok(languages) => (languages, None),
             Err(e) => {
                 let aside = path.with_extension("json.unreadable");
