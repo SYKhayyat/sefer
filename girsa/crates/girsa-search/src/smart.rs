@@ -109,36 +109,35 @@ impl Smart {
         let exact = index.found_with(&prepared, self.base.plan(), None, paging)?;
         let exact_total = exact.total;
 
-        let mut climbed: Vec<Rung> = Vec::new();
+        // What the mode tried, whether or not any rung changed a word: a zero
+        // is still reported with everything it reached for.
+        let mut climbed: Vec<Rung> = Self::baseline();
         let mut widened = Widened::new(self.base.clone(), Self::baseline());
-        if !widened.widening().changes_anything() {
-            // Nothing on the shelf of transformations applies to these words.
-            // Saying "other forms" of a query that has none would be a report
-            // of work that did not happen.
-            return Ok(Answered {
-                found: exact,
-                applied: Vec::new(),
-                exact_total,
-                literal: self.base.clone(),
-                climbed: Self::baseline(),
-                widened,
-                prepared,
-            });
-        }
-        climbed.extend(widened.rungs().iter().copied());
-        prepared = index.prepare_widened(&widened, scope)?;
-        let mut found = index.found_with(
-            &prepared,
-            widened.literal().plan(),
-            Some(widened.widening()),
-            paging,
-        )?;
+        let baseline_changed = widened.widening().changes_anything();
+        let mut found = if baseline_changed {
+            prepared = index.prepare_widened(&widened, scope)?;
+            index.found_with(
+                &prepared,
+                widened.literal().plan(),
+                Some(widened.widening()),
+                paging,
+            )?
+        } else {
+            // Nothing on the shelf of form transformations applies to these
+            // words. That is not a reason to stop before the proximity rung:
+            // the words can still be found elsewhere in the passage.
+            exact
+        };
 
         if found.total == 0 {
-            let with_proximity = Widened::new(
-                self.base.clone(),
-                Self::baseline().into_iter().chain([Rung::Proximity]),
-            );
+            let with_proximity = if baseline_changed {
+                Widened::new(
+                    self.base.clone(),
+                    Self::baseline().into_iter().chain([Rung::Proximity]),
+                )
+            } else {
+                Widened::new(self.base.clone(), [Rung::Proximity])
+            };
             // Only if it is a rung at all: a query that is already *all these
             // words, anywhere in the segment* has nothing left to widen, and
             // claiming otherwise would be announcing a change that was not
@@ -155,9 +154,16 @@ impl Smart {
                 )?;
             }
         }
+        // Saying "other forms" of a query that has none would be a report of
+        // work that did not happen; proximity is reported when it was climbed.
+        let applied = if widened.widening().changes_anything() {
+            widened.rungs().to_vec()
+        } else {
+            Vec::new()
+        };
 
         Ok(Answered {
-            applied: widened.rungs().to_vec(),
+            applied,
             found,
             exact_total,
             literal: self.base.clone(),
