@@ -637,10 +637,7 @@ fn split_tokens(rest: &str) -> Vec<String> {
 /// 2b — because those marks are the daf's own spelling.
 fn trim_token_punctuation(word: &str) -> &str {
     let mut s = word.trim_start_matches(['(', '[', '{', '"', '“', '”', '‘', '’', '\'', '`']);
-    loop {
-        let Some(last) = s.chars().next_back() else {
-            break;
-        };
+    while let Some(last) = s.chars().next_back() {
         let head = &s[..s.len() - last.len_utf8()];
         match last {
             ')' | ']' | '}' | '"' | '“' | '”' | '`' | ',' | ';' | '!' | '?' => s = head,

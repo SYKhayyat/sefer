@@ -400,10 +400,7 @@ fn keys_in(markup: &str) -> Vec<Key> {
         match ch {
             '#' => {
                 at += ch.len_utf8();
-                loop {
-                    let Some(name) = markup[at..].chars().next() else {
-                        break;
-                    };
+                while let Some(name) = markup[at..].chars().next() {
                     if name == '_' || name.is_alphanumeric() {
                         at += name.len_utf8();
                     } else {
