@@ -30,9 +30,11 @@ import {
   added,
   byLine,
   cutRuns,
+  foldHiding,
   foldedRows,
   framedAt,
   grown,
+  headingBefore,
   headingKey,
   nextPlace,
   topRowAt,
@@ -110,6 +112,39 @@ export async function run() {
   );
   check("folding a heading keeps every following section until the next heading", foldedRows(above, 2, 4, new Set(["above:פרק ד"])).map((r) => [r.index, r.above, r.row]), [[2, true, true], [3, false, true]]);
   check("a folded heading is remembered by its readable title across a seam", headingKey(above[0]), "above:פרק ד");
+
+  // A fetched stretch always carries its containing heading on its first line,
+  // and the pane keeps the previous stretch beside it. At that seam the
+  // heading was already said, so it must not be drawn a second time — and a
+  // folded heading must not suddenly reveal a seam line in the middle of its
+  // body either.
+  const seam = [
+    { id: "1", address: "1", above: "פרק ד" },
+    { id: "2", address: "2" },
+    { id: "3", address: "3", above: "פרק ד" },
+    { id: "4", address: "4" },
+  ];
+  check(
+    "a stretch beginning in the same perek does not repeat the heading at the seam",
+    foldedRows(seam, 2, 4, new Set()).map((r) => [r.index, r.above, r.row]),
+    [[2, false, true], [3, false, true]],
+  );
+  check(
+    "and a folded heading hides the seam line rather than showing its heading again",
+    foldedRows(seam, 2, 4, new Set(["above:פרק ד"])).map((r) => [r.index, r.above, r.row]),
+    [],
+  );
+  const later = [
+    { id: "1", address: "1", above: "פרק ד" },
+    { id: "2", address: "2" },
+    { id: "3", address: "3", above: "פרק ה" },
+    { id: "4", address: "4" },
+  ];
+  check(
+    "while a stretch that begins a new perek still says which one",
+    foldedRows(later, 2, 4, new Set()).map((r) => [r.index, r.above, r.row]),
+    [[2, true, true], [3, false, true]],
+  );
 
 
   // ------------------------------------------------ it stops (the finding)
@@ -519,4 +554,93 @@ export async function run() {
   const hushEnd = pane.indexOf("  private highlight(", hushAt);
   const hush = hushAt >= 0 && hushEnd > hushAt ? pane.slice(hushAt, hushEnd) : "";
   ok("which clears the timer still running", hush.includes("window.clearTimeout(this.quietTimer)"));
+
+  // --- a fraction jump redraws the window its fetch filled -------------------
+  //
+  // `goToFraction` renders the window *before* asking for its lines, so the
+  // page it builds is a window of holes. When the lines landed it scrolled to
+  // one of them, but the row was not in the document yet: `scrollTo` only
+  // redraws a line near the edge of the window, and this one was in its centre.
+  // The blank page stayed blank until the reader scrolled.
+  // --- a jump to a line inside a folded heading opens the fold ---------------
+  //
+  // The line is loaded and `byId` knows its index, but folding has kept it out
+  // of the document. `scrollTo` found no `[data-id]` for it and returned
+  // silently, so following a link, a search hit or the contents into a perek
+  // the reader had folded did nothing at all.
+  const foldable = [
+    { id: "h", address: "1", above: "פרק ד" },
+    { id: "a", address: "2" },
+    { id: "b", address: "3" },
+    { id: "c", address: "4", above: "פרק ה" },
+    { id: "d", address: "5" },
+  ];
+  const closed = new Set(["above:פרק ד"]);
+  check("a line inside a folded heading names the fold that hides it", foldHiding(foldable, 1, closed), "above:פרק ד");
+  check("and so does the last line of its hidden body", foldHiding(foldable, 2, closed), "above:פרק ד");
+  check("a line under an open heading has no fold to open", foldHiding(foldable, 1, new Set()), null);
+  check(
+    "a heading line itself stays visible when its fold is closed",
+    foldHiding([{ id: "h", address: "1", kind: "heading", above: "פרק ד" }, { id: "a", address: "2" }], 0, closed),
+    null,
+  );
+  check("and a later section keeps its fold to itself", foldHiding(foldable, 4, new Set(["above:פרק ה"])), "above:פרק ה");
+  check(
+    "the first line under a folded above-heading is hidden by that fold too",
+    foldHiding(
+      [
+        { id: "x", address: "1", above: "A" },
+        { id: "y", address: "2" },
+      ],
+      0,
+      new Set(["above:A"]),
+    ),
+    "above:A",
+  );
+  ok("a jump opens the fold it is about to land inside", pane.includes("foldHiding(this.lines, index, this.folded)"));
+
+  // The upward edge redraws only the new chunk above the page. The old page's
+  // first row may still carry the seam heading that the fetched chunk repeats;
+  // the heading before the seam is what tells a real section boundary from a
+  // repeat the reader can already see.
+  check("the heading in force before a line is the last one said above it", headingBefore(seam, 2), "פרק ד");
+  check("a line that starts a new perek has the old one before it", headingBefore(later, 2), "פרק ד");
+  check("with no heading before the first line there is nothing to repeat", headingBefore(seam, 0), "");
+  check(
+    "a seam line carrying the heading already in force is the repeat to drop",
+    seam[2].above === headingBefore(seam, 2),
+    true,
+  );
+  check(
+    "a seam line carrying a new heading is not",
+    later[2].above === headingBefore(later, 2),
+    false,
+  );
+
+  // --- a find jump says where it landed -------------------------------------
+  //
+  // `scrollTo` wrote the destination's address into the pane header and
+  // remembered it as the top line. `markWord` scrolled and drew its selection
+  // but did neither, and its hush kept the scroll event from reporting it. So
+  // pressing Enter on a find result moved the page while the header went on
+  // naming the line the reader had left.
+  const markAt = pane.indexOf("  markWord(id: string, fromChar: number, toChar: number): DOMRect | null {");
+  const markEnd = pane.indexOf("  /**\n   * Mark **every** place", markAt);
+  const markWord = markAt >= 0 && markEnd > markAt ? pane.slice(markAt, markEnd) : "";
+  ok("markWord is where this guard looks", markWord.length > 0);
+  ok("a find jump puts the landed line's address in the header", markWord.includes("this.where.textContent"));
+  ok("and remembers it as the line the reader is on", markWord.includes("this.topAt"));
+
+  const fracAt = pane.indexOf("goToFraction(through: number): void {");
+  const fracEnd = pane.indexOf("  /** Move this pane because", fracAt);
+  const frac = fracAt >= 0 && fracEnd > fracAt ? pane.slice(fracAt, fracEnd) : "";
+  ok("goToFraction is where this guard looks", frac.length > 0);
+  const thenAt = frac.indexOf(".then(() => {");
+  const after = thenAt >= 0 ? frac.slice(thenAt) : "";
+  const redraw = after.indexOf("this.render(at)");
+  const landing = after.indexOf("this.scrollTo([line.id], false)");
+  ok(
+    "after a fraction jump's lines land, the filled window is drawn before the scroll",
+    redraw >= 0 && landing > redraw,
+  );
 }

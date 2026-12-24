@@ -1789,7 +1789,7 @@ function closeTabAt(open: Tab, index: number): void {
   tap((async () => {
     try {
       await api.closeTab(index);
-      backs.clear();
+      backs.closed(index);
       for (const pane of open.panes) {
         views.delete(pane.id);
         scans.delete(pane.id);
@@ -1804,9 +1804,9 @@ function closeTabAt(open: Tab, index: number): void {
 function closeOtherTabs(tabs: Tab[], active: number): void {
   tap((async () => {
     try {
-      backs.clear();
       for (const at of closeOthersOrder(tabs.length, active)) {
         await api.closeTab(at);
+        backs.closed(at);
         const closed = tabs[at];
         for (const pane of closed.panes) {
           views.delete(pane.id);

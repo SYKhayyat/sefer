@@ -168,6 +168,24 @@ export function added(have: Drawn, want: Drawn): Drawn {
   return { from: have.to, to: want.to };
 }
 
+/**
+ * The containing heading in force immediately before one line.
+ *
+ * Rust empties repeated `above` values inside a fetched stretch, so the last
+ * non-empty one before a line is the heading the reader has already been told.
+ * A seam line that repeats it does not need to be drawn again.
+ */
+export function headingBefore(
+  lines: readonly (Line | undefined)[],
+  index: number,
+): string {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const held = lines[i]?.above;
+    if (held) return held;
+  }
+  return "";
+}
+
 /** Which heading a line carries, and the key a fold is remembered under. */
 export function headingKey(line: Pick<Line, "id" | "above" | "kind"> | undefined): string {
   if (!line) return "";
@@ -211,14 +229,12 @@ export function foldedRows(
   to: number,
   collapsed: ReadonlySet<string>,
 ): FoldRow[] {
-  let said = "";
-  for (let i = from; i >= 0; i -= 1) {
-    const held = lines[i]?.above;
-    if (held) {
-      said = i === from ? "" : held;
-      break;
-    }
-  }
+  // What heading was already on the page before this stretch begins. Scanning
+  // from `from - 1`, not `from`: a fetched stretch always leaves `above` on
+  // its first line, and treating that line's own copy as the context made the
+  // seam draw the perek's heading a second time instead of dropping it as the
+  // one the reader can already see.
+  let said = headingBefore(lines, from);
   let active: string | null = null;
   for (let i = from - 1; i >= 0; i -= 1) {
     const line = lines[i];
@@ -253,6 +269,51 @@ export function foldedRows(
     out.push({ index: i, above: false, row: true, key: "", folded: false });
   }
   return out;
+}
+
+/**
+ * The fold that hides one loaded line, if a fold hides it.
+ *
+ * A jump is given a segment id, and folding may have kept that line out of the
+ * document: `foldedRows` never drew it. `scrollTo` then found no element to
+ * scroll to and returned silently, so following a link, a search hit or a
+ * contents row into a perek the reader had folded did nothing at all. This is
+ * the question *which fold must be opened for this line to be on the page*,
+ * answered by the same rules `foldedRows` uses.
+ */
+export function foldHiding(
+  lines: readonly (Line | undefined)[],
+  index: number,
+  collapsed: ReadonlySet<string>,
+): string | null {
+  const line = lines[index];
+  if (!line || line.kind === "heading") return null;
+  // Walk the rules `foldedRows` applies up to this line, so the two cannot
+  // disagree about which heading is in force.
+  let said = "";
+  let active: string | null = null;
+  const settle = (row: Line | undefined): void => {
+    if (!row) return;
+    const above = !!row.above && row.above !== said;
+    if (above) said = row.above ?? "";
+    const heading = row.kind === "heading";
+    if (above && !heading) {
+      const key = headingKey(row);
+      active = collapsed.has(key) ? key : null;
+      return;
+    }
+    if (heading) {
+      const key = headingKey(row);
+      active = collapsed.has(key) ? key : null;
+    }
+  };
+  for (let i = 0; i < index; i += 1) settle(lines[i]);
+  const own = !!line.above && line.above !== said;
+  if (own) {
+    const key = headingKey(line);
+    return collapsed.has(key) ? key : null;
+  }
+  return active;
 }
 
 /** One drawn line's place in the scroll content, measured once per DOM change. */
@@ -1338,7 +1399,21 @@ export class PaneView {
         this.body.append(fragment);
       }
     } else {
-      this.holdingPlace(() => this.body.prepend(fragment));
+      // The chunk above repeats the heading in force where it ends. The old
+      // page's first row may still carry that heading as its own element, and
+      // prepending the fresh chunk would leave the reader two headings for one
+      // perek. Take the old seam heading off in the same measured change.
+      const seam = this.lines[this.from];
+      const seamHead =
+        seam && seam.above === headingBefore(this.lines, this.from)
+          ? this.body.querySelector<HTMLElement>(
+              `:scope > .line-above[data-head-for="${cssEscape(seam.id)}"]`,
+            )
+          : null;
+      this.holdingPlace(() => {
+        seamHead?.remove();
+        this.body.prepend(fragment);
+      });
       this.from = want.from;
       if (want.to !== this.to) {
         // Nothing to correct: what goes is below the fold, and the reader is at
@@ -1566,6 +1641,11 @@ export class PaneView {
     void this.load(Math.max(0, at - WINDOW / 2), WINDOW)
       .then(() => {
         if (!this.navigation.current(ticket)) return;
+        // Drawn **after** the fetch, not only before it: the render above
+        // happened while the window was still holes, and its centre line was
+        // not near enough an edge for `scrollTo` to redraw it. The pane stayed
+        // blank after the lines arrived.
+        this.render(at);
         const line = this.lines[at];
         if (line) this.scrollTo([line.id], false);
       })
@@ -1650,7 +1730,12 @@ export class PaneView {
     if (!this.text || ids.length === 0) return;
     const index = this.byId.get(ids[0]);
     if (index === undefined) return;
-    if (index < this.from + 5 || index >= this.to - 5) this.render(index);
+    // A line the reader has folded away is loaded and indexed, but not in the
+    // document. Open the fold that hides it, or the jump finds nothing to land
+    // on and does nothing at all.
+    const hiding = foldHiding(this.lines, index, this.folded);
+    if (hiding !== null) this.folded.delete(hiding);
+    if (hiding !== null || index < this.from + 5 || index >= this.to - 5) this.render(index);
 
     const target = this.body.querySelector<HTMLElement>(`[data-id="${cssEscape(ids[0])}"]`);
     if (!target) return;
@@ -1896,7 +1981,9 @@ export class PaneView {
   markWord(id: string, fromChar: number, toChar: number): DOMRect | null {
     const at = this.byId.get(id);
     if (at === undefined) return null;
-    if (at < this.from + 5 || at >= this.to - 5) this.render(at);
+    const hiding = foldHiding(this.lines, at, this.folded);
+    if (hiding !== null) this.folded.delete(hiding);
+    if (hiding !== null || at < this.from + 5 || at >= this.to - 5) this.render(at);
     const line = this.body.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
     const words = line?.querySelector<HTMLElement>(".line-text");
     if (!line || !words) return null;
@@ -1907,6 +1994,15 @@ export class PaneView {
     else {
       this.body.scrollTop +=
         line.getBoundingClientRect().top - this.body.getBoundingClientRect().top - 8;
+    }
+    // A find jump is a move, and says where it moved to. The hush keeps its
+    // scroll event from reporting this later, so without these two the header
+    // went on naming the line the reader had left.
+    this.where.textContent = row?.address ?? addressOf(line);
+    this.topAt = id;
+    if (this.reportTimer !== null) {
+      window.clearTimeout(this.reportTimer);
+      this.reportTimer = null;
     }
 
     // A range over the characters themselves, so the mark is on the word and
