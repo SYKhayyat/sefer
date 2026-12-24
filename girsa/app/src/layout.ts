@@ -58,6 +58,27 @@ export function nudged(now: number, step: number, bounds: [number, number]): num
   return Math.min(bounds[1], Math.max(bounds[0], now + step));
 }
 
+/**
+ * The step one arrow key gives the divider, or `null` for any other key.
+ *
+ * The sign follows the divider's movement on screen, not the share. On a
+ * stacked split the first child is on top, so moving the divider down grows
+ * its share. On a side-by-side split the document's right-to-left direction
+ * puts the first child on the **right**, so moving the divider right shrinks
+ * that share: the right arrow takes share away. Using the stacked signs for
+ * both axes sent the line the other way from the arrow that was pressed.
+ */
+export function arrowMove(axis: "vertical" | "horizontal", key: string): number | null {
+  if (axis === "vertical") {
+    if (key === "ArrowRight") return -10;
+    if (key === "ArrowLeft") return 10;
+    return null;
+  }
+  if (key === "ArrowDown") return 10;
+  if (key === "ArrowUp") return -10;
+  return null;
+}
+
 export function build(
   layout: Layout,
   /** In tenths of a per cent, from `girsa_app::workspace` — never from here. */
@@ -207,12 +228,8 @@ function drag(
   // that does nothing. The arrows that move it are the ones that point along
   // its own axis, one per cent at a time.
   divider.addEventListener("keydown", (event) => {
-    const along =
-      layout.axis === "vertical"
-        ? { ArrowRight: 10, ArrowLeft: -10 }
-        : { ArrowDown: 10, ArrowUp: -10 };
-    const step = (along as Record<string, number | undefined>)[event.key];
-    if (step === undefined) return;
+    const step = arrowMove(layout.axis, event.key);
+    if (step === null) return;
     event.preventDefault();
     // Read what the divider is now, not what the tree held when it was drawn:
     // after a drag `layout.ratio` is stale, so every press computed the same
