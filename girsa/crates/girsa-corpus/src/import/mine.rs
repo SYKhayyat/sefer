@@ -137,7 +137,16 @@ pub fn add(personal: &Path, file: &Path, title: Option<&str>) -> Result<Imported
     let slug = unminted(personal, &named);
 
     let copied = copy_in(personal, &slug, file, kind)?;
-    let (raw, note) = parse(&copied, kind)?;
+    let (raw, note) = match parse(&copied, kind) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            // The copy was made for the sefer, and there is no sefer. Left
+            // behind it is litter on a shelf where nothing names it, one more
+            // for every failed attempt at the same title.
+            let _ = std::fs::remove_file(&copied);
+            return Err(e);
+        }
+    };
     if raw.is_empty() {
         // A work with no segments is a defect everywhere else in this codebase
         // (`Counts::empty_works`), and it is one here too. Refused with the
