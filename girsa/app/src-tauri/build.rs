@@ -1,6 +1,29 @@
 fn main() {
     tauri_build::build();
+    link_the_windows_manifest_into_the_test_binary();
     refuse_a_release_build_that_would_open_on_a_dev_server();
+}
+
+/// The resource `tauri-build` compiled carries the application manifest that
+/// asks Windows for Common Controls v6, and `tauri-build` hands it to **bin**
+/// targets only (`cargo:rustc-link-arg-bins`). The library's test harness is an
+/// executable of its own, so it was linked without the manifest and imported
+/// `TaskDialogIndirect` from the v5 `comctl32.dll`, which does not export it:
+/// `cargo test -p girsa-shell` died at load with `STATUS_ENTRYPOINT_NOT_FOUND`
+/// (0xc0000139) on Windows before a single test ran. Link the same resource
+/// into test binaries; the path is the one `tauri-build` has just written.
+#[cfg(windows)]
+fn link_the_windows_manifest_into_the_test_binary() {
+    let Ok(out) = std::env::var("OUT_DIR") else {
+        return;
+    };
+    let resource = std::path::Path::new(&out).join("resource.lib");
+    if resource.is_file() {
+        // `rustc-link-arg` reaches every linked target, the library's test
+        // harness included; the `-bins` instruction `tauri-build` uses does
+        // not.
+        println!("cargo:rustc-link-arg={}", resource.display());
+    }
 }
 
 /// The build that produced a window with no application in it.
