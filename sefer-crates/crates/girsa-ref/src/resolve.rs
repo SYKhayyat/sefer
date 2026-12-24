@@ -149,7 +149,8 @@ fn resolve_reading(
     context: &Context,
     reading: Reading,
 ) -> Resolution {
-    let citation = citation.trim();
+    // A citation quoted or bracketed in prose arrives with its wrappers on.
+    let citation = trim_token_punctuation(citation.trim());
     if citation.is_empty() {
         return Resolution::Unresolved;
     }
@@ -614,7 +615,11 @@ fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
 /// only an interior one separates.
 fn split_tokens(rest: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for word in rest.split_whitespace() {
+    for raw in rest.split_whitespace() {
+        let word = trim_token_punctuation(raw);
+        if word.is_empty() {
+            continue;
+        }
         if word.ends_with(':') || word.ends_with('.') {
             out.push(word.to_string());
             continue;
@@ -626,6 +631,57 @@ fn split_tokens(rest: &str) -> Vec<String> {
         );
     }
     out
+}
+
+/// Strip the punctuation a citation wears when it sits inside prose.
+///
+/// A citation pasted from a sentence arrives as `(Berakhot 2a).` or
+/// `Shulchan Arukh, Orach Chayim 1:1.` The bracket and the sentence's full
+/// stop are not part of the address: left on, `2a)` and `1:1.` fell through to
+/// the named-level branch and the citation did not resolve at all. A full stop
+/// or colon is kept only where it is notation — `ב.` is daf 2a and `ב:` is daf
+/// 2b — because those marks are the daf's own spelling.
+fn trim_token_punctuation(word: &str) -> &str {
+    let mut s = word.trim_start_matches(['(', '[', '{', '"', '“', '”', '‘', '’', '\'', '`']);
+    loop {
+        let Some(last) = s.chars().next_back() else {
+            break;
+        };
+        let head = &s[..s.len() - last.len_utf8()];
+        match last {
+            ')' | ']' | '}' | '"' | '“' | '”' | '`' | ',' | ';' | '!' | '?' => s = head,
+            '‘' | '’' | '\'' => {
+                // A geresh at the end of a Hebrew word is a numeral mark
+                // (`א'`, `סי'`), not a closing quotation mark.
+                if head
+                    .chars()
+                    .next_back()
+                    .is_some_and(girsa_hebrew::is_hebrew_letter)
+                {
+                    break;
+                }
+                s = head;
+            }
+            '.' | ':' => {
+                if crate::daf::parse(s).is_some() {
+                    break;
+                }
+                // `2a.` and `1:1.` are a daf or an address followed by a full
+                // stop; `Introduction.` is a section name and keeps its dot.
+                if crate::daf::parse(head).is_some()
+                    || head
+                        .chars()
+                        .any(|c| c.is_ascii_digit() || c == ':' || c == '"' || c == '\'')
+                {
+                    s = head;
+                } else {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    s
 }
 
 /// `פ"ד` → 4. `קכ"א` → None, because its head is two letters and it is 121.
@@ -892,6 +948,50 @@ mod tests {
             "girsa:mishneh-torah/tefilah/4:1"
         );
         assert_eq!(resolved("ברכות תורה ג'"), "girsa:bavli/berakhot/תורה:3");
+    }
+
+    #[test]
+    fn a_citation_wrapped_in_sentence_punctuation_is_still_read() {
+        // Citations are written inside sentences. The closing bracket and the
+        // sentence's full stop were left on the last token, which then fell
+        // through to the named-level branch and resolved to nothing at all.
+        for written in [
+            "Berakhot 2a.",
+            "Berakhot 2a;",
+            "Berakhot 2a!",
+            "Berakhot 2a?",
+            "Berakhot 2a:",
+            "(Berakhot 2a)",
+            "[Berakhot 2a]",
+            "\"Berakhot 2a\"",
+        ] {
+            assert_eq!(resolved(written), "girsa:bavli/berakhot/2a", "{written}");
+        }
+        assert_eq!(resolved("Berakhot 2a:1."), "girsa:bavli/berakhot/2a:1");
+        assert_eq!(
+            resolved("Berakhot 2a:1-2b:4."),
+            "girsa:bavli/berakhot/2a:1-2b:4"
+        );
+        assert_eq!(
+            resolved("Shulchan Arukh, Orach Chayim 1:1."),
+            "girsa:shulchan-arukh/orach-chayim/1:1"
+        );
+        assert_eq!(
+            resolved("Shulchan Arukh, Orach Chayim 1:1-3:1."),
+            "girsa:shulchan-arukh/orach-chayim/1:1-3:1"
+        );
+
+        // A parenthesized daf must keep its amud: `(ב.)` was read as siman 2,
+        // a real place and the wrong one.
+        assert_eq!(resolved("ברכות (ב.)"), "girsa:bavli/berakhot/2a");
+        assert_eq!(resolved("ברכות ב.;"), "girsa:bavli/berakhot/2a");
+        assert_eq!(resolved("ברכות ב:"), "girsa:bavli/berakhot/2b");
+
+        // A named level ending in a full stop keeps it.
+        assert_eq!(
+            resolved("ברכות ב. Introduction. ג'"),
+            "girsa:bavli/berakhot/2a:Introduction.:3"
+        );
     }
 
     #[test]
