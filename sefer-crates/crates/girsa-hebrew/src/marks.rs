@@ -32,7 +32,7 @@ const WORD_BREAKING: [char; 4] = [
 /// that is stripped because nobody types it.
 #[must_use]
 pub fn is_mark(c: char) -> bool {
-    MARK_BLOCK.contains(&c) && !WORD_BREAKING.contains(&c)
+    c == '\u{FB1E}' || (MARK_BLOCK.contains(&c) && !WORD_BREAKING.contains(&c))
 }
 
 /// Hebrew punctuation that separates two words rather than decorating one.
@@ -81,6 +81,62 @@ pub const FINAL_FORMS: [(char, char); 5] = [
     ('\u{05E3}', '\u{05E4}'), // ף → פ
     ('\u{05E5}', '\u{05E6}'), // ץ → צ
 ];
+
+/// Fold a precomposed Hebrew presentation form to the ordinary letter it
+/// stands for.
+///
+/// Word processors and old PDFs sometimes keep the compatibility characters
+/// from the Alphabetic Presentation Forms block — `U+FB2A` is a shin with its
+/// dot, `U+FB31` a bet with dagesh. They carry a letter and its nikud in one
+/// code point; the letter is kept, the rest vanishes with the marks. A final
+/// form is folded to its medial form by the caller.
+///
+/// `U+FB4F` (alef-lamed ligature) is two letters, not one, and is left to the
+/// ordinary walker.
+#[must_use]
+pub fn fold_presentation_form(c: char) -> Option<char> {
+    let base = match c {
+        '\u{FB1D}' => '\u{05D9}',
+        '\u{FB20}' => '\u{05E2}',
+        '\u{FB21}' => '\u{05D0}',
+        '\u{FB22}' => '\u{05D3}',
+        '\u{FB23}' => '\u{05D4}',
+        '\u{FB24}' => '\u{05DB}',
+        '\u{FB25}' => '\u{05DC}',
+        '\u{FB26}' => '\u{05DD}',
+        '\u{FB27}' => '\u{05E8}',
+        '\u{FB28}' => '\u{05EA}',
+        '\u{FB2A}'..='\u{FB2D}' => '\u{05E9}',
+        '\u{FB2E}'..='\u{FB30}' => '\u{05D0}',
+        '\u{FB31}' => '\u{05D1}',
+        '\u{FB32}' => '\u{05D2}',
+        '\u{FB33}' => '\u{05D3}',
+        '\u{FB34}' => '\u{05D4}',
+        '\u{FB35}' => '\u{05D5}',
+        '\u{FB36}' => '\u{05D6}',
+        '\u{FB38}' => '\u{05D8}',
+        '\u{FB39}' => '\u{05D9}',
+        '\u{FB3A}' => '\u{05DA}',
+        '\u{FB3B}' => '\u{05DB}',
+        '\u{FB3C}' => '\u{05DC}',
+        '\u{FB3E}' => '\u{05DE}',
+        '\u{FB40}' => '\u{05E0}',
+        '\u{FB41}' => '\u{05E1}',
+        '\u{FB43}' => '\u{05E3}',
+        '\u{FB44}' => '\u{05E4}',
+        '\u{FB46}' => '\u{05E6}',
+        '\u{FB47}' => '\u{05E7}',
+        '\u{FB48}' => '\u{05E8}',
+        '\u{FB49}' => '\u{05E9}',
+        '\u{FB4A}' => '\u{05EA}',
+        '\u{FB4B}' => '\u{05D5}',
+        '\u{FB4C}' => '\u{05D1}',
+        '\u{FB4D}' => '\u{05DB}',
+        '\u{FB4E}' => '\u{05E4}',
+        _ => return None,
+    };
+    Some(base)
+}
 
 /// Fold a final letter to its medial form. Any other character is returned
 /// unchanged.

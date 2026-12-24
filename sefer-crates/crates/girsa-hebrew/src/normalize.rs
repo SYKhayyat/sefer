@@ -11,7 +11,8 @@
 //! would be no literal mode to default to.
 
 use crate::marks::{
-    fold_final, fold_quote_mark, is_bidi_control, is_mark, is_word_breaking_punctuation,
+    fold_final, fold_presentation_form, fold_quote_mark, is_bidi_control, is_mark,
+    is_word_breaking_punctuation,
 };
 
 /// One word of normalized text, with where it came from in the original.
@@ -72,6 +73,8 @@ fn folded(c: char) -> Option<char> {
         None
     } else if let Some(folded) = fold_quote_mark(c) {
         Some(folded)
+    } else if let Some(base) = fold_presentation_form(c) {
+        Some(fold_final(base))
     } else if crate::marks::is_hebrew_letter(c) {
         Some(fold_final(c))
     } else if c.is_ascii_alphanumeric() {
@@ -235,6 +238,17 @@ mod tests {
         // The importer strips tags (W7); the normalizer must not make things
         // worse in the meantime.
         assert_eq!(normalize("<h2>דף ב.</h2>"), "h2 דפ ב h2");
+    }
+
+    #[test]
+    fn precomposed_hebrew_presentation_forms_are_letters_not_breaks() {
+        // Some word processors and old PDFs write pointed letters as one
+        // compatibility code point: U+FB2A is shin with a shin dot, U+FB4B is
+        // vav with holam, U+FB31 is bet with dagesh. They must normalize like
+        // the ordinary letters they are, not dissolve the word around them.
+        let input = "\u{FB2A}\u{05B8}\u{05DC}\u{FB4B}\u{05DD}";
+        assert_eq!(normalize(input), "שלומ");
+        assert_eq!(normalize("\u{FB31}\u{FB34}\u{FB3C}"), "בהל");
     }
 
     #[test]
