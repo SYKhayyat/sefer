@@ -456,17 +456,17 @@ pub fn notarikon_in(text: &str, letters: &str, at: Where) -> Vec<(usize, usize)>
     }
     let mut tokens: Vec<Word> = Vec::new();
     girsa_hebrew::for_each_token(text, |word, start, end| {
-        let (Some(first), Some(last)) = (word.chars().next(), word.chars().next_back()) else {
+        let mut letters = word.chars().filter(|c| girsa_hebrew::is_hebrew_letter(*c));
+        let Some(first) = letters.next() else {
             return;
         };
-        if girsa_hebrew::is_hebrew_letter(first) {
-            tokens.push(Word {
-                first,
-                last,
-                start,
-                end,
-            });
-        }
+        let last = letters.next_back().unwrap_or(first);
+        tokens.push(Word {
+            first,
+            last,
+            start,
+            end,
+        });
     });
     if wanted.is_empty() || tokens.len() < wanted.len() {
         return Vec::new();
@@ -658,6 +658,26 @@ mod tests {
             notarikon_in(stored, "מקאש", Where::Start).len(),
             4,
             "a tag is not a word standing between two words"
+        );
+    }
+
+    #[test]
+    fn a_notarikon_reads_letters_through_quotes_and_geresh() {
+        // A word wrapped in quotation marks or carrying a trailing geresh is
+        // still that word: the marks are not its first or last letter.
+        let quoted = "מֵאֵימָתַי \"קוֹרִין\" אֶת";
+        assert_eq!(
+            notarikon_in(quoted, "מקא", Where::Start).len(),
+            3,
+            "a quoted word must not disappear from the run"
+        );
+
+        // גמ׳ ends in a geresh; its last letter is מ, not the mark.
+        let abbreviated = "תלמוד גמ׳";
+        assert_eq!(
+            notarikon_in(abbreviated, "דמ", Where::End).len(),
+            2,
+            "a trailing geresh hid the last letter"
         );
     }
 
