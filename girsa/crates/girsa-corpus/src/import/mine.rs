@@ -592,9 +592,11 @@ pub fn paragraphs(text: &str) -> Vec<RawSegment> {
 #[must_use]
 pub fn decode(bytes: &[u8]) -> (String, &'static str) {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        if let Ok(text) = std::str::from_utf8(rest) {
-            return (text.to_string(), "utf-8");
-        }
+        // The BOM names UTF-8, so the bytes are read as UTF-8 even when the
+        // file was cut short inside a character. Falling through to the code
+        // pages read the BOM itself as Hebrew letters and turned the whole
+        // sefer into plausible gibberish.
+        return (String::from_utf8_lossy(rest).into_owned(), "utf-8");
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
         return (text.to_string(), "utf-8");
@@ -604,14 +606,24 @@ pub fn decode(bytes: &[u8]) -> (String, &'static str) {
             .chunks_exact(2)
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
-        return (String::from_utf16_lossy(&wide), "utf-16");
+        let mut text = String::from_utf16_lossy(&wide);
+        if rest.len() % 2 == 1 {
+            // A file truncated mid-character. The odd trailing byte is not
+            // dropped in silence; the torn character is visible.
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        return (text, "utf-16");
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let wide: Vec<u16> = rest
             .chunks_exact(2)
             .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
             .collect();
-        return (String::from_utf16_lossy(&wide), "utf-16");
+        let mut text = String::from_utf16_lossy(&wide);
+        if rest.len() % 2 == 1 {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        return (text, "utf-16");
     }
     let (text, encoding, turned_label) = if is_dos_hebrew(bytes) {
         (
