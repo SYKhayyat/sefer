@@ -900,7 +900,7 @@ fn a_reader_can_choose_classes_from_the_shelfs_list_and_a_missing_one_stays_a_cl
         &shelf,
         &mut profiles,
         &key,
-        &[shach.clone()],
+        std::slice::from_ref(&shach),
     )
     .expect("chosen again");
     assert_eq!(again.len(), 1);
