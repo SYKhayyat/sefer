@@ -15,6 +15,9 @@ use crate::marks::is_hebrew_letter;
 /// The two letters that do double duty as vowels.
 const MATRES: [char; 2] = ['ו', 'י'];
 
+/// Below this many letters a stem is not a word — `יום` is not `ים`.
+const MIN_LETTERS: usize = 3;
+
 /// Long enough that adding a letter is plausible; short enough that the
 /// candidate set stays small. A word this long is a compound or a mistake.
 const MAX_LETTERS: usize = 12;
@@ -28,7 +31,7 @@ const MAX_LETTERS: usize = 12;
 /// that carries meaning — `רבו`, *his teacher*, is not `רב*`.
 pub(crate) fn spellings(word: &str) -> Vec<String> {
     let letters: Vec<char> = word.chars().collect();
-    if letters.len() < 3 || letters.len() > MAX_LETTERS {
+    if letters.len() < MIN_LETTERS || letters.len() > MAX_LETTERS {
         return Vec::new();
     }
     if !letters.iter().all(|c| is_hebrew_letter(*c)) {
@@ -54,7 +57,9 @@ pub(crate) fn spellings(word: &str) -> Vec<String> {
             })
             .map(|(_, c)| *c)
             .collect();
-        push_unique(&mut out, candidate.into_iter().collect(), word);
+        if candidate.len() >= MIN_LETTERS {
+            push_unique(&mut out, candidate.into_iter().collect(), word);
+        }
     }
 
     // Male: put one in.
@@ -114,6 +119,20 @@ mod tests {
             spellings("קידושינ").contains(&"קדשינ".to_string()),
             "קידושינ offered {:?}",
             spellings("קידושינ")
+        );
+    }
+
+    #[test]
+    fn a_word_of_two_letters_is_not_offered() {
+        // spec.md §9.6: `יום` is not `ים` — a two-letter stem is not a
+        // spelling of a longer word.
+        assert!(
+            !spellings("יומ").contains(&"ימ".to_string()),
+            "יומ offered ימ"
+        );
+        assert!(
+            !spellings("עיר").contains(&"ער".to_string()),
+            "עיר offered ער"
         );
     }
 }
