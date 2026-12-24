@@ -229,9 +229,19 @@ impl FromStr for Ref {
 fn parse_range(tail: &str) -> Option<(Address, Option<Address>)> {
     for (at, _) in tail.match_indices('-') {
         let (from, to) = tail.split_at(at);
-        let (Some(from), Some(to)) = (Address::parse(from), numbered_address(&to[1..])) else {
+        let (Some(from), Some(to)) = (Address::parse(from), Address::parse(&to[1..])) else {
             continue;
         };
+        // A closing end is written short and numeric (`…1-14`, `33b:21-22`)
+        // or, when the address begins with named sections, it names those same
+        // sections and then counts (`orach_chayim:1:1-orach_chayim:1:3`) — the
+        // shape `Ref::span` writes when both ends carry the name. The two sides
+        // of a hyphen inside a slug name different sections, so they still do
+        // not split.
+        let split = numbered(&to) || same_named_head(&from, &to);
+        if !split {
+            continue;
+        }
         return Some(if from == to {
             (from, None)
         } else {
@@ -241,14 +251,33 @@ fn parse_range(tail: &str) -> Option<(Address, Option<Address>)> {
     Some((Address::parse(tail)?, None))
 }
 
-/// An address every level of which is a number or a daf, or nothing.
-fn numbered_address(raw: &str) -> Option<Address> {
-    let address = Address::parse(raw)?;
+/// Whether every level is a number or a daf.
+fn numbered(address: &Address) -> bool {
     address
         .levels()
         .iter()
         .all(crate::address::Level::is_numbered)
-        .then_some(address)
+}
+
+/// Whether both addresses begin with the same named sections and the end then
+/// counts inside them.
+fn same_named_head(from: &Address, to: &Address) -> bool {
+    let (from_head, _) = named_head(from);
+    let (to_head, to_tail) = named_head(to);
+    !from_head.is_empty()
+        && from_head == to_head
+        && !to_tail.is_empty()
+        && to_tail.iter().all(crate::address::Level::is_numbered)
+}
+
+/// The leading named levels of an address and what follows them.
+fn named_head(address: &Address) -> (&[crate::address::Level], &[crate::address::Level]) {
+    let levels = address.levels();
+    let named = levels
+        .iter()
+        .take_while(|level| !level.is_numbered())
+        .count();
+    (&levels[..named], &levels[named..])
 }
 
 #[cfg(test)]
