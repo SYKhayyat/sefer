@@ -1263,8 +1263,8 @@
     {
       "name": "A program is told a mekor's offsets in the text it was handed",
       "source": "crates/girsa-mcp/src/tools.rs",
-      "find": "        girsa_app::quoted::in_the_words(&server.shelf, lexicon, drawn.text(), &touching.links)",
-      "replace": "        girsa_app::quoted::in_the_words(&server.shelf, lexicon, text, &touching.links)",
+      "find": "        girsa_app::quoted::in_the_words(&server.shelf, lexicon, &drawn, &touching.links)",
+      "replace": "        girsa_app::quoted::in_the_words(&server.shelf, lexicon, &girsa_app::display::Shown::of(&text.replace('<', \"\\u{2039}\"), girsa_app::session::Pointing::Full), &touching.links)",
       "test": {
         "file": "crates/girsa-mcp/tests/a_mekor_in_the_words_is_told_with_where_it_leads.rs",
         "fn": "the_mekor_is_told_on_the_words_read_hands_out",
