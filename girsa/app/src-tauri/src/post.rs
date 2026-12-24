@@ -699,7 +699,7 @@ pub(crate) fn resolved_text(
 ) -> Result<String, String> {
     let typed = typed.trim();
     if typed.is_empty() {
-        return Err("nothing to look up".to_string());
+        return Err(refuse(Code::NothingChosen, "nothing to look up"));
     }
     let busy = || "the library is busy".to_string();
     // Read what the walk needs out of the state, and let the guard go: the
