@@ -16,6 +16,7 @@ members = [
     "crates/girsa-desk",
     "crates/girsa-mcp",
     "crates/girsa-fixture",
+    "crates/girsa-plugin",
     "app/src-tauri",
 ]
 
@@ -58,6 +59,7 @@ default-members = [
     "crates/girsa-desk",
     "crates/girsa-mcp",
     "crates/girsa-fixture",
+    "crates/girsa-plugin",
 ]
 
 [workspace.package]
@@ -95,6 +97,8 @@ girsa-mcp = { version = "=0.1.0", path = "crates/girsa-mcp" }
 # Test scaffolding only, and a dev-dependency everywhere it is used — which is
 # why the cycle back onto girsa-corpus is one cargo permits.
 girsa-fixture = { version = "=0.1.0", path = "crates/girsa-fixture" }
+# The plugin package format, its manifest, store catalogue and installed registry.
+girsa-plugin = { version = "=0.1.0", path = "crates/girsa-plugin" }
 
 # --- shared with Ksav, from sefer-crates/ in this repository ---------------
 #
