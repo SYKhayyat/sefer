@@ -937,7 +937,8 @@ impl Library {
     #[must_use]
     pub fn at(root: &Path) -> Self {
         let mut trouble = None;
-        let version = match fs::read_to_string(root.join("library.json")) {
+        let declared = root.join("library.json");
+        let version = match fs::read_to_string(&declared) {
             Ok(body) => match serde_json::from_str::<Version>(&body) {
                 Ok(version) => Some(version),
                 // Not silence. A library that tried to say something and failed
@@ -946,11 +947,19 @@ impl Library {
                 // the reason would be invisible at exactly the moment somebody
                 // is asking where a sefer came from.
                 Err(e) => {
-                    trouble = Some(format!("{}: {e}", root.join("library.json").display()));
+                    trouble = Some(format!("{}: {e}", declared.display()));
                     None
                 }
             },
-            Err(_) => the_otzaria_library(root),
+            // Only a file that is not there is a tree that says nothing. A
+            // declaration that exists and could not be read is trouble, not an
+            // absent one: falling through to recognition would stamp the tree
+            // with somebody else's edition and provenance.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => the_otzaria_library(root),
+            Err(e) => {
+                trouble = Some(format!("{}: {e}", declared.display()));
+                None
+            }
         };
         let mut versions = BTreeMap::new();
         // A merged library (`tools/normalize-library.mjs`) is one tree of
@@ -958,16 +967,29 @@ impl Library {
         // only say one thing; this sidecar says what each file is, so an
         // OtzarLib sefer keeps its edition and terms instead of being
         // absorbed into whichever release happened to sit first.
-        if let Ok(body) = fs::read_to_string(root.join("versions.json")) {
-            match serde_json::from_str::<BTreeMap<String, Version>>(&body) {
+        let sidecar = root.join("versions.json");
+        match fs::read_to_string(&sidecar) {
+            Ok(body) => match serde_json::from_str::<BTreeMap<String, Version>>(&body) {
                 Ok(found) => versions = found,
                 Err(e) => {
-                    let said = format!("{}: {e}", root.join("versions.json").display());
+                    let said = format!("{}: {e}", sidecar.display());
                     trouble = Some(match trouble {
                         Some(earlier) => format!("{earlier}; {said}"),
                         None => said,
                     });
                 }
+            },
+            // A sidecar that is not there is a library with no per-file rows.
+            // One that is there and could not be read is trouble for the same
+            // reason as a broken one: without it every file silently takes the
+            // tree's declaration.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let said = format!("{}: {e}", sidecar.display());
+                trouble = Some(match trouble {
+                    Some(earlier) => format!("{earlier}; {said}"),
+                    None => said,
+                });
             }
         }
         Self {

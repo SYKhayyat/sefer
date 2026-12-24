@@ -137,7 +137,16 @@ pub fn add(personal: &Path, file: &Path, title: Option<&str>) -> Result<Imported
     let slug = unminted(personal, &named);
 
     let copied = copy_in(personal, &slug, file, kind)?;
-    let (raw, note) = parse(&copied, kind)?;
+    let (raw, note) = match parse(&copied, kind) {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            // The copy was made for the sefer, and there is no sefer. Left
+            // behind it is litter on a shelf where nothing names it, one more
+            // for every failed attempt at the same title.
+            let _ = std::fs::remove_file(&copied);
+            return Err(e);
+        }
+    };
     if raw.is_empty() {
         // A work with no segments is a defect everywhere else in this codebase
         // (`Counts::empty_works`), and it is one here too. Refused with the
@@ -543,7 +552,10 @@ pub fn paragraphs(text: &str) -> Vec<RawSegment> {
         .map(str::trim)
         .filter(|p| !p.is_empty())
         .collect();
-    let pieces: Vec<String> = if by_blank.len() > 1 {
+    // Whether the file has a blank line is the question, not how many
+    // non-empty pieces the split happened to produce: one paragraph with
+    // blank lines around it is still a paragraph, not one segment per line.
+    let pieces: Vec<String> = if text.contains("\n\n") {
         by_blank
             .iter()
             .map(|p| p.split('\n').map(str::trim).collect::<Vec<_>>().join(" "))
@@ -583,9 +595,11 @@ pub fn paragraphs(text: &str) -> Vec<RawSegment> {
 #[must_use]
 pub fn decode(bytes: &[u8]) -> (String, &'static str) {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
-        if let Ok(text) = std::str::from_utf8(rest) {
-            return (text.to_string(), "utf-8");
-        }
+        // The BOM names UTF-8, so the bytes are read as UTF-8 even when the
+        // file was cut short inside a character. Falling through to the code
+        // pages read the BOM itself as Hebrew letters and turned the whole
+        // sefer into plausible gibberish.
+        return (String::from_utf8_lossy(rest).into_owned(), "utf-8");
     }
     if let Ok(text) = std::str::from_utf8(bytes) {
         return (text.to_string(), "utf-8");
@@ -595,14 +609,24 @@ pub fn decode(bytes: &[u8]) -> (String, &'static str) {
             .chunks_exact(2)
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
-        return (String::from_utf16_lossy(&wide), "utf-16");
+        let mut text = String::from_utf16_lossy(&wide);
+        if rest.len() % 2 == 1 {
+            // A file truncated mid-character. The odd trailing byte is not
+            // dropped in silence; the torn character is visible.
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        return (text, "utf-16");
     }
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let wide: Vec<u16> = rest
             .chunks_exact(2)
             .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
             .collect();
-        return (String::from_utf16_lossy(&wide), "utf-16");
+        let mut text = String::from_utf16_lossy(&wide);
+        if rest.len() % 2 == 1 {
+            text.push(char::REPLACEMENT_CHARACTER);
+        }
+        return (text, "utf-16");
     }
     let (text, encoding, turned_label) = if is_dos_hebrew(bytes) {
         (

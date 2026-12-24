@@ -1091,8 +1091,13 @@ pub fn catalogue(personal: &Path, work: &Work) -> Result<(), ImportError> {
 /// If the personal layer cannot be written.
 pub fn uncatalogue(personal: &Path, slug: &str) -> Result<bool, ImportError> {
     let path = personal.join("works/index.jsonl");
-    let Ok(existing) = fs::read_to_string(&path) else {
-        return Ok(false);
+    let existing = match fs::read_to_string(&path) {
+        Ok(body) => body,
+        // A missing file has nothing to take out. Anything else is a catalogue
+        // that could not be read, and answering that the work was not in it is
+        // the same false answer `catalogue` was fixed to stop giving.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(ImportError::io(&path)(source)),
     };
     let mut body = String::new();
     let mut gone = false;
@@ -1178,12 +1183,19 @@ pub fn ordered_ids(root: &Path, slug: &str) -> Result<Vec<SegmentId>, ImportErro
 pub fn redirects_of(root: &Path, slug: &str) -> Result<Vec<Redirect>, ImportError> {
     let path = work_dir(root, slug).join(REDIRECTS);
     let mut redirects = Vec::new();
-    if let Ok(body) = fs::read_to_string(&path) {
-        for line in body.lines().filter(|l| !l.trim().is_empty()) {
-            let redirect: Redirect = serde_json::from_str(line)
-                .map_err(|e| ImportError::malformed(&path, e.to_string()))?;
-            redirects.push(redirect);
-        }
+    let body = match fs::read_to_string(&path) {
+        Ok(body) => body,
+        // Missing is the shelf written before the table existed. Anything else
+        // — a torn character, a permission, a directory — is a failed read,
+        // not an empty table: swallowing it drops every row and an anchor then
+        // resolves to nothing with no error to notice it by.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(redirects),
+        Err(source) => return Err(ImportError::io(&path)(source)),
+    };
+    for line in body.lines().filter(|l| !l.trim().is_empty()) {
+        let redirect: Redirect =
+            serde_json::from_str(line).map_err(|e| ImportError::malformed(&path, e.to_string()))?;
+        redirects.push(redirect);
     }
     Ok(redirects)
 }
