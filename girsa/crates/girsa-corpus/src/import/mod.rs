@@ -1091,8 +1091,13 @@ pub fn catalogue(personal: &Path, work: &Work) -> Result<(), ImportError> {
 /// If the personal layer cannot be written.
 pub fn uncatalogue(personal: &Path, slug: &str) -> Result<bool, ImportError> {
     let path = personal.join("works/index.jsonl");
-    let Ok(existing) = fs::read_to_string(&path) else {
-        return Ok(false);
+    let existing = match fs::read_to_string(&path) {
+        Ok(body) => body,
+        // A missing file has nothing to take out. Anything else is a catalogue
+        // that could not be read, and answering that the work was not in it is
+        // the same false answer `catalogue` was fixed to stop giving.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(ImportError::io(&path)(source)),
     };
     let mut body = String::new();
     let mut gone = false;
