@@ -247,7 +247,7 @@ impl Documents {
         // used to take the row out of memory anyway, so the registry said the
         // document was gone while the disk still had it — and a second forget
         // answered `false`, once the in-memory row was the only evidence.
-        self.log.took(&[key.clone()])?;
+        self.log.took(std::slice::from_ref(&key))?;
         self.by_path.remove(&key);
         Ok(true)
     }
