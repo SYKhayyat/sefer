@@ -45,8 +45,8 @@ mod variants;
 
 pub use abbrev::{expansions_of, AbbreviationTable, ABBREVIATIONS};
 pub use marks::{
-    fold_final, fold_quote_mark, is_geresh, is_gershayim, is_hebrew_letter, is_mark,
-    is_word_breaking_punctuation, CANONICAL_GERESH, CANONICAL_GERSHAYIM, FINAL_FORMS,
+    fold_final, fold_quote_mark, is_bidi_control, is_geresh, is_gershayim, is_hebrew_letter,
+    is_mark, is_word_breaking_punctuation, CANONICAL_GERESH, CANONICAL_GERSHAYIM, FINAL_FORMS,
 };
 pub use normalize::{for_each_token, normalize, normalize_into, tokenize, Token};
 pub use prefix::{peelings, PREFIX_LETTERS};
@@ -63,4 +63,4 @@ pub use variants::{variants, variants_with, VariantKind, VariantSet};
 ///
 /// This tracks [`normalize`] only. [`variants`] is applied at query time, so
 /// changing it changes results without invalidating anything on disk.
-pub const NORMALIZER_VERSION: u32 = 1;
+pub const NORMALIZER_VERSION: u32 = 2;

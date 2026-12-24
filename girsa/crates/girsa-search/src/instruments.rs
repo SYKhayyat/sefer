@@ -87,6 +87,7 @@ pub fn value_of(word: &str) -> Option<u32> {
     let mut total = 0u32;
     let mut letters = 0usize;
     for c in word.chars() {
+        let c = girsa_hebrew::fold_final(c);
         let (_, value) = VALUES.iter().find(|(letter, _)| *letter == c)?;
         total = total.checked_add(*value)?;
         letters += 1;
@@ -102,6 +103,7 @@ pub fn value_of(word: &str) -> Option<u32> {
 pub fn atbash(text: &str) -> String {
     text.chars()
         .map(|c| {
+            let c = girsa_hebrew::fold_final(c);
             VALUES
                 .iter()
                 .position(|(letter, _)| *letter == c)
@@ -454,17 +456,17 @@ pub fn notarikon_in(text: &str, letters: &str, at: Where) -> Vec<(usize, usize)>
     }
     let mut tokens: Vec<Word> = Vec::new();
     girsa_hebrew::for_each_token(text, |word, start, end| {
-        let (Some(first), Some(last)) = (word.chars().next(), word.chars().next_back()) else {
+        let mut letters = word.chars().filter(|c| girsa_hebrew::is_hebrew_letter(*c));
+        let Some(first) = letters.next() else {
             return;
         };
-        if girsa_hebrew::is_hebrew_letter(first) {
-            tokens.push(Word {
-                first,
-                last,
-                start,
-                end,
-            });
-        }
+        let last = letters.next_back().unwrap_or(first);
+        tokens.push(Word {
+            first,
+            last,
+            start,
+            end,
+        });
     });
     if wanted.is_empty() || tokens.len() < wanted.len() {
         return Vec::new();
@@ -522,6 +524,15 @@ mod tests {
     }
 
     #[test]
+    fn a_final_letter_counts_as_its_plain_value() {
+        // Standard gematria never gives a final letter a value of its own:
+        // שלום is 376 and מלך is 90. `value_of` is a public word-to-number
+        // function, so it must accept the letters a reader actually writes.
+        assert_eq!(value_of("שלום"), Some(376));
+        assert_eq!(value_of("מלך"), Some(90));
+    }
+
+    #[test]
     fn mispar_gadol_is_refused_rather_than_answered_with_the_wrong_count() {
         // The index folds `ך` onto `כ` (spec.md §9.1), so the information
         // mispar gadol needs is not on disk. Returning the standard count under
@@ -548,9 +559,20 @@ mod tests {
     #[test]
     fn atbash_is_its_own_inverse() {
         assert_eq!(atbash("אבג"), "תשר");
-        assert_eq!(atbash(&atbash("ששך")), "ששך");
+        // Final letters come back as their medial form, because a final form
+        // is positional rather than a different letter.
+        assert_eq!(atbash(&atbash("ששך")), "ששכ");
         // Real: Jeremiah's ששך for בבל.
+        assert_eq!(atbash("ששך"), "בבל");
         assert_eq!(atbash("ששכ"), "בבל");
+    }
+
+    #[test]
+    fn atbash_maps_final_letters_as_their_plain_form() {
+        // A final letter is the same letter as its medial form, so atbash
+        // must transform it rather than leave it standing.
+        assert_eq!(atbash("שלום"), atbash("שלומ"));
+        assert_eq!(atbash("מלך"), atbash("מלכ"));
     }
 
     #[test]
@@ -636,6 +658,26 @@ mod tests {
             notarikon_in(stored, "מקאש", Where::Start).len(),
             4,
             "a tag is not a word standing between two words"
+        );
+    }
+
+    #[test]
+    fn a_notarikon_reads_letters_through_quotes_and_geresh() {
+        // A word wrapped in quotation marks or carrying a trailing geresh is
+        // still that word: the marks are not its first or last letter.
+        let quoted = "מֵאֵימָתַי \"קוֹרִין\" אֶת";
+        assert_eq!(
+            notarikon_in(quoted, "מקא", Where::Start).len(),
+            3,
+            "a quoted word must not disappear from the run"
+        );
+
+        // גמ׳ ends in a geresh; its last letter is מ, not the mark.
+        let abbreviated = "תלמוד גמ׳";
+        assert_eq!(
+            notarikon_in(abbreviated, "דמ", Where::End).len(),
+            2,
+            "a trailing geresh hid the last letter"
         );
     }
 

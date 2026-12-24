@@ -10,7 +10,10 @@
 //! nikud-stripping* be applied in it. If the index held peeled stems, there
 //! would be no literal mode to default to.
 
-use crate::marks::{fold_final, fold_quote_mark, is_mark, is_word_breaking_punctuation};
+use crate::marks::{
+    fold_final, fold_presentation_form, fold_quote_mark, is_bidi_control, is_mark,
+    is_word_breaking_punctuation,
+};
 
 /// One word of normalized text, with where it came from in the original.
 ///
@@ -70,6 +73,8 @@ fn folded(c: char) -> Option<char> {
         None
     } else if let Some(folded) = fold_quote_mark(c) {
         Some(folded)
+    } else if let Some(base) = fold_presentation_form(c) {
+        Some(fold_final(base))
     } else if crate::marks::is_hebrew_letter(c) {
         Some(fold_final(c))
     } else if c.is_ascii_alphanumeric() {
@@ -84,7 +89,7 @@ pub fn normalize_into(input: &str, out: &mut String) {
     let mut pending_space = false;
 
     for c in input.chars() {
-        if is_mark(c) {
+        if is_mark(c) || is_bidi_control(c) {
             continue;
         }
 
@@ -119,7 +124,7 @@ pub fn for_each_token(input: &str, mut f: impl FnMut(&str, usize, usize)) {
     let mut start = 0usize;
 
     for (offset, c) in input.char_indices() {
-        if is_mark(c) {
+        if is_mark(c) || is_bidi_control(c) {
             continue;
         }
 
@@ -233,5 +238,31 @@ mod tests {
         // The importer strips tags (W7); the normalizer must not make things
         // worse in the meantime.
         assert_eq!(normalize("<h2>דף ב.</h2>"), "h2 דפ ב h2");
+    }
+
+    #[test]
+    fn precomposed_hebrew_presentation_forms_are_letters_not_breaks() {
+        // Some word processors and old PDFs write pointed letters as one
+        // compatibility code point: U+FB2A is shin with a shin dot, U+FB4B is
+        // vav with holam, U+FB31 is bet with dagesh. They must normalize like
+        // the ordinary letters they are, not dissolve the word around them.
+        let input = "\u{FB2A}\u{05B8}\u{05DC}\u{FB4B}\u{05DD}";
+        assert_eq!(normalize(input), "שלומ");
+        assert_eq!(normalize("\u{FB31}\u{FB34}\u{FB3C}"), "בהל");
+    }
+
+    #[test]
+    fn direction_controls_are_invisible_not_word_breaks() {
+        // Mixed Hebrew/English text pasted from an editor carries RLM/LRM
+        // around the direction change; a zero-width direction mark in the
+        // middle of a Hebrew word must not split it in two.
+        let input = "ב\u{200F}ראשית\u{200E} ברא";
+        assert_eq!(normalize(input), "בראשית ברא");
+        let tokens = tokenize(input);
+        assert_eq!(tokens[0].text, "בראשית");
+        assert_eq!(
+            &input[tokens[0].start..tokens[0].end],
+            "ב\u{200F}ראשית\u{200E}"
+        );
     }
 }
