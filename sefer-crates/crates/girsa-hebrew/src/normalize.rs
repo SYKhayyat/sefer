@@ -10,7 +10,9 @@
 //! nikud-stripping* be applied in it. If the index held peeled stems, there
 //! would be no literal mode to default to.
 
-use crate::marks::{fold_final, fold_quote_mark, is_mark, is_word_breaking_punctuation};
+use crate::marks::{
+    fold_final, fold_quote_mark, is_bidi_control, is_mark, is_word_breaking_punctuation,
+};
 
 /// One word of normalized text, with where it came from in the original.
 ///
@@ -84,7 +86,7 @@ pub fn normalize_into(input: &str, out: &mut String) {
     let mut pending_space = false;
 
     for c in input.chars() {
-        if is_mark(c) {
+        if is_mark(c) || is_bidi_control(c) {
             continue;
         }
 
@@ -119,7 +121,7 @@ pub fn for_each_token(input: &str, mut f: impl FnMut(&str, usize, usize)) {
     let mut start = 0usize;
 
     for (offset, c) in input.char_indices() {
-        if is_mark(c) {
+        if is_mark(c) || is_bidi_control(c) {
             continue;
         }
 
@@ -233,5 +235,20 @@ mod tests {
         // The importer strips tags (W7); the normalizer must not make things
         // worse in the meantime.
         assert_eq!(normalize("<h2>דף ב.</h2>"), "h2 דפ ב h2");
+    }
+
+    #[test]
+    fn direction_controls_are_invisible_not_word_breaks() {
+        // Mixed Hebrew/English text pasted from an editor carries RLM/LRM
+        // around the direction change; a zero-width direction mark in the
+        // middle of a Hebrew word must not split it in two.
+        let input = "ב\u{200F}ראשית\u{200E} ברא";
+        assert_eq!(normalize(input), "בראשית ברא");
+        let tokens = tokenize(input);
+        assert_eq!(tokens[0].text, "בראשית");
+        assert_eq!(
+            &input[tokens[0].start..tokens[0].end],
+            "ב\u{200F}ראשית\u{200E}"
+        );
     }
 }

@@ -41,6 +41,24 @@ pub fn is_word_breaking_punctuation(c: char) -> bool {
     WORD_BREAKING.contains(&c)
 }
 
+/// A zero-width character whose only job is to steer the display direction in
+/// mixed Hebrew/Arabic and Latin text.
+///
+/// It is invisible on the page and says nothing about the word it sits in, so
+/// it vanishes like a mark rather than breaking the word — a pasted `ב\u{200F}ראשית`
+/// is still one word.
+#[must_use]
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' // ARABIC LETTER MARK
+            | '\u{200E}' // LEFT-TO-RIGHT MARK
+            | '\u{200F}' // RIGHT-TO-LEFT MARK
+            | '\u{202A}'..='\u{202E}' // EMBEDDING / OVERRIDE CONTROLS
+            | '\u{2066}'..='\u{2069}' // ISOLATE CONTROLS
+    )
+}
+
 /// A Hebrew consonant, `א` through `ת`, including the five final forms.
 ///
 /// Deliberately excludes the Yiddish ligatures `װ ױ ײ` (`U+05F0`–`U+05F2`) and
