@@ -290,11 +290,16 @@ fn the_aramaic_dictionary_built_from_bdb_is_answered_by_the_lookup() {
         "Brown-Driver-Briggs (public domain); XML CC BY 4.0; Open Scriptures Hebrew Bible Project"
     );
     assert!(
-        entries.iter().all(|entry| !entry.meaning.contains("freshness")),
+        entries
+            .iter()
+            .all(|entry| !entry.meaning.contains("freshness")),
         "the Hebrew part was not read: {entries:?}"
     );
 
-    let Answer::Told { entries: senses, .. } = aramaic::answer(&shelf, "אבד") else {
+    let Answer::Told {
+        entries: senses, ..
+    } = aramaic::answer(&shelf, "אבד")
+    else {
         panic!("the converted Aramaic root is in its file");
     };
     assert_eq!(senses.len(), 1);
@@ -304,7 +309,10 @@ fn the_aramaic_dictionary_built_from_bdb_is_answered_by_the_lookup() {
         "vb. perish Pe. they shall perish, pass away. Haph. destroy Hoph. be destroyed"
     );
 
-    let Answer::Told { entries: father, .. } = aramaic::answer(&shelf, "אבא") else {
+    let Answer::Told {
+        entries: father, ..
+    } = aramaic::answer(&shelf, "אבא")
+    else {
         panic!("the alternate headword is in its file");
     };
     assert_eq!(father.len(), 1);

@@ -258,7 +258,8 @@ fn a_false_offer_is_counted_against_the_queue_and_every_offer_is_a_declinable_qu
     // A ratio over an empty set or a range that always holds would assert
     // nothing; the count itself is the claim.
     assert_eq!(
-        false_offers, 0,
+        false_offers,
+        0,
         "the fixture's context agreed with a false offer: {:?}",
         found.iter().map(|s| &s.context).collect::<Vec<_>>()
     );

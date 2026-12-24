@@ -527,7 +527,9 @@ export function trackedMarkdown() {
     // The other two trees have their own documentation and their own fences
     // (Girsa's `node tools/verify.mjs`, sefer-crates' own suite). This
     // file's facts are Ksav's, so its living pages are Ksav's alone.
-    .filter((p) => !p.startsWith("girsa/") && !p.startsWith("sefer-crates/"));
+    // `docs/crew/` is how the work is run, tasks and writers' reports included: it
+    // quotes commands, counts and chords as they stood, and documents nothing.
+    .filter((p) => !["girsa/", "sefer-crates/", "docs/crew/"].some((d) => p.startsWith(d)));
   return trackedCache;
 }
 
