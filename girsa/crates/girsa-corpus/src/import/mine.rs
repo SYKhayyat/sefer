@@ -1025,7 +1025,6 @@ fn docx_text(block: &str) -> String {
     let mut at = 0usize;
     while let Some(found) = block.get(at..).and_then(|rest| rest.find('<')) {
         let start = at + found;
-        at = start;
         // Properties describe the paragraph rather than saying it, and may
         // contain `<w:tab>` children of their own.
         if let Some((after, self_closing)) = docx_open_tag(block, start, "w:pPr") {
