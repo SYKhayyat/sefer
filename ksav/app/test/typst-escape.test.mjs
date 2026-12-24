@@ -60,6 +60,13 @@ export async function run() {
   }
 
   {
+    // `//` and `/*` open comments anywhere in a content body and a backtick
+    // opens raw text — unescaped they eat the rest of the quote.
+    const comments = typstContent("ראה // כאן /* גם כאן */ `ועוד`");
+    check("comment openers and backticks are escaped", comments.includes("\\/\\/") && comments.includes("\\`"), true);
+  }
+
+  {
     // And the list is not this module's to hold. It comes from
     // `engine/src/escape.rs` through `facts.gen.json`, which is what stops the
     // two doors drifting again — a fence over a list one side owns would be a

@@ -55,7 +55,10 @@ pub const MARKUP: &[char] = &['#', '[', ']', '\\', '$', '*', '_', '<', '>', '@']
 pub fn content(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if MARKUP.contains(&c) {
+        // `/` is escaped everywhere because `//` and `/*` open comments in a
+        // content body, and a backtick opens raw text; neither is a single
+        // character in `MARKUP`, and both silently eat the rest of the quote.
+        if MARKUP.contains(&c) || c == '`' || c == '/' {
             out.push('\\');
         }
         out.push(c);

@@ -716,6 +716,7 @@ pub fn escape(s: &str) -> String {
     let mut at_line_start = true;
     let mut digits = 0usize;
     for c in s.chars() {
+        let mut escaped = false;
         match c {
             '\n' => {
                 at_line_start = true;
@@ -725,19 +726,24 @@ pub fn escape(s: &str) -> String {
             _ => {
                 if at_line_start && LINE_STARTS.contains(&c) {
                     out.push('\\');
+                    escaped = true;
                 }
                 if c.is_ascii_digit() && (at_line_start || digits > 0) {
                     digits += 1;
                 } else {
                     if c == '.' && digits > 0 {
                         out.push('\\');
+                        escaped = true;
                     }
                     digits = 0;
                 }
                 at_line_start = false;
             }
         }
-        if MARKUP.contains(&c) {
+        // `//` and `/*` open comments anywhere in a content body, and a
+        // backtick opens raw text. Left unescaped they silently eat the words
+        // after them — including the closing bracket — rather than rendering.
+        if !escaped && (MARKUP.contains(&c) || c == '`' || c == '/') {
             out.push('\\');
         }
         out.push(c);
@@ -1199,6 +1205,28 @@ mod retargeting {
    - שניים",
         );
         assert!(out.contains(r"   \- "), "{out}");
+    }
+
+    #[test]
+    fn comment_openers_and_backticks_in_a_quote_are_escaped() {
+        // Typst reads `//` and `/*` as comments anywhere in a content body and
+        // a backtick as the start of raw text. Unescaped, each eats the words
+        // after it — including the quote's own closing bracket.
+        let out = escape("ראה // כאן /* גם כאן */ `ועוד`");
+        let mut escaped = false;
+        for c in out.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if c == '\\' {
+                escaped = true;
+                continue;
+            }
+            assert!(c != '/' && c != '`', "unescaped {c:?} in {out}");
+        }
+        assert!(out.contains("\\/\\/"));
+        assert!(out.contains("\\`"));
     }
 
     #[test]
