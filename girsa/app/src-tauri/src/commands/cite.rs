@@ -256,8 +256,9 @@ pub(crate) fn send_to_ksav(
             from_char,
             to_char,
         };
-        let sent = girsa_app::send(sefer, &selection, style, pointing, shemos, note)
+        let mut sent = girsa_app::send(sefer, &selection, style, pointing, shemos, note)
             .map_err(|e| e.to_string())?;
+        crate::state::carry_quoted_sources(&mut state, &mut sent.packet, pointing, shemos);
         let packet = sent.packet.to_json().map_err(|e| e.to_string())?;
         (sent, packet)
     };

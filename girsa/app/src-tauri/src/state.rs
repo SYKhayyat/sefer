@@ -909,3 +909,44 @@ impl State {
         self.joined.insert(key, built);
     }
 }
+
+/// Put the sources a quoted unit names in its own words on its packet (#45).
+///
+/// The packet already carries the anchor — where the quoted text sits. This
+/// adds what the unit cites, as canonical refs under the address each quoted
+/// source has today. A quote with no lexicon (the index has not been built) or
+/// whose ref is not in the sefer leaves the list empty: nothing is better than
+/// a guess.
+pub(crate) fn carry_quoted_sources(
+    state: &mut State,
+    packet: &mut girsa_source::SourcePacket,
+    pointing: girsa_app::session::Pointing,
+    shemos: girsa_app::shemos::Shemos,
+) {
+    let Ok(reference) = packet.reference.parse::<girsa_ref::Ref>() else {
+        return;
+    };
+    let slug = reference.work_slug();
+    let Ok(handle) = state.shelf_handle() else {
+        return;
+    };
+    let Ok((sefer, lexicon)) = state.reading(&slug) else {
+        return;
+    };
+    let Some(lexicon) = lexicon else {
+        return;
+    };
+    let head = sefer.at(reference.from());
+    let tail = match reference.to() {
+        Some(address) => sefer.at(address),
+        None => head.clone(),
+    };
+    let (Some(from), Some(to)) = (head.first(), tail.last()) else {
+        return;
+    };
+    let Ok(shelf) = handle.read() else {
+        return;
+    };
+    packet.quoted =
+        girsa_app::sending::quoted_sources(&shelf, sefer, from, to, pointing, shemos, lexicon);
+}

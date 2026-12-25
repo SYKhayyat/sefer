@@ -345,6 +345,19 @@ impl Landing {
         }
     }
 
+    /// Also admit the rows that might name another place.
+    ///
+    /// One request over a window of lines cannot use a gate built for one
+    /// standing; it takes the union and lets the exact test decide.
+    pub fn also_naming(&mut self, other: &Landing) {
+        if other.everything {
+            self.everything = true;
+        }
+        if !self.everything {
+            self.needles.extend(other.needles.iter().cloned());
+        }
+    }
+
     /// Also admit the edge a repair moved, named as it is filed —
     /// `"{from} → {to}"` of the edge as it was shipped.
     ///

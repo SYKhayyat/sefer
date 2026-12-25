@@ -1252,6 +1252,11 @@ const WORDS = {
     "none of your documents cite this place",
   ] as Both,
   linksWhoCitesAway: ["(לא נמצא בדיסק)", "(file not on disk)"] as Both,
+  linksCitedByOpen: ["מפרשים שמביאים אותו", "commentaries that cite this"] as Both,
+  linksCitedByNone: [
+    "אין בספרייה יצירה שמביאה את המקום הזה",
+    "no work on the shelf cites this place",
+  ] as Both,
   yoursLinkify: ["מראי מקומות בדבריך", "references in your text"] as Both,
   yoursNoRefs: [
     "לא נמצאו מראי מקומות בדבריך",

@@ -1220,3 +1220,112 @@ fn an_ambiguous_mekor_is_settled_when_only_one_sefer_has_the_link() {
 
     cleared(&root, &personal);
 }
+
+// The reader's own half of the mapping (#45): the mekor a commentary prints is
+// drawn as a live citation over the words the reader sees, pointing at the
+// place the graph holds today — and the same refs travel on the Source Packet.
+
+#[test]
+fn a_commentary_line_draws_its_mekor_as_a_live_cite() {
+    let root = scratch("live-cite");
+    let personal = scratch("live-cite-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let quoting = the_mefaresh(&root, LINE);
+    quote(&root, &quoting, &[&third]);
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    let mefaresh = shelf.read(MEFARESH).expect("the mefaresh opens");
+    let lines = girsa_app::view::lines_quoting(
+        &mefaresh,
+        &shelf,
+        0,
+        1,
+        girsa_app::session::Pointing::Full,
+        girsa_app::shemos::Shemos::AsWritten,
+        girsa_cite::CiteStyle::HebrewFull,
+        Some(&lexicon()),
+    );
+    assert_eq!(lines.len(), 1);
+    let runs: Vec<&girsa_app::display::Run> = lines[0]
+        .runs
+        .iter()
+        .filter(|run| run.cite.is_some())
+        .collect();
+    assert_eq!(runs.len(), 1, "one live citation in the line");
+    assert_eq!(runs[0].text, MEKOR, "over the words the reader sees");
+    assert_eq!(
+        runs[0].cite.as_deref(),
+        Some(third.to_ref().to_string().as_str()),
+        "pointing at the place the graph holds for it"
+    );
+
+    let refs = girsa_app::sending::quoted_sources(
+        &shelf,
+        &mefaresh,
+        &quoting,
+        &quoting,
+        girsa_app::session::Pointing::Full,
+        girsa_app::shemos::Shemos::AsWritten,
+        &lexicon(),
+    );
+    assert_eq!(
+        refs,
+        vec![third.to_ref().to_string()],
+        "and it travels on the packet"
+    );
+    drop(mefaresh);
+    cleared(&root, &personal);
+}
+
+#[test]
+fn a_live_cite_follows_the_quoted_seif_that_moved_and_never_opens_the_old_address() {
+    let root = scratch("live-cite-moved");
+    let personal = scratch("live-cite-moved-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let quoting = the_mefaresh(&root, LINE);
+    quote(&root, &quoting, &[&third]);
+
+    let newcomer = "a se'if that upstream found missing and put back in its place";
+    let after = import(
+        &root,
+        vec![
+            seif(1, FIRST),
+            seif(2, SECOND),
+            seif(3, newcomer),
+            seif(4, THIRD),
+            seif(5, FOURTH),
+        ],
+    );
+    let now = id_saying(&after, THIRD);
+    assert_eq!(now.path(), ["1", "4"], "the premise: it moved");
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    let mefaresh = shelf.read(MEFARESH).expect("the mefaresh opens");
+    let lines = girsa_app::view::lines_quoting(
+        &mefaresh,
+        &shelf,
+        0,
+        1,
+        girsa_app::session::Pointing::Full,
+        girsa_app::shemos::Shemos::AsWritten,
+        girsa_cite::CiteStyle::HebrewFull,
+        Some(&lexicon()),
+    );
+    let cite = lines[0]
+        .runs
+        .iter()
+        .find_map(|run| run.cite.as_deref())
+        .expect("a live citation");
+    assert_eq!(cite, now.to_ref().to_string());
+    assert_ne!(
+        cite,
+        format!("girsa:{SEFER}/1:3"),
+        "not the address the words spell, which is now somebody else's"
+    );
+    drop(mefaresh);
+    cleared(&root, &personal);
+}
