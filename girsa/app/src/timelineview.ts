@@ -6,7 +6,12 @@
 // them, with the undated people last and labelled as undated, and each base
 // sefer opens through the same `openFound` the links and chain panels use.
 
-import { api, type CommentatorRow, type CommentatorsView } from "./api.ts";
+import {
+  api,
+  type BiographyAnswer,
+  type CommentatorRow,
+  type CommentatorsView,
+} from "./api.ts";
 import { about, button, field, shut } from "./controls.ts";
 import { dock, undock, wideAs } from "./dock.ts";
 import { Latest } from "./latest.ts";
@@ -70,11 +75,63 @@ export function doubtSaid(doubt: CommentatorRow["doubted"][number]): string {
   return `${sefer(doubt)} — ${doubt.said}${sep}${doubt.to ?? ""}`;
 }
 
+/** What the row says about the file's biography of this person, in each of
+ * the answer's four states. The text is the file's words as written; a
+ * `silent`, `unread` or `no_file` answer is a sentence too, never an empty
+ * paragraph. `credit` carries the source and edition only when there is a
+ * biography to credit. */
+export interface TimelineBiography {
+  kind: BiographyAnswer["state"];
+  text: string;
+  credit: string;
+}
+
+export function timelineBiography(answer: BiographyAnswer): TimelineBiography {
+  switch (answer.state) {
+    case "told":
+      return {
+        kind: "told",
+        text: answer.text,
+        credit: fill("timelineBiographyCredit", {
+          source: answer.source,
+          version: answer.version,
+        }),
+      };
+    case "silent":
+      return {
+        kind: "silent",
+        text: fill("timelineBiographySilent", {
+          version: answer.version,
+          people: answer.people,
+        }),
+        credit: "",
+      };
+    case "unread":
+      return {
+        kind: "unread",
+        text: fill("timelineBiographyUnread", { why: answer.why }),
+        credit: "",
+      };
+    case "no_file":
+      return { kind: "no_file", text: say("timelineBiographyNoFile"), credit: "" };
+  }
+}
+
+/** The file-wide state (`no_file` or `unread`) is said once above the rows,
+ * not repeated on every person; `silent` and `told` belong to a person and
+ * are drawn on that person's row. */
+export function timelineBiographyNote(view: CommentatorsView): string {
+  const first = view.people[0]?.biography;
+  if (!first || (first.state !== "no_file" && first.state !== "unread")) return "";
+  return timelineBiography(first).text;
+}
+
 export class TimelineView {
   readonly element: HTMLElement;
   private readonly list: HTMLElement;
   private readonly map: HTMLElement;
   private readonly note: HTMLElement;
+  private readonly bioNote: HTMLElement;
   private readonly foot: HTMLElement;
   private readonly query: HTMLInputElement;
   private readonly listTab: HTMLButtonElement;
@@ -126,6 +183,10 @@ export class TimelineView {
       }, FILTER_SETTLED);
     });
 
+    this.bioNote = document.createElement("p");
+    this.bioNote.className = "timeline-bio-note";
+    this.bioNote.hidden = true;
+
     this.list = document.createElement("div");
     this.list.className = "timeline-list";
     this.map = document.createElement("div");
@@ -137,6 +198,7 @@ export class TimelineView {
       head,
       about(say("timelineAbout")),
       this.query,
+      this.bioNote,
       this.list,
       this.map,
       this.foot,
@@ -186,6 +248,8 @@ export class TimelineView {
       },
       (e) => {
         this.list.replaceChildren();
+        this.bioNote.textContent = "";
+        this.bioNote.hidden = true;
         this.foot.textContent = "";
         sayTrouble(this.note, e, "general");
       },
@@ -217,6 +281,8 @@ export class TimelineView {
     if (this.mode === "map") this.drawMap(view);
     else this.drawList(shown, query);
     this.note.textContent = fill("timelineCount", { count: shown.length });
+    this.bioNote.textContent = timelineBiographyNote(view);
+    this.bioNote.hidden = this.bioNote.textContent === "";
     this.foot.textContent = timelineFoot(view);
     this.foot.hidden = this.foot.textContent === "";
   }
@@ -349,6 +415,24 @@ export class TimelineView {
       note.className = "timeline-doubt";
       note.textContent = doubtSaid(doubt);
       row.append(note);
+    }
+
+    const biography = timelineBiography(personRow.biography);
+    if (biography.kind === "told" || biography.kind === "silent") {
+      const bio = document.createElement("div");
+      bio.className = "timeline-bio";
+      bio.classList.toggle("is-silent", biography.kind === "silent");
+      const text = document.createElement("p");
+      text.className = "timeline-bio-text";
+      text.textContent = biography.text;
+      bio.append(text);
+      if (biography.credit) {
+        const credit = document.createElement("p");
+        credit.className = "timeline-bio-credit";
+        credit.textContent = biography.credit;
+        bio.append(credit);
+      }
+      row.append(bio);
     }
     return row;
   }

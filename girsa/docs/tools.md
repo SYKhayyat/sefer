@@ -139,6 +139,23 @@ row's `source`. A bare root entry with no gloss is skipped and listed in the
 report rather than written with an empty meaning; `--version <label>` names the
 edition in the file, and `--dry-run` reports without writing.
 
+The biographies lookup reads the same kind of versioned, sourced file:
+`biographies.json` at the corpus root, beside `lexicon.tsv`. A sourced
+`name<TAB>text<TAB>source` table (the third column optional when `--source` names
+the collection for the whole file) is turned into it by:
+
+```sh
+node tools/build-biographies.mjs <people.tsv> corpus/biographies.json \
+    --version <edition> --source <collection>
+```
+
+No biography is invented or reworded: the words are copied as written, the
+edition and source are required, and two lines that name the same person under
+the register's normalizer are refused rather than one chosen. The file is read
+by `girsa_corpus::biography` and joined to the commentator register by that same
+normalized key; an absent entry, a silent file and an unreadable file are three
+different answers.
+
 **More than one is allowed**, and the order matters: a title an earlier library
 supplied is not read again from a later one, the same precedence Sefaria has
 over all of them. Name Otzaria's first, and give the same list in the same

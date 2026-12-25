@@ -258,6 +258,22 @@ const WORDS = {
     "רשת קווי אורך ורוחב בלבד; המדף אינו נושא מפת רקע",
     "Only the latitude and longitude grid; the shelf carries no base map",
   ] as Both,
+  timelineBiographyNoFile: [
+    "אין קובץ biographies.json במדף הזה",
+    "No biographies.json on this shelf",
+  ] as Both,
+  timelineBiographyUnread: [
+    "קובץ biographies.json לא נקרא: {why}",
+    "biographies.json could not be read: {why}",
+  ] as Both,
+  timelineBiographySilent: [
+    "אין בקובץ ביוגרפיה עליו ({version}, {people} אישים)",
+    "No biography of this person in the file ({version}, {people} people)",
+  ] as Both,
+  timelineBiographyCredit: [
+    "{source} · מהדורה {version}",
+    "{source} · edition {version}",
+  ] as Both,
   /** On the page under the title, because *why is `ויאמר` not here* is the
    * first thing a reader who searched for `אמר` asks. */
   concordanceWhy: [
