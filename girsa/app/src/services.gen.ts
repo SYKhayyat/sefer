@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -130,6 +130,11 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "mark_forget", family: "yours", params: [{ name: "mark", key: "mark", optional: false, rust: "String" }] },
   { name: "marks_in", family: "yours", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
   { name: "bookmarks", family: "yours", params: [] },
+  { name: "plugins", family: "plugins", params: [] },
+  { name: "plugin_install", family: "plugins", params: [{ name: "path", key: "path", optional: false, rust: "String" }] },
+  { name: "plugin_set_enabled", family: "plugins", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "enabled", key: "enabled", optional: false, rust: "bool" }] },
+  { name: "plugin_remove", family: "plugins", params: [{ name: "id", key: "id", optional: false, rust: "String" }] },
+  { name: "plugin_store", family: "plugins", params: [] },
 ];
 
 /** One object per service: the keys the window may pass, typed. */
@@ -512,6 +517,18 @@ export interface ServiceArgs {
     slug: string;
   };
   "bookmarks": {};
+  "plugins": {};
+  "plugin_install": {
+    path: string;
+  };
+  "plugin_set_enabled": {
+    id: string;
+    enabled: boolean;
+  };
+  "plugin_remove": {
+    id: string;
+  };
+  "plugin_store": {};
 }
 
 /** One call to a registry service, ready for `call()`. */
@@ -626,4 +643,9 @@ export const svc = {
   mark_forget: (args: ServiceArgs["mark_forget"]): ServiceRequest => ({ name: "mark_forget", args: args as unknown as Record<string, unknown> }),
   marks_in: (args: ServiceArgs["marks_in"]): ServiceRequest => ({ name: "marks_in", args: args as unknown as Record<string, unknown> }),
   bookmarks: (): ServiceRequest => ({ name: "bookmarks", args: {} as Record<string, unknown> }),
+  plugins: (): ServiceRequest => ({ name: "plugins", args: {} as Record<string, unknown> }),
+  plugin_install: (args: ServiceArgs["plugin_install"]): ServiceRequest => ({ name: "plugin_install", args: args as unknown as Record<string, unknown> }),
+  plugin_set_enabled: (args: ServiceArgs["plugin_set_enabled"]): ServiceRequest => ({ name: "plugin_set_enabled", args: args as unknown as Record<string, unknown> }),
+  plugin_remove: (args: ServiceArgs["plugin_remove"]): ServiceRequest => ({ name: "plugin_remove", args: args as unknown as Record<string, unknown> }),
+  plugin_store: (): ServiceRequest => ({ name: "plugin_store", args: {} as Record<string, unknown> }),
 } as const;

@@ -963,6 +963,60 @@ export interface Newer {
   newer: boolean;
 }
 
+/** One installed plugin, as `girsa_plugin::Installed` lists it. */
+export interface InstalledPlugin {
+  manifest: {
+    schemaVersion: number;
+    id: string;
+    name: string;
+    version: string;
+    minAppVersion: string;
+    description: string;
+    author: string | null;
+    permissions: {
+      commands: string[];
+      storage: boolean;
+      network: string[];
+    };
+    contributes: {
+      toolTab: { title: string; entry: string } | null;
+      commands: { name: string; title: string; description: string; handler: string | null }[];
+    };
+  };
+  enabled: boolean;
+}
+
+/** One release in the store catalogue (`girsa_plugin::store::Release`). */
+export interface StoreRelease {
+  version: string;
+  minAppVersion: string;
+  url: string;
+  published: string | null;
+  downloads: number;
+  rating: { average: number; count: number };
+}
+
+/** One plugin in the store catalogue. */
+export interface StorePlugin {
+  id: string;
+  name: string;
+  description: string;
+  author: string | null;
+  releases: StoreRelease[];
+}
+
+/** The whole catalogue, when the store button answered. */
+export interface StoreIndex {
+  schemaVersion: number;
+  plugins: StorePlugin[];
+}
+
+/** What the store button returns: this Girsa's version and the plugins. */
+export interface PluginStore {
+  running: string;
+  plugins: StorePlugin[];
+}
+
 /** A saved report, and the version written at its head (G11, I4). */
 export interface SavedReport {
   path: string;
@@ -1885,6 +1939,15 @@ export const api = {
   /** **Asked, never volunteered.** The one request this application makes, and
    * it is made when a reader presses a button — see `girsa_app::newer`. */
   checkForUpdate: () => call<Newer>(svc.check_for_update()),
+  /** Installed plugins, in id order. */
+  plugins: () => call<InstalledPlugin[]>(svc.plugins()),
+  /** Install a `.girsa-plugin` the reader chose, returning the new list. */
+  pluginInstall: (path: string) => call<InstalledPlugin[]>(svc.plugin_install({ path })),
+  pluginSetEnabled: (id: string, enabled: boolean) =>
+    call<InstalledPlugin[]>(svc.plugin_set_enabled({ id, enabled })),
+  pluginRemove: (id: string) => call<InstalledPlugin[]>(svc.plugin_remove({ id })),
+  /** The store catalogue, fetched only when the store button is pressed. */
+  pluginStore: () => call<PluginStore>(svc.plugin_store()),
   /** The releases page, on the machine's own browser. No argument: one address,
    * compiled into Rust — see `girsa_app::newer::open_releases`. */
   openReleases: () => call<void>(svc.open_releases()),
@@ -3293,6 +3356,16 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "check_for_update":
     case "open_releases":
       throw new Error("checking for a newer Girsa is the shell's");
+    // Plugins are a folder under the reader's personal layer and a package on
+    // their disk; the browser preview has neither.
+    case "plugins":
+      return [] as T;
+    case "plugin_install":
+    case "plugin_set_enabled":
+    case "plugin_remove":
+      throw new Error("installing plugins is the shell's");
+    case "plugin_store":
+      throw new Error("the plugin store is the shell's");
     // The scope is the shell's: it lives beside the index, and there is no
     // index out here. An empty one is the honest answer — the whole shelf —
     // rather than a panel that looks editable and forgets every click.

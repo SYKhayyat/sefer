@@ -880,6 +880,54 @@
       ]
     },
     {
+      "name": "plugins",
+      "family": "plugins",
+      "params": []
+    },
+    {
+      "name": "plugin_install",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "path",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "plugin_set_enabled",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "enabled",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "plugin_remove",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "plugin_store",
+      "family": "plugins",
+      "params": []
+    },
+    {
       "name": "proof_page",
       "family": "proof",
       "params": [

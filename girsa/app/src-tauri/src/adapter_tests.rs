@@ -2788,3 +2788,73 @@ fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
             .refused("the language change was reported as saved as well");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
 }
+
+#[test]
+fn the_plugin_commands_install_switch_and_remove_a_package() {
+    use std::io::{Cursor, Write};
+    use tauri::Manager;
+
+    // The store is named here so `tools/commands.mjs` sees the command on the
+    // surface; the test does not call it because it would reach the network.
+    let _store: fn() -> Result<crate::commands::plugins::PluginStore, String> =
+        crate::commands::plugins::plugin_store;
+
+    let personal = std::env::temp_dir().join(format!("girsa-shell-plugins-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&personal);
+    std::fs::create_dir_all(&personal).expect("temp personal");
+
+    let manifest = r#"{
+        "schemaVersion": 1,
+        "id": "org.example.words",
+        "name": "Daf words",
+        "version": "1.0.0",
+        "minAppVersion": "0.1.0",
+        "contributes": { "toolTab": { "title": "Words", "entry": "index.js" } }
+    }"#;
+    let mut bytes = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut bytes);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer
+            .start_file("manifest.json", options)
+            .expect("manifest");
+        writer
+            .write_all(manifest.as_bytes())
+            .expect("manifest write");
+        writer.start_file("index.js", options).expect("index");
+        writer.write_all(b"export {};").expect("index write");
+        writer.finish().expect("zip");
+    }
+    let package = personal.join("words.girsa-plugin");
+    std::fs::write(&package, bytes.into_inner()).expect("package file");
+
+    let mut state = no_shelf(None);
+    state.personal = personal.clone();
+    let app = app(state);
+    let shared = app.state::<Shared>();
+
+    let installed =
+        crate::commands::plugins::plugin_install(shared.clone(), package.display().to_string())
+            .expect("installs");
+    assert_eq!(installed.len(), 1);
+    assert!(installed[0].enabled);
+    assert_eq!(installed[0].manifest.id, "org.example.words");
+
+    let listed = crate::commands::plugins::plugins(shared.clone()).expect("lists");
+    assert_eq!(listed.len(), 1);
+
+    let off = crate::commands::plugins::plugin_set_enabled(
+        shared.clone(),
+        "org.example.words".to_string(),
+        false,
+    )
+    .expect("disables");
+    assert!(!off[0].enabled);
+
+    let left =
+        crate::commands::plugins::plugin_remove(shared.clone(), "org.example.words".to_string())
+            .expect("removes");
+    assert!(left.is_empty());
+    let _ = std::fs::remove_dir_all(&personal);
+}

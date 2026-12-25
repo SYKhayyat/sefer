@@ -52,6 +52,7 @@ import { SearchView } from "./search.ts";
 import { duplicateWarning, landing, ShelfView, type Where } from "./shelf.ts";
 import { LanePanel } from "./laneview.ts";
 import { SettingsView, applyLook } from "./settingsview.ts";
+import { PluginsView } from "./pluginsview.ts";
 import { applyRuler } from "./ruler.ts";
 import { SuspectsView } from "./suspects.ts";
 import { WritingView } from "./writing.ts";
@@ -107,6 +108,8 @@ const yoursview = new YoursView();
 const lanepanel = new LanePanel();
 /** The settings panel Girsa did not have (B13). */
 const settingsview = new SettingsView();
+/** Installed plugins and the store, reached from the toolbar. */
+const pluginsview = new PluginsView();
 // Ctrl+F, over whichever pane the reader is standing in. One bar and not one
 // per pane: the reader is looking for a phrase, not opening a tool, and two
 // bars with two counts in two panes is a question nobody asked.
@@ -2194,6 +2197,7 @@ function toolBar(): HTMLElement {
   // settings rather than gestures, and a toolbar that carried one of the two
   // taught a reader that the other did not exist.
   const setup = button(say("settings"), say("settingsWhy"), () => void settingsview.toggle());
+  const pluginsButton = button(say("plugins"), say("pluginsWhy"), () => void pluginsview.toggle());
   const dates = button(say("dateConvert"), say("dateConvertWhy"), () => openDatePanel());
   dates.classList.add("tools-advanced");
   daf.classList.add("tools-advanced");
@@ -2202,6 +2206,7 @@ function toolBar(): HTMLElement {
   nikud.classList.add("tools-advanced");
   showing.classList.add("tools-advanced");
   setup.classList.add("tools-advanced");
+  pluginsButton.classList.add("tools-advanced");
   const moreTools = button(say("moreTools"), say("moreToolsWhy"), () => {
     const open = bar.classList.toggle("is-more-open");
     moreTools.setAttribute("aria-expanded", String(open));
@@ -2220,7 +2225,7 @@ function toolBar(): HTMLElement {
     back.dataset.back = returnTo.slug;
     bar.append(back);
   }
-  bar.append(daf, theme, ruler, nikud, showing, smaller, bigger, setup, dates, moreTools, where);
+  bar.append(daf, theme, ruler, nikud, showing, smaller, bigger, setup, pluginsButton, dates, moreTools, where);
 
   // Presence (spec.md §10.6): the affordance is never offered when it would
   // fail. Live, it is a button; not live, it is a word saying which of the two
@@ -3155,6 +3160,7 @@ const PANELS: readonly Held[] = Object.freeze([
     // promise — Escape was the only way to close them that did not work.
     { panel: lanepanel, keyboard: "reading", escape: "anywhere" },
     { panel: settingsview, keyboard: "inside", escape: "anywhere" },
+    { panel: pluginsview, keyboard: "inside", escape: "anywhere" },
     // Its box owns what is typed into it — a desk called `סוגיית הכל שוחטין`
     // is typed, and a reader naming one would otherwise turn the page under
     // the panel with every letter.

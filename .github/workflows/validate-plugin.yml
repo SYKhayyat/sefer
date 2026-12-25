@@ -1,0 +1,48 @@
+# Check a plugin package on a pull request.
+#
+# This is the CI half of a plugin store like Otzaria's: a contributed
+# `.girsa-plugin` is opened with the same `girsa-plugin` crate the application
+# installs with, so a package with a bad manifest, a path outside the zip or a
+# missing entry fails before anybody is offered it.
+#
+# A plugin repository can reuse this as:
+#
+#   uses: SYKhayyat/girsa/.github/workflows/validate-plugin.yml@main
+#   with:
+#     package: dist/my-plugin.girsa-plugin
+#
+# or run `cargo run -p girsa-plugin --bin girsa-plugin-validate -- <file>`
+# itself.
+
+name: validate-plugin
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The .girsa-plugin file to check
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      package:
+        description: The .girsa-plugin file to check
+        required: true
+        type: string
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: girsa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: SYKhayyat/girsa
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check the package
+        run: |
+          target=target/release/girsa-plugin-validate
+          cargo build --release -p girsa-plugin --bin girsa-plugin-validate
+          "$target" "${{ inputs.package }}"

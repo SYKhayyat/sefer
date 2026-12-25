@@ -1,0 +1,24 @@
+[package]
+name = "girsa-plugin"
+description = "The .girsa-plugin package format, its manifest, its store catalogue and the reader's installed plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# A .girsa-plugin is a zip, the same crate the .docx reader and writer use.
+zip = { version = "7.2.0", default-features = false, features = ["deflate"] }
+# Versions and minAppVersion are semver, not string comparisons.
+semver = "1"
+# The store is one button somebody presses; the same rustls client the release
+# check uses. Nothing here runs on start.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[lints]
+workspace = true
