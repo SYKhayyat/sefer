@@ -78,6 +78,17 @@ const WORDS = {
   noBack: ["אין לאן לחזור", "nowhere to go back to"] as Both,
   pageMenu: ["פעולות על העמוד", "Page actions"] as Both,
   menuCopy: ["העתק ציטוט", "Copy citation"] as Both,
+  menuParallel: ["קפוץ למקביל", "Jump to parallel"] as Both,
+  menuParallelWhy: [
+    "לך למקום הראשון שהגרף אומר שהוא מקביל לזה",
+    "go to the first place the graph says is parallel to this one",
+  ] as Both,
+  menuCompare: ["השוואה עם מקביל", "Compare with a parallel"] as Both,
+  menuCompareWhy: [
+    "פתח את המקום הזה ואת הראשון שמקביל לו זה מול זה",
+    "open this place and its first parallel side by side",
+  ] as Both,
+  noParallel: ["לא נמצא מקביל למקום הזה", "no parallel is offered on this place"] as Both,
   menuCopyWhy: ["העתק את הקטע עם מראה המקום", "copy the passage with its citation"] as Both,
   menuNote: ["הוסף הערה", "Add a note"] as Both,
   menuNoteWhy: ["כתוב הערה על המקום שאתה עומד בו", "write a note on the place you are standing on"] as Both,
@@ -1102,6 +1113,39 @@ const WORDS = {
   roughlyWhy: [
     "אין קשר בין שני הספרים, אז שתי העמודות נשארות באותו מקום יחסי — ולא מול השורה",
     "nothing joins these two seforim, so the two columns keep the same place in each — not the same line",
+  ] as Both,
+
+  // --- the parallels lane and the compare desk (#47) -----------------------
+  compareTitle: ["השוואה", "Compare"] as Both,
+  compareAbout: [
+    "שני מקומות שהגרף אומר שהם מקבילים, זה מול זה. כל צד נשאר במקומו שלו — המקביל אינו אומר שגם השורות שאחריו הולכות יחד.",
+    "two places the graph says are parallel, side by side. Each side stays where it is — a parallel says nothing about the lines after it.",
+  ] as Both,
+  compareLeft: ["צד אחד (ספר/מקום)", "one side (sefer/place)"] as Both,
+  compareRight: ["הצד השני", "the other side"] as Both,
+  compareGo: ["השווה", "Compare"] as Both,
+  compareGoWhy: ["פתח את שני המקומות זה מול זה", "put the two places side by side"] as Both,
+  compareLane: ["מקבילים", "Parallels"] as Both,
+  compareLaneEmpty: ["אין מקבילים למקום הזה", "nothing is claimed parallel to this place"] as Both,
+  compareLaneReading: ["מחפש מקבילים…", "looking for parallels…"] as Both,
+  compareOpenOne: ["פתח", "Open"] as Both,
+  compareOpenOneWhy: ["לך למקום המקביל", "go to the parallel place"] as Both,
+  compareCompareOne: ["השווה", "Compare"] as Both,
+  compareCompareOneWhy: [
+    "הצג את שני המקומות זה מול זה",
+    "show the two places side by side",
+  ] as Both,
+  compareMoved: ["המקום זז מאז", "moved since it was named"] as Both,
+  compareMachineFound: ["נמצא על ידי אלגוריתם", "found by algorithm"] as Both,
+  compareNotCurated: ["לא אושר על ידי אדם", "not confirmed by a person"] as Both,
+  compareSeed: ["מן המאגר", "from the corpus"] as Both,
+  compareHand: ["נמשך ביד", "drawn by hand"] as Both,
+  compareError: ["לא נפתחה השוואה", "the comparison did not open"] as Both,
+  compareRefsFirst: ["צריך שני מקומות להשוואה", "a comparison needs two places"] as Both,
+  linksCompare: ["השווה", "Compare"] as Both,
+  linksCompareWhy: [
+    "הצג את השורה הזאת ואת המקום הזה זה מול זה",
+    "show this row and this place side by side",
   ] as Both,
 
   // --- the links panel -----------------------------------------------------

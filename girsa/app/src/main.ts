@@ -45,6 +45,7 @@ import { SheetView } from "./sheetview.ts";
 import { printSection } from "./printview.ts";
 import { DesksView } from "./desksview.ts";
 import { LinksView } from "./linksview.ts";
+import { CompareView } from "./compareview.ts";
 import { PaneView } from "./pane.ts";
 import { ScanView } from "./scanview.ts";
 import { Picker } from "./picker.ts";
@@ -96,6 +97,7 @@ const writing = new WritingView();
 const fixbox = new FixBox();
 const suspects = new SuspectsView();
 const linksview = new LinksView();
+const compareview = new CompareView();
 const chainview = new ChainView();
 const tocview = new TocView();
 /** A sefer's own page (A4–A5, I5), opened from its shelf row or a pane header. */
@@ -251,6 +253,8 @@ async function main(): Promise<void> {
   concordance.onOpen((place, where) => tap(openSaid(place, where)));
   concordance.onClose(unlight);
   linksview.onOpen(openFound);
+  linksview.onCompare((left, right) => compareview.show(left, right));
+  compareview.onOpen(openFound);
   // D3: *open all* in a class opens panes, not tabs, and lands each at its
   // linked place. Already-open seforim are not opened twice.
   linksview.onOpenAll(async (places) => {
@@ -2558,6 +2562,43 @@ async function showChain(): Promise<void> {
 }
 
 /**
+ * Jump to the first place the graph says is parallel to this one (#47).
+ *
+ * The unit is the line the reader is standing on, and the relation is the
+ * graph's: this never compares the words. A place with no parallel says so.
+ */
+async function jumpToParallel(): Promise<void> {
+  const at = whereIAm();
+  if (!at) return;
+  try {
+    const lane = await api.parallels(at);
+    const first = lane.parallels.find((row) => !row.gone);
+    if (!first) {
+      announce(say("noParallel"), false);
+      return;
+    }
+    await openFound(first.work, first.at);
+  } catch (e) {
+    const t = trouble(e, "general");
+    announce(t.said, true, t.detail);
+  }
+}
+
+/** Open the compare desk on this line and its first parallel (#47). */
+async function showCompare(): Promise<void> {
+  const at = whereIAm();
+  if (!at) return;
+  let first: string | null = null;
+  try {
+    const lane = await api.parallels(at);
+    first = lane.parallels.find((row) => !row.gone)?.at ?? null;
+  } catch {
+    // The desk still opens on the one place; the lane says what it found.
+  }
+  await compareview.show(at, first);
+}
+
+/**
  * Go to the next place you marked in the sefer you are reading (A15).
  *
  * > *"the ability to leave a mark in a sefer — like here is my place, so it is
@@ -3094,6 +3135,9 @@ const PANELS: readonly Held[] = Object.freeze([
     // Drawers over the reading: Escape closes them from anywhere, and the
     // reading shortcuts stay live behind them.
     { panel: linksview, keyboard: "reading", escape: "anywhere" },
+    // The compare desk has two ref boxes. A reader typing a ref into one is
+    // typing, not turning the page under it.
+    { panel: compareview, keyboard: "typing", escape: "anywhere" },
     { panel: chainview, keyboard: "reading", escape: "anywhere" },
     // The contents of the sefer (A3). A drawer like its neighbours — but its
     // filter box owns what is typed into it, which is why it is `typing` and
@@ -3725,6 +3769,8 @@ function openPageMenu(x: number, y: number, paneId: PaneId): void {
     item(say("bookStart"), say("bookStartWhy"), () => tap(toggleStartPage(paneId)));
     item(say("menuCorrect"), say("menuCorrectWhy"), () => correct());
     item(say("links"), say("linksWhy"), () => tap(showLinks()));
+    item(say("menuParallel"), say("menuParallelWhy"), () => tap(jumpToParallel()));
+    item(say("menuCompare"), say("menuCompareWhy"), () => tap(showCompare()));
   }
   item(say("menuReport"), say("menuReportWhy"), () => tap(reportProblem(paneId)));
   document.body.append(menu);

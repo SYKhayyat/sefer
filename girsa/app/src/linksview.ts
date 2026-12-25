@@ -291,6 +291,8 @@ export class LinksView {
   private goTo: ((work: string, at: string) => Promise<void>) | null = null;
   /** D3: open a class's seforim beside the pane the reader is in. */
   private openAll: ((places: [string, string][]) => Promise<void>) | null = null;
+  /** #47: open two places in the compare desk. */
+  private compareTo: ((left: string, right: string) => Promise<void>) | null = null;
   /** D5: the floating peek card, made once and reused. */
   private peek: HTMLElement | null = null;
   private peekToken = 0;
@@ -349,6 +351,11 @@ export class LinksView {
 
   onOpenAll(open: (places: [string, string][]) => Promise<void>): void {
     this.openAll = open;
+  }
+
+  /** #47: the compare desk is the window's, not this panel's. */
+  onCompare(open: (left: string, right: string) => Promise<void>): void {
+    this.compareTo = open;
   }
 
   /**
@@ -1080,6 +1087,16 @@ export class LinksView {
     if (!link.confirmed) {
       box.append(
         button(say("linksConfirm"), say("linksConfirmWhy"), () => this.repair(link, "confirm")),
+      );
+    }
+    // #47: a parallel row can open the compare desk on this line and the
+    // place it claims is parallel.
+    if (link.kind === "parallel-to" && !link.gone && this.at) {
+      const here = this.at;
+      box.append(
+        button(say("linksCompare"), say("linksCompareWhy"), () => {
+          void this.compareTo?.(here, link.at);
+        }),
       );
     }
     box.append(button(say("linksReject"), say("linksRejectWhy"), () => this.repair(link, "reject")));
