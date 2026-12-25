@@ -64,6 +64,9 @@ export type Doing =
   // because its commonest failure is the one every other action here cannot
   // have: the machine is offline, which is an ordinary way to run this.
   | "update"
+  // Refreshing the library (#21): the other button that asks the network, and
+  // the one that runs a tool rather than a request.
+  | "library"
   | "mark"
   | "keep_query"
   | "save_folder"
@@ -146,6 +149,7 @@ const DOING: Record<Doing, () => string> = {
   print: () => say("doingPrint"),
   desks: () => say("doingDesks"),
   update: () => say("doingUpdate"),
+  library: () => say("doingLibrary"),
   mark: () => say("doingMark"),
   keep_query: () => say("doingKeepQuery"),
   save_folder: () => say("doingSaveFolder"),
@@ -243,6 +247,9 @@ const CODED: Record<string, (doing: string) => string> = {
   // a strip that has gone stale meets.
   "nothing-to-keep": () => say("codeNothingToKeep"),
   offline: () => say("codeOffline"),
+  // The updater itself is not beside the shelf — the one refusal here that is
+  // about the machine rather than the connection.
+  "no-updater": () => say("codeNoUpdater"),
   // Not a failure and not a note: a **stop**, on the one write in the drawer
   // that can destroy a document the reader does not have open. The window
   // catches this one by name (`writing.ts`) and asks rather than showing it —

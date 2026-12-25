@@ -2125,6 +2125,121 @@ fn the_update_check_asks_the_release_endpoint_and_reports_what_it_found() {
 }
 
 #[test]
+fn the_refresh_button_hands_the_shelf_tool_to_the_runner_and_says_where_the_shelf_stands() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
+    use tauri::Manager;
+
+    let personal = fresh_personal("library-refresh");
+    let state = fixture_state(&personal, false);
+    let corpus = state
+        .shelf()
+        .expect("the fixture shelf opens")
+        .root()
+        .to_path_buf();
+    let base = corpus.parent().expect("the fixture root").to_path_buf();
+    let markers = corpus.join(".shelf-build");
+    let libraries = base.join("libraries");
+    let tools = base.join("tools");
+    std::fs::create_dir_all(&markers).expect("the markers folder");
+    std::fs::create_dir_all(&libraries).expect("the libraries folder");
+    std::fs::create_dir_all(&tools).expect("a tools folder beside the shelf");
+    // A tool where `tool_near` looks for one, so the plan is built without
+    // setting a process-wide variable in a parallel test run.
+    std::fs::write(tools.join("build-a-shelf.mjs"), "// a stand-in\n").expect("the toy tool");
+    // The record of the library that stands, and a step done for another one.
+    std::fs::write(
+        libraries.join("otzaria_latest.done"),
+        r#"{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","content":{"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","files":3,"bytes":9}}"#,
+    )
+    .expect("the library record");
+    std::fs::write(
+        markers.join("import.done"),
+        r#"{"at":"2026-12-23T00:00:00.000Z","library":"sha256 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","content":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}"#,
+    )
+    .expect("a step done for another library");
+
+    let app = app(state);
+    let shared = app.state::<Shared>().clone();
+    let said = crate::commands::updates::library_update(shared.clone())
+        .expect("where the shelf stands is read off the markers");
+    let json = serde_json::to_value(&said).expect("the standing serializes");
+    assert_eq!(json["between"], serde_json::json!(true), "{json}");
+    assert_eq!(
+        json["steps"][0]["done"]["library"],
+        serde_json::json!(
+            "sha256 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        ),
+        "{json}"
+    );
+    assert_eq!(
+        json["library"]["content"],
+        serde_json::json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        "{json}"
+    );
+
+    // The runner is the seam: no Node, no checkout and no network is touched.
+    let seen: Arc<Mutex<Vec<girsa_app::library::Plan>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let mut state = shared.lock().expect("the state is not poisoned");
+        let seen = Arc::clone(&seen);
+        state.refresh_runner = Arc::new(move |plan| {
+            seen.lock()
+                .expect("the list is not poisoned")
+                .push(plan.clone());
+            Ok(girsa_app::library::Refreshed {
+                ok: true,
+                code: Some(0),
+                current: false,
+                said: "Done.".to_string(),
+            })
+        });
+    }
+    let done = crate::commands::updates::refresh_library(shared.clone())
+        .expect("the pressed button runs the tool it was given");
+    assert!(done.ok);
+    let plan = seen.lock().expect("the list is not poisoned").remove(0);
+    assert_eq!(
+        plan.args[0],
+        tools.join("build-a-shelf.mjs").display().to_string()
+    );
+    assert_eq!(plan.args[1], corpus.display().to_string());
+    assert_eq!(plan.args[2], "--refresh-otzaria");
+    let flag = plan
+        .args
+        .iter()
+        .position(|arg| arg == "--libraries")
+        .expect("--libraries is passed");
+    assert_eq!(plan.args[flag + 1], libraries.display().to_string());
+    let flag = plan
+        .args
+        .iter()
+        .position(|arg| arg == "--personal")
+        .expect("--personal is passed");
+    assert_eq!(plan.args[flag + 1], personal.display().to_string());
+    // The claim on the long job is let go however the call ended.
+    {
+        let state = shared.lock().expect("the state is not poisoned");
+        assert!(!state.working.load(Ordering::SeqCst));
+        state.working.store(true, Ordering::SeqCst);
+    }
+    let busy = crate::commands::updates::refresh_library(shared.clone())
+        .refused("a second long job while one is running is refused");
+    assert_eq!(
+        refusal(&busy),
+        Some(girsa_app::trouble::Code::AlreadyWorking)
+    );
+    {
+        let state = shared.lock().expect("the state is not poisoned");
+        state.working.store(false, Ordering::SeqCst);
+    }
+
+    let _ = std::fs::remove_dir_all(&markers);
+    let _ = std::fs::remove_dir_all(&libraries);
+    let _ = std::fs::remove_dir_all(&tools);
+}
+
+#[test]
 fn a_scan_answers_its_reading_and_refuses_a_page_it_does_not_have() {
     use tauri::Manager;
 

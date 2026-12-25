@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -119,6 +119,8 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "scan_copy", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "usize" }] },
   { name: "check_for_update", family: "updates", params: [] },
   { name: "open_releases", family: "updates", params: [] },
+  { name: "library_update", family: "updates", params: [] },
+  { name: "refresh_library", family: "updates", params: [] },
   { name: "yours", family: "yours", params: [{ name: "at", key: "at", optional: false, rust: "String" }] },
   { name: "notes", family: "yours", params: [] },
   { name: "note_write", family: "yours", params: [{ name: "at", key: "at", optional: false, rust: "String" }, { name: "text", key: "text", optional: false, rust: "String" }, { name: "title", key: "title", optional: true, rust: "String" }] },
@@ -472,6 +474,8 @@ export interface ServiceArgs {
   };
   "check_for_update": {};
   "open_releases": {};
+  "library_update": {};
+  "refresh_library": {};
   "yours": {
     at: string;
   };
@@ -615,6 +619,8 @@ export const svc = {
   scan_copy: (args: ServiceArgs["scan_copy"]): ServiceRequest => ({ name: "scan_copy", args: args as unknown as Record<string, unknown> }),
   check_for_update: (): ServiceRequest => ({ name: "check_for_update", args: {} as Record<string, unknown> }),
   open_releases: (): ServiceRequest => ({ name: "open_releases", args: {} as Record<string, unknown> }),
+  library_update: (): ServiceRequest => ({ name: "library_update", args: {} as Record<string, unknown> }),
+  refresh_library: (): ServiceRequest => ({ name: "refresh_library", args: {} as Record<string, unknown> }),
   yours: (args: ServiceArgs["yours"]): ServiceRequest => ({ name: "yours", args: args as unknown as Record<string, unknown> }),
   notes: (): ServiceRequest => ({ name: "notes", args: {} as Record<string, unknown> }),
   note_write: (args: ServiceArgs["note_write"]): ServiceRequest => ({ name: "note_write", args: args as unknown as Record<string, unknown> }),

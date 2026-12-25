@@ -432,9 +432,11 @@ not as work to pick up.
   tree is refused, the delta names the three files, a repackaged archive
   re-runs no step) and the node check of `verifyUnpacked`; written and
   formatted, **not run** here.
-  **Left**: the window has no *refresh library* affordance and does not say a
-  shelf is between two libraries (described in the report for the design pass);
-  the release publishes no patch, so the download is whole and the delta is
+  **The window's half** is `girsa_app::library` and the Settings panel's
+  *Refresh the library* button (`library_update`, `refresh_library`): the panel
+  runs the shelf tool with `--refresh-otzaria` when pressed, and says when the
+  shelf is between two libraries.
+  **Left**: the release publishes no patch, so the download is whole and the delta is
   computed locally; nothing runs on a schedule (§14 allows none); OtzarLib's
   clone has no recorded hash. **Not verified**: the five steps in that file are
   stand-ins that only say they ran, except `girsa-companions`, so what each

@@ -1371,6 +1371,16 @@
       "params": []
     },
     {
+      "name": "library_update",
+      "family": "updates",
+      "params": []
+    },
+    {
+      "name": "refresh_library",
+      "family": "updates",
+      "params": []
+    },
+    {
       "name": "yours",
       "family": "yours",
       "params": [

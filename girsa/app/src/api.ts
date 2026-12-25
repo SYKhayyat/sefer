@@ -963,6 +963,40 @@ export interface Newer {
   newer: boolean;
 }
 
+/** One step marker the shelf build wrote (`girsa_app::library::Marker`). */
+export interface LibraryMarker {
+  at: string;
+  /** Which library the step was done for, as the tool names it. */
+  library: string | null;
+  /** The logical content hash of that library, when the marker names one. */
+  content: string | null;
+}
+
+/** One long step of the shelf build: what finished and what began. */
+export interface LibraryStep {
+  step: string;
+  done: LibraryMarker | null;
+  begun: LibraryMarker | null;
+}
+
+/** Where the shelf stands between two libraries (#21). */
+export interface LibraryStanding {
+  between: boolean;
+  steps: LibraryStep[];
+  /** The library that stands, when a record beside the shelf names it. */
+  library?: { archive: string | null; content: string | null };
+}
+
+/** What a refresh did, as the window is told (`girsa_app::library::Refreshed`). */
+export interface LibraryRefreshed {
+  ok: boolean;
+  code: number | null;
+  /** The library was already the newest release; nothing was fetched. */
+  current: boolean;
+  /** The last lines the shelf tool printed, for the details hover. */
+  said: string;
+}
+
 /** A saved report, and the version written at its head (G11, I4). */
 export interface SavedReport {
   path: string;
@@ -1888,6 +1922,12 @@ export const api = {
   /** The releases page, on the machine's own browser. No argument: one address,
    * compiled into Rust — see `girsa_app::newer::open_releases`. */
   openReleases: () => call<void>(svc.open_releases()),
+  /** Where the shelf stands between two libraries (#21). Local only: reads
+   * the shelf-build markers; nothing is asked over the wire. */
+  libraryUpdate: () => call<LibraryStanding>(svc.library_update()),
+  /** The refresh-library button: runs the shelf tool with `--refresh-otzaria`
+   * once, because a person pressed it — never on a timer or on start (§14). */
+  refreshLibrary: () => call<LibraryRefreshed>(svc.refresh_library()),
   /** Save a reader's report under their personal folder (G11, I4). */
   saveReport: (content: string) => call<SavedReport>(svc.save_report({ content })),
   desks: () => call<DeskRow[]>(svc.desks()),
@@ -3293,6 +3333,12 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "check_for_update":
     case "open_releases":
       throw new Error("checking for a newer Girsa is the shell's");
+    // The browser build has no shelf build to read markers from, and no tool
+    // to run: no markers is the honest standing, and a refresh is refused.
+    case "library_update":
+      return { between: false, steps: [] } as T;
+    case "refresh_library":
+      throw new Error("refreshing the library is the shell's");
     // The scope is the shell's: it lives beside the index, and there is no
     // index out here. An empty one is the honest answer — the whole shelf —
     // rather than a panel that looks editable and forgets every click.
