@@ -708,6 +708,32 @@
       ]
     },
     {
+      "name": "mefarshim_choices",
+      "family": "panes",
+      "params": []
+    },
+    {
+      "name": "mefarshim_profiles",
+      "family": "panes",
+      "params": []
+    },
+    {
+      "name": "choose_mefarshim",
+      "family": "panes",
+      "params": [
+        {
+          "name": "shelf",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "classes",
+          "optional": false,
+          "rust": "Vec<String>"
+        }
+      ]
+    },
+    {
       "name": "open_set",
       "family": "panes",
       "params": []

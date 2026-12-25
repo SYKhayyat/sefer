@@ -198,7 +198,10 @@ shelf — a class with nothing on the current sefer included, named from another
 sefer the shelf has of his. The file is written before memory moves; columns of
 newly chosen classes that are missing are opened, and no column is shut. That
 is the list the register (#46) makes possible where keeping could previously
-only freeze the columns already open. Nothing in the window calls it yet.
+only freeze the columns already open. The window calls both commands from the
+chooser drawer (`app/src/gedolahview.ts`, opened from the strip or by
+`Ctrl+Shift+P`), which lists those classes as ticks and the kept shelves
+below them.
 
 `gedolah::kept_profiles` lists every shelf that actually keeps classes, with
 its title and classes, for a surface that forgets one without a strip open.
@@ -221,7 +224,8 @@ for the shelf*.
   thinks *the Taz*.
 - **A shelf with something kept can only be forgotten from a tab that shows
   the strip** — a sefer with a mefaresh open beside it. The engine has the list
-  (`gedolah::kept_profiles`) but no surface shows it yet.
+  (`gedolah::kept_profiles`) — now shown in the chooser drawer, which lists
+every shelf that keeps a set and can forget it with no sefer open.
 - **The issue's fifth item is not touched**: nikud, te'amim, theme and fonts
   were already settings of the window; they are not settings of one tab.
 - **None of it has been opened in the shell.** The decisions are held by

@@ -1888,6 +1888,94 @@ impl GedolahView {
     }
 }
 
+/// One class in the shelf's own list for the sefer being read (#44) — what the
+/// chooser offers as a tick, in the order the sefer is printed.
+///
+/// It is [`GedolahClass`] without the standing: nothing is open or shut yet,
+/// because the reader is choosing a set rather than looking at columns that
+/// already exist. Whether the shelf keeps him now is read off
+/// [`GedolahChoices::profiles`] by the class key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GedolahChoice {
+    pub class: String,
+    pub name: String,
+    pub en_name: Option<String>,
+    /// His seforim on this base, by slug, in printed order.
+    pub works: Vec<String>,
+}
+
+/// What the chooser draws: the classes the shelf offers on the sefer being
+/// read, and the shelves they could be kept for (#44).
+///
+/// The list is [`crate::gedolah::available`]'s — the answer to *what can be
+/// chosen here*. Every shelf that keeps a set is [`crate::gedolah::kept_profiles`]
+/// and is asked for on its own, because a kept shelf can be listed and
+/// forgotten with no sefer open at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GedolahChoices {
+    /// The sefer the chooser is set on, by slug.
+    pub base: String,
+    /// The shelves that sefer stands on, nearest first; the first is the one a
+    /// choice made here would apply to before the reader says otherwise.
+    pub shelves: Vec<GedolahShelf>,
+    /// The classes the shelf places on this base, in printed order.
+    pub classes: Vec<GedolahChoice>,
+}
+
+/// The pane a choice would be made for: the tab's base, or the one pane of a
+/// tab that has not been made a gedolah yet.
+///
+/// The same rule [`crate::gedolah::choose`] uses, so a class list offered here
+/// is a list that the command behind the tick will accept.
+fn chooser_base(tab: &crate::Tab) -> Option<crate::PaneId> {
+    if let Some(base) = tab.base() {
+        return Some(base);
+    }
+    let panes = tab.layout.panes();
+    if panes.len() == 1 {
+        panes.first().copied()
+    } else {
+        None
+    }
+}
+
+impl GedolahChoices {
+    /// What there is to choose on the tab being read, or `None` where there is
+    /// no sefer to choose beside — no tab, or a tab of several seforim none of
+    /// which is the base.
+    #[must_use]
+    pub fn of(
+        workspace: &crate::workspace::Workspace,
+        shelf: &crate::shelf::Shelf,
+        profiles: &crate::gedolah::Profiles,
+    ) -> Option<Self> {
+        let tab = workspace.active_tab()?;
+        let base = chooser_base(tab)?;
+        let base_slug = tab.pane(base)?.slug.clone();
+        let row = |key: &str| GedolahShelf {
+            key: key.to_string(),
+            title: crate::taxonomy::shelf_title(key, shelf.arrangement(), shelf.shipped()),
+            kept: profiles.keeps(key),
+        };
+        Some(Self {
+            shelves: crate::gedolah::shelves_above(shelf, &base_slug)
+                .iter()
+                .map(|key| row(key))
+                .collect(),
+            classes: crate::gedolah::available(shelf, &base_slug)
+                .into_iter()
+                .map(|class| GedolahChoice {
+                    class: class.key,
+                    name: class.name,
+                    en_name: class.en_name,
+                    works: class.works,
+                })
+                .collect(),
+            base: base_slug,
+        })
+    }
+}
+
 /// A base sefer a commentator is printed on, with both names so the window
 /// chooses the language (`names.ts`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

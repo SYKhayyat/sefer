@@ -111,6 +111,10 @@ pub const ACTIONS: &[Action] = &[
     // Arrangements you named. A tab strip answers *what is open*; it cannot
     // answer *what was I set up for last Tuesday*.
     Action { id: "desks", he: "שולחנות", en: "Named arrangements", default: "Ctrl+Shift+D" },
+    // The mefarshim a shelf keeps (#44): its own list of classes to tick from,
+    // and every shelf that keeps one — reachable with no sefer open, because a
+    // shelf that keeps a set can be forgotten from anywhere.
+    Action { id: "mefarshim", he: "המפרשים למדף", en: "Mefarshim for a shelf", default: "Ctrl+Shift+P" },
     // Paper. `girsa-export` writes a `.docx` and this puts the siman in your
     // hand, which are two different mornings.
     Action { id: "print", he: "הדפס את הסימן", en: "Print this section", default: "Ctrl+P" },

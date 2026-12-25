@@ -1673,7 +1673,8 @@ body {
  * screen in the application. Measured at exactly 1px by `tools/eyes.mjs`, which
  * is the only thing here that could have. */
 .links.is-open,
-.desks.is-open {
+.desks.is-open,
+.gedolahview.is-open {
   width: var(--links-wide);
   border-inline-end: 1px solid var(--rule);
 }
@@ -1681,7 +1682,8 @@ body {
 /* Named arrangements. Same drawer as the links panel — one column on the
  * leading edge, opening to a width — because it is the same kind of thing: a
  * list you go into, act on, and leave. */
-.desks {
+.desks,
+.gedolahview {
   position: fixed;
   display: flex;
   flex-direction: column;
@@ -1692,6 +1694,99 @@ body {
   z-index: 30;
   background: var(--page-raised);
   transition: width 0.12s ease-out;
+}
+
+/* The chooser: the shelf's own list of classes to tick, and every shelf that
+ * keeps one (#44). Same drawer as the named arrangements, for the same reason
+ * — a list you go into, act on, and leave. */
+.gedolahview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.gedolahview-title {
+  font-family: var(--hebrew);
+  font-size: 17px;
+  flex: 1;
+}
+
+.gedolahview-note {
+  margin: 0;
+  padding: 8px 14px 0;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.gedolahview-shelf {
+  margin: 8px 14px;
+}
+
+.gedolahview-classes {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 14px;
+}
+
+.gedolahview-class {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-family: var(--hebrew);
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.gedolahview-none {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.gedolahview-keep {
+  margin: 8px 14px;
+}
+
+.gedolahview-profiles {
+  border-top: 1px solid var(--rule);
+  padding: 8px 0;
+}
+
+.gedolahview-profiles-head {
+  margin: 0 0 4px;
+  padding: 0 14px;
+  font-family: var(--plain);
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--ink-quiet);
+}
+
+.gedolahview-profile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 14px;
+}
+
+.gedolahview-profile.is-here {
+  box-shadow: inset 3px 0 0 var(--mark);
+}
+
+.gedolahview-profile-name {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--hebrew);
+  font-size: 14px;
+}
+
+.gedolahview-profile-what {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
 }
 /* Its open width and its edge are with the links drawer's, four hundred lines
  * up — one rule, because they are the same drawer. */
