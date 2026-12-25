@@ -1,0 +1,6 @@
+# A fixture for the importer's tests only. These are not real people and
+# nothing here is a fact about anyone; both entries are invented so a test can
+# check what the builder does with them.
+name	text	source
+Example Person	An invented entry used only to check the importer; it is not a fact about anyone.
+Another Example	Another invented entry, with a source of its own.	another collection
