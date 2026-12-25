@@ -53,6 +53,8 @@ girsa-desk = { workspace = true }
 # The window draws the coverage sentence this crate composes and decides
 # nothing about it.
 girsa-nearby = { workspace = true }
+# Plugins: the package format, manifest, store catalogue and installed registry.
+girsa-plugin = { workspace = true }
 girsa-corpus = { workspace = true }
 girsa-hebrew = { workspace = true }
 # Corrections: an overlay of patches on permanent ids, never an edit to the
@@ -138,3 +140,5 @@ tauri = { version = "2", features = ["test"] }
 # it, because a command surface with half its commands answering “no shelf”
 # proves only the refusal.
 girsa-fixture = { workspace = true, features = ["index"] }
+# Building a test plugin package in the adapter test.
+zip = { version = "7.2.0", default-features = false, features = ["deflate"] }

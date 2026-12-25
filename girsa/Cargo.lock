@@ -2171,6 +2171,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "girsa-plugin"
+version = "0.1.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "ureq",
+ "zip 7.2.0",
+]
+
+[[package]]
 name = "girsa-post"
 version = "0.5.6"
 dependencies = [
@@ -2243,6 +2255,7 @@ dependencies = [
  "girsa-nearby",
  "girsa-note",
  "girsa-personal",
+ "girsa-plugin",
  "girsa-post",
  "girsa-ref",
  "girsa-scan",
@@ -2255,6 +2268,7 @@ dependencies = [
  "tauri-plugin-deep-link",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "zip 7.2.0",
 ]
 
 [[package]]
