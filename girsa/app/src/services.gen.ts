@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -52,6 +52,7 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "desk_keep", family: "desks", params: [{ name: "name", key: "name", optional: false, rust: "String" }, { name: "over", key: "over", optional: false, rust: "bool" }] },
   { name: "desk_open", family: "desks", params: [{ name: "name", key: "name", optional: false, rust: "String" }, { name: "discard", key: "discard", optional: false, rust: "bool" }] },
   { name: "desk_forget", family: "desks", params: [{ name: "name", key: "name", optional: false, rust: "String" }] },
+  { name: "dictionary_lookup", family: "dictionary", params: [{ name: "kind", key: "kind", optional: false, rust: "String" }, { name: "word", key: "word", optional: false, rust: "String" }] },
   { name: "export_sefer", family: "export", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "format", key: "format", optional: false, rust: "String" }, { name: "into", key: "into", optional: true, rust: "String" }] },
   { name: "moved", family: "following", params: [{ name: "pane", key: "pane", optional: false, rust: "PaneId" }, { name: "at", key: "at", optional: false, rust: "String" }] },
   { name: "pick", family: "following", params: [{ name: "pane", key: "pane", optional: false, rust: "PaneId" }, { name: "at", key: "at", optional: false, rust: "String" }] },
@@ -220,6 +221,10 @@ export interface ServiceArgs {
   };
   "desk_forget": {
     name: string;
+  };
+  "dictionary_lookup": {
+    kind: string;
+    word: string;
   };
   "export_sefer": {
     slug: string;
@@ -548,6 +553,7 @@ export const svc = {
   desk_keep: (args: ServiceArgs["desk_keep"]): ServiceRequest => ({ name: "desk_keep", args: args as unknown as Record<string, unknown> }),
   desk_open: (args: ServiceArgs["desk_open"]): ServiceRequest => ({ name: "desk_open", args: args as unknown as Record<string, unknown> }),
   desk_forget: (args: ServiceArgs["desk_forget"]): ServiceRequest => ({ name: "desk_forget", args: args as unknown as Record<string, unknown> }),
+  dictionary_lookup: (args: ServiceArgs["dictionary_lookup"]): ServiceRequest => ({ name: "dictionary_lookup", args: args as unknown as Record<string, unknown> }),
   export_sefer: (args: ServiceArgs["export_sefer"]): ServiceRequest => ({ name: "export_sefer", args: args as unknown as Record<string, unknown> }),
   moved: (args: ServiceArgs["moved"]): ServiceRequest => ({ name: "moved", args: args as unknown as Record<string, unknown> }),
   pick: (args: ServiceArgs["pick"]): ServiceRequest => ({ name: "pick", args: args as unknown as Record<string, unknown> }),

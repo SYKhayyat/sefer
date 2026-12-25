@@ -67,6 +67,7 @@ pub(crate) const SERVICES: &[Service] = &[
     crate::commands::desks::desk_keep_service::SERVICE,
     crate::commands::desks::desk_open_service::SERVICE,
     crate::commands::desks::desk_forget_service::SERVICE,
+    crate::commands::dictionary::dictionary_lookup_service::SERVICE,
     crate::commands::export::export_sefer_service::SERVICE,
     crate::commands::following::moved_service::SERVICE,
     crate::commands::following::pick_service::SERVICE,

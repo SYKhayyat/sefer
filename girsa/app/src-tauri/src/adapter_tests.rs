@@ -2788,3 +2788,65 @@ fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
             .refused("the language change was reported as saved as well");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
 }
+
+#[test]
+fn the_dictionary_command_hands_back_the_four_answers_and_refuses_an_unknown_kind() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("dictionary", false);
+    let shared = built.state::<Shared>().clone();
+    let root = {
+        let state = shared.lock().expect("unpoisoned");
+        let shelf = state.shelf().expect("the fixture shelf");
+        shelf.root().to_path_buf()
+    };
+
+    // No file on this shelf: the answer is *no file*, and that is not an error.
+    let none = crate::commands::dictionary::dictionary_lookup(
+        shared.clone(),
+        "aramaic".to_string(),
+        "קקק".to_string(),
+    )
+    .expect("a shelf with no dictionary is an answer, not a failure");
+    assert_eq!(none["kind"], "aramaic");
+    assert_eq!(none["answer"]["state"], "no_file");
+
+    // An invented acronym, in a file this fixture shelf never shipped.
+    let file = r#"{"version":"fixture-edition-1","source":"invented for this test","entries":[{"headword":"קק״ק","meaning":"an invented expansion"}]}"#;
+    std::fs::write(root.join("acronyms.json"), file).expect("write the fixture dictionary");
+    let told = crate::commands::dictionary::dictionary_lookup(
+        shared.clone(),
+        "acronyms".to_string(),
+        "קק\"ק".to_string(),
+    )
+    .expect("a word with a row answers");
+    assert_eq!(told["answer"]["state"], "told");
+    assert_eq!(told["answer"]["version"], "fixture-edition-1");
+    assert_eq!(
+        told["answer"]["entries"][0]["meaning"],
+        "an invented expansion"
+    );
+    assert_eq!(
+        told["answer"]["entries"][0]["source"],
+        "invented for this test"
+    );
+
+    let silent = crate::commands::dictionary::dictionary_lookup(
+        shared.clone(),
+        "acronyms".to_string(),
+        "אבג".to_string(),
+    )
+    .expect("a word the file does not hold is an answer");
+    assert_eq!(silent["answer"]["state"], "silent");
+    assert_eq!(silent["answer"]["headwords"], 1);
+
+    let _ = std::fs::remove_file(root.join("acronyms.json"));
+
+    let said = crate::commands::dictionary::dictionary_lookup(
+        shared,
+        "nonsense".to_string(),
+        "אבג".to_string(),
+    )
+    .refused("an unknown dictionary kind is refused by name");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
+}
