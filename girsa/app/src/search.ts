@@ -61,7 +61,7 @@ import {
   rungSaid,
   unpricedSaid,
 } from "./chips.ts";
-import { fill, say } from "./say.ts";
+import { fill, say, type Word } from "./say.ts";
 import { ScopePanel } from "./scopeview.ts";
 import { sayTrouble } from "./trouble.ts";
 
@@ -116,6 +116,36 @@ const ROWS = 8;
 
 /** How many recent searches the menu keeps (G6). */
 export const RECENT_MAX = 10;
+
+/**
+ * Which search the reader picked (#19): the literal engine alone, the
+ * embedding lane alone, or both drawn in their own groups. The default is
+ * regular, which is what the search panel did before this control existed.
+ */
+export type Pick = "regular" | "semantic" | "hybrid";
+
+/** The three choices, in the order the selector offers them. */
+export const PICKS: readonly Pick[] = ["regular", "semantic", "hybrid"];
+
+/** The say key for one choice. */
+export function pickWord(pick: Pick): Word {
+  switch (pick) {
+    case "semantic":
+      return "pickSemantic";
+    case "hybrid":
+      return "pickHybrid";
+    default:
+      return "pickRegular";
+  }
+}
+
+/**
+ * Read a pick back from the control. Anything the window did not offer is
+ * regular — never a lane the reader did not choose.
+ */
+export function pickOf(word: string): Pick {
+  return word === "semantic" || word === "hybrid" ? word : "regular";
+}
 
 /** Put a query at the front of the recent list, once, capped. */
 export function rememberQuery(recent: readonly string[], typed: string, max = RECENT_MAX): string[] {
@@ -184,6 +214,9 @@ export class SearchView {
   /** G6: recent questions, kept beside the durable saved ones. */
   private recent: string[] = [];
   private readonly recentMenu: HTMLSelectElement;
+  /** Which of the three searches the reader picked (#19). */
+  private pick: Pick = "regular";
+  private readonly pickMenu: HTMLSelectElement;
   private opened: Opened = () => {};
   /** The query the results on screen actually answer, or null when they answer
    * nothing yet. Read by nothing but the *these are the previous results* line,
@@ -251,6 +284,21 @@ export class SearchView {
     // which is the same control on the other panel and the same complaint.
     const shrink = button(say("minimize"), say("minimizeWhy"), () => this.minimise());
     shrink.classList.add("find-minimise");
+    this.pickMenu = choice(say("searchPick"), "find-pick");
+    this.pickMenu.title = say("searchPickWhy");
+    for (const one of PICKS) {
+      const option = document.createElement("option");
+      option.value = one;
+      option.textContent = say(pickWord(one));
+      this.pickMenu.append(option);
+    }
+    this.pickMenu.value = this.pick;
+    this.pickMenu.addEventListener("change", () => {
+      this.pick = pickOf(this.pickMenu.value);
+      this.page = 1;
+      this.rung = null;
+      if (this.box.value.trim() !== "") void this.run();
+    });
     this.recentMenu = choice(say("recentSearches"), "find-recent");
     this.recentMenu.title = say("recentSearchesWhy");
     this.recentMenu.addEventListener("change", () => {
@@ -269,7 +317,7 @@ export class SearchView {
     });
     this.recent = parseRecent(this.readRecent());
     this.paintRecent();
-    bar.append(this.box, this.recentMenu, keep, shrink, close);
+    bar.append(this.box, this.pickMenu, this.recentMenu, keep, shrink, close);
 
     this.chipRow = document.createElement("div");
     this.chipRow.className = "find-chips";
@@ -434,7 +482,7 @@ export class SearchView {
   private async drawControls(): Promise<void> {
     // `find("")` asks the engine for the chip row without asking it to search.
     await this.draws.attempt(
-      () => api.find("", 1),
+      () => api.find("", 1, this.pick),
       (empty) => {
         this.drawChips(empty.chips);
         this.head.classList.toggle("is-trouble", Boolean(empty.refused));
@@ -557,7 +605,10 @@ export class SearchView {
     const started = performance.now();
     let answered = false;
     const drew = await this.draws.attempt(
-      () => (rung ? api.findRung(typed, page, rung) : api.find(typed, page)),
+      () =>
+        rung
+          ? api.findRung(typed, page, rung)
+          : api.find(typed, page, this.pick),
       (found) => {
         answered = true;
         this.answering = typed;
@@ -568,6 +619,15 @@ export class SearchView {
         this.drawHead(found);
         this.drawHits(found);
         this.drawRail(found);
+        // The semantic group, when the search itself carried one (semantic or
+        // hybrid). Drawn under the lane's own label and apart from the literal
+        // rows — never in their list. A regular search carries none and is
+        // served by the separate adjacent column below, as before.
+        if (found.semantic) {
+          this.lane.showAnswer(found.semantic, this.opened);
+        } else {
+          this.lane.hide();
+        }
       },
       (error) => {
         this.answering = null;
@@ -576,17 +636,19 @@ export class SearchView {
         this.rail.replaceChildren();
         this.head.replaceChildren();
         this.head.classList.add("is-trouble");
+        this.lane.hide();
         sayTrouble(this.head, error, "general");
       },
     );
     if (!drew || !answered) return;
     await this.scope.refresh();
-    // The lane, **after** — a separate call, a separate list, and a separate
-    // claim (spec.md §9.9). It is not awaited: the literal answer is already on
-    // screen and running a model over the query must not hold it there. And it
-    // is asked whatever the literal search found, because *these words are
-    // nowhere and something like them is here* is the interesting case.
-    void this.lane.show(typed, this.opened);
+    // A regular search still draws the adjacent column beside the literal
+    // results, as it did before #19 — a separate call, a separate list and a
+    // separate claim (spec.md §9.9). It is not awaited: the literal answer is
+    // already on screen and running a model over the query must not hold it
+    // there. A semantic or hybrid search already received the lane's group in
+    // its own answer, so it must not be asked a second time.
+    if (this.pick === "regular") void this.lane.show(typed, this.opened);
   }
 
   private drawChips(chips: Chip[]): void {
@@ -618,6 +680,16 @@ export class SearchView {
       sayTrouble(this.head, found.refused, "general");
       return;
     }
+    if (found.picked === "semantic") {
+      // The literal engine was not asked at all, so there is no lexical count
+      // to print and no *found nothing* to say. One line names what was asked,
+      // and the lane's group below carries its own label, coverage and refusal.
+      const only = document.createElement("p");
+      only.className = "find-said is-semantic-only";
+      only.textContent = say("searchSemanticOnly");
+      this.head.append(only);
+      return;
+    }
     const said = document.createElement("p");
     said.className = "find-said";
     // Composed here, from the chip row that actually ran and from what the
@@ -633,6 +705,14 @@ export class SearchView {
         ? `${found.total} · ${say("page")} ${found.page} ${say("pageOf")} ${found.pages}`
         : `${found.total}`;
     this.head.append(said, count);
+    if (found.fell_back) {
+      // A hybrid answer whose semantic half could not look is the regular
+      // group alone, and it says so — a fallback is never silent.
+      const fell = document.createElement("p");
+      fell.className = "find-note find-fellback";
+      fell.textContent = fill("searchFellBack", { why: found.fell_back });
+      this.head.append(fell);
+    }
     if (this.elapsed !== null) {
       const took = document.createElement("span");
       took.className = "find-elapsed";

@@ -3616,7 +3616,8 @@ body {
 }
 
 /* F5: turn the books in this result set into a folder of the reader's own. */
-.find-recent {
+.find-recent,
+.find-pick {
   max-width: 140px;
   font-family: var(--plain);
   font-size: 12px;
@@ -3629,6 +3630,12 @@ body {
 
 .find-recent:disabled {
   opacity: 0.5;
+}
+
+/* #19: the hybrid fallback is stated in words — never a silent swap. */
+.find-fellback {
+  flex-basis: 100%;
+  color: var(--ink-quiet);
 }
 
 .find-elapsed {
