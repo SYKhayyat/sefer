@@ -10,6 +10,7 @@ import { api, type CommentatorRow, type CommentatorsView } from "./api.ts";
 import { about, button, field, shut } from "./controls.ts";
 import { dock, undock, wideAs } from "./dock.ts";
 import { Latest } from "./latest.ts";
+import { mapLine, mapPoints, mapSummary, mapX, mapY } from "./mapview.ts";
 import { person, sefer } from "./names.ts";
 import { fill, say } from "./say.ts";
 import { clearTrouble, sayTrouble } from "./trouble.ts";
@@ -44,6 +45,14 @@ export function timelineOn(personRow: CommentatorRow): string[] {
   return personRow.on.map((base) => sefer(base));
 }
 
+/** Where the shelf's places file puts this person, or nothing when it does
+ * not speak of him. Only a `told` answer is drawn: an absence is not a place. */
+export function timelinePlace(personRow: CommentatorRow): string {
+  return personRow.place.state === "told"
+    ? `${personRow.place.place} · ${personRow.place.source}`
+    : "";
+}
+
 /** What the foot of the panel says about the people the rows cannot place. */
 export function timelineFoot(view: CommentatorsView): string {
   const parts: string[] = [];
@@ -64,9 +73,13 @@ export function doubtSaid(doubt: CommentatorRow["doubted"][number]): string {
 export class TimelineView {
   readonly element: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly map: HTMLElement;
   private readonly note: HTMLElement;
   private readonly foot: HTMLElement;
   private readonly query: HTMLInputElement;
+  private readonly listTab: HTMLButtonElement;
+  private readonly mapTab: HTMLButtonElement;
+  private mode: "list" | "map" = "list";
   private opened: ((slug: string) => void) | null = null;
   private readonly draws = new Latest();
   private view: CommentatorsView | null = null;
@@ -88,7 +101,17 @@ export class TimelineView {
     title.textContent = say("timelineTitle");
     this.note = document.createElement("span");
     this.note.className = "timeline-note";
-    head.append(title, this.note, shut(() => this.close()));
+    this.listTab = button(say("timelineList"), say("timelineTitle"), () =>
+      this.setMode("list"),
+    );
+    this.listTab.classList.add("timeline-mode");
+    this.mapTab = button(say("timelineMap"), say("timelineMapWhy"), () =>
+      this.setMode("map"),
+    );
+    this.mapTab.classList.add("timeline-mode");
+    this.listTab.setAttribute("aria-pressed", "true");
+    this.mapTab.setAttribute("aria-pressed", "false");
+    head.append(title, this.note, this.listTab, this.mapTab, shut(() => this.close()));
 
     this.query = field(say("timelineFilter"), {
       type: "search",
@@ -105,6 +128,9 @@ export class TimelineView {
 
     this.list = document.createElement("div");
     this.list.className = "timeline-list";
+    this.map = document.createElement("div");
+    this.map.className = "timeline-map";
+    this.map.hidden = true;
     this.foot = document.createElement("p");
     this.foot.className = "timeline-foot";
     this.element.append(
@@ -112,6 +138,7 @@ export class TimelineView {
       about(say("timelineAbout")),
       this.query,
       this.list,
+      this.map,
       this.foot,
     );
   }
@@ -165,6 +192,18 @@ export class TimelineView {
     );
   }
 
+  /** Switch between the chronological list and the coordinate map. */
+  private setMode(mode: "list" | "map"): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    const onMap = mode === "map";
+    this.list.hidden = onMap;
+    this.map.hidden = !onMap;
+    this.listTab.setAttribute("aria-pressed", String(!onMap));
+    this.mapTab.setAttribute("aria-pressed", String(onMap));
+    this.draw();
+  }
+
   private async redraw(): Promise<void> {
     if (!this.isOpen) return;
     await this.ask();
@@ -175,8 +214,15 @@ export class TimelineView {
     if (!view) return;
     const query = this.query.value;
     const shown = view.people;
-    this.list.replaceChildren();
+    if (this.mode === "map") this.drawMap(view);
+    else this.drawList(shown, query);
     this.note.textContent = fill("timelineCount", { count: shown.length });
+    this.foot.textContent = timelineFoot(view);
+    this.foot.hidden = this.foot.textContent === "";
+  }
+
+  private drawList(shown: CommentatorRow[], query: string): void {
+    this.list.replaceChildren();
     if (shown.length === 0) {
       const empty = document.createElement("p");
       empty.className = "timeline-empty";
@@ -185,8 +231,69 @@ export class TimelineView {
     } else {
       for (const personRow of shown) this.list.append(this.row(personRow));
     }
-    this.foot.textContent = timelineFoot(view);
-    this.foot.hidden = this.foot.textContent === "";
+  }
+
+  /** The plotted points over a latitude/longitude grid, and a line each under
+   * it. A person the file cannot place is in the summary, never a guessed dot. */
+  private drawMap(view: CommentatorsView): void {
+    this.map.replaceChildren();
+    const points = mapPoints(view);
+
+    const summary = document.createElement("p");
+    summary.className = "timeline-map-summary";
+    summary.textContent = mapSummary(view);
+    summary.hidden = summary.textContent === "";
+
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 360 180");
+    svg.setAttribute("class", "timeline-map-grid");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", say("timelineMap"));
+    for (let x = 0; x <= 360; x += 30) {
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("x1", String(x));
+      line.setAttribute("y1", "0");
+      line.setAttribute("x2", String(x));
+      line.setAttribute("y2", "180");
+      line.setAttribute("class", "timeline-map-line");
+      svg.append(line);
+    }
+    for (let y = 0; y <= 180; y += 30) {
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+      line.setAttribute("x1", "0");
+      line.setAttribute("y1", String(y));
+      line.setAttribute("x2", "360");
+      line.setAttribute("y2", String(y));
+      line.setAttribute("class", "timeline-map-line");
+      svg.append(line);
+    }
+    for (const point of points) {
+      const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      dot.setAttribute("cx", mapX(point.longitude).toFixed(2));
+      dot.setAttribute("cy", mapY(point.latitude).toFixed(2));
+      dot.setAttribute("r", "2.4");
+      dot.setAttribute("class", "timeline-map-dot");
+      const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+      title.textContent = `${point.name} — ${point.place}`;
+      dot.append(title);
+      svg.append(dot);
+    }
+
+    const source = document.createElement("p");
+    source.className = "timeline-map-source";
+    source.textContent = say("mapAbout");
+
+    this.map.append(summary, svg, source);
+    if (points.length > 0) {
+      const list = document.createElement("ol");
+      list.className = "timeline-map-points";
+      for (const point of points) {
+        const item = document.createElement("li");
+        item.textContent = mapLine(point);
+        list.append(item);
+      }
+      this.map.append(list);
+    }
   }
 
   private row(personRow: CommentatorRow): HTMLElement {
@@ -219,6 +326,14 @@ export class TimelineView {
     }
 
     row.append(top, detail);
+
+    const where = timelinePlace(personRow);
+    if (where !== "") {
+      const place = document.createElement("p");
+      place.className = "timeline-where";
+      place.textContent = where;
+      row.append(place);
+    }
 
     const on = document.createElement("div");
     on.className = "timeline-on";

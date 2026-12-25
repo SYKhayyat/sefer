@@ -231,6 +231,33 @@ const WORDS = {
   timelineWorks: ["{count} ספרים", "{count} seforim"] as Both,
   timelineAlsoCalled: ["נקרא גם", "Also called"] as Both,
   timelineOpenWhy: ["פתח את הספר הזה", "Open this sefer"] as Both,
+  timelineList: ["רשימה", "List"] as Both,
+  timelineMap: ["מפה", "Map"] as Both,
+  timelineMapWhy: [
+    "הצג את אותם אנשים על המפה, ככל שקובץ המקומות נותן נקודות",
+    "Show the same people on the map, where the places file gives coordinates",
+  ] as Both,
+  mapNoFile: [
+    "אין קובץ מקומות במדף, ולכן אין נקודות על המפה",
+    "The shelf carries no places file, so there are no points on the map",
+  ] as Both,
+  mapUnread: [
+    "קובץ המקומות לא נקרא: {why}",
+    "The places file was not read: {why}",
+  ] as Both,
+  mapPlotted: ["{count} על המפה", "{count} on the map"] as Both,
+  mapNoCoordinates: [
+    "{count} עם מקום בלי נקודת ציון",
+    "{count} with a place but no coordinates",
+  ] as Both,
+  mapSilent: [
+    "קובץ המקומות אינו מזכיר את מי שמוצג",
+    "The places file names none of those shown",
+  ] as Both,
+  mapAbout: [
+    "רשת קווי אורך ורוחב בלבד; המדף אינו נושא מפת רקע",
+    "Only the latitude and longitude grid; the shelf carries no base map",
+  ] as Both,
   /** On the page under the title, because *why is `ויאמר` not here* is the
    * first thing a reader who searched for `אמר` asks. */
   concordanceWhy: [
