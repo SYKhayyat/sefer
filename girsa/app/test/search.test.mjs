@@ -9,7 +9,7 @@ import { check, ok } from "./harness.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
-import { parseRecent, rememberQuery } from "../.tmp-test/search.mjs";
+import { PICKS, parseRecent, pickOf, pickWord, rememberQuery } from "../.tmp-test/search.mjs";
 
 export async function run() {
   check("a recent search goes to the front once", rememberQuery(["שבת", "ברכות"], "שבת"), ["שבת", "ברכות"]);
@@ -33,4 +33,31 @@ export async function run() {
   const closeAt = src.indexOf("  close(): void {");
   const closeBody = closeAt >= 0 ? src.slice(closeAt, src.indexOf("\n  }", closeAt)) : "";
   ok("closing the search panel burns its ticket too", closeBody.includes("this.draws.take();"));
+
+  // --- regular, semantic or hybrid (#19) ------------------------------------
+  //
+  // The search bar offers the three choices the engine answers, defaults to
+  // regular, and hands the pick to `find`. The semantic group is drawn from the
+  // answer itself (never asked a second time), and a hybrid fallback is said
+  // out loud.
+  check("the pick selector offers the three searches in order", [...PICKS], ["regular", "semantic", "hybrid"]);
+  check("an unknown pick falls back to regular, not to a lane", pickOf("nonsense"), "regular");
+  check("semantic reads back as itself", pickOf("semantic"), "semantic");
+  check("hybrid reads back as itself", pickOf("hybrid"), "hybrid");
+  ok("every pick has a word", PICKS.every((one) => pickWord(one).length > 0));
+  ok("the search sends the reader's pick", /api\.find\(typed, page, this\.pick\)/u.test(src));
+  ok("the picker starts on regular", /private pick: Pick = "regular";/u.test(src));
+  ok(
+    "a semantic group that came with the answer is drawn without a second ask",
+    src.includes("this.lane.showAnswer(found.semantic, this.opened)"),
+  );
+  ok(
+    "a regular search keeps the adjacent column asked separately",
+    src.includes('if (this.pick === "regular") void this.lane.show(typed, this.opened);'),
+  );
+  ok(
+    "a hybrid fallback is stated in words",
+    src.includes('fill("searchFellBack"') && src.includes("found.fell_back"),
+  );
+  ok("a semantic-only answer says the words were not searched", src.includes('say("searchSemanticOnly")'));
 }

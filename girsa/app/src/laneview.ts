@@ -102,7 +102,23 @@ export class LaneColumn {
     this.element.hidden = true;
   }
 
-  private draw(answer: LaneAnswer, state: LaneState): void {
+  /** Draw a semantic group that came back **with the search itself** (#19).
+   *
+   * The semantic and hybrid picks return the lane's group inside the find
+   * answer, so asking the lane a second time would be both slower and a
+   * different answer for the same question. The group is the same `LaneAnswer`
+   * `show` receives — with its own label, coverage and refusal — and it is
+   * drawn in this column, still apart from the literal rows and never in their
+   * list. There is no `LaneState` here, so the optional `adrift` sentence is
+   * absent; the answer's own refusal carries the reason. */
+  showAnswer(answer: LaneAnswer, opened: Opened): void {
+    this.draws.take();
+    this.opened = opened;
+    this.element.hidden = false;
+    this.draw(answer, null);
+  }
+
+  private draw(answer: LaneAnswer, state: LaneState | null): void {
     const box = document.createElement("div");
     box.className = "lane-box";
 
@@ -165,7 +181,7 @@ export class LaneColumn {
       box.append(unresolved);
     }
 
-    if (state.state === "adrift" && state.said) {
+    if (state?.state === "adrift" && state.said) {
       const adrift = document.createElement("p");
       adrift.className = "lane-adrift";
       adrift.textContent = state.said;

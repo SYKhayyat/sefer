@@ -179,7 +179,11 @@ returns `picked`, a separate `semantic` group and `fell_back`; `girsa-lane
 search --regular|--semantic|--hybrid` is the terminal's one command for all
 three. A hybrid answer whose lane cannot look keeps its regular group and
 says why in `fell_back`; a semantic-only answer the lane cannot serve is a
-refusal with a reason, never a lexical fallback in disguise.
+refusal with a reason, never a lexical fallback in disguise. The window's find
+bar carries the same three choices in a selector (regular by default), draws
+the semantic group in the lane's own column under its own label — never in the
+literal list — and prints the fallback sentence when a hybrid answer has only
+its regular group.
 
 And the lane says where it stands: `Adjacency::status()` reports **enabled**
 (the reader turned it on) separately from **available** (a model is loaded and

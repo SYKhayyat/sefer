@@ -659,6 +659,25 @@ const WORDS = {
 
   // --- searching -----------------------------------------------------------
   searchBox: ["חיפוש בכל המדף", "Search the whole shelf"] as Both,
+  /** #19: which search the reader picked — the literal engine, the embedding
+   * lane, or both drawn apart. The default is regular, so nobody meets the lane
+   * by forgetting to choose. */
+  searchPick: ["סוג החיפוש", "Kind of search"] as Both,
+  searchPickWhy: [
+    "רגיל מחפש מילים; סמנטי מחפש בעניין בלשון הסמוכה; משולב מציג את שתי הקבוצות זו לצד זו",
+    "regular searches the words; semantic searches by meaning through the adjacent lane; hybrid shows the two groups side by side",
+  ] as Both,
+  pickRegular: ["רגיל", "regular"] as Both,
+  pickSemantic: ["סמנטי", "semantic"] as Both,
+  pickHybrid: ["משולב", "hybrid"] as Both,
+  searchFellBack: [
+    "החצי הסמנטי לא רץ — מוצגות התוצאות המילוליות בלבד: {why}",
+    "the semantic half did not run — the literal results alone: {why}",
+  ] as Both,
+  searchSemanticOnly: [
+    "חיפוש סמנטי בלבד — המילים לא חיפשו",
+    "semantic search only — the words were not searched",
+  ] as Both,
   /**
    * **The box says the second thing it does, with an example of it.**
    *
