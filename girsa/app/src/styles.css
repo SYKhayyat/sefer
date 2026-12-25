@@ -6125,6 +6125,13 @@ body {
   font-size: 13px;
 }
 
+.timeline-bio-note {
+  margin: 0 14px 6px;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
 .timeline-list {
   flex: 1;
   min-height: 0;
@@ -6196,6 +6203,37 @@ body {
   margin: 4px 0 0;
   font-family: var(--plain);
   font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.timeline-bio {
+  margin-top: 5px;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--rule);
+}
+
+.timeline-bio.is-silent {
+  border-inline-start-color: transparent;
+}
+
+.timeline-bio-text {
+  margin: 0;
+  font-family: var(--hebrew);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.timeline-bio.is-silent .timeline-bio-text {
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.timeline-bio-credit {
+  margin: 2px 0 0;
+  font-family: var(--plain);
+  font-size: 11px;
   color: var(--ink-quiet);
 }
 

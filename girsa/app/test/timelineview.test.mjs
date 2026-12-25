@@ -6,6 +6,8 @@
 import { check } from "./harness.mjs";
 import {
   doubtSaid,
+  timelineBiography,
+  timelineBiographyNote,
   timelineFoot,
   timelineName,
   timelineOn,
@@ -70,9 +72,91 @@ export function run() {
     "ספר מיוחס — מיוחס ל רש״י",
   );
 
+  // The biography answer has four states; none of the three nothings may look
+  // like an empty biography, and only the words carry a source and an edition.
+  check(
+    "a told biography is the file's words with its source and edition beside it",
+    timelineBiography({
+      state: "told",
+      name: "Example Person",
+      text: "An invented entry.",
+      source: "a collection",
+      version: "2026-12-23",
+    }),
+    {
+      kind: "told",
+      text: "An invented entry.",
+      credit: fill("timelineBiographyCredit", {
+        source: "a collection",
+        version: "2026-12-23",
+      }),
+    },
+  );
+  check(
+    "a silent file says so with its edition and how many it does speak of",
+    timelineBiography({ state: "silent", version: "2026-12-23", people: 2 }),
+    {
+      kind: "silent",
+      text: fill("timelineBiographySilent", { version: "2026-12-23", people: 2 }),
+      credit: "",
+    },
+  );
+  check(
+    "an unread file says why it was not answered from",
+    timelineBiography({ state: "unread", why: "no version" }),
+    {
+      kind: "unread",
+      text: fill("timelineBiographyUnread", { why: "no version" }),
+      credit: "",
+    },
+  );
+  check(
+    "a missing file is its own answer, not silence about a person",
+    timelineBiography({ state: "no_file" }),
+    { kind: "no_file", text: say("timelineBiographyNoFile"), credit: "" },
+  );
+
+  const noFileRow = row();
+  check(
+    "a missing file is said once above the rows",
+    timelineBiographyNote({ people: [noFileRow], anonymous: 0, unplaced: 0 }),
+    say("timelineBiographyNoFile"),
+  );
+  const unreadRow = row({ biography: { state: "unread", why: "no version" } });
+  check(
+    "an unread file is said once, with its reason",
+    timelineBiographyNote({ people: [unreadRow], anonymous: 0, unplaced: 0 }),
+    fill("timelineBiographyUnread", { why: "no version" }),
+  );
+  const toldRow = row({
+    biography: {
+      state: "told",
+      name: "Example Person",
+      text: "An invented entry.",
+      source: "a collection",
+      version: "1",
+    },
+  });
+  check(
+    "a row with a biography leaves the file-wide note empty",
+    timelineBiographyNote({ people: [toldRow], anonymous: 0, unplaced: 0 }),
+    "",
+  );
+
   speakInterface("english");
   speak("english");
   check("in English the person's English name is shown", timelineName(row()), "Rashi");
+  check(
+    "the English credit names the source and edition with English words",
+    timelineBiography({
+      state: "told",
+      name: "Example Person",
+      text: "x",
+      source: "a collection",
+      version: "1",
+    }).credit,
+    "a collection · edition 1",
+  );
   check("and the base sefer is English", timelineOn(row()), ["Berakhot", "Genesis"]);
   speakInterface("hebrew");
   speak("hebrew");

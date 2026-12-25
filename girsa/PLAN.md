@@ -242,8 +242,15 @@ not as work to pick up.
   is `no_file`. The open-data research (`research/bio/report.md`) is in
   progress and its licence claims are unverified; Otzaria's biographies file
   is an AGPL-3.0 compilation with an attribution term and the issue says not
-  to lift theirs, so nothing imports it. The window does not draw the text
-  yet. **The file is cached by path**: `biography::answer` parses it once per
+  to lift theirs, so nothing imports it. **The window draws the four states**
+  (23 December): `TimelineView` shows a `told` biography as the file's words
+  with its source and edition beside them, a `silent` row as the file's own
+  silence, and a shelf-wide `no_file` or `unread` once above the rows; held by
+  `timelineview.test.mjs`. **The importer exists**: `tools/build-biographies.mjs`
+  turns a sourced `name<TAB>text<TAB>source` table into the file, requiring an
+  edition and a source and refusing duplicate names under the register's
+  normalizer; held by `biographiesfromtsv.test.mjs` over a clearly fake fixture.
+  **The file is cached by path**: `biography::answer` parses it once per
   unchanged metadata stamp and re-reads it after an edit, replacement or
   removal, held by `a_replaced_file_is_read_again_on_the_next_question`. On
   18 December the standalone tool and the base-text author test were carried
