@@ -1275,6 +1275,53 @@ pub struct Links {
     pub pinned: Option<String>,
 }
 
+/// The parallels lane on one place (#47): what the graph says is parallel
+/// to it, with the same rows and the same two cache warnings as `Links`.
+#[derive(Serialize)]
+pub struct Parallels {
+    pub parallels: Vec<LinkRow>,
+    pub incoming_unknown: bool,
+    pub incoming_damaged: bool,
+}
+
+/// One side of a comparison (#47), as it stands today.
+#[derive(Debug, Serialize)]
+pub struct ComparedSide {
+    /// The ref the reader asked for.
+    pub asked: String,
+    /// Where its words are today.
+    pub at: String,
+    /// Whether the asked ref was an older name for the place at `at`.
+    pub moved: bool,
+    pub work: String,
+    /// The sefer's name, in the window's language.
+    pub title: String,
+    /// The address of `at`, printed the reader's way.
+    pub address: String,
+    /// Title and address together, for a heading.
+    pub said: String,
+    /// What is printed there.
+    pub text: String,
+    /// How many characters that text is, in the reader's pointing.
+    pub counting: String,
+}
+
+/// Two places somebody called parallel, side by side (#47).
+#[derive(Debug, Serialize)]
+pub struct ComparedRow {
+    pub left: ComparedSide,
+    pub right: ComparedSide,
+    /// How the claim was made: `by-hand`, `machine-found`, …
+    pub method: &'static str,
+    pub confidence: f32,
+    pub confirmed: bool,
+    /// Whether the claim may be shown as a statement about the texts.
+    pub curated: bool,
+    pub mine: bool,
+    /// The corpus's own label for the claim, where it had one.
+    pub label: String,
+}
+
 /// One end of a link, quoted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WordsRow {

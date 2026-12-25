@@ -487,6 +487,8 @@ pub fn run() {
             commands::search::find_scope_drop,
             commands::ksav::copy,
             commands::links::links,
+            commands::parallels::parallels,
+            commands::parallels::compare,
             commands::links::link_repair,
             commands::links::link_reanchor,
             commands::links::link_draw,
