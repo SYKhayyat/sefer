@@ -9,6 +9,7 @@ import {
   timelineFoot,
   timelineName,
   timelineOn,
+  timelinePlace,
   timelineWhen,
 } from "../.tmp-test/timelineview.mjs";
 import { fill, say, speakInterface } from "../.tmp-test/say.mjs";
@@ -56,6 +57,15 @@ export function run() {
   // `0 without an author`.
   check("anonymous and unplaced are counted in the foot", timelineFoot({ people: [], anonymous: 2, unplaced: 3 }), `${fill("timelineAnonymous", { count: 2 })} · ${fill("timelineUnplaced", { count: 3 })}`);
   check("nothing to count is no sentence", timelineFoot({ people: [], anonymous: 0, unplaced: 0 }), "");
+
+  // A place is only said when the shelf's file tells one; an absence is not a place.
+  check(
+    "a told place is shown with its source",
+    timelinePlace(row({ place: { state: "told", name: "x", place: "Troyes", source: "registry A", version: "v" } })),
+    "Troyes · registry A",
+  );
+  check("a missing place file says nothing on a row", timelinePlace(row()), "");
+  check("a silence says nothing on a row", timelinePlace(row({ place: { state: "silent", version: "v", people: 3 } })), "");
 
   const attributed = {
     slug: "attributed-work",
