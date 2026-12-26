@@ -607,6 +607,11 @@ impl Held {
         if last == u32::MAX {
             return None;
         }
+        // A root has no prefix above its last component: the first ordinal
+        // after `#7`'s whole block is `#8`, not `#7.8`.
+        if depth == 1 {
+            return Some(girsa_corpus::segment::Ordinal::root(last + 1));
+        }
         let over = Self::prefix(key, depth - 1)?;
         Some(over.child(last + 1))
     }
@@ -2105,5 +2110,47 @@ mod tests {
             "the edge stored at {coarse} is reachable standing at {fine}"
         );
         assert!(!from_the_child.contains(&1), "{neighbour} stays out");
+    }
+
+    #[test]
+    fn a_child_past_the_eighth_is_still_inside_its_parent_s_block() {
+        // `block_end` for a root ordinal asked `prefix(key, 0)` for the part
+        // above the last component, and got the root back instead of nothing —
+        // so the end of `#7`'s block was computed as `#7.8` rather than `#8`.
+        // The edge at `#7.9` is covered by `#7`, and the full scan finds it;
+        // the index sorted it past the upper bound and hid it.
+        let coarse = SegmentId::new(
+            "bavli/berakhot",
+            vec!["2a".into(), "7".into()],
+            Ordinal::root(7),
+        );
+        let late = SegmentId::new(
+            "bavli/berakhot",
+            vec!["2a".into(), "7".into(), "9".into()],
+            Ordinal::root(7).child(9),
+        );
+        let far = SegmentId::new(
+            "bavli/rashi-on-berakhot",
+            vec!["2a".into()],
+            Ordinal::root(1),
+        );
+        let held = Held::of(vec![Repaired::of(crate::Edge {
+            from: Anchor::point(late.clone()),
+            to: Anchor::point(far),
+            edge_type: EdgeType::CommentsOn,
+            method: crate::Method::SefariaSeed,
+            direction: crate::Direction::NotRecorded,
+            source_label: "commentary".into(),
+        })]);
+
+        let at = Anchor::point(coarse);
+        assert!(
+            far_end(&at, &held.edges[0]).is_some(),
+            "full scan: the parent covers the child"
+        );
+        assert!(
+            !held.near(&at).is_empty(),
+            "the index hid an edge its own decider accepts"
+        );
     }
 }
