@@ -1092,6 +1092,31 @@ export interface Limud {
   here: boolean;
 }
 
+/** One part of the coming Shabbat's reading — `girsa_app::parasha::WeeklyPart`. */
+export interface WeeklyPart {
+  /** `בראשית`, or the first of a joined pair. */
+  said: string;
+  en: string;
+  /** The Chumash: `בראשית`, and the slug the corpus names it by. */
+  sefer: string;
+  sefer_en: string;
+  sefer_slug: string;
+  chapter: number;
+  verse: number;
+  /** `girsa:genesis/1:1`, filled in by the shell when the Chumash is here. */
+  reference: string;
+  here: boolean;
+}
+
+/** The coming Shabbat and what is read on it — `girsa_app::parasha::Weekly`. */
+export interface Weekly {
+  civil: { year: number; month: number; day: number };
+  /** The Shabbat's Hebrew date, said — `כ״ז אב תשפ״ו`. */
+  hebrew: string;
+  weekday: string;
+  parts: WeeklyPart[];
+}
+
 /**
  * What day it is, and what is being learned on it — `girsa_app::luach::Luach`.
  *
@@ -1108,6 +1133,8 @@ export interface Luach {
   weekday: string;
   today: Limud[];
   tomorrow: Limud[];
+  /** The coming Shabbat's parasha, when this shelf can name one (H4). */
+  weekly: Weekly | null;
 }
 
 /** How one commentator stands in the tab being read —

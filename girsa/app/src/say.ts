@@ -1597,6 +1597,13 @@ const WORDS = {
   homeStepRashi: ["פתחו ספר ולצדו מפרשים", "Open a sefer and its mefarshim beside it"] as Both,
   homeStepKsav: ["שלחו קטע לכתיבת לימוד", "Send a passage to your writing"] as Both,
   homeNotHere: ["הספר הזה לא על המדף", "that sefer is not on this shelf"] as Both,
+  homeParasha: ["פרשת השבוע", "This week's parasha"] as Both,
+  homeParashaNone: ["אין פרשה לשבוע הקרוב", "no parasha for the coming Shabbat"] as Both,
+  homeParashaWhy: [
+    "פתח את הפרשה בפסוק הראשון שלה",
+    "open the parasha at its first verse",
+  ] as Both,
+  homeParashaCard: ["פרשת {names} · {date}", "Parashat {names} · {date}"] as Both,
   emptyHint: [
     "Ctrl+O — פתח ספר · Ctrl+B — עיין במדף · Ctrl+F — חפש בספר · Ctrl+Shift+F — חפש בכל המדף · Ctrl+K — תקן",
     "Ctrl+O — open a sefer · Ctrl+B — browse · Ctrl+F — find in the sefer · Ctrl+Shift+F — search the shelf · Ctrl+K — correct",

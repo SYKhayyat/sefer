@@ -60,6 +60,7 @@ import { GIRSA, type Named, sefer, speak } from "./names.ts";
 import { followOptions, followValue } from "./follow.ts";
 import {
   fill,
+  interfaceLanguage,
   ksavAs,
   reopenAfterReload,
   say,
@@ -84,7 +85,7 @@ import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
 import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
-import { homeLearning, homeRecent } from "./home.ts";
+import { homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { reportText } from "./report.ts";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -2857,6 +2858,38 @@ function nothingOpen(): HTMLElement {
     }),
   );
 
+  // H4: the coming Shabbat's parasha, opened at its first verse. The card
+  // names the date it is for, and steps over a festival Shabbat rather than
+  // naming one that has no weekly sidra.
+  const [parashaPart, parashaBody] = section(say("homeParasha"));
+  parashaPart.classList.add("home-parasha");
+  tap(
+    todaysLuach().then((luach) => {
+      const card = parashaCard(luach?.weekly ?? null, interfaceLanguage());
+      if (!card) {
+        const none = document.createElement("p");
+        none.className = "home-none";
+        none.textContent = say("homeParashaNone");
+        parashaBody.append(none);
+        return;
+      }
+      const row = button(
+        fill("homeParashaCard", { names: card.names, date: card.date }),
+        say("homeParashaWhy"),
+        () => {
+          if (!card.first.here) {
+            announce(`${card.names} — ${say("homeNotHere")}`, true);
+            return;
+          }
+          void goToCitation(card.first.reference);
+        },
+      );
+      row.classList.add("home-card");
+      if (!card.first.here) row.classList.add("is-quiet");
+      parashaBody.append(row);
+    }),
+  );
+
   const [loopPart, loopBody] = section(say("homeLoop"));
   loopPart.classList.add("home-loop");
   const steps = document.createElement("ol");
@@ -2868,7 +2901,7 @@ function nothingOpen(): HTMLElement {
   }
   loopBody.append(steps);
 
-  home.append(lead, form, actions, recentPart, todayPart, loopPart);
+  home.append(lead, form, actions, recentPart, todayPart, parashaPart, loopPart);
   empty.append(home);
   return empty;
 }

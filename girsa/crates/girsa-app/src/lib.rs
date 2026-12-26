@@ -56,6 +56,9 @@ pub mod mefarshim;
 pub mod nav;
 pub mod notes;
 pub mod parallels;
+// The weekly sidra and where it opens (H4). A schedule over the same luach
+// arithmetic, with no corpus and no second calendar.
+pub mod parasha;
 pub mod pinned;
 // A sefer to test against, without a corpus on the machine. Off unless asked
 // for; `cargo test -p girsa-app` asks for it by being a test.

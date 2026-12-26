@@ -45,8 +45,37 @@ pub(crate) fn luach(
         for limud in luach.today.iter_mut().chain(luach.tomorrow.iter_mut()) {
             limud.here = shelf.work(&limud.slug).is_some();
         }
+        // H4: the parasha card opens the Chumash at its first verse. The slug
+        // the corpus uses is `genesis`, and a shelf that spells the Chumash
+        // differently is found by its title — the same way a sefer is found
+        // everywhere else. When the Chumash is not here, `here` stays false and
+        // the window offers nothing rather than opening a page nobody has.
+        if let Some(weekly) = luach.weekly.as_mut() {
+            for part in weekly.parts.iter_mut() {
+                if let Some(slug) = chumash_on(&shelf, &part.sefer_slug) {
+                    part.here = true;
+                    part.reference = format!("girsa:{slug}/{}:{}", part.chapter, part.verse);
+                }
+            }
+        }
     }
     Ok(luach)
+}
+
+/// The Chumash's slug on this shelf: `genesis` when it is there, or the work
+/// whose Hebrew or English name is the sefer the parasha is in.
+fn chumash_on(shelf: &girsa_app::shelf::Shelf, slug: &str) -> Option<String> {
+    if shelf.work(slug).is_some() {
+        return Some(slug.to_string());
+    }
+    let sefer = girsa_app::parasha::Sefer::named(slug)?;
+    shelf
+        .works()
+        .iter()
+        .find(|work| {
+            work.he_title == sefer.said() || work.en_title.eq_ignore_ascii_case(sefer.en())
+        })
+        .map(|work| work.slug.clone())
 }
 
 service! {

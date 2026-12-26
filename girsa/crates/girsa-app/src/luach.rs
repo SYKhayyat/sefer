@@ -618,6 +618,8 @@ pub struct Luach {
     pub today: Vec<Limud>,
     /// Tomorrow's, because the daf turns over at nightfall and this does not.
     pub tomorrow: Vec<Limud>,
+    /// The coming Shabbat's parasha — the card on the home pane (H4).
+    pub weekly: Option<crate::parasha::Weekly>,
 }
 
 /// When the day turns over, unless a reader has said otherwise.
@@ -686,6 +688,7 @@ fn of_fixed(rd: Rd) -> Luach {
         weekday: weekday_name(day_of_week(rd)),
         today: limudim(rd),
         tomorrow: limudim(rd + 1),
+        weekly: crate::parasha::coming(rd),
     }
 }
 
