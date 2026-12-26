@@ -1198,6 +1198,41 @@ export interface Luach {
   tomorrow: Limud[];
 }
 
+/** One entry in a shelf's dictionary — `girsa_corpus::dictionary::Entry`. */
+export interface DictionaryEntry {
+  /** The headword as the file writes it. */
+  headword: string;
+  /** The gloss under it for Aramaic, the expansion for rashei tevot. */
+  meaning: string;
+  /** Where these words came from. */
+  source: string;
+  /** The edition of the file they were read out of. */
+  version: string;
+}
+
+/**
+ * What a shelf's dictionary says of one word —
+ * `girsa_corpus::dictionary::Answer`.
+ *
+ * Four states, because *no file*, *the file was refused*, *the file was read
+ * and does not say this word* and *the file says this* are four different
+ * things to tell a reader, and none of the nothings is an empty meaning.
+ */
+export type DictionaryAnswer =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | { state: "silent"; version: string; entries: number; headwords: number }
+  | { state: "told"; version: string; entries: DictionaryEntry[] };
+
+/** A dictionary lookup as the window receives it. */
+export interface DictionaryLookup {
+  kind: "aramaic" | "acronyms";
+  word: string;
+  /** The normalized key the lookup was joined by. */
+  key: string;
+  answer: DictionaryAnswer;
+}
+
 /** How one commentator stands in the tab being read —
  * `girsa_app::workspace::Standing`. `absent` is *he has nothing on this
  * sefer*, which is said and not left out. */
@@ -1935,6 +1970,11 @@ export const api = {
     call<DateAnswer>(svc.convert_date({ mode, year, month, day })),
   /** The hour the daf turns over, 0–23. */
   setDayTurnsAt: (hour: number) => call<void>(svc.set_day_turns_at({ hour })),
+  /** What this shelf's Aramaic–Hebrew or rashei-tevot dictionary says of one
+   * word (#22 items 1–2). The loader owns the four answers; nothing is decided
+   * here. */
+  dictionaryLookup: (kind: "aramaic" | "acronyms", word: string) =>
+    call<DictionaryLookup>(svc.dictionary_lookup({ kind, word })),
   /** Find a phrase inside one sefer — Ctrl+F. The whole sefer, not the lines
    * the pane happens to be holding. */
   seferFind: (slug: string, query: string) =>
@@ -3338,6 +3378,16 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       throw new Error("the luach is the shell's");
     case "convert_date":
       throw new Error("the date converter is the shell's");
+    // The dictionaries are files at the corpus root and there is no corpus out
+    // here. *No file* is the honest answer and is exactly what a shelf without
+    // one says; nothing is invented.
+    case "dictionary_lookup":
+      return {
+        kind: args?.kind,
+        word: args?.word,
+        key: args?.word,
+        answer: { state: "no_file" },
+      } as T;
     // Same: the fold that makes `שהחיינו` match `שֶׁהֶחֱיָנוּ` is in Rust, and a
     // second one written here would be a second answer to *what matches*.
     case "sefer_find":

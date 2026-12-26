@@ -356,6 +356,22 @@
       ]
     },
     {
+      "name": "dictionary_lookup",
+      "family": "dictionary",
+      "params": [
+        {
+          "name": "kind",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "word",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
       "name": "export_sefer",
       "family": "export",
       "params": [
