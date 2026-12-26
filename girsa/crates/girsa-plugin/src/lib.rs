@@ -16,19 +16,21 @@
 //!   ratings and download counts, fetched only when its button is pressed.
 //! * [`registry`] — installed plugins under `personal/plugins/`, their
 //!   lifecycle events and their private key-value storage.
+//! * [`runner`] — running a contributed command in a WebAssembly sandbox
+//!   that links only the capabilities the manifest grants.
 //!
-//! What is not built yet is the module runner itself: a plugin's commands are
-//! declared and its permissions checked here, and the command surface the
-//! window can call is listed in the report that added this crate. The store
-//! panel browses and judges compatibility; downloading a release is left for
-//! the same pass.
+//! The store panel browses and judges compatibility, and a release is
+//! downloaded, checked (checksum, package, id and version) and only then
+//! installed.
 
 pub mod manifest;
 pub mod package;
 pub mod registry;
+pub mod runner;
 pub mod store;
 
 pub use manifest::{Manifest, Permissions, PluginCommand, Refusal, ToolTab};
 pub use package::{Package, PackageError};
 pub use registry::{Installed, LifecycleEvent, PluginError, Registry};
+pub use runner::{Bridge, RunError, RunOutcome};
 pub use store::{Release, StoreError, StoreIndex, StorePlugin};

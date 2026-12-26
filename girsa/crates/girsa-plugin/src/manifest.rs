@@ -89,9 +89,13 @@ pub struct PluginCommand {
     pub title: String,
     #[serde(default)]
     pub description: String,
-    /// The exported handler name in the plugin's module.
+    /// The exported handler name in the plugin's WebAssembly module.
     #[serde(default)]
     pub handler: Option<String>,
+    /// A relative path to the WebAssembly module that exports `handler`.
+    /// Absent means the command is declared but cannot be run.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// What validation refused. One sentence each, so the window can say exactly
@@ -155,11 +159,19 @@ impl Manifest {
         }
     }
 
-    /// Every path the package must carry: the entry a tools tab opens.
+    /// Every path the package must carry: the entry a tools tab opens and the
+    /// module each contributed command runs from.
     pub fn required_files(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(tab) = &self.contributes.tool_tab {
             out.push(tab.entry.clone());
+        }
+        for command in &self.contributes.commands {
+            if let Some(module) = &command.module {
+                if !out.contains(module) {
+                    out.push(module.clone());
+                }
+            }
         }
         out
     }
@@ -323,10 +335,22 @@ fn validate_contributes(contributes: &Contributes) -> Result<(), Refusal> {
             ));
         }
         if let Some(handler) = &command.handler {
-            if handler.trim().is_empty() || handler.len() > 80 {
+            if handler.trim().is_empty()
+                || handler.len() > 80
+                || handler.chars().any(char::is_control)
+            {
                 return Err(Refusal::at(
                     "contributes.commands",
-                    format!("'{}' has an empty handler", command.name),
+                    format!("'{}' has an invalid handler", command.name),
+                ));
+            }
+        }
+        if let Some(module) = &command.module {
+            check_relative_path("contributes.commands.module", module)?;
+            if command.handler.is_none() {
+                return Err(Refusal::at(
+                    "contributes.commands",
+                    format!("'{}' names a module but no handler", command.name),
                 ));
             }
         }
