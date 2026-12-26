@@ -2381,10 +2381,17 @@ fn seforim(server: &Server, args: &Value) -> Result<Value, String> {
     // once per server, not ~7,200 times per call.
     let wanted = girsa_hebrew::normalize(&title);
     let wanted_en = title.trim().to_lowercase();
+    // A query the normalizer empties — niqqud on its own, a dash, an ellipsis —
+    // is a substring of every title, and `contains("")` matched all of them:
+    // a word with no letters in it answered with the whole shelf. Nothing is
+    // named that, so nothing is found.
     let mut matched: Vec<&crate::TitleEntry> = server
         .titles
         .iter()
-        .filter(|row| row.he.contains(&wanted) || row.en.contains(&wanted_en))
+        .filter(|row| {
+            (!wanted.is_empty() && row.he.contains(&wanted))
+                || (!wanted_en.is_empty() && row.en.contains(&wanted_en))
+        })
         .collect();
     matched.sort_by_key(|row| row.he_title.chars().count());
     Ok(json!({
