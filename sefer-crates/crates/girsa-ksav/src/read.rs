@@ -518,7 +518,15 @@ impl Reader<'_> {
             }
             Role::Note(kind) => {
                 let (body, mut inside) = self.content(depth);
-                if !body.is_empty() {
+                // A note is a note whether or not any of its words are its own.
+                // One whose body is only a block — a footnote that opens with a
+                // quotation, a table, a list — has no words to hand back by the
+                // time the body has been read apart, and the note was dropped
+                // whole with it: no marker left in the sentence that carried it
+                // and no note anywhere, only the block standing where the
+                // footnote had been. `inside` is non-empty in exactly those
+                // cases, and it is the note's content, so the note stands.
+                if !body.is_empty() || !inside.is_empty() {
                     self.notes += 1;
                     // The marker goes where the note was, so the sentence still
                     // says that something hangs here — which is the whole
@@ -1137,6 +1145,62 @@ mod tests {
                 },
                 Block::Quote("מובאה".into()),
             ]
+        );
+    }
+
+    /// A footnote that opens with a block is still a footnote.
+    ///
+    /// The sibling of the table-in-a-footnote case below, and the last shape a
+    /// note can lose its identity in. A note whose body is *only* a block — a
+    /// footnote that begins with a quotation or a table rather than with words
+    /// of its own — had nothing to hand back by the time the body was read
+    /// apart, so the whole note went: no marker in the sentence that carried
+    /// it, and no note anywhere in the reading, only the block standing where
+    /// the footnote had been. A footnote that vanishes is worse than one drawn
+    /// plainly.
+    #[test]
+    fn a_footnote_that_opens_with_a_block_is_still_a_footnote() {
+        assert_eq!(
+            read("טקסט#הערה[#ציטוט[מובאה]] המשך"),
+            vec![
+                Block::Paragraph("טקסט1 המשך".into()),
+                Block::Note {
+                    kind: NoteKind::Foot,
+                    marker: 1,
+                    text: String::new()
+                },
+                Block::Quote("מובאה".into()),
+            ]
+        );
+        // The same for the other kinds, and for a note whose one block is a
+        // table: the row is still there and so is the note that held it.
+        let blocks = read("טקסט#הערת_צד[#טבלה(עמודות: 1, תא[א])] המשך");
+        assert!(
+            blocks.iter().any(|b| matches!(
+                b,
+                Block::Note {
+                    kind: NoteKind::Side,
+                    marker: 1,
+                    ..
+                }
+            )),
+            "{blocks:#?}"
+        );
+        assert!(
+            blocks.iter().any(|b| matches!(b, Block::Row { .. })),
+            "{blocks:#?}"
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|b| matches!(b, Block::Paragraph(text) if text == "טקסט1 המשך")),
+            "{blocks:#?}"
+        );
+        // A note with nothing in it at all is still nothing, and no marker is
+        // left behind for it.
+        assert_eq!(
+            read("טקסט#הערה[] המשך"),
+            vec![Block::Paragraph("טקסט המשך".into())]
         );
     }
 
