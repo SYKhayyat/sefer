@@ -1968,11 +1968,22 @@ impl SearchIndex {
     /// *"1 of 4,190"*, and W13's ladder is counts before clicks.
     fn run(&self, query: &dyn Query, paging: Paging) -> Result<(Vec<Hit>, usize), IndexError> {
         let searcher = self.reader.searcher();
+        if paging.size == 0 {
+            // A page of no rows has no rows. `TopDocs` refuses a limit of zero
+            // and the old `.max(1)` answered *one* row instead — so a caller
+            // that asked for none (an MCP `limit: 0`, a `--size 0` on the
+            // command line) was handed one, and differently from the text-scan
+            // instruments, which took the zero for what it says.
+            let total = searcher
+                .search(query, &Count)
+                .map_err(IndexError::from_tantivy)?;
+            return Ok((Vec::new(), total));
+        }
         let (found, total) = searcher
             .search(
                 query,
                 &(
-                    TopDocs::with_limit(paging.size.max(1))
+                    TopDocs::with_limit(paging.size)
                         .and_offset(paging.from)
                         .order_by((SortBySimilarityScore, ByScoreThenId::new())),
                     Count,
