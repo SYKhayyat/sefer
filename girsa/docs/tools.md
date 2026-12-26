@@ -1,6 +1,6 @@
 # Every command this repository can be told to run
 
-Girsa is a window, and behind it are **18**<!--=bins--> binaries and
+Girsa is a window, and behind it are **19**<!--=bins--> binaries and
 **17**<!--=examples--> examples: the ones that build the corpus, the ones that
 read the same data on a terminal so a feature can be checked without a window,
 and the ones that measure a claim somebody made in prose.
