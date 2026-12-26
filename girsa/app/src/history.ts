@@ -80,6 +80,33 @@ export class Backs {
     for (const [tab, stack] of moved) this.stacks.set(tab, stack);
   }
 
+  /**
+   * One tab was dragged from `from` to `to`. Its stack goes with it, every
+   * other tab whose index shifted moves with its own stack, and each return
+   * point's record of which tab it belongs to is updated.
+   *
+   * Reordering a tab does not change what anybody was reading, so it is not a
+   * reason to forget it (#111). `closeTabAt` has `closed` for the same reason.
+   */
+  moved(from: number, to: number): void {
+    if (from === to) return;
+    const now = (tab: number): number => {
+      if (tab === from) return to;
+      if (from < to) return tab > from && tab <= to ? tab - 1 : tab;
+      return tab >= to && tab < from ? tab + 1 : tab;
+    };
+    const reordered = new Map<number, ReturnPoint[]>();
+    for (const [tab, stack] of this.stacks) {
+      const next = now(tab);
+      reordered.set(
+        next,
+        stack.map((point) => ({ ...point, tab: next })),
+      );
+    }
+    this.stacks.clear();
+    for (const [tab, stack] of reordered) this.stacks.set(tab, stack);
+  }
+
   clear(tab?: number): void {
     if (tab === undefined) this.stacks.clear();
     else this.stacks.delete(tab);

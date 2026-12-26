@@ -582,6 +582,30 @@ impl Citations {
     /// Measured on the shelf: 166 chalakim of 7,627.
     fn reading_the_schema_confirms(&self, typed: &str, context: &Context) -> Resolution {
         let plain = resolve_in_context(&self.lexicon, typed, context);
+        // A section title that holds a numeral and a space (`Part 2`) is cut
+        // into two levels by the resolver's whitespace grammar (#110). The
+        // work's schema knows the title, so where there is one work in play
+        // the citation is read again with those titles known.
+        let plain = if let Resolution::Exact(one) = &plain {
+            let slug = one.work_slug().to_string();
+            let titles = self.sections_of(&slug).section_titles();
+            if titles.is_empty() {
+                plain
+            } else {
+                let read = girsa_ref::resolve::resolve_with_section_names(
+                    &self.lexicon,
+                    typed,
+                    context,
+                    &titles,
+                );
+                match &read {
+                    Resolution::Exact(it) if it.work_slug() == slug => read,
+                    _ => plain,
+                }
+            }
+        } else {
+            plain
+        };
         // A choice between works stays the choice it was. The two cases worth
         // a second reading are *one answer, and it may be the wrong one* and
         // *no answer at all* — the second because the ordinary reading refuses

@@ -340,15 +340,15 @@ impl Chips {
         let mut text = typed.trim().to_string();
 
         if let Some(inner) = wrapped(&text, '/') {
-            chips.mode = Mode::Regex;
+            chips.enter_mode(Mode::Regex);
             return (chips, inner);
         }
         if let Some(rest) = text.strip_prefix('@') {
-            chips.mode = Mode::Citation;
+            chips.enter_mode(Mode::Citation);
             return (chips, rest.trim().to_string());
         }
         if let Some(rest) = text.strip_prefix('=') {
-            chips.mode = Mode::Instruments;
+            chips.enter_mode(Mode::Instruments);
             // `=` is the gematria sigil in particular, not the mode's in
             // general: it is what a person types when they mean a number.
             chips.sounding = Sounding::Gematria;
@@ -415,7 +415,10 @@ impl Chips {
             key: key.to_string(),
         };
         match chip {
-            "mode" => self.mode = Mode::named(key).ok_or_else(missing)?,
+            "mode" => {
+                let mode = Mode::named(key).ok_or_else(missing)?;
+                self.enter_mode(mode);
+            }
             "match" => self.matching = Match::named(key).ok_or_else(missing)?,
             "together" => self.together = Together::named(key).ok_or_else(missing)?,
             "instrument" => self.sounding = Sounding::named(key).ok_or_else(missing)?,
@@ -428,6 +431,20 @@ impl Chips {
             other => return Err(ChipError::NoSuchChip(other.to_string())),
         }
         Ok(())
+    }
+
+    /// Set the mode, letting go of any setting the new mode does not show.
+    ///
+    /// Regex offers no together chip, and `regex_mode::Query::parse` refuses a
+    /// proximity with [`crate::regex_mode::RegexError::NoProximity`] — so a
+    /// proximity left over from the words mode made switching to Regex answer
+    /// with a refusal about a control no longer on screen (#109). The chip row
+    /// is the whole of what is set, so a setting that is not on it is cleared.
+    fn enter_mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        if mode == Mode::Regex {
+            self.together = Together::Anywhere;
+        }
     }
 
     /// Every chip currently offered **that is set by choosing**, and every
@@ -645,6 +662,34 @@ mod tests {
         assert_eq!(instrument.key, "instrument");
         assert_eq!(instrument.shown(), "atbash");
         assert_eq!(instrument.choices.len(), 5, "all five are on the chip");
+    }
+
+    #[test]
+    fn choosing_regex_lets_go_of_a_proximity_the_row_no_longer_shows() {
+        // #109: the together chip is not offered in Regex, and a setting no
+        // longer on screen must not keep answering for the query. With a
+        // proximity still set, `regex_mode::Query::parse` refused the search
+        // with a message about a control the reader could not see.
+        let mut chips = Chips::default();
+        assert!(chips.choose("together", "Near5").is_ok());
+        assert!(chips.choose("mode", "Regex").is_ok());
+        assert_eq!(chips.together, Together::Anywhere);
+        assert!(crate::regex_mode::Query::parse("ק.*ש", chips.together).is_ok());
+    }
+
+    #[test]
+    fn the_pattern_sigil_lets_go_of_a_proximity_the_row_no_longer_shows() {
+        // The same state arrives through `/…/`, which flips the mode chip
+        // without `choose` being called at all.
+        let chips = Chips {
+            together: Together::Near { words: 5 },
+            ..Chips::default()
+        };
+        let (after, text) = chips.read("/ק.*ש/");
+        assert_eq!(text, "ק.*ש");
+        assert_eq!(after.mode, Mode::Regex);
+        assert_eq!(after.together, Together::Anywhere);
+        assert!(crate::regex_mode::Query::parse(&text, after.together).is_ok());
     }
 
     #[test]

@@ -1908,7 +1908,7 @@ function dragTab(holder: HTMLElement, index: number): void {
     if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
     tap((async () => {
       await api.moveTab(from, to);
-      backs.clear();
+      backs.moved(from, to);
       await reload();
     })());
   });
