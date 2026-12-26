@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { check } from "./harness.mjs";
-import { homeLearning, homeRecent } from "../.tmp-test/home.mjs";
+import { HOME_LOOP, homeLearning, homeRecent } from "../.tmp-test/home.mjs";
 
 const card = (slug) => ({ slug, he_title: slug, en_title: slug });
 
@@ -25,4 +26,14 @@ export function run() {
     "third",
   ]);
   check("no luach is no tracks, not an invented calendar", homeLearning(null), []);
+
+  // B8: the first-run screen teaches the same loop the home surface does.
+  check("the five-minute loop is the same three steps everywhere", [...HOME_LOOP], [
+    "homeStepSearch",
+    "homeStepRashi",
+    "homeStepKsav",
+  ]);
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const none = main.slice(main.indexOf("function noCorpus()"), main.indexOf("function noCorpus()") + 2600);
+  check("the first-run screen teaches the loop, not only the command", none.includes("HOME_LOOP"), true);
 }

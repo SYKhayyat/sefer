@@ -2146,6 +2146,17 @@ const WORDS = {
   linkClassMussar: ["מוסר", "Mussar"] as Both,
   linkClassSiddur: ["סידור", "Siddur"] as Both,
   linkClassOther: ["אחר", "Other"] as Both,
+  pinBook: ["הצמד לראש המדף", "Pin to the top of this shelf"] as Both,
+  pinBookWhy: [
+    "הספר יופיע ראשון ברשימת המדף הזה",
+    "this sefer will stand first in this shelf's list",
+  ] as Both,
+  bookProofScan: ["קרא ותקן את הסריקה", "Read and correct the scan"] as Both,
+  bookProofCorrect: ["תקן מילה בספר", "Correct a word in this sefer"] as Both,
+  bookProofWhy: [
+    "פותח את מקום העבודה לתיקונים של הספר הזה",
+    "opens the correction workplace for this sefer",
+  ] as Both,
   bookStart: ["פתיחה תמיד כאן", "Always open here"] as Both,
   bookStartWhy: [
     "כשהספר הזה ייפתח, הוא יתחיל במקום שאתה עומד בו עכשיו במקום האחרון שקראת",
