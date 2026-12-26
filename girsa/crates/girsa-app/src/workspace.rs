@@ -440,6 +440,7 @@ pub struct Workspace {
     pub active: usize,
     /// The next pane id to hand out. Kept so ids are never reused across a
     /// session or across a restart.
+    #[serde(default)]
     next_pane: u32,
     /// **The open set**, most recently focused first.
     ///
@@ -488,7 +489,29 @@ impl Workspace {
     pub fn sane(&mut self) {
         for tab in &mut self.tabs {
             tab.layout.sane();
+            if !tab.panes.iter().any(|pane| pane.id == tab.focused) {
+                if let Some(first) = tab.panes.first().map(|pane| pane.id) {
+                    tab.focused = first;
+                }
+            }
         }
+        if self.tabs.is_empty() {
+            self.active = 0;
+        } else {
+            self.active = self.active.min(self.tabs.len() - 1);
+        }
+        let highest = self
+            .tabs
+            .iter()
+            .flat_map(|tab| {
+                tab.panes
+                    .iter()
+                    .map(|pane| pane.id.0)
+                    .chain(tab.layout.panes().into_iter().map(|pane| pane.0))
+            })
+            .max()
+            .unwrap_or(0);
+        self.next_pane = self.next_pane.max(highest);
     }
 
     /// A pane already showing this sefer, if one is.
@@ -855,7 +878,16 @@ impl Workspace {
             }
             None => {
                 self.tabs.remove(index);
-                self.active = self.active.min(self.tabs.len().saturating_sub(1));
+                if self.tabs.is_empty() {
+                    self.active = 0;
+                } else if index < self.active {
+                    // A tab before the reader's went, so the reader's moved down
+                    // one. Leaving the index alone landed them on the tab after
+                    // the one they were reading.
+                    self.active -= 1;
+                } else {
+                    self.active = self.active.min(self.tabs.len() - 1);
+                }
             }
         }
     }
@@ -1233,6 +1265,44 @@ mod tests {
         w.close(only);
         assert!(w.tabs.is_empty());
         assert_eq!(w.active, 0);
+    }
+
+    #[test]
+    fn closing_a_tab_before_the_active_one_keeps_the_reader_in_their_tab() {
+        let mut w = Workspace::default();
+        let first = w.open_tab("bavli/berakhot", None);
+        let reading = w.open_tab("bavli/shabbat", None);
+        w.open_tab("genesis", None);
+        w.focus(reading);
+        assert_eq!(w.active, 1);
+
+        w.close(first);
+        assert_eq!(w.tabs.len(), 2);
+        assert_eq!(w.active, 0, "the active index must follow the tab it names");
+        assert_eq!(
+            w.active_tab().expect("a tab").panes[0].slug,
+            "bavli/shabbat"
+        );
+    }
+
+    #[test]
+    fn a_session_whose_active_tab_is_past_the_end_is_brought_back_inside() {
+        let broken = r#"{"tabs":[{"layout":{"kind":"leaf","pane":1},"panes":[{"id":1,"slug":"genesis"}],"focused":99}],"active":9}"#;
+        let mut w: Workspace = serde_json::from_str(broken).expect("reads");
+        w.sane();
+        assert_eq!(w.active, 0);
+        let tab = w.active_tab().expect("a tab");
+        assert_eq!(
+            tab.focused,
+            PaneId(1),
+            "a missing focus falls back to a pane it has"
+        );
+        let next = w.open_tab("bavli/berakhot", None);
+        assert_ne!(
+            next,
+            PaneId(1),
+            "a fresh pane must not reuse the open pane's id"
+        );
     }
 
     // ── The open set, borrowed from Ksav ─────────────────────────────────────
