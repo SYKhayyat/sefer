@@ -2702,6 +2702,29 @@ fn correct(server: &mut Server, args: &Value) -> Result<Value, String> {
     let who = writer(args);
 
     let sefer = server.sefer(at.work()).map_err(|e| e.to_string())?;
+    // **An offset past the end of the line is refused, not clamped.** The
+    // engine's `base_span` folds a `to_char` past the drawn text down to the
+    // end of it, which is right for a mouse selection that cannot run off the
+    // page and wrong for an offset a program computed: `from_char: 0, to_char:
+    // 900` on a 41-letter line succeeded and corrected **the whole line**, a
+    // stretch the caller never named. The length is the `counting` string
+    // `read` hands out, built here by the same `Shown` `correction` uses.
+    if let Some(drawn) = sefer
+        .position_of(&at)
+        .and_then(|nth| sefer.segments.get(nth))
+        .map(|segment| {
+            girsa_app::display::Shown::of(&segment.text, girsa_app::session::Pointing::Full)
+                .text()
+                .chars()
+                .count()
+        })
+    {
+        if to_char > drawn {
+            return Err(format!(
+                "`to_char` is {to_char} and the `counting` text of {at} is {drawn} characters"
+            ));
+        }
+    }
     // `Pointing::Full`: every letter and every nekuda, and the markup out. That
     // is what `read` hands back as `counting`, and the two have to be the same
     // string or the offsets name letters the caller never saw.
