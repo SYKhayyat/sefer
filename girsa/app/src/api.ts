@@ -385,6 +385,28 @@ export interface SuspectRow {
   address: string | null;
 }
 
+/** One queue candidate placed on a page of a scan (I2's data). */
+export interface PageSuspect {
+  id: string;
+  rare: string;
+  common: string;
+  rare_count: number;
+  common_count: number;
+  confusion: string | null;
+  how: "letter" | "added" | "dropped" | "swapped";
+  /** The page's segment id. */
+  at: string;
+  /** The word's index in the page's reading; `null` when the word is gone. */
+  word: number | null;
+  /** What the correction box would open with. */
+  suggestion: string | null;
+  /** `null` while it waits; `fixed` or `dismissed` once the reader said. */
+  decided: "fixed" | "dismissed" | null;
+  /** Whether the words around it agree with the proposal; `null` when the
+   * batch job did not look. */
+  context: boolean | null;
+}
+
 /** Where a candidate's word sits on the page, and what to put in the box. */
 export interface Standing {
   at: string;

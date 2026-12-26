@@ -2698,6 +2698,20 @@ fn page_proof_levels_are_refused_for_a_non_scan_and_a_bad_page() {
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoPage));
 }
 
+/// I2's data: the page-scoped candidate list is refused for a work with no
+/// scan page, and never answers with the whole queue instead.
+#[test]
+fn the_page_suspects_command_refuses_a_page_the_work_does_not_have() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("page-suspects", false);
+    let shared = built.state::<Shared>().clone();
+    let said =
+        crate::commands::queue::page_suspects(shared.clone(), "bavli/berakhot".to_string(), 1)
+            .refused("a text work has no page for a candidate to sit on");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoPage));
+}
+
 /// `/resolve` — smart navigation's one question (#66): *what text does this
 /// reference name, or which places could it be.*
 ///

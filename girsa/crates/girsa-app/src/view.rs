@@ -1361,6 +1361,34 @@ pub struct SuspectRow {
     pub address: Option<String>,
 }
 
+/// One candidate the OCR queue placed on a page of a scan, as a proof pane
+/// reads it (I2's data).
+#[derive(Serialize)]
+pub struct PageSuspect {
+    pub id: String,
+    pub rare: String,
+    pub common: String,
+    pub rare_count: u64,
+    pub common_count: u64,
+    /// `ד/ר`, where the letters are a pair that look alike in print.
+    pub confusion: Option<String>,
+    /// What the scanner did — `letter`, `added`, `dropped`, `swapped`.
+    pub how: &'static str,
+    /// The page's segment id, for the place the candidate sits in.
+    pub at: String,
+    /// The word's index in the page's reading, where its ink is; absent when
+    /// the word is no longer on the page.
+    pub word: Option<usize>,
+    /// What the correction box would open with; absent when the printed word
+    /// cannot take a suggestion (it carries nikud, or is gone).
+    pub suggestion: Option<String>,
+    /// `None` while it waits, `fixed` or `dismissed` once the reader said.
+    pub decided: Option<&'static str>,
+    /// Whether the words around it agree with the proposal; `None` when the
+    /// batch job did not look.
+    pub context: Option<bool>,
+}
+
 /// Where on the page a candidate's word is, and what to put in the box.
 ///
 /// Two kinds of place, because there are two kinds of sefer. A sefer whose

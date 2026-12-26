@@ -13,9 +13,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::shelf::{Shelf, ShelfError};
+use girsa_fix::suspect::{Decision, Queue};
+
+use crate::shelf::{Open, Shelf, ShelfError};
 use crate::trouble::{refuse, Code};
-use crate::view::{ProofBook, ProofPage};
+use crate::view::{PageSuspect, ProofBook, ProofPage};
 
 /// Sefer slug → page number → level (1 checked, 2 read against the image).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +234,74 @@ pub fn set_level(
     self::page(levels, slug, page, pages)
 }
 
+/// The suspicious words the OCR queue placed on one page of a scan (I2's
+/// data).
+///
+/// The proof pane is per page: it needs the candidates whose word is on the
+/// page in front of the reader, where on the page each word sits, and what the
+/// reader has already said about it — never the whole 28,000-row queue. A
+/// candidate with no place on this page is not here; one whose word the page no
+/// longer has keeps its row with `word: None`, because *the page changed under
+/// this candidate* is a fact the pane should be able to show.
+#[must_use]
+pub fn suspects_on_page(
+    queue: &Queue,
+    sefer: &Open,
+    read: Option<&girsa_scan::Read>,
+    slug: &str,
+    page: u32,
+) -> Vec<PageSuspect> {
+    let mut found: Vec<(u64, PageSuspect)> = Vec::new();
+    for suspect in queue.entries() {
+        let at = suspect.places.iter().find(|place| {
+            place.work() == slug && crate::scanning::page_of_id(sefer, place) == Some(page as usize)
+        });
+        let Some(at) = at else { continue };
+        let (word, suggestion) = match read {
+            Some(read) => {
+                let word = crate::scanning::where_word_on_page(read, &suspect.rare);
+                let printed = word
+                    .and_then(|at| read.words.get(at))
+                    .map_or_else(String::new, |on_page| on_page.text.clone());
+                (word, word.and_then(|_| suspect.suggestion(&printed)))
+            }
+            None => (None, None),
+        };
+        let decided = match suspect.decided {
+            Some(Decision::Dismissed) => Some("dismissed"),
+            Some(Decision::Fixed) => Some("fixed"),
+            None => None,
+        };
+        found.push((
+            suspect.page_score(),
+            PageSuspect {
+                id: suspect.id.clone(),
+                rare: suspect.rare.clone(),
+                common: suspect.common.clone(),
+                rare_count: suspect.rare_count,
+                common_count: suspect.common_count,
+                confusion: suspect.confusion.clone(),
+                how: suspect.how.as_str(),
+                at: at.to_string(),
+                word,
+                suggestion,
+                decided,
+                context: suspect.context,
+            },
+        ));
+    }
+    // Waiting first, then the page's own ranking: a cleared row is history, and
+    // the next word to look at should not be under it.
+    found.sort_by(|(a_score, a), (b_score, b)| {
+        a.decided
+            .is_some()
+            .cmp(&b.decided.is_some())
+            .then_with(|| b_score.cmp(a_score))
+            .then_with(|| a.rare.cmp(&b.rare))
+    });
+    found.into_iter().map(|(_, row)| row).collect()
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -386,6 +456,80 @@ mod tests {
         let mut out = Vec::new();
         doc.save_to(&mut out).expect("the pdf writes");
         out
+    }
+
+    #[test]
+    fn the_suspects_of_one_page_are_the_queue_rows_placed_there() {
+        use girsa_fix::suspect::{Edit, Queue, Suspect};
+
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-proof-{}-{}",
+            std::process::id(),
+            "page-suspects"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        std::fs::create_dir_all(&personal).expect("a personal root");
+        let mut shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+        let pdf = personal.join("scan.pdf");
+        std::fs::write(&pdf, two_blank_pages()).expect("a pdf");
+        let slug = shelf.add_mine(&pdf, Some("סרוק")).expect("a scan is added");
+        let sefer = shelf.read(&slug).expect("the scan opens");
+        let first = crate::scanning::page_id(&sefer, 1).expect("a first page");
+        let second = crate::scanning::page_id(&sefer, 2).expect("a second page");
+
+        let mut waiting = Suspect::new("טטע", "טעות", 2, 1_000, Edit::Letter);
+        waiting.places = vec![first.clone()];
+        let mut settled = Suspect::new("בבב", "בבה", 1, 900, Edit::Letter);
+        settled.places = vec![first.clone()];
+        let mut other_page = Suspect::new("כככ", "ככה", 1, 800, Edit::Letter);
+        other_page.places = vec![second];
+        let mut other_work = Suspect::new("אאא", "אבא", 1, 700, Edit::Letter);
+        other_work.places = vec!["girsa:bavli/berakhot#1".parse().expect("an id")];
+        let (mut queue, _) = Queue::open(&personal);
+        queue
+            .refresh(vec![settled, waiting, other_page, other_work])
+            .expect("the queue takes them");
+        let settled_id = queue
+            .entries()
+            .find(|suspect| suspect.rare == "בבב")
+            .map(|suspect| suspect.id.clone())
+            .expect("the row is in the queue");
+        queue
+            .decide(&settled_id, Decision::Dismissed)
+            .expect("it is dismissed");
+
+        let read = girsa_scan::Read::new(
+            1,
+            girsa_scan::Reader::Embedded,
+            vec![girsa_scan::Word {
+                text: "טטע".to_string(),
+                at: girsa_scan::Area::new(0.0, 0.0, 10.0, 10.0),
+                confidence: 1.0,
+            }],
+        );
+        let rows = suspects_on_page(&queue, &sefer, Some(&read), &slug, 1);
+        assert_eq!(rows.len(), 2, "only the page's own candidates");
+        let pending = rows
+            .iter()
+            .find(|row| row.rare == "טטע")
+            .expect("the waiting row is first");
+        assert_eq!(pending.decided, None);
+        assert_eq!(pending.word, Some(0));
+        assert_eq!(pending.suggestion.as_deref(), Some("טעות"));
+        assert_eq!(pending.at, first.to_string());
+        assert_eq!(
+            rows[1].decided,
+            Some("dismissed"),
+            "a cleared row is kept, after the waiting ones"
+        );
+
+        // The other page has its own row, and the sefer's other work none.
+        let on_second = suspects_on_page(&queue, &sefer, None, &slug, 2);
+        assert_eq!(on_second.len(), 1);
+        assert_eq!(on_second[0].rare, "כככ");
+        assert!(on_second[0].word.is_none(), "no reading, no word position");
+        assert!(suspects_on_page(&queue, &sefer, Some(&read), &slug, 0).is_empty());
     }
 
     #[test]
