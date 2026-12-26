@@ -2223,6 +2223,56 @@ const WORDS = {
     "one line per anchor: page=daf. `43=-` says that from here these are not the sefer's pages — plates, an index",
   ] as Both,
   scanOfWhichHint: ["צילום של… (bavli/berakhot)", "a photograph of… (bavli/berakhot)"] as Both,
+  apparatusDoor: ["נוסחים", "Variants"] as Both,
+  apparatusTitle: ["נוסחים, עדים ותרגומים", "Variants, witnesses and translations"] as Both,
+  apparatusWhy: [
+    "שינויי נוסח, כתבי יד ודפוסים ותרגומים — לצד המקום שאתה עומד בו",
+    "textual variants, witnesses and translations beside the place you are standing on",
+  ] as Both,
+  apparatusVariants: ["שינויי נוסח", "Variants"] as Both,
+  apparatusVariantsWhy: [
+    "קריאות חלופיות עם העדים שקוראים כך — אינן מוחלפות בטקסט",
+    "candidate readings with the witnesses that read them — never applied to the text",
+  ] as Both,
+  apparatusNotes: ["הערות", "Notes"] as Both,
+  apparatusNotesWhy: ["ההערות שלך על המקום הזה", "your own notes on this place"] as Both,
+  apparatusWitnesses: ["כתבי יד ודפוסים", "Witnesses"] as Both,
+  apparatusWitnessesWhy: ["מה שהדף הזה נראה בעד אחד", "what this daf looks like in one witness"] as Both,
+  apparatusTranslations: ["תרגומים", "Translations"] as Both,
+  apparatusTranslationsWhy: [
+    "תרגומים לפי שפה, זה לצד זה או מוסתרים",
+    "translations by language, side by side or hidden",
+  ] as Both,
+  apparatusNoVariants: ["אין כאן שינויי נוסח", "no textual variants here"] as Both,
+  apparatusNoNotes: ["אין כאן הערות", "no notes here"] as Both,
+  apparatusNoWitnesses: ["אין כאן עדים", "no witnesses here"] as Both,
+  apparatusNoTranslations: ["אין כאן תרגומים", "no translations here"] as Both,
+  apparatusStale: ["נשמט — המילים אינן בטקסט הזה", "stale — its words are not in this text"] as Both,
+  apparatusMoved: ["המילים זזו", "its words moved"] as Both,
+  apparatusWitnessesUnheld: ["עדים שאינם במרשם", "witnesses not in the register"] as Both,
+  apparatusWitnessesNotChecked: [
+    "שמות העדים לא נבדקו — אין מרשם עדים",
+    "witness names were not checked — no witness register",
+  ] as Both,
+  apparatusNoFile: ["אין מרשם", "no register"] as Both,
+  apparatusUnread: ["המרשם אינו נקרא: {why}", "the register will not read: {why}"] as Both,
+  apparatusReadIn: ["מהדורה {edition}", "edition {edition}"] as Both,
+  apparatusWitnessesSilent: ["העד הזה אינו אומר כאן דבר", "this witness says nothing here"] as Both,
+  apparatusWitnessesChoose: ["בחר עד", "choose a witness"] as Both,
+  apparatusWitnessUnits: ["יחידות: {count}", "units: {count}"] as Both,
+  apparatusSideBySide: ["תרגומים צד בצד", "translations side by side"] as Both,
+  apparatusAddLanguage: ["הוסף לצד", "add beside"] as Both,
+  apparatusRemoveLanguage: ["הסר", "remove"] as Both,
+  apparatusHideLanguage: ["הסתר", "hide"] as Both,
+  apparatusUnhideLanguage: ["הצג", "show"] as Both,
+  apparatusHidden: ["מוסתר", "hidden"] as Both,
+  apparatusBesideOff: ["צד לצד כבוי", "side by side is off"] as Both,
+  apparatusSilent: ["שקטה כאן", "silent here"] as Both,
+  apparatusUnknownLanguage: ["שפה שאין במרשם", "a language the register does not name"] as Both,
+  apparatusNoLanguage: ["אין שפות במרשם התרגומים", "the translations register names no languages"] as Both,
+  apparatusTranslator: ["מתרגם: {who}", "translator: {who}"] as Both,
+  apparatusWitnessKindManuscript: ["כתב יד", "manuscript"] as Both,
+  apparatusWitnessKindPrinting: ["דפוס", "printing"] as Both,
 } as const;
 
 /** Every string the window can say. */
@@ -2521,4 +2571,5 @@ export function fillIn(
 /** Every key, for the guard that checks neither column has a hole in it. */
 export function everyWord(): Word[] {
   return Object.keys(WORDS) as Word[];
+
 }

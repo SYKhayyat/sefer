@@ -2788,3 +2788,205 @@ fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
             .refused("the language change was reported as saved as well");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
 }
+
+// The three lanes beside a daf (#50), driven through the shell's commands.
+//
+// The data types and the engine answers have their own tests. This one pins the
+// wiring: every lane command reaches the shelf and the reader's language
+// settings, and a language added, hidden and removed moves the beside rows with
+// it.
+#[test]
+fn the_three_lanes_beside_a_daf_reach_the_window_and_keep_their_settings() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("apparatus", false);
+    let shared = app.state::<Shared>().clone();
+    let fixture = girsa_fixture::indexed();
+    let root = fixture.root().to_path_buf();
+    let slug = "mishnah-berakhot".to_string();
+
+    // A real place and its words from the fixture shelf.
+    let (at, text) = {
+        let state = shared.lock().expect("unpoisoned");
+        let held = state.shelf_handle().expect("a fixture shelf");
+        let shelf = held.read().expect("the fixture shelf reads");
+        let open = shelf
+            .read(&slug)
+            .expect("the fixture Mishnah Berakhot opens");
+        let segment = open.segments.first().expect("a first segment");
+        (segment.id.to_string(), segment.text.clone())
+    };
+    let was: String = text.chars().take(4).collect();
+    assert!(!was.is_empty(), "the fixture segment has words");
+
+    let write = |name: &str, value: serde_json::Value| {
+        std::fs::write(
+            root.join(name),
+            serde_json::to_string(&value).expect("json"),
+        )
+        .expect("a registry is written");
+    };
+    write(
+        "witnesses.json",
+        serde_json::json!({
+            "version": "fake-witnesses-1",
+            "source": "a fake witness register, for tests",
+            "witnesses": [{
+                "id": "fake-witness-a",
+                "he_title": "עדות בדויה א",
+                "kind": "manuscript",
+                "units": [{ "at": at, "text": "FAKE-WITNESS-TEXT" }]
+            }]
+        }),
+    );
+    write(
+        "variants.json",
+        serde_json::json!({
+            "version": "fake-variants-1",
+            "source": "a fake variant sheet, for tests",
+            "rows": [{
+                "id": "fake-variant-1",
+                "at": at,
+                "from_char": 0,
+                "to_char": was.chars().count(),
+                "was": was,
+                "reads": "FAKE-READING-A",
+                "witnesses": ["fake-witness-a"],
+                "source": "the fake sheet's first row"
+            }]
+        }),
+    );
+    write(
+        "translations.json",
+        serde_json::json!({
+            "version": "fake-translations-1",
+            "source": "a fake translation register, for tests",
+            "languages": [
+                { "code": "en", "name": "English" },
+                { "code": "arc", "name": "Aramaic" }
+            ],
+            "translations": [{
+                "id": "fake-translation-en",
+                "language": "en",
+                "he_title": "תרגום בדוי",
+                "units": [{ "at": at, "text": "FAKE-TRANSLATION-TEXT" }]
+            }]
+        }),
+    );
+
+    let lanes = crate::commands::apparatus::lanes_at(shared.clone(), slug.clone(), at.clone())
+        .expect("the two text lanes answer");
+    match lanes.variants {
+        girsa_app::lanes::VariantLane::Read { landed, stale, .. } => {
+            assert_eq!(landed.len(), 1, "the variant lands on the fixture words");
+            assert!(landed[0].variant.reads.contains("FAKE-READING"));
+            assert!(stale.is_empty());
+        }
+        other => panic!("the variant lane was not read: {other:?}"),
+    }
+    assert!(
+        lanes.notes.is_empty(),
+        "there are no notes on the fixture place"
+    );
+
+    let classes = crate::commands::apparatus::witnesses_on(shared.clone(), slug.clone())
+        .expect("the witness classes answer");
+    match classes {
+        girsa_app::lanes::Loaded::Read { held, .. } => {
+            assert_eq!(held.len(), 1);
+            assert_eq!(held[0].class, "fake-witness-a");
+        }
+        other => panic!("the witness register was not read: {other:?}"),
+    }
+
+    let reading = crate::commands::apparatus::in_witness(
+        shared.clone(),
+        slug.clone(),
+        "fake-witness-a".to_string(),
+        at.clone(),
+    )
+    .expect("a witness reads at a place");
+    match reading {
+        girsa_app::lanes::Loaded::Read { held, .. } => match held {
+            girsa_corpus::witness::Answer::Told { seen, .. } => {
+                assert_eq!(seen.len(), 1);
+                assert_eq!(seen[0].text, "FAKE-WITNESS-TEXT");
+            }
+            other => panic!("the witness did not speak here: {other:?}"),
+        },
+        other => panic!("the witness register was not read: {other:?}"),
+    }
+
+    let translations = crate::commands::apparatus::translations_on(shared.clone(), slug.clone())
+        .expect("the translation classes answer");
+    match translations {
+        girsa_app::lanes::Loaded::Read { held, .. } => {
+            assert_eq!(held.len(), 1);
+            assert_eq!(held[0].language, "en");
+        }
+        other => panic!("the translation register was not read: {other:?}"),
+    }
+
+    let choices = crate::commands::apparatus::language_choices(shared.clone())
+        .expect("the language choices answer");
+    match choices {
+        girsa_app::lanes::Loaded::Read { held, .. } => {
+            assert_eq!(held.len(), 2);
+            assert!(held.iter().all(|choice| !choice.chosen));
+        }
+        other => panic!("the language choices were not read: {other:?}"),
+    }
+
+    assert!(
+        !crate::commands::apparatus::translation_languages(shared.clone())
+            .expect("translation settings answer")
+            .side_by_side,
+        "side by side starts off"
+    );
+    assert!(
+        crate::commands::apparatus::set_side_by_side(shared.clone(), true)
+            .expect("side by side turns on")
+            .side_by_side
+    );
+    assert_eq!(
+        crate::commands::apparatus::add_language(shared.clone(), "en".to_string())
+            .expect("English can be added")
+            .chosen,
+        vec!["en".to_string()]
+    );
+
+    let beside = crate::commands::apparatus::beside(shared.clone(), slug.clone(), at.clone())
+        .expect("beside answers");
+    match beside {
+        girsa_app::lanes::Loaded::Read { held, .. } => match &held[0] {
+            girsa_app::lanes::LanguageRow::Told { said, .. } => {
+                assert_eq!(said[0].text, "FAKE-TRANSLATION-TEXT");
+            }
+            other => panic!("English was not told at the place: {other:?}"),
+        },
+        other => panic!("the translation register was not read: {other:?}"),
+    }
+
+    assert_eq!(
+        crate::commands::apparatus::hide_language(shared.clone(), "en".to_string())
+            .expect("English can be hidden")
+            .hidden,
+        vec!["en".to_string()]
+    );
+    assert!(
+        crate::commands::apparatus::unhide_language(shared.clone(), "en".to_string())
+            .expect("English can be brought back")
+            .hidden
+            .is_empty()
+    );
+    assert!(
+        crate::commands::apparatus::remove_language(shared.clone(), "en".to_string())
+            .expect("English can be removed")
+            .chosen
+            .is_empty()
+    );
+
+    for name in ["witnesses.json", "variants.json", "translations.json"] {
+        let _ = std::fs::remove_file(root.join(name));
+    }
+}

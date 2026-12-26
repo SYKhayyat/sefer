@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -29,6 +29,18 @@ export interface ServiceDef {
 }
 
 export const SERVICES: readonly ServiceDef[] = [
+  { name: "lanes_at", family: "apparatus", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "at", key: "at", optional: false, rust: "String" }] },
+  { name: "witnesses_on", family: "apparatus", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
+  { name: "in_witness", family: "apparatus", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "witness", key: "witness", optional: false, rust: "String" }, { name: "at", key: "at", optional: false, rust: "String" }] },
+  { name: "translations_on", family: "apparatus", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
+  { name: "language_choices", family: "apparatus", params: [] },
+  { name: "translation_languages", family: "apparatus", params: [] },
+  { name: "set_side_by_side", family: "apparatus", params: [{ name: "on", key: "on", optional: false, rust: "bool" }] },
+  { name: "add_language", family: "apparatus", params: [{ name: "code", key: "code", optional: false, rust: "String" }] },
+  { name: "remove_language", family: "apparatus", params: [{ name: "code", key: "code", optional: false, rust: "String" }] },
+  { name: "hide_language", family: "apparatus", params: [{ name: "code", key: "code", optional: false, rust: "String" }] },
+  { name: "unhide_language", family: "apparatus", params: [{ name: "code", key: "code", optional: false, rust: "String" }] },
+  { name: "beside", family: "apparatus", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "at", key: "at", optional: false, rust: "String" }] },
   { name: "buffers", family: "buffer", params: [] },
   { name: "buffer_open", family: "buffer", params: [{ name: "name", key: "name", optional: false, rust: "String" }] },
   { name: "buffer_save", family: "buffer", params: [{ name: "name", key: "name", optional: false, rust: "String" }, { name: "text", key: "text", optional: false, rust: "String" }] },
@@ -134,6 +146,42 @@ export const SERVICES: readonly ServiceDef[] = [
 
 /** One object per service: the keys the window may pass, typed. */
 export interface ServiceArgs {
+  "lanes_at": {
+    slug: string;
+    at: string;
+  };
+  "witnesses_on": {
+    slug: string;
+  };
+  "in_witness": {
+    slug: string;
+    witness: string;
+    at: string;
+  };
+  "translations_on": {
+    slug: string;
+  };
+  "language_choices": {};
+  "translation_languages": {};
+  "set_side_by_side": {
+    on: boolean;
+  };
+  "add_language": {
+    code: string;
+  };
+  "remove_language": {
+    code: string;
+  };
+  "hide_language": {
+    code: string;
+  };
+  "unhide_language": {
+    code: string;
+  };
+  "beside": {
+    slug: string;
+    at: string;
+  };
   "buffers": {};
   "buffer_open": {
     name: string;
@@ -525,6 +573,18 @@ export interface ServiceRequest {
  * checks both the service name and every argument key against the facts.
  */
 export const svc = {
+  lanes_at: (args: ServiceArgs["lanes_at"]): ServiceRequest => ({ name: "lanes_at", args: args as unknown as Record<string, unknown> }),
+  witnesses_on: (args: ServiceArgs["witnesses_on"]): ServiceRequest => ({ name: "witnesses_on", args: args as unknown as Record<string, unknown> }),
+  in_witness: (args: ServiceArgs["in_witness"]): ServiceRequest => ({ name: "in_witness", args: args as unknown as Record<string, unknown> }),
+  translations_on: (args: ServiceArgs["translations_on"]): ServiceRequest => ({ name: "translations_on", args: args as unknown as Record<string, unknown> }),
+  language_choices: (): ServiceRequest => ({ name: "language_choices", args: {} as Record<string, unknown> }),
+  translation_languages: (): ServiceRequest => ({ name: "translation_languages", args: {} as Record<string, unknown> }),
+  set_side_by_side: (args: ServiceArgs["set_side_by_side"]): ServiceRequest => ({ name: "set_side_by_side", args: args as unknown as Record<string, unknown> }),
+  add_language: (args: ServiceArgs["add_language"]): ServiceRequest => ({ name: "add_language", args: args as unknown as Record<string, unknown> }),
+  remove_language: (args: ServiceArgs["remove_language"]): ServiceRequest => ({ name: "remove_language", args: args as unknown as Record<string, unknown> }),
+  hide_language: (args: ServiceArgs["hide_language"]): ServiceRequest => ({ name: "hide_language", args: args as unknown as Record<string, unknown> }),
+  unhide_language: (args: ServiceArgs["unhide_language"]): ServiceRequest => ({ name: "unhide_language", args: args as unknown as Record<string, unknown> }),
+  beside: (args: ServiceArgs["beside"]): ServiceRequest => ({ name: "beside", args: args as unknown as Record<string, unknown> }),
   buffers: (): ServiceRequest => ({ name: "buffers", args: {} as Record<string, unknown> }),
   buffer_open: (args: ServiceArgs["buffer_open"]): ServiceRequest => ({ name: "buffer_open", args: args as unknown as Record<string, unknown> }),
   buffer_save: (args: ServiceArgs["buffer_save"]): ServiceRequest => ({ name: "buffer_save", args: args as unknown as Record<string, unknown> }),
