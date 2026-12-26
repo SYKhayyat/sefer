@@ -118,7 +118,7 @@ enum Reading {
 /// Resolve a citation, completing a partial one against where the reader is.
 #[must_use]
 pub fn resolve_in_context(lexicon: &Lexicon, citation: &str, context: &Context) -> Resolution {
-    resolve_reading(lexicon, citation, context, Reading::Labelled)
+    resolve_reading(lexicon, citation, context, Reading::Labelled, &[])
 }
 
 /// The same citation, read as though every level word were part of a name.
@@ -140,7 +140,30 @@ pub fn resolve_in_context(lexicon: &Lexicon, citation: &str, context: &Context) 
 /// uses, and **is** the title of one of its sections.
 #[must_use]
 pub fn resolve_labels_as_names(lexicon: &Lexicon, citation: &str, context: &Context) -> Resolution {
-    resolve_reading(lexicon, citation, context, Reading::Named)
+    resolve_reading(lexicon, citation, context, Reading::Named, &[])
+}
+
+/// The same citation, with the section titles of the work's schema known.
+///
+/// **A second opinion for a caller that has the schema**, like
+/// [`resolve_labels_as_names`], and for the same reason.
+///
+/// The whitespace grammar cannot tell a named level that holds a numeral from
+/// a named level followed by a numbered one: `Part 2:12:1` and
+/// `Exodus 27:20:1` are the same shape of tokens, and the first is three
+/// levels while the second is four. Only the schema knows which titles its
+/// sections have. A caller that has read it passes them here, and a run of
+/// tokens that spells one of those titles is kept as a single named level.
+///
+/// Without the names the reading is exactly what [`resolve_in_context`] gives.
+#[must_use]
+pub fn resolve_with_section_names(
+    lexicon: &Lexicon,
+    citation: &str,
+    context: &Context,
+    sections: &[String],
+) -> Resolution {
+    resolve_reading(lexicon, citation, context, Reading::Labelled, sections)
 }
 
 fn resolve_reading(
@@ -148,6 +171,7 @@ fn resolve_reading(
     citation: &str,
     context: &Context,
     reading: Reading,
+    known: &[String],
 ) -> Resolution {
     // A citation quoted or bracketed in prose arrives with its wrappers on.
     let citation = trim_token_punctuation(citation.trim());
@@ -180,7 +204,7 @@ fn resolve_reading(
         let span = if rest.trim().is_empty() {
             None
         } else {
-            match parse_span(&rest, reading) {
+            match parse_span(&rest, reading, known) {
                 Some(s) => Some(s),
                 // Text after the title that is not an address. Falling back to
                 // a ref for the whole sefer would silently drop it and open the
@@ -223,7 +247,7 @@ fn resolve_reading(
     // No title at all. If the reader is standing in a sefer, a bare address is
     // a citation into it — "see se'if 5".
     if let (Some(work), Some(here)) = (&context.work, &context.address) {
-        if let Some((from, to)) = parse_span(citation, reading) {
+        if let Some((from, to)) = parse_span(citation, reading, known) {
             return Resolution::Exact(match to {
                 // The range survives: the reader asked for a span, and dropping
                 // its end would open only the first place it names.
@@ -260,7 +284,11 @@ fn completed_in_context(partial: Address, here: &Address) -> Address {
 /// of them — Sefaria's link CSVs address whole sedras this way. A quote is a
 /// range (spec.md §4.2), so a resolver that only reads points cannot express
 /// half of what it is handed.
-fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)> {
+fn parse_span(
+    rest: &str,
+    reading: Reading,
+    known: &[String],
+) -> Option<(Address, Option<Address>)> {
     // A hyphen is a range separator *only if the side after it is addressed
     // entirely by number*. It is also an ordinary character in a section name —
     // `שער חמישי - שער ייחוד המעשה`, `כסלו-טבת` — and splitting those tears a
@@ -281,8 +309,8 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
     for (at, mark) in rest.match_indices(crate::reference::RANGE_MARKS) {
         let (from, to) = rest.split_at(at);
         let (Some(from), Some(to)) = (
-            parse_address(from, reading),
-            parse_address(&to[mark.len()..], reading),
+            parse_address(from, reading, known),
+            parse_address(&to[mark.len()..], reading, known),
         ) else {
             continue;
         };
@@ -297,7 +325,7 @@ fn parse_span(rest: &str, reading: Reading) -> Option<(Address, Option<Address>)
             (from, Some(to))
         });
     }
-    Some((parse_address(rest, reading)?, None))
+    Some((parse_address(rest, reading, known)?, None))
 }
 
 /// Words that name a division rather than being part of the address.
@@ -457,8 +485,59 @@ fn is_label_word(token: &str) -> bool {
     SECTION_WORD_SET.contains(bare) || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare))
 }
 
+/// Join a run of tokens that spells one of the work's section titles into one
+/// token, so it reaches the address reader as the single named level it is.
+///
+/// `Part 2` is a real section title, and the ordinary grammar reads it as two
+/// levels: the name `Part` and the number 2. So does `Exodus 27`, which is two
+/// levels — no rule about the tokens alone can tell them apart. Only the
+/// schema knows its own section titles, so a caller that has them passes them
+/// in (see [`resolve_with_section_names`]). Longest title first, so a title
+/// is not cut short by a shorter one it begins with.
+fn join_known_names(tokens: Vec<String>, known: &[String]) -> Vec<String> {
+    if known.is_empty() || tokens.len() < 2 {
+        return tokens;
+    }
+    let names: Vec<Vec<String>> = known
+        .iter()
+        .map(|name| {
+            name.split_whitespace()
+                .map(normalize)
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .filter(|name| name.len() >= 2)
+        .collect();
+    if names.is_empty() {
+        return tokens;
+    }
+    let normalized: Vec<String> = tokens.iter().map(|token| normalize(token)).collect();
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut at = 0;
+    while at < tokens.len() {
+        let longest = names
+            .iter()
+            .filter(|name| {
+                at + name.len() <= tokens.len() && normalized[at..at + name.len()] == name[..]
+            })
+            .map(|name| name.len())
+            .max();
+        match longest {
+            Some(len) => {
+                out.push(tokens[at..at + len].join(" "));
+                at += len;
+            }
+            None => {
+                out.push(tokens[at].clone());
+                at += 1;
+            }
+        }
+    }
+    out
+}
+
 /// Read whatever address is left after the title has been taken off.
-fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
+fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Address> {
     // Otzaria writes a daf's amud after a comma with a space: `ב, א`. That is
     // one address with a space inside it, so tokenising first tore it into two
     // numbers (`2:1`) before the daf reader was ever asked. Ask it about the
@@ -482,6 +561,7 @@ fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
     }
 
     let tokens = split_tokens(rest);
+    let tokens = join_known_names(tokens, known);
     for (nth, token) in tokens.iter().enumerate() {
         let token = token.trim();
         if token.is_empty() {
@@ -1246,6 +1326,36 @@ mod tests {
             );
         }
         assert!(!r.candidates().is_empty(), "the citation still resolves");
+    }
+
+    #[test]
+    fn a_section_title_holding_a_numeral_reads_back_when_the_schema_names_it() {
+        // #110: `Part 2` is one named level, and the whitespace grammar split
+        // it into the name `Part` and the number 2. No rule about the tokens
+        // alone can tell that from `Exodus 27`, which is two levels, so the
+        // title comes from the schema the caller has read.
+        let reference: Ref = "girsa:bavli/berakhot/Part 2:12:1".parse().expect("a ref");
+        assert!(reference.is_well_formed(), "{reference} does not read back");
+        let names = vec!["Part 2".to_string()];
+        for printed in [
+            "Berakhot Part 2:12:1",
+            "ברכות Part 2 י\"ב א'",
+            "ברכות Part 2, י\"ב, א'",
+        ] {
+            let read = resolve_with_section_names(&lexicon(), printed, &Context::default(), &names);
+            assert_eq!(
+                read.exact().map(ToString::to_string),
+                Some(reference.to_string()),
+                "{printed}"
+            );
+        }
+        // Without the schema's titles the plain resolver still reads the same
+        // tokens as a name and a number — and still reads `Exodus 27` as two
+        // levels, which is the case no schema-free rule can separate.
+        assert_eq!(
+            resolved("ברכות Exodus 27:20:1"),
+            "girsa:bavli/berakhot/Exodus:27:20:1"
+        );
     }
 
     #[test]

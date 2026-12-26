@@ -52,6 +52,7 @@
     "split",
     "swap_split",
     "titles",
+    "translation_languages",
     "turn_split"
   ],
   "unwatched": []

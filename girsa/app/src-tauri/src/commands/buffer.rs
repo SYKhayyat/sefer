@@ -229,8 +229,9 @@ pub(crate) fn source_markup(
         from_char,
         to_char,
     };
-    let sent = girsa_app::send(sefer, &selection, style, pointing, shemos, None)
+    let mut sent = girsa_app::send(sefer, &selection, style, pointing, shemos, None)
         .map_err(|e| e.to_string())?;
+    crate::state::carry_quoted_sources(&mut state, &mut sent.packet, pointing, shemos);
     Ok(girsa_ksav::to_ksav(
         &sent.packet,
         girsa_ksav::CitationPlacement::Mekor,

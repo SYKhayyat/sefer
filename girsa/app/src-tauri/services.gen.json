@@ -1,6 +1,146 @@
 {
   "services": [
     {
+      "name": "lanes_at",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "witnesses_on",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "in_witness",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "witness",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "translations_on",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "language_choices",
+      "family": "apparatus",
+      "params": []
+    },
+    {
+      "name": "translation_languages",
+      "family": "apparatus",
+      "params": []
+    },
+    {
+      "name": "set_side_by_side",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "on",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
+      "name": "add_language",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "code",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "remove_language",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "code",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "hide_language",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "code",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "unhide_language",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "code",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "beside",
+      "family": "apparatus",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "at",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
       "name": "buffers",
       "family": "buffer",
       "params": []

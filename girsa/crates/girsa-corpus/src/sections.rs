@@ -171,6 +171,9 @@ pub struct Sections {
     /// The slug of a named section → what the schema calls it in Hebrew.
     /// `orach_chayim` → `אורח חיים`.
     titles: BTreeMap<String, String>,
+    /// The slug of a named section → the `title` the schema gives it — the
+    /// English name a citation prints (`Part 2`).
+    en_titles: BTreeMap<String, String>,
     /// The slug path of a section → the level names beneath it, outermost
     /// first. `["orach_chayim"]` → `["סימן", "סעיף"]`.
     ///
@@ -308,6 +311,13 @@ impl Sections {
                         self.titles.entry(slug.clone()).or_insert(said.to_string());
                     }
                 }
+                if let Some(said) = child.get("title").and_then(|v| v.as_str()) {
+                    if !said.is_empty() {
+                        self.en_titles
+                            .entry(slug.clone())
+                            .or_insert(said.to_string());
+                    }
+                }
                 at.iter().cloned().chain(std::iter::once(slug)).collect()
             };
             self.walk(child, &here);
@@ -322,6 +332,21 @@ impl Sections {
     #[must_use]
     pub fn titled(&self, level: &str) -> Option<&str> {
         self.titles.get(level).map(String::as_str)
+    }
+
+    /// Every title a section of this schema carries, in both languages.
+    ///
+    /// What [`girsa_ref::resolve::resolve_with_section_names`] wants: the
+    /// resolver's grammar cannot tell a section title holding a numeral
+    /// (`Part 2`) from a name followed by a number (`Exodus 27`), and this is
+    /// the list that says which runs of words are one title.
+    #[must_use]
+    pub fn section_titles(&self) -> Vec<String> {
+        self.titles
+            .values()
+            .chain(self.en_titles.values())
+            .cloned()
+            .collect()
     }
 
     /// The level names for an address, outermost first — `["סימן", "סעיף"]`.

@@ -324,8 +324,24 @@ export interface LinkedRef {
   reference: string;
 }
 
+/** One work that cites this place (#45), as the links panel draws it. */
+export interface CitingRow {
+  work: string;
+  /** The work's name in Hebrew. Both names travel so the window chooses which
+   * to print, through `names.ts` (W41). */
+  he_title: string;
+  /** The work's name in English. */
+  en_title: string;
+  /** The citing links from this work, in the panel's own order. */
+  links: LinkRow[];
+}
+
 export interface Links {
   links: LinkRow[];
+  /** The works whose units cite this place (#45) — the reverse index.
+   * Commentaries on it and claimed parallels are not citations and are left
+   * out, and so is a link the reader rejected. */
+  cited_by: CitingRow[];
   /** No companions cache, so the incoming half is missing — said, never
    * swallowed. */
   incoming_unknown: boolean;
@@ -347,6 +363,48 @@ export interface Links {
   /** The commentary pinned first for this base sefer, if any (D4). The
    * server has already ordered `links` with it first. */
   pinned: string | null;
+}
+
+/** The parallels lane on one place (#47). The same rows as a link, because a
+ * parallel is a claim of the same kind; the two flags say whether the incoming
+ * half could be read. */
+export interface Parallels {
+  parallels: LinkRow[];
+  incoming_unknown: boolean;
+  incoming_damaged: boolean;
+}
+
+/** One side of a comparison (#47), as it stands today. */
+export interface ComparedSide {
+  /** The ref that was asked for. */
+  asked: string;
+  /** Where its words are today. */
+  at: string;
+  /** Whether `asked` was an older name for the place at `at`. */
+  moved: boolean;
+  work: string;
+  title: string;
+  address: string;
+  /** Title and address, for a heading. */
+  said: string;
+  text: string;
+  /** How many characters the text is, in the reader's pointing. */
+  counting: string;
+}
+
+/** Two places the graph says are parallel, side by side (#47). */
+export interface ComparedRow {
+  left: ComparedSide;
+  right: ComparedSide;
+  /** `by-hand`, `machine-found`, … — how the claim was made. */
+  method: string;
+  confidence: number;
+  confirmed: boolean;
+  /** Whether it may be shown as a statement about the texts. */
+  curated: boolean;
+  mine: boolean;
+  /** The corpus's own label for the claim, where it had one. */
+  label: string;
 }
 
 /** A sefer written out with your corrections in it (spec.md §7.4, W22). */
@@ -1763,6 +1821,160 @@ export interface DropProgress {
   of: number;
 }
 
+// --- the three lanes beside the daf (#50) -----------------------------------
+//
+// The shapes come from `girsa_app::lanes` and the three corpus registries.
+// Nothing here applies a textual variant to the text: a variant is a candidate
+// reading with its witnesses, shown beside the base — never a correction.
+
+/** Where a row came from, which edition of it and under what terms. */
+export interface ApparatusProvenance {
+  source: string;
+  edition: string;
+  license?: string;
+}
+
+/** A registry read off a shelf: absent, unreadable, or read in an edition. */
+export type ApparatusLoaded<T> =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | { state: "read"; version: string; held: T };
+
+/** One candidate reading, with the witnesses that read it that way. */
+export interface ApparatusVariant {
+  id: string;
+  at: string;
+  from_char: number;
+  to_char: number;
+  was: string;
+  reads: string;
+  witnesses: string[];
+  provenance: ApparatusProvenance;
+}
+
+/** One variant as it lands on the words in front of the reader. */
+export interface LandedVariant {
+  variant: ApparatusVariant;
+  from_char: number;
+  to_char: number;
+  /** The offsets had to be found again by the words alone. */
+  moved: boolean;
+}
+
+export interface UnheldWitness {
+  variant: string;
+  witness: string;
+}
+
+export type WitnessesSeen =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | { state: "checked"; version: string };
+
+/** The textual-variant lane at one place, kept apart from content notes. */
+export type VariantLane =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | {
+      state: "read";
+      version: string;
+      landed: LandedVariant[];
+      stale: ApparatusVariant[];
+      unheld: UnheldWitness[];
+      checked_against: WitnessesSeen;
+    };
+
+/** One of your notes anchored at this place — the content-note lane. */
+export interface ApparatusNoteRow {
+  note: string;
+  title: string;
+  on: string[];
+}
+
+/** The two text lanes at one place of a daf, named separately. */
+export interface ApparatusLanes {
+  variants: VariantLane;
+  notes: ApparatusNoteRow[];
+}
+
+/** A manuscript or printing: a class over anchored units, not a sefer. */
+export interface WitnessClass {
+  class: string;
+  name: string;
+  en_name?: string;
+  kind: "manuscript" | "printing";
+  shelfmark?: string;
+  units: number;
+}
+
+export interface WitnessSeen {
+  witness: string;
+  name: string;
+  kind: "manuscript" | "printing";
+  at: string;
+  anchor: string;
+  text: string;
+  provenance: ApparatusProvenance;
+}
+
+export type WitnessAnswer =
+  | { state: "no_such_witness" }
+  | { state: "silent"; witness: string; name: string }
+  | {
+      state: "told";
+      witness: string;
+      name: string;
+      kind: "manuscript" | "printing";
+      seen: WitnessSeen[];
+    };
+
+/** A translation as a companion class on one sefer. */
+export interface TranslationClass {
+  id: string;
+  name: string;
+  en_name?: string;
+  language: string;
+  language_name: string;
+  translator?: string;
+  units: number;
+}
+
+/** One translation's words at one place, with its provenance. */
+export interface TranslationSaid {
+  translation: string;
+  title: string;
+  language: string;
+  language_name: string;
+  translator?: string;
+  at: string;
+  anchor: string;
+  text: string;
+  provenance: ApparatusProvenance;
+}
+
+/** One language the translations register names, with the reader's choices. */
+export interface LanguageChoice {
+  code: string;
+  name: string;
+  chosen: boolean;
+  hidden: boolean;
+}
+
+/** The reader's translation settings, in `personal/languages.json`. */
+export interface TranslationSettings {
+  side_by_side: boolean;
+  chosen: string[];
+  hidden: string[];
+}
+
+/** What one chosen language says, or why it says nothing, at this place. */
+export type TranslationRow =
+  | { state: "hidden"; language: string }
+  | { state: "beside_off"; language: string }
+  | { state: "unknown"; language: string }
+  | { state: "silent"; language: string; language_name: string }
+  | { state: "told"; language: string; language_name: string; said: TranslationSaid[] };
+
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
 let invoke: Invoke | null = null;
@@ -2358,6 +2570,11 @@ export const api = {
       fromChar: span ? span[0] : null,
       toChar: span ? span[1] : null,
     }),
+  /** The parallels lane on one place (#47). */
+  parallels: (at: string) => call<Parallels>("parallels", { at }),
+  /** Two refs side by side, or the refusal in its own sentence (#47). */
+  compare: (left: string, right: string) =>
+    call<ComparedRow>("compare", { left, right }),
   linkPin: (edge: string, at: string, fromChar: number, toChar: number) =>
     call<void>("link_pin", { edge, at, fromChar, toChar }),
   linkRepair: (edge: string, does: string, value?: string) =>
@@ -2388,6 +2605,36 @@ export const api = {
         alt: press.altKey ?? false,
       },
     }),
+
+  // --- the three lanes beside a daf (#50) ---------------------------------
+  //
+  // A textual variant is a candidate reading and is never applied. A witness
+  // and a translation are classes over anchored units, and a language's
+  // side-by-side and hidden state is the reader's own setting.
+  lanesAt: (slug: string, at: string) =>
+    call<ApparatusLanes>(svc.lanes_at({ slug, at })),
+  witnessesOn: (slug: string) =>
+    call<ApparatusLoaded<WitnessClass[]>>(svc.witnesses_on({ slug })),
+  inWitness: (slug: string, witness: string, at: string) =>
+    call<ApparatusLoaded<WitnessAnswer>>(svc.in_witness({ slug, witness, at })),
+  translationsOn: (slug: string) =>
+    call<ApparatusLoaded<TranslationClass[]>>(svc.translations_on({ slug })),
+  languageChoices: () =>
+    call<ApparatusLoaded<LanguageChoice[]>>(svc.language_choices()),
+  translationLanguages: () =>
+    call<TranslationSettings>(svc.translation_languages()),
+  setSideBySide: (on: boolean) =>
+    call<TranslationSettings>(svc.set_side_by_side({ on })),
+  addLanguage: (code: string) =>
+    call<TranslationSettings>(svc.add_language({ code })),
+  removeLanguage: (code: string) =>
+    call<TranslationSettings>(svc.remove_language({ code })),
+  hideLanguage: (code: string) =>
+    call<TranslationSettings>(svc.hide_language({ code })),
+  unhideLanguage: (code: string) =>
+    call<TranslationSettings>(svc.unhide_language({ code })),
+  beside: (slug: string, at: string) =>
+    call<ApparatusLoaded<TranslationRow[]>>(svc.beside({ slug, at })),
 
   // --- your own layer (spec.md §11, W27) ----------------------------------
   //
@@ -3187,12 +3434,20 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "links":
       return {
         links: [],
+        cited_by: [],
         incoming_unknown: false,
         incoming_damaged: false,
         types: [],
         lenses: [],
         lens: null,
       } as T;
+    // A browser holds neither the link graph nor the redirect table, so it has
+    // no claim to show and no comparison to open. The empty lane is the true
+    // answer; the comparison refuses in the same words the engine uses.
+    case "parallels":
+      return { parallels: [], incoming_unknown: false, incoming_damaged: false } as T;
+    case "compare":
+      throw new Error("nothing in the graph joins the two places");
     // The chain needs the link graph and the catalogue, both of which are the
     // shell's roots. An empty walk rather than a thrown error: the panel then
     // draws its own *nothing this walk could follow*, which is a true sentence

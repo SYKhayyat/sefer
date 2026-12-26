@@ -78,6 +78,17 @@ const WORDS = {
   noBack: ["אין לאן לחזור", "nowhere to go back to"] as Both,
   pageMenu: ["פעולות על העמוד", "Page actions"] as Both,
   menuCopy: ["העתק ציטוט", "Copy citation"] as Both,
+  menuParallel: ["קפוץ למקביל", "Jump to parallel"] as Both,
+  menuParallelWhy: [
+    "לך למקום הראשון שהגרף אומר שהוא מקביל לזה",
+    "go to the first place the graph says is parallel to this one",
+  ] as Both,
+  menuCompare: ["השוואה עם מקביל", "Compare with a parallel"] as Both,
+  menuCompareWhy: [
+    "פתח את המקום הזה ואת הראשון שמקביל לו זה מול זה",
+    "open this place and its first parallel side by side",
+  ] as Both,
+  noParallel: ["לא נמצא מקביל למקום הזה", "no parallel is offered on this place"] as Both,
   menuCopyWhy: ["העתק את הקטע עם מראה המקום", "copy the passage with its citation"] as Both,
   menuNote: ["הוסף הערה", "Add a note"] as Both,
   menuNoteWhy: ["כתוב הערה על המקום שאתה עומד בו", "write a note on the place you are standing on"] as Both,
@@ -1241,6 +1252,39 @@ const WORDS = {
     "nothing joins these two seforim, so the two columns keep the same place in each — not the same line",
   ] as Both,
 
+  // --- the parallels lane and the compare desk (#47) -----------------------
+  compareTitle: ["השוואה", "Compare"] as Both,
+  compareAbout: [
+    "שני מקומות שהגרף אומר שהם מקבילים, זה מול זה. כל צד נשאר במקומו שלו — המקביל אינו אומר שגם השורות שאחריו הולכות יחד.",
+    "two places the graph says are parallel, side by side. Each side stays where it is — a parallel says nothing about the lines after it.",
+  ] as Both,
+  compareLeft: ["צד אחד (ספר/מקום)", "one side (sefer/place)"] as Both,
+  compareRight: ["הצד השני", "the other side"] as Both,
+  compareGo: ["השווה", "Compare"] as Both,
+  compareGoWhy: ["פתח את שני המקומות זה מול זה", "put the two places side by side"] as Both,
+  compareLane: ["מקבילים", "Parallels"] as Both,
+  compareLaneEmpty: ["אין מקבילים למקום הזה", "nothing is claimed parallel to this place"] as Both,
+  compareLaneReading: ["מחפש מקבילים…", "looking for parallels…"] as Both,
+  compareOpenOne: ["פתח", "Open"] as Both,
+  compareOpenOneWhy: ["לך למקום המקביל", "go to the parallel place"] as Both,
+  compareCompareOne: ["השווה", "Compare"] as Both,
+  compareCompareOneWhy: [
+    "הצג את שני המקומות זה מול זה",
+    "show the two places side by side",
+  ] as Both,
+  compareMoved: ["המקום זז מאז", "moved since it was named"] as Both,
+  compareMachineFound: ["נמצא על ידי אלגוריתם", "found by algorithm"] as Both,
+  compareNotCurated: ["לא אושר על ידי אדם", "not confirmed by a person"] as Both,
+  compareSeed: ["מן המאגר", "from the corpus"] as Both,
+  compareHand: ["נמשך ביד", "drawn by hand"] as Both,
+  compareError: ["לא נפתחה השוואה", "the comparison did not open"] as Both,
+  compareRefsFirst: ["צריך שני מקומות להשוואה", "a comparison needs two places"] as Both,
+  linksCompare: ["השווה", "Compare"] as Both,
+  linksCompareWhy: [
+    "הצג את השורה הזאת ואת המקום הזה זה מול זה",
+    "show this row and this place side by side",
+  ] as Both,
+
   // --- the links panel -----------------------------------------------------
   linksTitle: ["קישורים", "Links"] as Both,
   // What the panel answers, on the screen rather than on a tooltip. The reader,
@@ -1389,6 +1433,11 @@ const WORDS = {
     "none of your documents cite this place",
   ] as Both,
   linksWhoCitesAway: ["(לא נמצא בדיסק)", "(file not on disk)"] as Both,
+  linksCitedByOpen: ["מפרשים שמביאים אותו", "commentaries that cite this"] as Both,
+  linksCitedByNone: [
+    "אין בספרייה יצירה שמביאה את המקום הזה",
+    "no work on the shelf cites this place",
+  ] as Both,
   yoursLinkify: ["מראי מקומות בדבריך", "references in your text"] as Both,
   yoursNoRefs: [
     "לא נמצאו מראי מקומות בדבריך",
@@ -2419,6 +2468,56 @@ const WORDS = {
   pluginsRating: ["דירוג {average} ({count})", "Rated {average} ({count})"] as Both,
   pluginsNeeds: ["דורש גירסה {version} ומעלה", "Needs Girsa {version} or newer"] as Both,
   pluginsShellOnly: ["תוספים זמינים רק במעטפת", "Plugins are available in the shell only"] as Both,
+  apparatusDoor: ["נוסחים", "Variants"] as Both,
+  apparatusTitle: ["נוסחים, עדים ותרגומים", "Variants, witnesses and translations"] as Both,
+  apparatusWhy: [
+    "שינויי נוסח, כתבי יד ודפוסים ותרגומים — לצד המקום שאתה עומד בו",
+    "textual variants, witnesses and translations beside the place you are standing on",
+  ] as Both,
+  apparatusVariants: ["שינויי נוסח", "Variants"] as Both,
+  apparatusVariantsWhy: [
+    "קריאות חלופיות עם העדים שקוראים כך — אינן מוחלפות בטקסט",
+    "candidate readings with the witnesses that read them — never applied to the text",
+  ] as Both,
+  apparatusNotes: ["הערות", "Notes"] as Both,
+  apparatusNotesWhy: ["ההערות שלך על המקום הזה", "your own notes on this place"] as Both,
+  apparatusWitnesses: ["כתבי יד ודפוסים", "Witnesses"] as Both,
+  apparatusWitnessesWhy: ["מה שהדף הזה נראה בעד אחד", "what this daf looks like in one witness"] as Both,
+  apparatusTranslations: ["תרגומים", "Translations"] as Both,
+  apparatusTranslationsWhy: [
+    "תרגומים לפי שפה, זה לצד זה או מוסתרים",
+    "translations by language, side by side or hidden",
+  ] as Both,
+  apparatusNoVariants: ["אין כאן שינויי נוסח", "no textual variants here"] as Both,
+  apparatusNoNotes: ["אין כאן הערות", "no notes here"] as Both,
+  apparatusNoWitnesses: ["אין כאן עדים", "no witnesses here"] as Both,
+  apparatusNoTranslations: ["אין כאן תרגומים", "no translations here"] as Both,
+  apparatusStale: ["נשמט — המילים אינן בטקסט הזה", "stale — its words are not in this text"] as Both,
+  apparatusMoved: ["המילים זזו", "its words moved"] as Both,
+  apparatusWitnessesUnheld: ["עדים שאינם במרשם", "witnesses not in the register"] as Both,
+  apparatusWitnessesNotChecked: [
+    "שמות העדים לא נבדקו — אין מרשם עדים",
+    "witness names were not checked — no witness register",
+  ] as Both,
+  apparatusNoFile: ["אין מרשם", "no register"] as Both,
+  apparatusUnread: ["המרשם אינו נקרא: {why}", "the register will not read: {why}"] as Both,
+  apparatusReadIn: ["מהדורה {edition}", "edition {edition}"] as Both,
+  apparatusWitnessesSilent: ["העד הזה אינו אומר כאן דבר", "this witness says nothing here"] as Both,
+  apparatusWitnessesChoose: ["בחר עד", "choose a witness"] as Both,
+  apparatusWitnessUnits: ["יחידות: {count}", "units: {count}"] as Both,
+  apparatusSideBySide: ["תרגומים צד בצד", "translations side by side"] as Both,
+  apparatusAddLanguage: ["הוסף לצד", "add beside"] as Both,
+  apparatusRemoveLanguage: ["הסר", "remove"] as Both,
+  apparatusHideLanguage: ["הסתר", "hide"] as Both,
+  apparatusUnhideLanguage: ["הצג", "show"] as Both,
+  apparatusHidden: ["מוסתר", "hidden"] as Both,
+  apparatusBesideOff: ["צד לצד כבוי", "side by side is off"] as Both,
+  apparatusSilent: ["שקטה כאן", "silent here"] as Both,
+  apparatusUnknownLanguage: ["שפה שאין במרשם", "a language the register does not name"] as Both,
+  apparatusNoLanguage: ["אין שפות במרשם התרגומים", "the translations register names no languages"] as Both,
+  apparatusTranslator: ["מתרגם: {who}", "translator: {who}"] as Both,
+  apparatusWitnessKindManuscript: ["כתב יד", "manuscript"] as Both,
+  apparatusWitnessKindPrinting: ["דפוס", "printing"] as Both,
 } as const;
 
 /** Every string the window can say. */
@@ -2717,4 +2816,5 @@ export function fillIn(
 /** Every key, for the guard that checks neither column has a hole in it. */
 export function everyWord(): Word[] {
   return Object.keys(WORDS) as Word[];
+
 }

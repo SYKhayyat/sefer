@@ -6,7 +6,7 @@
 //! negotiable.
 
 use girsa_app::trouble::{refuse, Code};
-use girsa_app::view::{LensRow, LinkRow, Links};
+use girsa_app::view::{CitingRow, LensRow, LinkRow, Links};
 use girsa_corpus::segment::SegmentId;
 
 use crate::{hold, personal_of, Shared, State};
@@ -79,6 +79,14 @@ pub(crate) fn links(
     let language = state.session.language;
     let shelf = state.shelf()?;
     let touching = girsa_app::touching(&shelf, shelf.repairs(), &standing);
+    // The reverse index, read off the same rows before a lens or a highlight
+    // narrows what the panel shows: who cites this place does not change
+    // because the reader filtered the list beside it.
+    let citations = girsa_app::quoted::citations_in(
+        &touching.links,
+        touching.incoming_unknown,
+        touching.incoming_damaged,
+    );
     let mut links = touching.links;
 
     // The words each link is about, where anything says — and the far end's
@@ -117,6 +125,27 @@ pub(crate) fn links(
                     first_words(&state, l, pointing, shemos),
                     l.class,
                 )
+            })
+            .collect(),
+        cited_by: citations
+            .works
+            .iter()
+            .map(|work| CitingRow {
+                work: work.work.clone(),
+                he_title: work.he_title.clone(),
+                en_title: work.en_title.clone(),
+                links: work
+                    .links
+                    .iter()
+                    .map(|l| {
+                        LinkRow::of(
+                            l,
+                            language,
+                            first_words(&state, l, pointing, shemos),
+                            l.class,
+                        )
+                    })
+                    .collect(),
             })
             .collect(),
         incoming_unknown: touching.incoming_unknown,

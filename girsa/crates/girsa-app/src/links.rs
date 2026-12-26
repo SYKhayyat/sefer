@@ -135,8 +135,6 @@ pub struct Touching {
 #[must_use]
 pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
     let root = shelf.root();
-    let mut links = Vec::new();
-    let mut far = FarEnds::default();
 
     // Which rows are worth understanding. Both files are read whole either way —
     // the cost that mattered was never the disk, it was building an `Edge` out
@@ -154,6 +152,8 @@ pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
 
     // Outgoing: one file, the shard of the sefer you are reading.
     let mine = read_shard(root, at.at().work(), &wanted);
+    let mut far = FarEnds::default();
+    let mut links = Vec::new();
     for repaired in repairs.apply(mine) {
         if repaired.edge.from.names(at) {
             links.push(link(shelf, &mut far, repaired, true));
@@ -168,6 +168,58 @@ pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
             links.push(link(shelf, &mut far, repaired, false));
         }
     }
+    finish(shelf, repairs, at, links, &mut far)
+}
+
+/// The links touching each of a run of places, reading the shard once.
+///
+/// A window of a commentary asks this of every line in it, and the outgoing
+/// half of each answer is the same file. Read once per window, not once per
+/// line: the gate takes the union of every place's names and the exact test
+/// (`names`) still decides what belongs to each. The answer is in the order
+/// asked, one [`Touching`] per standing.
+///
+/// The places must all be in the same work — a window is of one sefer — and a
+/// list across two works would read the first work's shard for both. The
+/// caller that breaks that rule gets what it asked for; nothing in the window
+/// does.
+#[must_use]
+pub fn touching_each(shelf: &Shelf, repairs: &Repairs, ats: &[Standing]) -> Vec<Touching> {
+    let Some(first) = ats.first() else {
+        return Vec::new();
+    };
+    let root = shelf.root();
+    let mut wanted = store::Landing::naming(first);
+    for at in &ats[1..] {
+        wanted.also_naming(&store::Landing::naming(at));
+    }
+    for moved in repairs.moved_from() {
+        wanted.also_moved(moved);
+    }
+    let mine: Vec<Repaired> = repairs.apply(read_shard(root, first.at().work(), &wanted));
+    let mut far = FarEnds::default();
+    let mut out = Vec::with_capacity(ats.len());
+    for at in ats {
+        let mut links = Vec::new();
+        for repaired in &mine {
+            if repaired.edge.from.names(at) {
+                links.push(link(shelf, &mut far, repaired.clone(), true));
+            }
+        }
+        out.push(finish(shelf, repairs, at, links, &mut far));
+    }
+    out
+}
+
+/// The links touching one place, with the outgoing half already read.
+fn finish(
+    shelf: &Shelf,
+    repairs: &Repairs,
+    at: &Standing,
+    mut links: Vec<Link>,
+    far: &mut FarEnds,
+) -> Touching {
+    let root = shelf.root();
 
     // Incoming: the edges that land on this sefer, from the cache that holds
     // them under it.
@@ -214,6 +266,10 @@ pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
             Err(inbound::Unusable::Absent)
         );
     let onto = indexed.unwrap_or_else(|| {
+        let mut wanted = store::Landing::naming(at);
+        for moved in repairs.moved_from() {
+            wanted.also_moved(moved);
+        }
         inbound::read_landing(root, at.at().work(), &wanted).unwrap_or_default()
     });
 
@@ -221,13 +277,13 @@ pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
         if !repaired.edge.to.names(at) {
             continue;
         }
-        links.push(link(shelf, &mut far, repaired, false));
+        links.push(link(shelf, far, repaired, false));
     }
 
     // …the ones you drew, which are in no shard at all…
     for repaired in repairs.drawn_touching(at) {
         let outgoing = repaired.edge.from.names(at);
-        links.push(link(shelf, &mut far, repaired, outgoing));
+        links.push(link(shelf, far, repaired, outgoing));
     }
 
     // …and what you have written about this line (W27).
@@ -244,7 +300,7 @@ pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
         let outgoing = repaired.edge.from.names(at);
         let mut repaired = repaired;
         repaired.mine = true;
-        links.push(link(shelf, &mut far, repaired, outgoing));
+        links.push(link(shelf, far, repaired, outgoing));
     }
 
     // Commentary first, then everything else (W37).

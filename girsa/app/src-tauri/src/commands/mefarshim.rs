@@ -218,6 +218,9 @@ pub(crate) fn mefarshim_at(
     let mine = marks.on(&at, &chosen).works.len();
     let all = marks.on(&at, &marks.commentators()).works.len();
     let others = all > mine;
+    // A handle on the shelf, taken once: each commentary's quoted sources are
+    // read through it while `state.reading` borrows the state for the sefer.
+    let handle = state.shelf_handle()?;
 
     let mut said: Vec<Said> = Vec::new();
     for one in spoken {
@@ -239,7 +242,17 @@ pub(crate) fn mefarshim_at(
                 .as_ref()
                 .and_then(|to| sefer.position_of(to))
                 .map_or(first, |to| to.max(first));
-            girsa_app::view::window_in(sefer, first, last + 1, pointing, shemos, style, lexicon)
+            let shelf = handle.read().map_err(|_| State::poisoned())?;
+            girsa_app::view::window_quoting(
+                sefer,
+                &shelf,
+                first,
+                last + 1,
+                pointing,
+                shemos,
+                style,
+                lexicon,
+            )
         };
         // Named out of the shelf, in a scope of its own: `state.reading` above
         // takes `&mut state`, so a guard that spanned the loop body would be a
@@ -324,6 +337,7 @@ pub(crate) fn open_sefer(shared: tauri::State<'_, Shared>, slug: String) -> Resu
             found
         }
     };
+    let handle = state.shelf_handle()?;
     let (sefer, lexicon) = state.reading(&slug)?;
     let total = sefer.segments.len();
     // Where the reader is: where they were last time if that segment is still
@@ -339,7 +353,9 @@ pub(crate) fn open_sefer(shared: tauri::State<'_, Shared>, slug: String) -> Resu
         .saturating_sub(girsa_app::view::WINDOW / 2)
         .min(total.saturating_sub(1));
     let to = (from + girsa_app::view::WINDOW).min(total);
-    let lines = girsa_app::view::window_in(sefer, from, to, pointing, shemos, style, lexicon);
+    let shelf = handle.read().map_err(|_| State::poisoned())?;
+    let lines =
+        girsa_app::view::window_quoting(sefer, &shelf, from, to, pointing, shemos, style, lexicon);
     Ok(Text {
         work: Card::of(&sefer.work),
         lines,
@@ -376,11 +392,13 @@ pub(crate) fn sefer_lines(
     // How a place is printed, from the reader's own setting — one formatter
     // for the margin and for the citation. See `sending::printed_address`.
     let style = state.session.cite;
+    let handle = state.shelf_handle()?;
     let (sefer, lexicon) = state.reading(&slug)?;
     let from = from.min(sefer.segments.len());
     let to = from.saturating_add(count).min(sefer.segments.len());
-    Ok(girsa_app::view::window_in(
-        sefer, from, to, pointing, shemos, style, lexicon,
+    let shelf = handle.read().map_err(|_| State::poisoned())?;
+    Ok(girsa_app::view::window_quoting(
+        sefer, &shelf, from, to, pointing, shemos, style, lexicon,
     ))
 }
 

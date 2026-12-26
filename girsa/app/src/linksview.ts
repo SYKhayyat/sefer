@@ -10,7 +10,7 @@
 // about the texts (`curated`) is answered in Rust, because it is a rule about
 // evidence and not about a stylesheet.
 
-import { api, type Cited, type Citing, type LensRow, type LinkKind, type LinkRow, type Links, type Words, type Yours } from "./api.ts";
+import { api, type Cited, type Citing, type CitingRow, type LensRow, type LinkKind, type LinkRow, type Links, type Words, type Yours } from "./api.ts";
 
 import { sayTrouble } from "./trouble.ts";
 import { about, button, choice, glyph, shut } from "./controls.ts";
@@ -18,6 +18,7 @@ import { Latest } from "./latest.ts";
 import { fill, linkKind, say } from "./say.ts";
 import { dock, undock, wideAs } from "./dock.ts";
 import { workOf } from "./yoursview.ts";
+import { sefer } from "./names.ts";
 
 /**
  * What a kind of link is called.
@@ -291,6 +292,8 @@ export class LinksView {
   private goTo: ((work: string, at: string) => Promise<void>) | null = null;
   /** D3: open a class's seforim beside the pane the reader is in. */
   private openAll: ((places: [string, string][]) => Promise<void>) | null = null;
+  /** #47: open two places in the compare desk. */
+  private compareTo: ((left: string, right: string) => Promise<void>) | null = null;
   /** D5: the floating peek card, made once and reused. */
   private peek: HTMLElement | null = null;
   private peekToken = 0;
@@ -349,6 +352,11 @@ export class LinksView {
 
   onOpenAll(open: (places: [string, string][]) => Promise<void>): void {
     this.openAll = open;
+  }
+
+  /** #47: the compare desk is the window's, not this panel's. */
+  onCompare(open: (left: string, right: string) => Promise<void>): void {
+    this.compareTo = open;
   }
 
   /**
@@ -593,6 +601,27 @@ export class LinksView {
     drawer.append(what, this.drawRow(found.types));
     this.list.append(drawer);
 
+    // The reverse index of the corpus (#45): which works across the shelf
+    // cite this place. The rows come from the same incoming half the list above
+    // was drawn from and leave out a commentary's anchor and a claimed
+    // parallel; each is a jump to the citing line.
+    const citedBy = document.createElement("details");
+    citedBy.className = "links-drawer";
+    const citedHead = document.createElement("summary");
+    citedHead.textContent =
+      found.cited_by.length > 0
+        ? `${say("linksCitedByOpen")} · ${found.cited_by.length}`
+        : say("linksCitedByOpen");
+    citedBy.append(citedHead);
+    if (found.cited_by.length === 0) {
+      const none = document.createElement("p");
+      none.textContent = say("linksCitedByNone");
+      citedBy.append(none);
+    } else {
+      citedBy.append(this.citedByCorpus(found.cited_by));
+    }
+    this.list.append(citedBy);
+
     // And the question the corpus's graph cannot answer because it is about
     // **your own writing**: which of your documents cite this line. Folded,
     // and read only if opened — the registry can be stale on disk and the
@@ -618,6 +647,27 @@ export class LinksView {
     });
     citing.append(who);
     this.list.append(citing);
+  }
+
+  /** The corpus works that cite this place (#45), as rows. */
+  private citedByCorpus(works: CitingRow[]): HTMLElement {
+    const box = document.createElement("div");
+    for (const one of works) {
+      const row = document.createElement("p");
+      row.className = "links-citing";
+      const name = document.createElement("strong");
+      name.textContent = sefer(one);
+      row.append(name);
+      for (const link of one.links) {
+        const jump = button(placeSaid(link), link.said || link.at, () =>
+          void this.goTo?.(link.work, link.at),
+        );
+        jump.classList.add("yours-where");
+        row.append(jump);
+      }
+      box.append(row);
+    }
+    return box;
   }
 
   /** The *who cites this* answer, as rows; `none` is {@link whoCitesSaid}'s. */
@@ -1080,6 +1130,16 @@ export class LinksView {
     if (!link.confirmed) {
       box.append(
         button(say("linksConfirm"), say("linksConfirmWhy"), () => this.repair(link, "confirm")),
+      );
+    }
+    // #47: a parallel row can open the compare desk on this line and the
+    // place it claims is parallel.
+    if (link.kind === "parallel-to" && !link.gone && this.at) {
+      const here = this.at;
+      box.append(
+        button(say("linksCompare"), say("linksCompareWhy"), () => {
+          void this.compareTo?.(here, link.at);
+        }),
       );
     }
     box.append(button(say("linksReject"), say("linksRejectWhy"), () => this.repair(link, "reject")));

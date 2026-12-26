@@ -36,6 +36,7 @@ import { strip } from "./gedolah.ts";
 import { GedolahChooser } from "./gedolahview.ts";
 import { build } from "./layout.ts";
 import { ChainView } from "./chainview.ts";
+import { ApparatusView } from "./apparatusview.ts";
 import { BookView } from "./bookview.ts";
 import { TocView } from "./tocview.ts";
 import { FindHere } from "./findhere.ts";
@@ -46,6 +47,7 @@ import { SheetView } from "./sheetview.ts";
 import { printSection } from "./printview.ts";
 import { DesksView } from "./desksview.ts";
 import { LinksView } from "./linksview.ts";
+import { CompareView } from "./compareview.ts";
 import { PaneView } from "./pane.ts";
 import { ScanView } from "./scanview.ts";
 import { Picker } from "./picker.ts";
@@ -99,7 +101,10 @@ const writing = new WritingView();
 const fixbox = new FixBox();
 const suspects = new SuspectsView();
 const linksview = new LinksView();
+const compareview = new CompareView();
 const chainview = new ChainView();
+/** The three lanes beside a daf (#50): variants, witnesses and translations. */
+const apparatus = new ApparatusView();
 const tocview = new TocView();
 /** A sefer's own page (A4–A5, I5), opened from its shelf row or a pane header. */
 const bookview = new BookView();
@@ -266,6 +271,8 @@ async function main(): Promise<void> {
   concordance.onOpen((place, where) => tap(openSaid(place, where)));
   concordance.onClose(unlight);
   linksview.onOpen(openFound);
+  linksview.onCompare((left, right) => compareview.show(left, right));
+  compareview.onOpen(openFound);
   // D3: *open all* in a class opens panes, not tabs, and lands each at its
   // linked place. Already-open seforim are not opened twice.
   linksview.onOpenAll(async (places) => {
@@ -1639,6 +1646,10 @@ function addControls(view: PaneView, id: PaneId): void {
   view.addControl(scrollLink(id));
   view.addControl(links);
   view.addControl(chain);
+  const apparatusButton = button(say("apparatusDoor"), say("apparatusWhy"), () => {
+    void showApparatus(id);
+  });
+  view.addControl(apparatusButton);
   view.addControl(contents);
   view.addControl(info);
   view.addControl(start);
@@ -1735,6 +1746,10 @@ async function whenMoved(pane: PaneId, at: string): Promise<void> {
   // the focused pane: a window holding four seforim would otherwise have the
   // links flicker between them as a follower pane is scrolled to keep up.
   if (here?.focused === pane) void linksview.follow(at);
+  if (here?.focused === pane) {
+    const slug = here.panes.find((p) => p.id === pane)?.slug ?? null;
+    if (slug) apparatus.follow(slug, at);
+  }
   let latest = movers.get(pane);
   if (!latest) {
     latest = new Latest();
@@ -1781,6 +1796,7 @@ async function whenPicked(pane: PaneId, at: string): Promise<void> {
     const slug = here.panes.find((p) => p.id === pane)?.slug ?? null;
     tocview.moved(slug, views.get(pane)?.lineIndex() ?? 0);
     void linksview.follow(at);
+    if (slug) apparatus.follow(slug, at);
   }
   let latest = pickers.get(pane);
   if (!latest) {
@@ -1810,6 +1826,8 @@ async function whenFocused(pane: PaneId): Promise<void> {
   // photographed daf drawn as focused after the reader had moved to the column
   // beside it, and left it dim when they clicked back into it.
   for (const [id, scan] of scans) scan.setFocused(id === pane);
+  const focused = open.panes.find((p) => p.id === pane);
+  if (focused) apparatus.follow(focused.slug, views.get(pane)?.here() ?? null);
   await api.focus(pane);
 }
 
@@ -1890,7 +1908,7 @@ function dragTab(holder: HTMLElement, index: number): void {
     if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
     tap((async () => {
       await api.moveTab(from, to);
-      backs.clear();
+      backs.moved(from, to);
       await reload();
     })());
   });
@@ -2646,6 +2664,12 @@ function whereIAm(): string | null {
  * The line the reader is standing on, not a selection: a link is on a segment,
  * and asking about "the highlighted part" would be W24's question.
  */
+async function showApparatus(id: PaneId): Promise<void> {
+  const pane = tab()?.panes.find((p) => p.id === id);
+  if (!pane) return;
+  await apparatus.toggle(pane.slug, views.get(id)?.here() ?? null);
+}
+
 async function showLinks(): Promise<void> {
   const open = tab();
   if (!open) return;
@@ -2670,6 +2694,43 @@ async function showChain(): Promise<void> {
   const at = whereIAm();
   if (!at) return;
   await chainview.toggle(at);
+}
+
+/**
+ * Jump to the first place the graph says is parallel to this one (#47).
+ *
+ * The unit is the line the reader is standing on, and the relation is the
+ * graph's: this never compares the words. A place with no parallel says so.
+ */
+async function jumpToParallel(): Promise<void> {
+  const at = whereIAm();
+  if (!at) return;
+  try {
+    const lane = await api.parallels(at);
+    const first = lane.parallels.find((row) => !row.gone);
+    if (!first) {
+      announce(say("noParallel"), false);
+      return;
+    }
+    await openFound(first.work, first.at);
+  } catch (e) {
+    const t = trouble(e, "general");
+    announce(t.said, true, t.detail);
+  }
+}
+
+/** Open the compare desk on this line and its first parallel (#47). */
+async function showCompare(): Promise<void> {
+  const at = whereIAm();
+  if (!at) return;
+  let first: string | null = null;
+  try {
+    const lane = await api.parallels(at);
+    first = lane.parallels.find((row) => !row.gone)?.at ?? null;
+  } catch {
+    // The desk still opens on the one place; the lane says what it found.
+  }
+  await compareview.show(at, first);
 }
 
 /**
@@ -3209,6 +3270,9 @@ const PANELS: readonly Held[] = Object.freeze([
     // Drawers over the reading: Escape closes them from anywhere, and the
     // reading shortcuts stay live behind them.
     { panel: linksview, keyboard: "reading", escape: "anywhere" },
+    // The compare desk has two ref boxes. A reader typing a ref into one is
+    // typing, not turning the page under it.
+    { panel: compareview, keyboard: "typing", escape: "anywhere" },
     { panel: chainview, keyboard: "reading", escape: "anywhere" },
     // The contents of the sefer (A3). A drawer like its neighbours — but its
     // filter box owns what is typed into it, which is why it is `typing` and
@@ -3269,6 +3333,7 @@ const PANELS: readonly Held[] = Object.freeze([
     // their own × already, so `anywhere` is what their close buttons already
     // promise — Escape was the only way to close them that did not work.
     { panel: lanepanel, keyboard: "reading", escape: "anywhere" },
+    { panel: apparatus, keyboard: "reading", escape: "anywhere" },
     { panel: settingsview, keyboard: "inside", escape: "anywhere" },
     { panel: pluginsview, keyboard: "inside", escape: "anywhere" },
     // Its box owns what is typed into it — a desk called `סוגיית הכל שוחטין`
@@ -3853,6 +3918,8 @@ function openPageMenu(x: number, y: number, paneId: PaneId): void {
     item(say("bookStart"), say("bookStartWhy"), () => tap(toggleStartPage(paneId)));
     item(say("menuCorrect"), say("menuCorrectWhy"), () => correct());
     item(say("links"), say("linksWhy"), () => tap(showLinks()));
+    item(say("menuParallel"), say("menuParallelWhy"), () => tap(jumpToParallel()));
+    item(say("menuCompare"), say("menuCompareWhy"), () => tap(showCompare()));
   }
   item(say("menuReport"), say("menuReportWhy"), () => tap(reportProblem(paneId)));
   document.body.append(menu);

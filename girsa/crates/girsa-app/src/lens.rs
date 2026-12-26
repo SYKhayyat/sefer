@@ -127,6 +127,12 @@ pub fn shipped() -> BTreeMap<String, Lens> {
                 false,
             ),
         ),
+        // #47's biblical-parallels lane: the claims that say two places echo
+        // each other, and nothing else. Selectable as a lens like the rest.
+        (
+            "parallels".to_string(),
+            lens("מקבילים", &[EdgeType::ParallelTo], &[], 0.0, false),
+        ),
         ("mine".to_string(), lens("שלי", &[], &[], 0.0, true)),
     ]
     .into_iter()
@@ -302,6 +308,16 @@ mod tests {
         // …and the same claim from an era the lens does not want.
         assert!(!halacha.takes(&link(EdgeType::Codifies, false), Some("T")));
         assert!(!halacha.takes(&link(EdgeType::Codifies, false), None));
+    }
+
+    #[test]
+    fn the_parallels_lens_is_a_selectable_lane_of_parallel_claims() {
+        let lenses = Lenses::default();
+        let lane = lenses.get("parallels").expect("ships");
+        assert!(lane.takes(&link(EdgeType::ParallelTo, false), None));
+        assert!(lane.takes(&link(EdgeType::ParallelTo, true), None));
+        assert!(!lane.takes(&link(EdgeType::CommentsOn, false), None));
+        assert!(!lane.takes(&link(EdgeType::Emends, false), None));
     }
 
     #[test]

@@ -205,6 +205,27 @@ pub struct SourcePacket {
     /// small and `Copy`; the words are optional and belong to the same moment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
+
+    /// The sources the quoted line itself cites, in its own words (#45).
+    ///
+    /// Canonical refs — what the unit points at, beside where the unit sits.
+    /// A commentary is both: its anchor is the verse it comments on, and its
+    /// quoted sources are the places its words name. Carrying them together
+    /// means a citation into a document says not just where the text is but
+    /// what it cites.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quoted: Vec<String>,
+
+    /// The other refs this citation is about: the other side of a comparison,
+    /// or the parallel passages a quote is claimed to echo (#47).
+    ///
+    /// A comparison is a pair of refs and a parallel is a tuple of them; a
+    /// plain citation has none and says so by omitting the field. They are
+    /// serialized as ref text, the same as `reference`, so a document that
+    /// receives a pair can re-resolve either side through the redirect table
+    /// without a second wire shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<String>,
 }
 
 fn default_lang() -> String {
@@ -257,6 +278,7 @@ impl SourcePacket {
             } else {
                 Some(text.clone())
             },
+            quoted: Vec::new(),
             text,
             nikud: false,
             lang: default_lang(),
@@ -268,6 +290,7 @@ impl SourcePacket {
             // field existed, which is the one case a consumer cannot know
             // about and must regenerate whole for.
             range: Some(Range::all()),
+            related: Vec::new(),
         }
     }
 
@@ -294,6 +317,28 @@ impl SourcePacket {
         self.reference
             .parse()
             .map_err(|_| PacketError::BadRef(self.reference.clone()))
+    }
+
+    /// Carry the other refs of a comparison or a parallel with this packet.
+    ///
+    /// Callers that send a pair start from the ordinary packet for the first
+    /// place and add the rest here rather than inventing a second wire type.
+    #[must_use]
+    pub fn with_related(mut self, refs: &[Ref]) -> Self {
+        self.related = refs.iter().map(ToString::to_string).collect();
+        self
+    }
+
+    /// The other refs, parsed, with the same refusal as [`Self::reference`].
+    ///
+    /// # Errors
+    ///
+    /// If any string is not a girsa ref.
+    pub fn related_refs(&self) -> Result<Vec<Ref>, PacketError> {
+        self.related
+            .iter()
+            .map(|text| text.parse().map_err(|_| PacketError::BadRef(text.clone())))
+            .collect()
     }
 
     /// Serialize for the clipboard or the loopback transport.
@@ -413,6 +458,34 @@ mod tests {
             serde_json::from_str(&packet().to_json().expect("serializes")).expect("valid json");
         json["schema"] = serde_json::json!(PACKET_SCHEMA_VERSION + 1);
         assert!(SourcePacket::from_json(&json.to_string()).is_err());
+    }
+
+    #[test]
+    fn a_related_pair_travels_on_the_plain_wire_shape() {
+        // #47 clause 4: a comparison is a pair of refs and a parallel is a
+        // tuple. They ride on the same packet, and a plain citation still
+        // omits the field entirely.
+        let one: Ref = "girsa:tanakh/shemot/20:1".parse().expect("a ref");
+        let two: Ref = "girsa:tanakh/devarim/5:4".parse().expect("a ref");
+        let sent = SourcePacket::new(&one, "שמות כ:א", "וידבר אלהים")
+            .with_related(std::slice::from_ref(&two));
+        let json = sent.to_json().expect("serializes");
+        assert!(
+            json.contains(r#""related":["girsa:tanakh/devarim/5:4"]"#),
+            "{json}"
+        );
+        let back = SourcePacket::from_json(&json).expect("deserializes");
+        let refs = back.related_refs().expect("both refs parse back");
+        assert_eq!(refs, vec![two]);
+        assert_eq!(back.reference().expect("primary parses"), one);
+        assert!(!packet().to_json().expect("serializes").contains("related"));
+    }
+
+    #[test]
+    fn a_related_ref_that_does_not_parse_is_reported_rather_than_kept_as_text() {
+        let mut p = packet();
+        p.related = vec!["not a ref".into()];
+        assert!(matches!(p.related_refs(), Err(PacketError::BadRef(_))));
     }
 
     #[test]

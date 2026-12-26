@@ -59,9 +59,32 @@ export function run() {
   closing.push(2, point("c", { tab: 2, pane: 6 }));
   closing.closed(0);
   check("closing the first tab drops its own back history", closing.peek(0).at, "b");
+  check("and the point now names the tab it is in", closing.peek(0).tab, 0);
   check("the next tab's history moves down with it", closing.peek(1).at, "c");
+  check("and names its new tab", closing.peek(1).tab, 1);
   check("and the closed tab's own history is gone", closing.peek(2), null);
   closing.closed(1);
   check("closing the last tab leaves the earlier one alone", closing.peek(0).at, "b");
   check("and has no stack of its own", closing.peek(1), null);
+
+  // Dragging a tab used to clear every tab's back history. A reorder changes
+  // no tab's content, so each stack — and the tab each point records — has to
+  // follow its tab to the new index (#111).
+  const dragging = new Backs();
+  dragging.push(0, point("a", { tab: 0 }));
+  dragging.push(1, point("b", { tab: 1, pane: 5 }));
+  dragging.push(2, point("c", { tab: 2, pane: 6 }));
+  dragging.moved(0, 2);
+  check("dragging the first tab to the end keeps its back history", dragging.peek(2).at, "a");
+  check("and the point now names the tab it is in", dragging.peek(2).tab, 2);
+  check("the tab it passed moves down one with its history", dragging.peek(0).at, "b");
+  check("and names its new tab", dragging.peek(0).tab, 0);
+  check("the last tab moves down one with its history", dragging.peek(1).at, "c");
+  check("and names its new tab", dragging.peek(1).tab, 1);
+  dragging.moved(2, 0);
+  check(
+    "and dragging it back puts every stack where it was",
+    [dragging.peek(0).at, dragging.peek(1).at, dragging.peek(2).at],
+    ["a", "b", "c"],
+  );
 }
