@@ -377,22 +377,28 @@ fn zipped(to: &Path, why: &str) -> ExportError {
 /// Hebrew line out left to right, which puts the punctuation at the wrong end
 /// and reads as a broken file rather than as a setting.
 fn paragraph(text: &str, heading: bool, quiet: bool) -> String {
-    let mut properties = String::from("<w:pPr><w:bidi/>");
+    // **In schema order.** `CT_PPrBase` and `CT_RPr` are sequences, not bags:
+    // `w:pStyle` comes before `w:bidi`, and `w:b`, `w:i`, `w:sz` all come
+    // before `w:rtl`. Written the other way round the file is not valid
+    // WordprocessingML, and Word is entitled to call the document unreadable
+    // rather than lay it out. The importer that reads it back does not care
+    // about order, which is why nothing in a round trip would have shown it.
+    let mut properties = String::from("<w:pPr>");
     if heading {
         // The style the importer reads back (`girsa_corpus::import::mine`), and
         // the one Word knows.
         properties.push_str(r#"<w:pStyle w:val="Heading1"/>"#);
     }
-    properties.push_str("</w:pPr>");
+    properties.push_str("<w:bidi/></w:pPr>");
 
-    let mut run_properties = String::from("<w:rPr><w:rtl/>");
+    let mut run_properties = String::from("<w:rPr>");
     if heading {
         run_properties.push_str("<w:b/><w:sz w:val=\"32\"/>");
     }
     if quiet {
         run_properties.push_str("<w:i/><w:sz w:val=\"18\"/>");
     }
-    run_properties.push_str("</w:rPr>");
+    run_properties.push_str("<w:rtl/></w:rPr>");
 
     format!(
         "<w:p>{properties}<w:r>{run_properties}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
@@ -498,6 +504,38 @@ mod tests {
             heading.contains(r#"<w:pStyle w:val="Heading1"/>"#),
             "{heading}"
         );
+    }
+
+    #[test]
+    fn the_properties_of_a_paragraph_are_written_in_the_order_the_schema_asks_for() {
+        // `CT_PPrBase` is a sequence: `w:pStyle` comes before `w:bidi`. `CT_RPr`
+        // is one too: `w:b`, `w:i` and `w:sz` all come before `w:rtl`. The
+        // heading and the quiet lines were written the other way round — bidi
+        // first, rtl first — which is not valid WordprocessingML, and the
+        // importer's round trip cannot see it because it reads elements in any
+        // order. Word is the reader that enforces the schema.
+        let before = |xml: &str, first: &str, then: &str| {
+            let at = |needle: &str| {
+                xml.find(needle)
+                    .unwrap_or_else(|| panic!("{needle} is not in {xml}"))
+            };
+            assert!(
+                at(first) < at(then),
+                "{first} must come before {then}: {xml}"
+            );
+        };
+        let heading = paragraph("סימן א", true, false);
+        before(&heading, "<w:pStyle", "<w:bidi/>");
+        before(&heading, "<w:b/>", "<w:sz");
+        before(&heading, "<w:sz", "<w:rtl/>");
+
+        let quiet = paragraph("מקור", false, true);
+        before(&quiet, "<w:bidi/>", "</w:pPr>");
+        before(&quiet, "<w:i/>", "<w:sz");
+        before(&quiet, "<w:sz", "<w:rtl/>");
+
+        let plain = paragraph("שלום", false, false);
+        assert!(plain.contains("<w:rPr><w:rtl/></w:rPr>"), "{plain}");
     }
 
     #[test]

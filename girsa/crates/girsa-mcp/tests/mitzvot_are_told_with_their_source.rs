@@ -120,3 +120,46 @@ fn a_verse_answers_under_both_numberings_and_the_file_says_when_it_does_not_hold
         .iter()
         .any(|entry| entry["name"] == json!("mitzvot")));
 }
+
+#[test]
+fn a_mitzvah_question_without_its_numbering_is_refused_not_answered_with_the_registry() {
+    // `kind` and `number` without `numbering` fell through the numbering arm
+    // to the no-arguments registry answer: a caller that asked about one
+    // mitzvah was handed the file's version and row count, not a refusal.
+    let shelf = girsa_fixture::indexed();
+    let mut server = Server::open(shelf.root(), shelf.personal(), shelf.index())
+        .unwrap_or_else(|e| panic!("the fixture server will not open: {e}"));
+    ask(
+        &mut server,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-06-18", "capabilities": {}}),
+    );
+    for arguments in [
+        json!({"kind": "positive", "number": 1}),
+        json!({"number": 1}),
+        json!({"kind": "positive"}),
+    ] {
+        let answered = ask(
+            &mut server,
+            9,
+            "tools/call",
+            json!({"name": "mitzvot", "arguments": arguments}),
+        );
+        assert_eq!(
+            answered["result"]["isError"],
+            json!(true),
+            "{arguments} was not refused: {answered}"
+        );
+        let why = answered["result"]["structuredContent"]["refused"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            why.contains("numbering"),
+            "the refusal does not say what is missing: {why}"
+        );
+    }
+    // With nothing at all asked, the registry is still the answer.
+    let listed = tool(&mut server, "mitzvot", json!({}));
+    assert!(listed.get("refused").is_none(), "{listed}");
+}

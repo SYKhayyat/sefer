@@ -153,10 +153,18 @@ impl Argv {
     ///
     /// Only `girsa-index` understood `-h`. `girsa-shelf --help` set the corpus
     /// root to the string `"--help"` and failed to open a shelf there.
+    ///
+    /// **The bare word `help` is the first word or it is an argument.** It was
+    /// matched anywhere, which made the word itself unsearchable: the whole
+    /// line is scanned before anything is parsed, so `girsa-index find index
+    /// corpus help` and `girsa-lane ask help` printed the usage instead of
+    /// doing what they were asked — and the word was in the command line, not
+    /// in a position a reader can see is special. The flags `-h` and `--help`
+    /// are still answered wherever they stand.
     #[must_use]
     pub fn wants_help(args: &[String]) -> bool {
-        args.iter()
-            .any(|a| matches!(a.as_str(), "-h" | "--help" | "help"))
+        args.iter().any(|a| matches!(a.as_str(), "-h" | "--help"))
+            || args.first().is_some_and(|a| a == "help")
     }
 
     /// The positional words, in order.
@@ -517,5 +525,28 @@ mod tests {
             assert!(Argv::wants_help(&[asking.to_string()]), "{asking}");
         }
         assert!(!Argv::wants_help(&["show".to_string()]));
+    }
+
+    #[test]
+    fn a_word_after_the_command_is_not_a_request_for_help() {
+        // `wants_help` answered `help` wherever it was typed, so the bare word
+        // was unreachable as an argument: `girsa-index find index corpus help`
+        // printed the usage instead of searching for the word, and
+        // `girsa-lane ask help` did the same. Only the flags stand on their
+        // own; the plain word is the verb `help` at the head of a command line
+        // and nothing else.
+        assert!(!Argv::wants_help(&[
+            "find".to_string(),
+            "index".to_string(),
+            "corpus".to_string(),
+            "help".to_string()
+        ]));
+        assert!(!Argv::wants_help(&["ask".to_string(), "help".to_string()]));
+        // And the flags still answer wherever they are.
+        assert!(Argv::wants_help(&[
+            "find".to_string(),
+            "--help".to_string()
+        ]));
+        assert!(Argv::wants_help(&["ask".to_string(), "-h".to_string()]));
     }
 }

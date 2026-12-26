@@ -1115,23 +1115,49 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
     // cannot narrow by a rule the window does not have — and the two dimensions are
     // named by the same `Dimension`, so a chip that says `tag` and a flag that
     // applies it cannot drift.
-    for (arg, dimension) in [
-        ("sefer", girsa_search::facets::Dimension::Sefer),
-        ("tag", girsa_search::facets::Dimension::Tag),
-    ] {
-        if let Some(key) = args.get(arg).and_then(Value::as_str) {
-            chips.scope = girsa_search::facets::narrow(
-                &chips.scope,
-                server.bar.catalogue(),
-                dimension,
-                &girsa_search::facets::Row {
-                    key: key.to_string(),
-                    label: key.to_string(),
-                    count: 0,
-                    depth: 0,
-                },
-            );
+    //
+    // **A narrowing that names nothing is refused, not dropped.** `Scope::add`
+    // ignores a step whose seforim set is empty — right for a facet row nobody
+    // could click, wrong for a slug a caller typed: `sefer` naming a work not on
+    // the shelf, or `tag` naming a tag no note carries, resolved to an empty set,
+    // the step vanished, and the search ran over the **whole shelf** and reported
+    // `scope: ""`. A program that asked to search one sefer got every sefer, told
+    // nothing.
+    if let Some(slug) = args.get("sefer").and_then(Value::as_str) {
+        if server.bar.catalogue().facts(slug).is_none() {
+            return Err(format!("{slug} is not on this shelf"));
         }
+        chips.scope = girsa_search::facets::narrow(
+            &chips.scope,
+            server.bar.catalogue(),
+            girsa_search::facets::Dimension::Sefer,
+            &girsa_search::facets::Row {
+                key: slug.to_string(),
+                label: slug.to_string(),
+                count: 0,
+                depth: 0,
+            },
+        );
+    }
+    if let Some(tag) = args.get("tag").and_then(Value::as_str) {
+        // Your tags live on the notes, and the catalogue was built when the
+        // server opened — so a note tagged since then, or a tag nobody uses,
+        // resolved to no seforim. Read the notes as they are now.
+        let carrying: Vec<String> = server
+            .shelf
+            .notes()
+            .all()
+            .filter(|note| note.has_tag(tag))
+            .map(|note| note.slug.clone())
+            .collect();
+        if carrying.is_empty() {
+            return Err(format!("no note carries the tag {tag}"));
+        }
+        chips.scope =
+            chips
+                .scope
+                .clone()
+                .only_by(girsa_search::scope::Asked::Which, tag, carrying, tag);
     }
 
     // Scope the search to one of the reader's folders (F4, G5): *search this
@@ -1775,6 +1801,16 @@ fn mitzvot(server: &Server, args: &Value) -> Result<Value, String> {
         ))
         .unwrap_or_else(|_| json!({"refused": "cannot write the answer"})));
     }
+    // `kind` or `number` without a numbering is a half question, and it used
+    // to fall through to the registry answer below: a caller that named a
+    // kind and a number was handed the file's version and row count instead,
+    // which is not a refusal and can be read as the answer it asked for.
+    if ["kind", "number"]
+        .iter()
+        .any(|key| args.get(*key).is_some_and(|v| !v.is_null()))
+    {
+        return Err("`numbering` is required with `kind` and `number`".to_string());
+    }
     // With no arguments, report the registry rather than refusing: the tool's
     // schema requires nothing, and a caller that only wants to know what the
     // shelf carries should get the file's version and row count (or the fact
@@ -2355,10 +2391,17 @@ fn seforim(server: &Server, args: &Value) -> Result<Value, String> {
     // once per server, not ~7,200 times per call.
     let wanted = girsa_hebrew::normalize(&title);
     let wanted_en = title.trim().to_lowercase();
+    // A query the normalizer empties — niqqud on its own, a dash, an ellipsis —
+    // is a substring of every title, and `contains("")` matched all of them:
+    // a word with no letters in it answered with the whole shelf. Nothing is
+    // named that, so nothing is found.
     let mut matched: Vec<&crate::TitleEntry> = server
         .titles
         .iter()
-        .filter(|row| row.he.contains(&wanted) || row.en.contains(&wanted_en))
+        .filter(|row| {
+            (!wanted.is_empty() && row.he.contains(&wanted))
+                || (!wanted_en.is_empty() && row.en.contains(&wanted_en))
+        })
         .collect();
     matched.sort_by_key(|row| row.he_title.chars().count());
     Ok(json!({
@@ -2669,6 +2712,29 @@ fn correct(server: &mut Server, args: &Value) -> Result<Value, String> {
     let who = writer(args);
 
     let sefer = server.sefer(at.work()).map_err(|e| e.to_string())?;
+    // **An offset past the end of the line is refused, not clamped.** The
+    // engine's `base_span` folds a `to_char` past the drawn text down to the
+    // end of it, which is right for a mouse selection that cannot run off the
+    // page and wrong for an offset a program computed: `from_char: 0, to_char:
+    // 900` on a 41-letter line succeeded and corrected **the whole line**, a
+    // stretch the caller never named. The length is the `counting` string
+    // `read` hands out, built here by the same `Shown` `correction` uses.
+    if let Some(drawn) = sefer
+        .position_of(&at)
+        .and_then(|nth| sefer.segments.get(nth))
+        .map(|segment| {
+            girsa_app::display::Shown::of(&segment.text, girsa_app::session::Pointing::Full)
+                .text()
+                .chars()
+                .count()
+        })
+    {
+        if to_char > drawn {
+            return Err(format!(
+                "`to_char` is {to_char} and the `counting` text of {at} is {drawn} characters"
+            ));
+        }
+    }
     // `Pointing::Full`: every letter and every nekuda, and the markup out. That
     // is what `read` hands back as `counting`, and the two have to be the same
     // string or the offsets name letters the caller never saw.
