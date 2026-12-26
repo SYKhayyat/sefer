@@ -536,12 +536,12 @@ impl Reader<'_> {
             }
             Role::Inline => {
                 let (inner, mut inside) = self.content(depth);
-                if !inner.is_empty() {
-                    if !text.is_empty() && !text.ends_with(char::is_whitespace) {
-                        text.push(' ');
-                    }
-                    text.push_str(&inner);
-                }
+                // The command's words go in where the command stands, with no
+                // space put in for them. Typst leaves no gap either side of a
+                // content block that was written without one, so a word with a
+                // letter of it made bold — `א#הדגשה[ב]ג` — is one word on the
+                // page, and reading it as `א בג` invented two.
+                text.push_str(&inner);
                 self.pending.append(&mut inside);
                 text
             }
@@ -1196,6 +1196,27 @@ mod tests {
             read("#פקודה_שאין[מילים]"),
             vec![Block::Paragraph("מילים".into())]
         );
+        assert_eq!(
+            read("א #הדגשה[ב] ג"),
+            vec![Block::Paragraph("א ב ג".into())]
+        );
+    }
+
+    /// An inline command between two letters prints between two letters.
+    ///
+    /// Typst puts no space either side of a content block that was written
+    /// with none, so a word somebody put emphasis on in the middle of — a
+    /// letter of a d'rush made bold, a word linkified in place — is still one
+    /// word on the page. The reader inserted a space between the text and the
+    /// command's own words, and `אבג` came back as `א בג`: two words, neither
+    /// of which is in the sefer, and a search for either of them misses.
+    #[test]
+    fn an_inline_command_does_not_open_a_gap_inside_a_word() {
+        assert_eq!(read("א#הדגשה[ב]ג"), vec![Block::Paragraph("אבג".into())]);
+        // …and the same in the middle of a Hebrew word with a niqqud under it,
+        // where the command sits on a letter and not between words.
+        assert_eq!(read("שָׁ#הדגשה[לו]ם"), vec![Block::Paragraph("שָׁלום".into())]);
+        // A space the writer did write is still a space.
         assert_eq!(
             read("א #הדגשה[ב] ג"),
             vec![Block::Paragraph("א ב ג".into())]
