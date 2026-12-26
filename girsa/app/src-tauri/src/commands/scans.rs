@@ -10,8 +10,8 @@ use crate::{clipboard, Copied, Shared, State};
 use girsa_app::shelf::{Open, Shelf};
 use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{
-    AnchorRow, Card, DrawnRow, GapRow, PageSaid, PageWordsRow, ReadingRow, ScanView, ScannedRow,
-    WordRow,
+    AnchorRow, Card, DrawnRow, GapRow, OcrQueueView, OcrScanRow, PageSaid, PageWordsRow,
+    ReadingRow, ScanView, ScannedRow, WordRow,
 };
 
 service! {
@@ -677,6 +677,145 @@ pub(crate) fn scan_page_of(
         return Ok(scan.page_of_ref(&reference));
     }
     Ok(girsa_ref::Address::parse(&written).and_then(|address| scan.page_of(&address)))
+}
+
+service! {
+    scan_queue_service, "scan_queue", "scans",
+    call: scan_queue,
+    required { }
+    optional { }
+    order {  }
+}
+
+/// The OCR queue (G9): every scan, how far it has been read, the reader's
+/// priority order, and whether the job was paused.
+///
+/// A *scan* here is a PDF the reader put on the shelf — `is_scan` asks that of
+/// the work's origin — so this walks the reader's own PDFs and not a corpus.
+/// The pages-read count is the words log, which is also what makes the queue
+/// survive a restart: nothing about the progress is held here.
+pub(crate) fn scan_queue(shared: tauri::State<'_, Shared>) -> Result<OcrQueueView, String> {
+    let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let personal = state.personal.clone();
+    let language = state.session.language;
+    let paused = state.ocr_queue.paused;
+    let engine =
+        girsa_scan::Tesseract::found(Some(&personal)).map(|t| girsa_scan::Engine::name(&t));
+    let shelved: Vec<(String, String)> = {
+        let shelf = state.shelf()?;
+        shelf
+            .works()
+            .iter()
+            .filter(|work| girsa_app::scanning::is_scan(work))
+            .map(|work| {
+                let title = language
+                    .work_title(&work.he_title, &work.en_title, &work.slug)
+                    .to_string();
+                (work.slug.clone(), title)
+            })
+            .collect()
+    };
+    let slugs: Vec<String> = shelved.iter().map(|(slug, _)| slug.clone()).collect();
+    let mut rows = Vec::new();
+    for slug in state.ocr_queue.arrange(&slugs) {
+        let title = shelved
+            .iter()
+            .find(|(there, _)| *there == slug)
+            .map(|(_, title)| title.clone())
+            .unwrap_or_else(|| slug.clone());
+        let Ok(sefer) = state.sefer(&slug) else {
+            continue;
+        };
+        let pages = girsa_app::scanning::pages_of(sefer);
+        let (read, next) = match state.words(&slug) {
+            Ok(words) => {
+                let job = girsa_scan::Job::of(&slug, pages, words);
+                (job.done(), job.next())
+            }
+            Err(_) => (0, (pages > 0).then_some(1)),
+        };
+        rows.push(OcrScanRow {
+            slug,
+            title,
+            pages,
+            read,
+            next,
+        });
+    }
+    Ok(OcrQueueView {
+        paused,
+        engine,
+        rows,
+    })
+}
+
+service! {
+    scan_queue_prioritise_service, "scan_queue_prioritise", "scans",
+    call: scan_queue_prioritise,
+    required { slug: String }
+    optional { }
+    order { slug }
+}
+
+/// Put a scan at the front of the OCR queue, and make sure the job is not left
+/// paused by a previous stop.
+pub(crate) fn scan_queue_prioritise(
+    shared: tauri::State<'_, Shared>,
+    slug: String,
+) -> Result<OcrQueueView, String> {
+    {
+        let mut state = shared.lock().map_err(|_| State::poisoned())?;
+        {
+            let shelf = state.shelf()?;
+            let work = shelf
+                .work(&slug)
+                .ok_or_else(|| refuse(Code::NoSuch, format!("{slug} is not on the shelf")))?;
+            if !girsa_app::scanning::is_scan(work) {
+                return Err(refuse(Code::NoSuch, format!("{slug} is not a scan")));
+            }
+        }
+        let personal = state.personal.clone();
+        let mut next = state.ocr_queue.clone();
+        next.prioritise(&slug);
+        next.save(&personal).map_err(|e| {
+            girsa_app::trouble::refuse(
+                girsa_app::trouble::Code::ReadOnly,
+                format!("the OCR queue could not be written: {e}"),
+            )
+        })?;
+        state.ocr_queue = next;
+    }
+    scan_queue(shared)
+}
+
+service! {
+    scan_queue_pause_service, "scan_queue_pause", "scans",
+    call: scan_queue_pause,
+    required { paused: bool }
+    optional { }
+    order { paused }
+}
+
+/// Stop or resume the OCR job. The choice is written to the personal layer so
+/// a window reopened after a stop does not quietly start reading again.
+pub(crate) fn scan_queue_pause(
+    shared: tauri::State<'_, Shared>,
+    paused: bool,
+) -> Result<OcrQueueView, String> {
+    {
+        let mut state = shared.lock().map_err(|_| State::poisoned())?;
+        let personal = state.personal.clone();
+        let mut next = state.ocr_queue.clone();
+        next.paused = paused;
+        next.save(&personal).map_err(|e| {
+            girsa_app::trouble::refuse(
+                girsa_app::trouble::Code::ReadOnly,
+                format!("the OCR queue could not be written: {e}"),
+            )
+        })?;
+        state.ocr_queue = next;
+    }
+    scan_queue(shared)
 }
 
 service! {

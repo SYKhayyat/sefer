@@ -883,6 +883,32 @@ pub struct ReadingRow {
     pub stranded: usize,
 }
 
+/// One scan in the OCR queue (G9): how far it has been read, and what is next.
+///
+/// The order of these rows in [`OcrQueueView`] is the order the reader is
+/// steering, with the shelf's order behind it.
+#[derive(Serialize)]
+pub struct OcrScanRow {
+    pub slug: String,
+    pub title: String,
+    pub pages: usize,
+    pub read: usize,
+    /// The next page to read, or `null` when the scan is finished.
+    pub next: Option<usize>,
+}
+
+/// The OCR panel's answer (G9): the reader's steering, what the engine is, and
+/// every scan with how far it has got.
+#[derive(Serialize)]
+pub struct OcrQueueView {
+    pub paused: bool,
+    /// The OCR engine installed, if one is. `null` is *there is nothing here to
+    /// read a picture with*, said rather than left as a button that does
+    /// nothing.
+    pub engine: Option<String>,
+    pub rows: Vec<OcrScanRow>,
+}
+
 /// A sefer's own page (A4–A5, I5): identity, edition, provenance, licence,
 /// OCR/proof status, counts, where it stands, where it came from, the reader's
 /// note, and the credits generated from the catalogue record.

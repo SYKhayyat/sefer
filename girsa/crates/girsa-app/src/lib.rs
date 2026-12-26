@@ -55,6 +55,8 @@ pub mod measure;
 pub mod mefarshim;
 pub mod nav;
 pub mod notes;
+// The OCR queue's steering: the reader's order and whether it was paused (G9).
+pub mod ocrqueue;
 pub mod parallels;
 pub mod pinned;
 // A sefer to test against, without a corpus on the machine. Off unless asked

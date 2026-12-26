@@ -2788,3 +2788,49 @@ fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
             .refused("the language change was reported as saved as well");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
 }
+
+/// G9: the OCR queue's three commands on the fixture shelf.
+///
+/// The fixture has no scan of the reader's own, so `scan_queue` is an empty
+/// queue rather than a refusal — the panel's empty state is a real answer. A
+/// pause is written to the personal layer and read back, a non-scan slug is
+/// refused by name, and a scan queue row would carry the title's language.
+#[test]
+fn the_ocr_queue_answers_empty_pauses_and_refuses_a_sefer_that_is_not_a_scan() {
+    use tauri::Manager;
+
+    let (built, personal) = fixture_app("ocr-queue", false);
+    let shared = built.state::<Shared>().clone();
+
+    let view = crate::commands::scans::scan_queue(shared.clone()).expect("an empty queue answers");
+    assert!(
+        view.rows.is_empty(),
+        "the fixture has no scan of the reader's own"
+    );
+    assert!(!view.paused, "a fresh queue is not paused");
+
+    let paused =
+        crate::commands::scans::scan_queue_pause(shared.clone(), true).expect("a pause saves");
+    assert!(paused.paused);
+    let (on_disk, trouble) = girsa_app::ocrqueue::OcrQueue::load(&personal);
+    assert!(trouble.is_none());
+    assert!(
+        on_disk.paused,
+        "the pause is in the personal layer, not only in memory"
+    );
+
+    // A sefer that is a text work is not a scan, and asking for it by name is a
+    // refusal rather than a row that pretends to be readable.
+    let text = "bavli/berakhot";
+    let said = crate::commands::scans::scan_queue_prioritise(shared.clone(), text.to_string())
+        .err()
+        .expect("a text sefer is not a scan");
+    assert_eq!(
+        refusal(&said),
+        Some(girsa_app::trouble::Code::NoSuch),
+        "the refusal does not name what went wrong: {said}"
+    );
+
+    let resumed = crate::commands::scans::scan_queue_pause(shared, false).expect("a resume saves");
+    assert!(!resumed.paused);
+}
