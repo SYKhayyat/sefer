@@ -231,6 +231,9 @@ body {
    * few words either side of one word — so it is the narrowest of the lists:
    * the page beside it is the other half of the answer and wants the room. */
   --concordance-wide: min(460px, 40vw);
+  /* The compare desk (#47): two texts side by side, so it needs the room of a
+   * links panel rather than a one-column list. */
+  --compare-wide: min(680px, 56vw);
   --yours-wide: min(680px, 55vw);
   --lane-wide: min(560px, 46vw);
   --timeline-wide: min(500px, 44vw);
@@ -2508,6 +2511,157 @@ body {
   flex-direction: column;
   background: var(--page-raised);
   transition: width 0.12s ease-out;
+}
+
+/* --- the compare desk and the parallels lane (#47) --------------------- */
+.compare {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 0;
+  overflow: hidden;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  background: var(--page-raised);
+  transition: width 0.12s ease-out;
+}
+
+.compare.is-open {
+  width: var(--compare-wide);
+  border-inline-end: 1px solid var(--rule);
+}
+
+.compare-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 14px 6px;
+}
+
+.compare-title {
+  font-family: var(--plain);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--ink-quiet);
+}
+
+.compare-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px;
+  padding: 0 14px 8px;
+}
+
+.compare-ref {
+  flex: 1 1 180px;
+  min-width: 0;
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--rule);
+  background: var(--page);
+  color: var(--ink);
+}
+
+.compare-note {
+  margin: 0;
+  padding: 4px 14px 6px;
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.compare-lane {
+  padding: 0 14px 8px;
+}
+
+.compare-lane-head {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-quiet);
+}
+
+.compare-lane-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.compare-lane-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.compare-lane-said {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.compare-lane-empty,
+.compare-warn {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-quiet);
+}
+
+.compare-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 0 14px 14px;
+  overflow: auto;
+}
+
+.compare-side {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  background: var(--page);
+}
+
+.compare-side-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.compare-side-name {
+  margin: 0;
+  font-size: 13px;
+}
+
+.compare-moved,
+.compare-count {
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.compare-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.compare-refused {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .compare-columns {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* The rule down its edge belongs to the open column. On the closed one it is

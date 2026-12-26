@@ -362,6 +362,48 @@ export interface Links {
   pinned: string | null;
 }
 
+/** The parallels lane on one place (#47). The same rows as a link, because a
+ * parallel is a claim of the same kind; the two flags say whether the incoming
+ * half could be read. */
+export interface Parallels {
+  parallels: LinkRow[];
+  incoming_unknown: boolean;
+  incoming_damaged: boolean;
+}
+
+/** One side of a comparison (#47), as it stands today. */
+export interface ComparedSide {
+  /** The ref that was asked for. */
+  asked: string;
+  /** Where its words are today. */
+  at: string;
+  /** Whether `asked` was an older name for the place at `at`. */
+  moved: boolean;
+  work: string;
+  title: string;
+  address: string;
+  /** Title and address, for a heading. */
+  said: string;
+  text: string;
+  /** How many characters the text is, in the reader's pointing. */
+  counting: string;
+}
+
+/** Two places the graph says are parallel, side by side (#47). */
+export interface ComparedRow {
+  left: ComparedSide;
+  right: ComparedSide;
+  /** `by-hand`, `machine-found`, … — how the claim was made. */
+  method: string;
+  confidence: number;
+  confirmed: boolean;
+  /** Whether it may be shown as a statement about the texts. */
+  curated: boolean;
+  mine: boolean;
+  /** The corpus's own label for the claim, where it had one. */
+  label: string;
+}
+
 /** A sefer written out with your corrections in it (spec.md §7.4, W22). */
 export interface Written {
   path: string;
@@ -2371,6 +2413,11 @@ export const api = {
       fromChar: span ? span[0] : null,
       toChar: span ? span[1] : null,
     }),
+  /** The parallels lane on one place (#47). */
+  parallels: (at: string) => call<Parallels>("parallels", { at }),
+  /** Two refs side by side, or the refusal in its own sentence (#47). */
+  compare: (left: string, right: string) =>
+    call<ComparedRow>("compare", { left, right }),
   linkPin: (edge: string, at: string, fromChar: number, toChar: number) =>
     call<void>("link_pin", { edge, at, fromChar, toChar }),
   linkRepair: (edge: string, does: string, value?: string) =>
@@ -3207,6 +3254,13 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         lenses: [],
         lens: null,
       } as T;
+    // A browser holds neither the link graph nor the redirect table, so it has
+    // no claim to show and no comparison to open. The empty lane is the true
+    // answer; the comparison refuses in the same words the engine uses.
+    case "parallels":
+      return { parallels: [], incoming_unknown: false, incoming_damaged: false } as T;
+    case "compare":
+      throw new Error("nothing in the graph joins the two places");
     // The chain needs the link graph and the catalogue, both of which are the
     // shell's roots. An empty walk rather than a thrown error: the panel then
     // draws its own *nothing this walk could follow*, which is a true sentence

@@ -3102,3 +3102,82 @@ fn the_dictionary_command_hands_back_the_four_answers_and_refuses_an_unknown_kin
     .refused("an unknown dictionary kind is refused by name");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
 }
+
+#[test]
+fn a_parallel_drawn_by_hand_is_offered_on_the_lane_and_opens_the_compare_desk() {
+    use tauri::Manager;
+
+    // #47 in the shell: the two commands the window asks. A claim drawn as
+    // `parallel-to` is offered by the lane, and the compare desk opens the
+    // pair from either direction with the claim's provenance. A pair nobody
+    // called parallel is refused with a sentence, not an empty panel.
+    let (app, _) = fixture_app("parallels", false);
+    let shared = app.state::<Shared>().clone();
+    let left = "girsa:bavli/berakhot/2a:1#1".to_string();
+    let right = "girsa:bavli/berakhot/2a:2#2".to_string();
+
+    // Before anybody says parallel the lane is empty and the comparison is
+    // refused — the relation is the graph, not the words.
+    let lane = crate::commands::parallels::parallels(shared.clone(), left.clone())
+        .expect("the lane answers");
+    assert!(lane.parallels.is_empty(), "nothing is parallel yet");
+    let said = crate::commands::parallels::compare(shared.clone(), left.clone(), right.clone())
+        .expect_err("two unjoined places do not open side by side");
+    assert!(
+        said.contains("nothing in the graph joins"),
+        "the refusal says why: {said}"
+    );
+
+    crate::commands::links::link_draw(
+        shared.clone(),
+        left.clone(),
+        right.clone(),
+        "parallel-to".to_string(),
+    )
+    .expect("drawing a parallel by hand writes it into the reader's layer");
+
+    let lane = crate::commands::parallels::parallels(shared.clone(), left.clone())
+        .expect("the lane answers with the claim");
+    assert_eq!(lane.parallels.len(), 1, "the one claim is offered");
+    assert_eq!(lane.parallels[0].work, "bavli/berakhot");
+    assert!(
+        !lane.parallels[0].address.is_empty(),
+        "the row names the place it points to"
+    );
+    assert_eq!(lane.parallels[0].kind, "parallel-to");
+
+    let compared = crate::commands::parallels::compare(shared.clone(), left.clone(), right.clone())
+        .expect("the parallel opens the comparison");
+    assert_eq!(compared.left.at, left);
+    assert_eq!(compared.right.at, right);
+    assert_eq!(compared.method, "by-hand");
+    assert!(
+        compared.curated,
+        "a drawn claim is the reader's own assertion"
+    );
+    assert!(compared.mine, "it is the reader's own drawing");
+
+    // The other way round is the same pair: a comparison is just two refs.
+    let reversed = crate::commands::parallels::compare(shared.clone(), right.clone(), left.clone())
+        .expect("the comparison opens from either direction");
+    assert_eq!(reversed.left.at, right);
+    assert_eq!(reversed.right.at, left);
+
+    // Taking the claim back closes the comparison again.
+    crate::commands::links::link_repair(
+        shared.clone(),
+        format!("{left} → {right}"),
+        "reject".to_string(),
+        None,
+    )
+    .expect("the claim is rejected");
+    let lane = crate::commands::parallels::parallels(shared.clone(), left.clone())
+        .expect("the lane answers after a rejection");
+    assert!(lane.parallels.is_empty(), "a rejected claim is not offered");
+    let said = crate::commands::parallels::compare(shared, left, right)
+        .expect_err("a rejected parallel does not open");
+    assert!(
+        said.contains("rejected in your own layer"),
+        "the refusal names the rejection: {said}"
+    );
+}
