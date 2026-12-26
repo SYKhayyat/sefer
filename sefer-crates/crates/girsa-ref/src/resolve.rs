@@ -459,6 +459,13 @@ fn is_label_word(token: &str) -> bool {
 
 /// Read whatever address is left after the title has been taken off.
 fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
+    // Otzaria writes a daf's amud after a comma with a space: `ב, א`. That is
+    // one address with a space inside it, so tokenising first tore it into two
+    // numbers (`2:1`) before the daf reader was ever asked. Ask it about the
+    // whole address first.
+    if let Some(daf) = crate::daf::parse(rest.trim()) {
+        return Some(Address::new(vec![Level::canonical(daf)]));
+    }
     let mut levels: Vec<Level> = Vec::new();
     // A section name is usually several words — `שער ייחוד המעשה` is one
     // level, not three. Words accumulate here and become a single level when a
@@ -1055,6 +1062,22 @@ mod tests {
             assert_eq!(resolved(written), "girsa:bavli/berakhot/2a", "{written}");
         }
         assert_eq!(resolved("ברכות ב:"), "girsa:bavli/berakhot/2b");
+    }
+
+    #[test]
+    fn a_daf_in_otzarias_comma_notation_is_a_daf_and_not_two_levels() {
+        // Otzaria writes the amud after a comma: `ברכות ב, א`. The daf reader
+        // has always known this form, but the resolver split the address on
+        // whitespace before it ever reached the daf reader — so `ב, א` came
+        // out as siman 2, se'if 1: a real place, and the wrong one.
+        for (written, want) in [
+            ("ברכות ב, א", "girsa:bavli/berakhot/2a"),
+            ("ברכות ב, ב", "girsa:bavli/berakhot/2b"),
+            ("ברכות טו, א", "girsa:bavli/berakhot/15a"),
+            ("ברכות (ב, א)", "girsa:bavli/berakhot/2a"),
+        ] {
+            assert_eq!(resolved(written), want, "{written}");
+        }
     }
 
     #[test]
