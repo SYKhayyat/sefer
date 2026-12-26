@@ -60,6 +60,10 @@ fn call(server: &mut Server, name: &str, arguments: Value) -> Value {
 fn at(slug: &str, address: &[&str]) -> String {
     let work = girsa_corpus::import::read_back(shelf().root(), slug)
         .unwrap_or_else(|e| panic!("{slug}: {e}"));
+    assert!(
+        !work.segments.is_empty(),
+        "{slug} is empty on the fixture shelf"
+    );
     work.segments
         .iter()
         .find(|s| s.id.path() == address)
