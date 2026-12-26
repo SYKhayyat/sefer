@@ -102,7 +102,22 @@ pub fn to_hebrew(canonical: &str) -> Option<String> {
     let mut chars = canonical.chars();
     let amud = chars.next_back()?;
     let n: u32 = chars.as_str().parse().ok()?;
-    let letters = numerals::to_hebrew(n).replace(['"', '\''], "");
+    let bare = |written: &str| written.replace(['"', '\''], "");
+    let letters = if numerals::is_written_in_digits(n) {
+        n.to_string()
+    } else if n >= numerals::THOUSAND {
+        // The geresh between the thousands and the remainder is part of how
+        // the number is written, not a numeral's decoration: strip the
+        // gershayim but keep it, or 1001 prints as `אא.` and reads back as
+        // nothing.
+        format!(
+            "{}'{}",
+            bare(&numerals::to_hebrew(n / numerals::THOUSAND)),
+            bare(&numerals::to_hebrew(n % numerals::THOUSAND))
+        )
+    } else {
+        bare(&numerals::to_hebrew(n))
+    };
     match amud {
         'a' => Some(format!("{letters}.")),
         'b' => Some(format!("{letters}:")),
@@ -152,7 +167,7 @@ mod tests {
 
     #[test]
     fn a_daf_survives_a_round_trip_through_the_way_it_is_printed() {
-        for canonical in ["2a", "2b", "15a", "121b"] {
+        for canonical in ["2a", "2b", "15a", "121b", "1001a", "1999b"] {
             let printed = to_hebrew(canonical).expect("prints");
             assert_eq!(parse(&printed).as_deref(), Some(canonical), "{printed}");
         }
