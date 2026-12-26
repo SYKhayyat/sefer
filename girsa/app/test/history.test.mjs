@@ -59,7 +59,9 @@ export function run() {
   closing.push(2, point("c", { tab: 2, pane: 6 }));
   closing.closed(0);
   check("closing the first tab drops its own back history", closing.peek(0).at, "b");
+  check("and the point now names the tab it is in", closing.peek(0).tab, 0);
   check("the next tab's history moves down with it", closing.peek(1).at, "c");
+  check("and names its new tab", closing.peek(1).tab, 1);
   check("and the closed tab's own history is gone", closing.peek(2), null);
   closing.closed(1);
   check("closing the last tab leaves the earlier one alone", closing.peek(0).at, "b");
