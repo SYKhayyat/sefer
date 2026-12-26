@@ -533,6 +533,44 @@ const WORDS = {
   ] as Both,
   gedolahKept: ["נקבעו למדף {shelf}", "kept for the shelf {shelf}"] as Both,
   gedolahForgot: ["המדף {shelf} כבר אינו שומר מפרשים", "the shelf {shelf} keeps none now"] as Both,
+  // The chooser: a shelf's own list of classes to tick, and every shelf that
+  // keeps one already (#44).
+  gedolahChooseOpen: [
+    "בחר מפרשים מתוך רשימת המדף",
+    "choose mefarshim from the shelf's list",
+  ] as Both,
+  gedolahChooser: ["המפרשים למדף", "Mefarshim for a shelf"] as Both,
+  gedolahChooserAbout: [
+    "סמן את המפרשים שתרצה לראות לצד כל ספר במדף. מפרש שאין לו ספר על הספר שאתה קורא נשאר ברשימה, ומסומן בחיוור היכן שאין לו מה לומר",
+    "tick the mefarshim you want beside every sefer on the shelf. One who has no sefer on the one you are reading stays on the list, and is greyed where he has nothing to say",
+  ] as Both,
+  gedolahChooserNoBase: [
+    "אין ספר פתוח שאפשר לבחור לו מפרשים",
+    "no sefer is open to choose mefarshim for",
+  ] as Both,
+  gedolahChooserNoClasses: [
+    "למדף הזה אין מפרשים על הספר הזה",
+    "this shelf has no mefarshim on this sefer",
+  ] as Both,
+  gedolahChooserKeep: ["קבע את המסומנים", "Keep the ticked"] as Both,
+  gedolahChooserKeepWhy: [
+    "המפרשים המסומנים ייפתחו לצד כל ספר במדף שיש להם ספר עליו",
+    "the ticked mefarshim will open beside every sefer on the shelf they have a sefer on",
+  ] as Both,
+  gedolahChooserNothing: ["לא סומן אף מפרש", "nothing is ticked"] as Both,
+  gedolahChooseChosen: [
+    "נקבעו למדף {shelf}: {count}",
+    "kept for the shelf {shelf}: {count}",
+  ] as Both,
+  gedolahProfiles: [
+    "מדפים ששומרים מפרשים",
+    "Shelves that keep mefarshim",
+  ] as Both,
+  gedolahProfilesNone: [
+    "אף מדף אינו שומר מפרשים עדיין",
+    "no shelf keeps any mefarshim yet",
+  ] as Both,
+  gedolahProfileCount: ["{count} מפרשים", "{count} mefarshim"] as Both,
   doingKeepMefarshim: ["קביעת המפרשים למדף", "keeping the mefarshim for the shelf"] as Both,
   nothingHere: ["אין כאן", "nothing here"] as Both,
   nothingHereWhy: [

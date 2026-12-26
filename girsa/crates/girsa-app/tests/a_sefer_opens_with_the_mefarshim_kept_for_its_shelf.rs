@@ -22,7 +22,7 @@
 use std::path::PathBuf;
 
 use girsa_app::gedolah::{self, Kept, Profiles};
-use girsa_app::view::GedolahView;
+use girsa_app::view::{GedolahChoices, GedolahView};
 use girsa_app::{Axis, PaneId, Session, Shelf, Standing, Workspace};
 
 const GEMARA: &str = "bavli/berakhot";
@@ -969,4 +969,61 @@ fn choosing_classes_refuses_a_wrong_shelf_an_unknown_class_and_a_layer_that_will
         "nothing kept in memory either"
     );
     assert_eq!(workspace.active_tab().unwrap().gedolah, None);
+}
+
+#[test]
+fn the_chooser_is_given_the_shelfs_list_the_shelves_and_every_kept_profile() {
+    let personal = personal("choices");
+    let shelf = shelf(&personal);
+    let mut profiles = Profiles::default();
+    let taz = girsa_hebrew::normalize("דוד הלוי סגל");
+
+    let mut workspace = Workspace::default();
+    assert_eq!(
+        GedolahChoices::of(&workspace, &shelf, &profiles),
+        None,
+        "no sefer is open to choose beside"
+    );
+
+    // One pane that nothing follows yet: the same rule `choose` uses, so the
+    // list offered here is one the command behind a tick will accept.
+    workspace.open(ORACH_CHAYIM, None);
+    let choices = GedolahChoices::of(&workspace, &shelf, &profiles).expect("a sefer is open");
+    assert_eq!(choices.base, ORACH_CHAYIM);
+    assert_eq!(
+        choices.shelves[0].key,
+        gedolah::shelves_above(&shelf, ORACH_CHAYIM)[0]
+    );
+    assert!(
+        choices
+            .classes
+            .iter()
+            .any(|class| class.class == taz && class.works == [TAZ_OC]),
+        "the Taz is offered with his sefer on Orach Chayim"
+    );
+    assert!(
+        gedolah::kept_profiles(&shelf, &profiles).is_empty(),
+        "no shelf keeps anything yet"
+    );
+
+    // Kept from the list, the same view carries the shelf and what it keeps.
+    let key = choices.shelves[0].key.clone();
+    gedolah::choose(
+        &mut workspace,
+        &shelf,
+        &mut profiles,
+        &key,
+        std::slice::from_ref(&taz),
+    )
+    .expect("the Taz chosen for the shelf");
+    let choices = GedolahChoices::of(&workspace, &shelf, &profiles).expect("a sefer is open");
+    assert!(choices.shelves[0].kept);
+    let listed = gedolah::kept_profiles(&shelf, &profiles);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].key, key);
+    assert_eq!(listed[0].classes[0].class, taz);
+    assert!(
+        !listed[0].title.is_empty(),
+        "a kept shelf is named, not a bare key"
+    );
 }

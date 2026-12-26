@@ -1275,6 +1275,40 @@ export interface GedolahView {
   keeps: number;
 }
 
+/** One class the shelf's own list offers beside the sefer being read (#44) —
+ * what the chooser draws as a tick. `girsa_app::view::GedolahChoice`. */
+export interface GedolahChoice {
+  class: string;
+  name: string;
+  en_name: string | null;
+  /** His seforim on this base, by slug, in printed order. */
+  works: string[];
+}
+
+/** One commentator kept for a shelf, as `girsa_app::gedolah::Kept` writes him. */
+export interface KeptClass {
+  class: string;
+  name: string;
+  en_name: string | null;
+}
+
+/** A shelf that keeps classes, with its title and what it keeps —
+ * `girsa_app::gedolah::KeptProfile`. */
+export interface KeptProfile {
+  key: string;
+  title: string;
+  classes: KeptClass[];
+}
+
+/** What the chooser draws: the classes the shelf offers on the sefer being
+ * read, and the shelves it stands on (#44). `girsa_app::view::GedolahChoices`. */
+export interface GedolahChoices {
+  base: string;
+  /** The shelves the base stands on, nearest first. */
+  shelves: GedolahShelf[];
+  classes: GedolahChoice[];
+}
+
 /** A base sefer a commentator is printed on, with both names (`view::CommentatorOn`). */
 export interface CommentatorOn {
   slug: string;
@@ -1957,6 +1991,17 @@ export const api = {
   /** Stop keeping any for a shelf. Answers whether it had any; the columns
    * that are open stay open. */
   forgetMefarshim: (shelf: string) => call<boolean>(svc.forget_mefarshim({ shelf })),
+  /** What the chooser can offer on the sefer being read: its commentary
+   * classes, the shelves it stands on, and every shelf that keeps a set
+   * (#44). `null` where no sefer is open with a base to choose beside. */
+  mefarshimChoices: () => call<GedolahChoices | null>(svc.mefarshim_choices()),
+  /** Every shelf that keeps classes, with its title and classes — askable
+   * with no sefer open, so one can be forgotten from anywhere (#44). */
+  mefarshimProfiles: () => call<KeptProfile[]>(svc.mefarshim_profiles()),
+  /** Keep a chosen set of classes for a shelf, from the shelf's own list
+   * (#44). Every refusal is `girsa_app::gedolah::choose`'s. */
+  chooseMefarshim: (shelf: string, classes: string[]) =>
+    call<unknown[]>(svc.choose_mefarshim({ shelf, classes })),
   setShemos: (shemos: Shemos) => call<void>(svc.set_shemos({ shemos })),
   /** **The window says which day, and what time it is.** `std::time` knows
    * seconds since 1970 and nothing about this machine's timezone; `new Date()`
@@ -3435,6 +3480,9 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     // would be the browser build teaching whoever is looking that it works.
     case "keep_mefarshim":
     case "forget_mefarshim":
+    case "mefarshim_choices":
+    case "mefarshim_profiles":
+    case "choose_mefarshim":
       throw new Error("keeping mefarshim for a shelf is the shell's");
     // An arrangement is a thing the session holds and there is no session out
     // here — the browser build's workspace is a fixture. An empty list is the

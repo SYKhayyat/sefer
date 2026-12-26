@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -75,6 +75,9 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "set_start_page", family: "panes", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "at", key: "at", optional: true, rust: "SegmentId" }] },
   { name: "keep_mefarshim", family: "panes", params: [{ name: "shelf", key: "shelf", optional: false, rust: "String" }] },
   { name: "forget_mefarshim", family: "panes", params: [{ name: "shelf", key: "shelf", optional: false, rust: "String" }] },
+  { name: "mefarshim_choices", family: "panes", params: [] },
+  { name: "mefarshim_profiles", family: "panes", params: [] },
+  { name: "choose_mefarshim", family: "panes", params: [{ name: "shelf", key: "shelf", optional: false, rust: "String" }, { name: "classes", key: "classes", optional: false, rust: "Vec<String>" }] },
   { name: "open_set", family: "panes", params: [] },
   { name: "split", family: "panes", params: [{ name: "pane", key: "pane", optional: false, rust: "PaneId" }, { name: "axis", key: "axis", optional: false, rust: "String" }, { name: "slug", key: "slug", optional: false, rust: "String" }, { name: "follow", key: "follow", optional: false, rust: "bool" }] },
   { name: "move_pane", family: "panes", params: [{ name: "pane", key: "pane", optional: false, rust: "PaneId" }, { name: "into", key: "into", optional: true, rust: "usize" }] },
@@ -320,6 +323,12 @@ export interface ServiceArgs {
   };
   "forget_mefarshim": {
     shelf: string;
+  };
+  "mefarshim_choices": {};
+  "mefarshim_profiles": {};
+  "choose_mefarshim": {
+    shelf: string;
+    classes: (string)[];
   };
   "open_set": {};
   "split": {
@@ -597,6 +606,9 @@ export const svc = {
   set_start_page: (args: ServiceArgs["set_start_page"]): ServiceRequest => ({ name: "set_start_page", args: args as unknown as Record<string, unknown> }),
   keep_mefarshim: (args: ServiceArgs["keep_mefarshim"]): ServiceRequest => ({ name: "keep_mefarshim", args: args as unknown as Record<string, unknown> }),
   forget_mefarshim: (args: ServiceArgs["forget_mefarshim"]): ServiceRequest => ({ name: "forget_mefarshim", args: args as unknown as Record<string, unknown> }),
+  mefarshim_choices: (): ServiceRequest => ({ name: "mefarshim_choices", args: {} as Record<string, unknown> }),
+  mefarshim_profiles: (): ServiceRequest => ({ name: "mefarshim_profiles", args: {} as Record<string, unknown> }),
+  choose_mefarshim: (args: ServiceArgs["choose_mefarshim"]): ServiceRequest => ({ name: "choose_mefarshim", args: args as unknown as Record<string, unknown> }),
   open_set: (): ServiceRequest => ({ name: "open_set", args: {} as Record<string, unknown> }),
   split: (args: ServiceArgs["split"]): ServiceRequest => ({ name: "split", args: args as unknown as Record<string, unknown> }),
   move_pane: (args: ServiceArgs["move_pane"]): ServiceRequest => ({ name: "move_pane", args: args as unknown as Record<string, unknown> }),

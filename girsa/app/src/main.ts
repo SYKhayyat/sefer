@@ -33,6 +33,7 @@ import {
 } from "./api.ts";
 import { FixBox } from "./fix.ts";
 import { strip } from "./gedolah.ts";
+import { GedolahChooser } from "./gedolahview.ts";
 import { build } from "./layout.ts";
 import { ChainView } from "./chainview.ts";
 import { BookView } from "./bookview.ts";
@@ -124,6 +125,9 @@ const timeline = new TimelineView();
 const navbox = new NavBox();
 const sheetview = new SheetView();
 const desksview = new DesksView();
+/** The shelf's own list of commentary classes, and every shelf that keeps one
+ * (#44). */
+const chooser = new GedolahChooser();
 const views = new Map<PaneId, PaneView>();
 /** Panes holding a scan (W25). A second map rather than a union: a scan has no
  * lines, so none of the questions asked of a reading pane — what is
@@ -235,6 +239,13 @@ async function main(): Promise<void> {
     scans.clear();
     backs.clear();
     await reload();
+  });
+  // What is chosen from the shelf's list changes the columns beside the sefer
+  // being read, so the strip is redrawn — the chooser itself redraws its own
+  // list after the same answer (#44).
+  chooser.onChanged({
+    changed: () => reload(),
+    announce: (said, trouble) => announce(said, trouble),
   });
   // The one setting that cannot be redrawn into place — see
   // `SettingsView.onInterfaceChanged`. Whatever is in the writing drawer goes to
@@ -1305,6 +1316,7 @@ function mefarshimStrip(view: GedolahView): HTMLElement {
       }
       await reload();
     },
+    choose: () => chooser.open(),
     titleOf,
   });
 }
@@ -3268,6 +3280,14 @@ const PANELS: readonly Held[] = Object.freeze([
       escape: "anywhere",
       toggle: "desks",
     },
+    // The chooser is a column of tick boxes and a list of kept shelves; a
+    // letter typed there is the reader's, not a reading shortcut.
+    {
+      panel: chooser,
+      keyboard: "typing",
+      escape: "anywhere",
+      toggle: "mefarshim",
+    },
   ]);
 
 /**
@@ -3321,6 +3341,10 @@ function shortcut(event: KeyboardEvent): void {
     case "desks":
       event.preventDefault();
       void desksview.toggle();
+      return;
+    case "mefarshim":
+      event.preventDefault();
+      void chooser.toggle();
       return;
     case "timeline":
       event.preventDefault();

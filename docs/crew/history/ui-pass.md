@@ -95,3 +95,8 @@
 - Footnote typed in the body of an empty document: caret now moves into the new notes box. Keep, or stay in the body?
 - Bold/italic around an anchor: should it ever show in that note's own box? (now: no)
 - Note added inside a level-3+ notes box: focus stays in that level's box (as fixed now), or move to the next level's box?
+
+## #44 Gedolah chooser (gf-44-report.md)
+- New drawer **המפרשים למדף / Mefarshim for a shelf** (a column on the leading edge, like Named arrangements): a shelf picker, a tick list of the shelf's own commentary classes for the sefer being read, a *Keep the ticked* button, and a list of every shelf that keeps a set with a *Forget* button. Reached from a new *בחר מפרשים מתוך רשימת המדף* button on the mefarshim strip, or by a new `Ctrl+Shift+P` shortcut (works with no sefer open, where it shows the kept shelves and the "no sefer is open" sentence).
+- The strip's tools row gains the new button between the shelf box and *Keep for the shelf*.
+- New CSS classes under `.gedolahview*` in `styles.css`; no new colours or fonts.

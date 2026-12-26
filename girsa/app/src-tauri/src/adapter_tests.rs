@@ -1596,6 +1596,73 @@ fn mefarshim_kept_for_a_shelf_open_with_the_tab_and_can_be_forgotten() {
 }
 
 #[test]
+fn commentary_classes_are_chosen_from_the_shelfs_list_and_kept_profiles_are_listed() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("choose-mefarshim", false);
+    let shared = app.state::<Shared>().clone();
+
+    // Nothing is open: there is no list to choose from, and that is not an
+    // error.
+    assert!(
+        crate::commands::panes::mefarshim_choices(shared.clone())
+            .expect("asking with nothing open")
+            .is_none(),
+        "no sefer is open to choose beside"
+    );
+
+    crate::commands::panes::open_tab(shared.clone(), "bavli/berakhot".to_string(), None)
+        .expect("opening a tab");
+    let choices = crate::commands::panes::mefarshim_choices(shared.clone())
+        .expect("the class list is answered")
+        .expect("a sefer is open");
+    assert_eq!(choices.base, "bavli/berakhot");
+    assert!(
+        !choices.classes.is_empty(),
+        "the shelf offers at least one class on Berakhot"
+    );
+    assert!(
+        crate::commands::panes::mefarshim_profiles(shared.clone())
+            .expect("the kept shelves are listed")
+            .is_empty(),
+        "no shelf keeps anything yet"
+    );
+
+    let key = choices.shelves[0].key.clone();
+    let chosen = choices.classes[0].class.clone();
+    let kept =
+        crate::commands::panes::choose_mefarshim(shared.clone(), key.clone(), vec![chosen.clone()])
+            .expect("a class from the shelf's own list is kept");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].key, chosen);
+
+    let after = crate::commands::panes::mefarshim_choices(shared.clone())
+        .expect("the class list is answered")
+        .expect("a sefer is open");
+    assert!(after.shelves[0].kept, "the shelf keeps the chosen class");
+    let profiles = crate::commands::panes::mefarshim_profiles(shared.clone())
+        .expect("the kept shelves are listed");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].key, key);
+    assert_eq!(profiles[0].classes[0].class, chosen);
+
+    // A shelf the sefer does not stand on is refused, and nothing is kept.
+    let said = crate::commands::panes::choose_mefarshim(
+        shared.clone(),
+        "not/a-shelf".to_string(),
+        vec![chosen],
+    )
+    .refused("a shelf the sefer does not stand on is refused");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
+
+    // And the chooser's own list can forget the shelf again.
+    assert!(
+        crate::commands::panes::forget_mefarshim(shared, key).expect("forgetting is answered"),
+        "the shelf had something kept a moment ago"
+    );
+}
+
+#[test]
 fn a_corpus_can_be_chosen_and_a_folder_that_is_not_one_is_refused() {
     use tauri::Manager;
 
