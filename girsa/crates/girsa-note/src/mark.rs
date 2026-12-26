@@ -245,6 +245,11 @@ impl Mark {
                 self.tags.push(tag);
             }
         }
+        // The tags are part of what the mark is, the way the label and the
+        // colour are: two bookmarks on one daf, one under a different tag,
+        // are two bookmarks. Re-named here because the constructor minted the
+        // name before there were any tags to name.
+        self.id = self.name();
         self
     }
 
@@ -278,16 +283,23 @@ impl Mark {
         // name was minted before either field existed on the mark and neither
         // was in the fingerprint. An absent field hashes as the empty string,
         // so a plain mark keeps the shape it always had.
-        MarkId(girsa_personal::fingerprint(&[
-            &self.at.to_string(),
-            &self.from_char.unwrap_or_default().to_string(),
-            &self.to_char.unwrap_or_default().to_string(),
-            &self.was,
-            self.kind.as_str(),
-            &where_on_it,
-            self.label.as_deref().unwrap_or(""),
-            self.colour.as_deref().unwrap_or(""),
-        ]))
+        // The tags are a set, not a sequence: the same two tags attached in
+        // the other order are the same mark.
+        let mut tags: Vec<&str> = self.tags.iter().map(String::as_str).collect();
+        tags.sort_unstable();
+        let mut parts = vec![
+            self.at.to_string(),
+            self.from_char.unwrap_or_default().to_string(),
+            self.to_char.unwrap_or_default().to_string(),
+            self.was.clone(),
+            self.kind.as_str().to_string(),
+            where_on_it,
+            self.label.clone().unwrap_or_default(),
+            self.colour.clone().unwrap_or_default(),
+        ];
+        parts.extend(tags.into_iter().map(str::to_string));
+        let borrowed: Vec<&str> = parts.iter().map(String::as_str).collect();
+        MarkId(girsa_personal::fingerprint(&borrowed))
     }
 
     #[must_use]
@@ -677,6 +689,55 @@ mod tests {
             .add(Mark::bookmark(at(), "me").called("עיין בזה"))
             .expect("takes");
         assert_eq!(marks.bookmarks().len(), 2);
+    }
+
+    #[test]
+    fn a_tag_is_part_of_what_a_mark_is_and_not_something_bolted_on_after() {
+        // `tagged` did not re-name the mark, and the tags were not in the
+        // fingerprint, so a second bookmark on the same daf under a different
+        // tag was read as the first one said twice: `add` returned the mark
+        // already there and the tag was dropped without a word. A tag that
+        // cannot be put on the second bookmark is not a feature.
+        let mut marks = Marks::nowhere();
+        marks
+            .add(
+                Mark::bookmark(at(), "me")
+                    .called("להתחיל כאן")
+                    .tagged(["ברכות".to_string()]),
+            )
+            .expect("takes");
+        marks
+            .add(
+                Mark::bookmark(at(), "me")
+                    .called("להתחיל כאן")
+                    .tagged(["שחרית".to_string()]),
+            )
+            .expect("takes");
+        assert_eq!(marks.count(), 2, "{:#?}", marks.all().collect::<Vec<_>>());
+        assert_eq!(marks.by_tag("ברכות").len(), 1);
+        assert_eq!(marks.by_tag("שחרית").len(), 1);
+
+        // The same tags in the other order are the same mark, not a fourth.
+        marks
+            .add(
+                Mark::bookmark(at(), "me")
+                    .called("להתחיל כאן")
+                    .tagged(["שחרית".to_string(), "ברכות".to_string()]),
+            )
+            .expect("takes");
+        assert_eq!(
+            marks.count(),
+            3,
+            "a mark under two tags is neither of the single-tag marks"
+        );
+        marks
+            .add(
+                Mark::bookmark(at(), "me")
+                    .called("להתחיל כאן")
+                    .tagged(["ברכות".to_string(), "שחרית".to_string()]),
+            )
+            .expect("takes");
+        assert_eq!(marks.count(), 3, "and tag order is not identity");
     }
 
     #[test]
