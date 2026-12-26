@@ -449,6 +449,14 @@ fn is_numbered(token: &str) -> bool {
         || numerals::parse(token).is_some()
 }
 
+/// Whether one token is a level word, in the form a token is compared in.
+fn is_label_word(token: &str) -> bool {
+    let normalized = normalize(token);
+    let had_geresh = normalized.ends_with('\'') || normalized.ends_with('"');
+    let bare = normalized.trim_end_matches(['\'', '"']);
+    SECTION_WORD_SET.contains(bare) || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare))
+}
+
 /// Read whatever address is left after the title has been taken off.
 fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
     let mut levels: Vec<Level> = Vec::new();
@@ -502,29 +510,31 @@ fn parse_address(rest: &str, reading: Reading) -> Option<Address> {
             // the whole of the second reading, and it is one line because the
             // branch below already knows how to treat one as the head of a
             // name.
-            let labels = matches!(reading, Reading::Labelled);
-            match tokens
-                .get(nth + 1)
-                .map(|next| is_numbered(next.trim()) && labels)
-            {
-                // A label with a number after it. What it always was.
-                Some(true) => continue,
-                // Nothing after it at all: a trailing level word names nothing
-                // and addresses nothing, under either reading.
-                None => continue,
-                // A label with a *word* after it, which is the case this is
-                // about: it is the head of a name and not a label at all.
-                //
-                // It must go on `pending_name` and not fall through, because
-                // what is below it is the numeral reader — and every one of
-                // these words is also a number. `סעיף` reads as 220, which is
-                // how `שוע אוח סימן א סעיף א` once resolved to `160:1:220:1`:
-                // four levels, all wrong, and it resolved.
-                Some(false) => {
-                    pending_name.push(token.to_string());
+            if matches!(reading, Reading::Labelled) {
+                // A level word labels the number after it, and a level name
+                // can be more than one word: `סעיף קטן ג'` is se'if katan 3,
+                // not a section called `סעיף`. So the lookahead walks the
+                // whole run of level words and asks whether a number follows
+                // it. Only then is every word in the run a label.
+                let mut after = nth + 1;
+                while after < tokens.len() && is_label_word(tokens[after].trim()) {
+                    after += 1;
+                }
+                if after == tokens.len() || is_numbered(tokens[after].trim()) {
                     continue;
                 }
+            } else if tokens.get(nth + 1).is_none() {
+                // A trailing level word names nothing under either reading.
+                continue;
             }
+            // A label with a *word* after it: it is the head of a name and not
+            // a label at all. It must go on `pending_name` and not fall
+            // through, because what is below it is the numeral reader — and
+            // every one of these words is also a number. `סעיף` reads as 220,
+            // which is how `שוע אוח סימן א סעיף א` once resolved to
+            // `160:1:220:1`: four levels, all wrong, and it resolved.
+            pending_name.push(token.to_string());
+            continue;
         }
 
         // `ע"א` is not a level of its own — it says which side of the daf the
@@ -895,6 +905,19 @@ mod tests {
             resolved("ברכות חלק ב' פירוש ד'"),
             "girsa:bavli/berakhot/2:4"
         );
+    }
+
+    #[test]
+    fn a_multi_word_level_word_before_a_number_is_one_label() {
+        // Mishnah Berurah's schema calls its two levels `סימן` and `סעיף קטן`,
+        // and `girsa-cite` prints both words. `קטן` is also on the level-word
+        // list, so the one-token lookahead took it for a label on its own and
+        // left `סעיף` as a named level — `121:סעיף:3` instead of `121:3`.
+        assert_eq!(
+            resolved("ברכות סימן קכ\"א סעיף קטן ג'"),
+            "girsa:bavli/berakhot/121:3"
+        );
+        assert_eq!(resolved("ברכות סעיף קטן ג'"), "girsa:bavli/berakhot/3");
     }
 
     #[test]
