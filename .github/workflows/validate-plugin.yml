@@ -42,7 +42,9 @@ jobs:
           repository: SYKhayyat/girsa
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
       - name: Check the package
+        env:
+          PACKAGE: ${{ inputs.package }}
         run: |
           target=target/release/girsa-plugin-validate
           cargo build --release -p girsa-plugin --bin girsa-plugin-validate
-          "$target" "${{ inputs.package }}"
+          "$target" "$PACKAGE"
