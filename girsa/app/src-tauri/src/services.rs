@@ -44,6 +44,18 @@ pub(crate) struct Service {
 /// The registry. One row per migrated command, and the only list of them.
 #[rustfmt::skip]
 pub(crate) const SERVICES: &[Service] = &[
+    crate::commands::apparatus::lanes_at_service::SERVICE,
+    crate::commands::apparatus::witnesses_on_service::SERVICE,
+    crate::commands::apparatus::in_witness_service::SERVICE,
+    crate::commands::apparatus::translations_on_service::SERVICE,
+    crate::commands::apparatus::language_choices_service::SERVICE,
+    crate::commands::apparatus::translation_languages_service::SERVICE,
+    crate::commands::apparatus::set_side_by_side_service::SERVICE,
+    crate::commands::apparatus::add_language_service::SERVICE,
+    crate::commands::apparatus::remove_language_service::SERVICE,
+    crate::commands::apparatus::hide_language_service::SERVICE,
+    crate::commands::apparatus::unhide_language_service::SERVICE,
+    crate::commands::apparatus::beside_service::SERVICE,
     crate::commands::buffer::buffers_service::SERVICE,
     crate::commands::buffer::buffer_open_service::SERVICE,
     crate::commands::buffer::buffer_save_service::SERVICE,

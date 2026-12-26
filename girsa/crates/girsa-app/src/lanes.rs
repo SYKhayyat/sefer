@@ -605,3 +605,37 @@ pub fn unhide_language(
     }
     Ok(had)
 }
+
+/// One language the registry names, and what the reader's settings say about
+/// it — the row a language toggle draws.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LanguageChoice {
+    pub code: String,
+    pub name: String,
+    pub chosen: bool,
+    pub hidden: bool,
+}
+
+/// Every language the translation registry names, in registry order, marked
+/// with whether the reader has added it beside the text and whether they have
+/// hidden it.
+///
+/// The registry says which languages exist and what they are called; [`Languages`]
+/// says what the reader chose. This is the two together, for a chooser that
+/// has to list a language before it can be ticked.
+#[must_use]
+pub fn language_choices(root: &Path, languages: &Languages) -> Loaded<Vec<LanguageChoice>> {
+    loaded(Translations::open(root), |file| {
+        let rows = file
+            .languages()
+            .iter()
+            .map(|language| LanguageChoice {
+                code: language.code.clone(),
+                name: language.name.clone(),
+                chosen: languages.chosen.contains(&language.code),
+                hidden: languages.hidden.contains(&language.code),
+            })
+            .collect();
+        (file.version().to_string(), rows)
+    })
+}
