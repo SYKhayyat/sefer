@@ -56,6 +56,15 @@ which step did not finish and which library each of the others was done for.
 What a step that stopped had begun to write is part old and part new until the
 step is run to its end.
 
+**From the window.** Settings has a *Refresh the library* button: it runs the
+same command (`node tools/build-a-shelf.mjs <corpus> --refresh-otzaria` with
+the folders beside the corpus) and asks the release API once, when a person
+presses it — nothing checks on start or on a timer (§14). The same section
+says **this shelf is between two libraries** when it is, with one line per
+step of the shelf build. The button needs the tool beside the shelf (or
+`GIRSA_SHELF_TOOL` naming it) and Node on `PATH` (or `GIRSA_NODE`); without
+them it refuses and starts nothing.
+
 **The application itself, from the same stick.** The library update above does
 not replace Girsa. The application has its own offline update: a folder holding
 the platform's installer, a signed `girsa-update-<target>.json` manifest and its
@@ -152,7 +161,8 @@ The maintained release is published **daily**; Girsa takes only `otzaria_latest.
 and checks it against the release's `otzaria_release_provenance.json` (sha256 and
 size) before unpacking. Nothing checks for a newer release on a schedule —
 spec §14 allows no background network request. The button for it is
-`--refresh-otzaria`: it asks the release API once, compares the provenance's
+`--refresh-otzaria`, or *Refresh the library* in the window's settings: it
+asks the release API once, compares the provenance's
 sha256 with the library's recorded hash, and downloads **nothing** when the two
 agree. When they differ it fetches the whole archive and holds it to the
 provenance's sha256 and size; the release publishes no per-file manifest or

@@ -159,6 +159,39 @@ const WORDS = {
     "אין עדכון אוטומטי, ובכוונה: התקנה של קובץ מהרשת דורשת אימות חתימה, וזה חלק מתהליך ההוצאה ולא מהיישום.",
     "Nothing installs itself, deliberately: running a file off the internet needs a signature verified, and that belongs to the release process rather than to the application.",
   ] as Both,
+  /** Refreshing the library — the other button, and the other thing that is
+   * never checked on its own (§14). It runs the shelf tool, not the window. */
+  libraryRefresh: ["רענן ספרייה", "Refresh the library"] as Both,
+  libraryRefreshWhy: [
+    "שואל פעם אחת אם יש ספרייה חדשה יותר, ומוריד רק אם יש",
+    "Asks once whether there is a newer library, and downloads only if there is",
+  ] as Both,
+  libraryRefreshing: [
+    "בודק… מוריד ומאמת אם צריך",
+    "checking… downloading and verifying if needed",
+  ] as Both,
+  libraryIsCurrent: ["הספרייה כבר בגרסה האחרונה", "The library is already the newest release"] as Both,
+  libraryRefreshed: [
+    "הספרייה רוענה. יש לפתוח את החלון מחדש כדי לראות את הספרים החדשים.",
+    "The library was refreshed. Reopen the window to see the new seforim.",
+  ] as Both,
+  libraryRefreshStopped: [
+    "הרענון נעצר והמדף נשאר כמו שהיה",
+    "The refresh stopped and the shelf is as it was",
+  ] as Both,
+  libraryRefreshAbout: [
+    "הכפתור מריץ פעם אחת את כלי בניית המדף: משווה את sha256 של המהדורה לספרייה שעל הדיסק, מוריד את כל הארכיון רק אם הם שונים, מאמת לפני ואחרי, ומריץ את שלבי הבנייה. שום דבר לא נבדק מאליו.",
+    "The button runs the shelf-build tool once: it compares the release's sha256 with the library on disk, downloads the whole archive only when they differ, verifies it before and after, and runs the build steps. Nothing is checked on its own.",
+  ] as Both,
+  libraryBetween: ["המדף בין שתי ספריות", "This shelf is between two libraries"] as Both,
+  libraryStepBegun: ["{step}: התחיל ולא נגמר", "{step}: began and did not finish"] as Both,
+  libraryStepDone: ["{step}: הושלם", "{step}: done"] as Both,
+  libraryStepNotDone: ["{step}: לא התחיל", "{step}: not started"] as Both,
+  libraryStepImport: ["ייבוא", "import"] as Both,
+  libraryStepLinks: ["קישורים", "links"] as Both,
+  libraryStepTypes: ["מפתחות הקישור", "link caches"] as Both,
+  libraryStepCompanions: ["ספרים לצד ספרים", "companions"] as Both,
+  libraryStepIndex: ["אינדקס החיפוש", "search index"] as Both,
   /** Named arrangements (Ctrl+Shift+D). */
   desks: ["שולחנות", "Arrangements"] as Both,
   desksWhy: ["סדרי ספרים ששמרת בשם", "Layouts you saved under a name"] as Both,
@@ -1135,6 +1168,10 @@ const WORDS = {
     "there is no mefaresh here to keep — open one beside the sefer first",
   ] as Both,
   codeOffline: ["אין חיבור לרשת", "there is no network here"] as Both,
+  codeNoUpdater: [
+    "כלי רענון הספרייה (tools/build-a-shelf.mjs) לא נמצא ליד המדף — הפעילו אותו מתוך עותק של המאגר",
+    "the library updater (tools/build-a-shelf.mjs) was not found near the shelf — run it from a checkout of the repository",
+  ] as Both,
   codeAlreadyThere: [
     "כבר יש שם משהו — לא הוחלף",
     "something is already there — nothing was replaced",
@@ -2181,6 +2218,7 @@ const WORDS = {
   doingPrint: ["בהדפסה", "printing"] as Both,
   doingDesks: ["בשולחנות", "reading the arrangements"] as Both,
   doingUpdate: ["בבדיקת גרסה", "checking for a newer version"] as Both,
+  doingLibrary: ["ברענון הספרייה", "refreshing the library"] as Both,
   doingMark: ["הסימון", "the mark"] as Both,
   doingKeepQuery: ["שמירת החיפוש", "keeping the query"] as Both,
   doingCopySource: ["העתקת המקור", "copying the source"] as Both,

@@ -51,7 +51,9 @@ binaries that are already built and compiles none. `--help` for the options.
 **Asking for the newest release, or bringing one by hand.** `--refresh-otzaria`
 asks the release API once, compares the release's provenance sha256 with the
 library's, and downloads only when they differ; it is a flag somebody passes
-and nothing runs on a schedule (§14). `--otzaria-bundle <folder>` takes an
+and nothing runs on a schedule (§14). The window's *Refresh the library*
+button (Settings) runs the same tool with the same flag, and says when the
+shelf is between two libraries. `--otzaria-bundle <folder>` takes an
 `otzaria_latest.zip` and its `otzaria_release_provenance.json` from a folder
 brought by hand, verifies the archive against that provenance, and fetches
 nothing. In every path the unpacked tree is held to the archive's own central

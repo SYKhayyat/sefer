@@ -132,6 +132,14 @@ pub enum Code {
     /// that has never been on a network — which is a perfectly ordinary way to
     /// run this and is why the word is *offline* and not *failed*.
     Offline,
+    /// A refresh was asked for and the updater that does it could not be found
+    /// on this machine (#21).
+    ///
+    /// Not [`Code::Offline`]: the network may be there and the shelf build is
+    /// simply not beside this shelf — the window calls `tools/build-a-shelf.mjs`
+    /// and has nothing of its own to fetch a library with. The reader's next
+    /// move is a checkout with the tool in it, not a connection.
+    NoUpdater,
     /// Something is already at that name, and going ahead would replace it.
     ///
     /// A refusal that exists so that a **destructive** write cannot happen by
@@ -180,6 +188,7 @@ girsa_corpus::spelled!(Code {
     NotOneWord => "not-one-word",
     NothingToKeep => "nothing-to-keep",
     Offline => "offline",
+    NoUpdater => "no-updater",
     AlreadyThere => "already-there",
     AlreadyWorking => "already-working",
     NotKept => "not-kept",
