@@ -739,11 +739,40 @@ impl Reader<'_> {
     }
 
     /// The value of a `key: value` setting — up to the comma that ends it.
+    ///
+    /// # A string is one value, and its characters are not the call's
+    ///
+    /// `מילים:` is the words the range named, and a sefer's words have brackets
+    /// and parentheses in them constantly — `(הגה)`, `[הרמ"א]`. Read as
+    /// ordinary characters, the `]` in those words was the end of the call's
+    /// argument list: the citation came out with no printed form, the `)` that
+    /// followed was taken for the opening of an unterminated string, and every
+    /// block after that citation in the document vanished with it. That is a
+    /// document that looks like it simply ended.
+    ///
+    /// A Typst string is opened and closed by `"`, so nothing inside one is a
+    /// bracket, a separator or an end of anything — a backslash escapes the
+    /// character after it, and the scan says so here exactly as [`Self::args`]
+    /// already did outside a value.
     fn setting(&mut self) -> String {
         let mut out = String::new();
         let mut depth = 0usize;
         while let Some(c) = self.peek() {
             match c {
+                '"' => {
+                    out.push(c);
+                    self.at += 1;
+                    while let Some(c) = self.next() {
+                        out.push(c);
+                        if c == '\\' {
+                            if let Some(escaped) = self.next() {
+                                out.push(escaped);
+                            }
+                        } else if c == '"' {
+                            break;
+                        }
+                    }
+                }
                 ',' | ')' if depth == 0 => break,
                 '(' | '[' => {
                     depth += 1;
@@ -1254,5 +1283,53 @@ mod tests {
             read("א\n#מעבר_עמוד\nב"),
             vec![Block::Paragraph("א".into()), Block::Paragraph("ב".into())]
         );
+    }
+
+    /// A citation's words are a string, and sefer words have brackets in them.
+    ///
+    /// `מילים:` is what [`crate::mekor_with_words`] writes the quoted words as
+    /// — `(הגה)`, `[הרמ"א]`, and every other parenthetical in a Shulchan Arukh.
+    /// The argument scanner read a string's characters as the call's own, so
+    /// the `]` in those words closed the argument list early, the `)` that
+    /// followed opened a string that never closed, and everything from the
+    /// citation on was eaten: the printed citation gone out of its own note,
+    /// and every block after it in the document gone with it. A sefer that
+    /// stops mid-sentence looks exactly like a document that ended there.
+    ///
+    /// Written through the writer rather than by hand, because this is the
+    /// round trip: what [`crate::mekor_with_words`] writes, this file has to be
+    /// able to read.
+    #[test]
+    fn a_citation_whose_words_carry_a_bracket_does_not_swallow_the_document() {
+        for words in ["(הגה)", "[הרמ\"א]", "א]ב", "א)ב", "א[ב", "א(ב"] {
+            let markup = format!(
+                "{}\n{}\n#כותרת1[סוף]\n",
+                crate::quote_block("יתגבר כארי"),
+                crate::mekor_with_words(
+                    "שו\"ע או\"ח א' א'",
+                    Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+                    Some(girsa_source::Range {
+                        from: 0,
+                        to: Some(4),
+                    }),
+                    Some(words),
+                )
+            );
+            let blocks = read(&markup);
+            assert!(
+                blocks.iter().any(|b| matches!(
+                    b,
+                    Block::Note { kind: NoteKind::Mekor, text, .. }
+                        if text == "שו\"ע או\"ח א' א'"
+                )),
+                "{words:?}: the citation lost its printed form: {blocks:#?}"
+            );
+            assert!(
+                blocks
+                    .iter()
+                    .any(|b| matches!(b, Block::Heading { text, .. } if text == "סוף")),
+                "{words:?}: the rest of the document was read as part of the citation: {blocks:#?}"
+            );
+        }
     }
 }
