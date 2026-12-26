@@ -155,10 +155,18 @@ pub fn touching(shelf: &Shelf, repairs: &Repairs, at: &Standing) -> Touching {
     // Outgoing: one file, the shard of the sefer you are reading.
     let mine = read_shard(root, at.at().work(), &wanted);
     for repaired in repairs.apply(mine) {
-        if !repaired.edge.from.names(at) {
+        if repaired.edge.from.names(at) {
+            links.push(link(shelf, &mut far, repaired, true));
             continue;
         }
-        links.push(link(shelf, &mut far, repaired, true));
+        // An edge whose two ends are in one work is written into that work's
+        // shard and deliberately **not** into its inbound cache — the shard
+        // already holds it. So this file is the only place it can be found
+        // from its far end, and the panel used to skip it there: standing on
+        // the line a same-work link points at showed nothing.
+        if repaired.edge.to.names(at) {
+            links.push(link(shelf, &mut far, repaired, false));
+        }
     }
 
     // Incoming: the edges that land on this sefer, from the cache that holds
@@ -966,5 +974,63 @@ mod tests {
         let incoming = link(&shelf, &mut FarEnds::default(), repaired, false);
         assert_eq!(incoming.work, "mishnah/berakhot");
         assert_eq!(incoming.address, "א' א'");
+    }
+
+    #[test]
+    fn a_link_inside_one_work_is_seen_from_both_of_its_ends() {
+        // An edge whose two ends are in one work is written into that work's
+        // outgoing shard and deliberately not into the inbound cache — the
+        // shard already holds it. The panel read the shard for edges *from*
+        // this line and the cache for edges *to* it, so standing on the far
+        // end of an internal link showed nothing at all.
+        let root = std::env::temp_dir().join("girsa-links-internal");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("works")).expect("scratch");
+        let work = crate::shelf::tests::work("mishnah/berakhot");
+        std::fs::write(
+            root.join("works/index.jsonl"),
+            format!("{}\n", serde_json::to_string(&work).expect("a work")),
+        )
+        .expect("the work index");
+        let shelf = Shelf::open(&root, &root.join("personal")).expect("the shelf opens");
+
+        let before = id("mishnah/berakhot", 3);
+        let after = id("mishnah/berakhot", 4);
+        let edge = Edge {
+            from: Anchor::point(before.clone()),
+            to: Anchor::point(after.clone()),
+            edge_type: EdgeType::CommentsOn,
+            method: Method::SefariaSeed,
+            direction: girsa_link::Direction::NotRecorded,
+            source_label: "commentary".into(),
+        };
+        let mut writer = girsa_link::store::Writer::default();
+        writer.push(&edge);
+        writer.flush(&root).expect("writes the shard");
+
+        let found = touching(&shelf, shelf.repairs(), &Standing::just(after.clone()));
+        let rows: Vec<&Link> = found
+            .links
+            .iter()
+            .filter(|row| row.repaired.edge == edge)
+            .collect();
+        assert_eq!(rows.len(), 1, "the link is on the line once");
+        assert!(!rows[0].outgoing, "it points at this line, not from it");
+        assert_eq!(rows[0].other.from, before, "and names the other end");
+
+        let from_the_start = touching(&shelf, shelf.repairs(), &Standing::just(before));
+        let rows: Vec<&Link> = from_the_start
+            .links
+            .iter()
+            .filter(|row| row.repaired.edge == edge)
+            .collect();
+        assert_eq!(
+            rows.len(),
+            1,
+            "it is still on the line once from the near end"
+        );
+        assert!(rows[0].outgoing);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
