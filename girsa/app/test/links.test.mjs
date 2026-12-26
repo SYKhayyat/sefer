@@ -19,6 +19,7 @@ import {
   classSaid,
   drawnOpen,
   grouped,
+  onlyClass,
   openAllOf,
   peekLines,
   placeSaid,
@@ -126,6 +127,22 @@ export function run() {
   );
   check("the same sefer is gathered inside its class", classes[2].groups[0].links.length, 2);
   check("a class with no rows is not drawn", byClass([]).length, 0);
+
+  // --- D2: the class heading filters the list, and never empties it --------
+  check(
+    "filtering to one class keeps only that class",
+    onlyClass(classes, "talmud").map((one) => one.class),
+    ["talmud"],
+  );
+  check("no filter is every class", onlyClass(classes, null), classes);
+  // A class the line does not have is a stale choice, not a claim that this
+  // line has no links: the list comes back whole rather than blank.
+  check(
+    "a filter naming a class that is not here shows everything instead of nothing",
+    onlyClass(classes, "siddur").map((one) => one.class),
+    classes.map((one) => one.class),
+  );
+  check("the kept class is the whole class, with its count", onlyClass(classes, "mefarshim")[0].links, 2);
   check("a known class has a reader's name", classSaid("talmud") === say("linkClassTalmud"), true);
   check("an unknown class falls back to its key", classSaid("unknown-class"), "unknown-class");
 

@@ -1344,6 +1344,12 @@ const WORDS = {
   linksPinWhy: ["קבע שהקישור מדבר על מה שסימנת", "say the link is about the words you highlighted"] as Both,
   linksPinFirst: ["סמן קודם את המילים", "highlight the words first"] as Both,
   linksOpenAll: ["פתח את כולם", "Open all"] as Both,
+  linkClassOnly: ["רק {what}", "Only {what}"] as Both,
+  linkClassOnlyWhy: [
+    "לחץ כדי להציג רק את הסוג הזה",
+    "click to show only this kind of book",
+  ] as Both,
+  linkClassAllWhy: ["לחץ כדי להציג שוב את כל הסוגים", "click to show every kind again"] as Both,
   linksOpenAllWhy: [
     "פתח את ספרי הקבוצה לצד העמוד שאתה קורא",
     "open this class's seforim beside the pane you are reading",
