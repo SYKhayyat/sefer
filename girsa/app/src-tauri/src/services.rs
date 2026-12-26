@@ -107,6 +107,8 @@ pub(crate) const SERVICES: &[Service] = &[
     crate::commands::plugins::plugin_set_enabled_service::SERVICE,
     crate::commands::plugins::plugin_remove_service::SERVICE,
     crate::commands::plugins::plugin_store_service::SERVICE,
+    crate::commands::plugins::plugin_store_install_service::SERVICE,
+    crate::commands::plugins::plugin_run_service::SERVICE,
     crate::commands::proof::proof_page_service::SERVICE,
     crate::commands::proof::set_proof_level_service::SERVICE,
     crate::commands::questions::query_keep_service::SERVICE,

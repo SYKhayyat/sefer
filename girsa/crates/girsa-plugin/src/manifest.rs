@@ -540,6 +540,28 @@ mod tests {
     }
 
     #[test]
+    fn a_command_module_is_checked_and_required() {
+        let mut json = sample();
+        json["contributes"]["commands"] = serde_json::json!([
+            { "name": "words.count", "title": "Count", "handler": "count", "module": "count.wasm" }
+        ]);
+        let m = parse(&json.to_string()).unwrap();
+        assert!(m.required_files().contains(&"count.wasm".to_string()));
+        assert!(m.required_files().contains(&"index.js".to_string()));
+
+        let mut no_handler = json.clone();
+        no_handler["contributes"]["commands"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("handler");
+        assert!(parse(&no_handler.to_string()).is_err());
+
+        let mut bad_path = json.clone();
+        bad_path["contributes"]["commands"][0]["module"] = serde_json::json!("../escape.wasm");
+        assert!(parse(&bad_path.to_string()).is_err());
+    }
+
+    #[test]
     fn unknown_keys_are_refused_not_dropped() {
         let mut json = sample();
         json["permissions"]["filesystem"] = serde_json::json!("all");

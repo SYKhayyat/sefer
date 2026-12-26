@@ -928,6 +928,43 @@
       "params": []
     },
     {
+      "name": "plugin_store_install",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "version",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "plugin_run",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "command",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "args",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
       "name": "proof_page",
       "family": "proof",
       "params": [

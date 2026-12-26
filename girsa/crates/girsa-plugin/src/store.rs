@@ -473,4 +473,66 @@ mod tests {
         let twice = SAMPLE.replace("]", ",{\"id\":\"org.example.words\",\"name\":\"Again\"}]");
         assert!(parse(&twice).is_err());
     }
+
+    fn sample_package(manifest: &str) -> Vec<u8> {
+        use std::io::{Cursor, Write};
+        let mut out = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("manifest.json", options).unwrap();
+            writer.write_all(manifest.as_bytes()).unwrap();
+            writer.start_file("index.js", options).unwrap();
+            writer.write_all(b"export {};").unwrap();
+            writer.finish().unwrap();
+        }
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_matching_download_verifies_and_a_different_one_does_not() {
+        let plugin = StorePlugin {
+            id: "org.example.words".to_string(),
+            name: "Daf words".to_string(),
+            description: String::new(),
+            author: None,
+            releases: vec![],
+        };
+        let manifest = |id: &str, version: &str, min: &str| {
+            format!(
+                r#"{{
+  "schemaVersion": 1,
+  "id": "{id}",
+  "name": "Daf words",
+  "version": "{version}",
+  "minAppVersion": "{min}",
+  "contributes": {{ "toolTab": {{ "title": "Words", "entry": "index.js" }} }}
+}}"#
+            )
+        };
+        let bytes = sample_package(&manifest("org.example.words", "1.0.0", "0.1.0"));
+        let release = Release {
+            version: "1.0.0".to_string(),
+            min_app_version: "0.1.0".to_string(),
+            url: "https://example.org/words.girsa-plugin".to_string(),
+            sha256: Some(sha256_hex(&bytes)),
+            published: None,
+            downloads: 0,
+            rating: Rating::default(),
+        };
+        assert!(verify_download(&plugin, &release, &bytes, "0.1.2").is_ok());
+
+        let wrong_id = sample_package(&manifest("org.example.other", "1.0.0", "0.1.0"));
+        let mut other_release = release.clone();
+        other_release.sha256 = Some(sha256_hex(&wrong_id));
+        assert!(verify_download(&plugin, &other_release, &wrong_id, "0.1.2").is_err());
+
+        let wrong_version = sample_package(&manifest("org.example.words", "1.1.0", "0.1.0"));
+        let mut third_release = release.clone();
+        third_release.sha256 = Some(sha256_hex(&wrong_version));
+        assert!(verify_download(&plugin, &third_release, &wrong_version, "0.1.2").is_err());
+
+        assert!(verify_download(&plugin, &release, &bytes, "0.0.1").is_err());
+    }
 }

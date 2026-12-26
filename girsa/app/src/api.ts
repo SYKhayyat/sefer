@@ -980,7 +980,13 @@ export interface InstalledPlugin {
     };
     contributes: {
       toolTab: { title: string; entry: string } | null;
-      commands: { name: string; title: string; description: string; handler: string | null }[];
+      commands: {
+        name: string;
+        title: string;
+        description: string;
+        handler: string | null;
+        module?: string | null;
+      }[];
     };
   };
   enabled: boolean;
@@ -991,9 +997,18 @@ export interface StoreRelease {
   version: string;
   minAppVersion: string;
   url: string;
+  sha256?: string | null;
   published: string | null;
   downloads: number;
   rating: { average: number; count: number };
+}
+
+/** What one run of a plugin command returned (`girsa_plugin::RunOutcome`). */
+export interface PluginRunOutcome {
+  /** The handler's return value; 0 is success. */
+  status: number;
+  /** What the command emitted or logged. */
+  output: string;
 }
 
 /** One plugin in the store catalogue. */
@@ -1946,8 +1961,14 @@ export const api = {
   pluginSetEnabled: (id: string, enabled: boolean) =>
     call<InstalledPlugin[]>(svc.plugin_set_enabled({ id, enabled })),
   pluginRemove: (id: string) => call<InstalledPlugin[]>(svc.plugin_remove({ id })),
+  /** Run one contributed command in the sandboxed runner. */
+  pluginRun: (id: string, command: string, args?: string) =>
+    call<PluginRunOutcome>(svc.plugin_run({ id, command, args: args ?? null })),
   /** The store catalogue, fetched only when the store button is pressed. */
   pluginStore: () => call<PluginStore>(svc.plugin_store()),
+  /** Download, verify and install one release shown in the store. */
+  pluginStoreInstall: (id: string, version: string) =>
+    call<InstalledPlugin[]>(svc.plugin_store_install({ id, version })),
   /** The releases page, on the machine's own browser. No argument: one address,
    * compiled into Rust — see `girsa_app::newer::open_releases`. */
   openReleases: () => call<void>(svc.open_releases()),
@@ -3366,6 +3387,10 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       throw new Error("installing plugins is the shell's");
     case "plugin_store":
       throw new Error("the plugin store is the shell's");
+    case "plugin_store_install":
+      throw new Error("installing plugins is the shell's");
+    case "plugin_run":
+      throw new Error("running plugins is the shell's");
     // The scope is the shell's: it lives beside the index, and there is no
     // index out here. An empty one is the honest answer — the whole shelf —
     // rather than a panel that looks editable and forgets every click.

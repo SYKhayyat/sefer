@@ -27,7 +27,8 @@ prior art and nothing was copied from it.
         "name": "words.count",
         "title": "Count words",
         "description": "Counts the words on the open page.",
-        "handler": "count"
+        "handler": "count",
+        "module": "count.wasm"
       }
     ]
   }
@@ -50,6 +51,33 @@ misspelt permission cannot silently grant less than the author thought.
 - `contributes.toolTab.entry`: a relative path inside the package; a plugin
   that names one must ship it.
 - `contributes.commands`: names and titles the plugin registers on the bridge.
+  A runnable command also names a `module` (a relative path to a WebAssembly
+  module in the package) and a `handler` (the exported `() -> i32` function).
+  A command without both is listed but cannot be run.
+
+## Command modules (WebAssembly)
+
+A plugin command handler runs in a WebAssembly sandbox with no ambient
+capabilities: no filesystem, no sockets, no environment, no processes. The
+module exports `memory` and the handler function from the manifest, which
+takes no arguments and returns an `i32` (0 is success). Host functions are
+imported from the module name `girsa`:
+
+| import | signature | behaviour |
+| --- | --- | --- |
+| `emit` / `log` | `(i32 ptr, i32 len) -> i32` | append UTF-8 text to the command output (capped) |
+| `storage_get` | `(i32 key_ptr, i32 key_len) -> i32` | read one private key; requires `permissions.storage` |
+| `storage_set` | `(i32 key_ptr, i32 key_len, i32 val_ptr, i32 val_len) -> i32` | write one private key; requires `permissions.storage` |
+| `storage_remove` | `(i32 key_ptr, i32 key_len) -> i32` | remove one private key; requires `permissions.storage` |
+| `call` | `(i32 name_ptr, i32 name_len, i32 args_ptr, i32 args_len) -> i32` | call a bridge command; requires the name in `permissions.commands` and a shell bridge |
+| `fetch` | `(i32 url_ptr, i32 url_len) -> i32` | https GET; the host must match `permissions.network`, redirects are not followed, body is capped |
+| `result_len` | `() -> i32` | length of the last host-call result |
+| `result_copy` | `(i32 ptr, i32 max) -> i32` | copy the last result into the module's memory |
+
+Host calls return 0 on success and a negative status on refusal or error. A
+command gets 20,000,000 fuel units, 8 MiB of linear memory and 64 KiB of
+output; exceeding them stops the command with an error. Any import other than
+the ones above fails instantiation.
 
 ## Package limits
 
@@ -85,6 +113,7 @@ when the reader presses the store button:
           "version": "1.0.0",
           "minAppVersion": "0.1.0",
           "url": "https://example.org/words-1.0.0.girsa-plugin",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
           "downloads": 12,
           "rating": { "average": 4.5, "count": 2 }
         }
@@ -94,8 +123,12 @@ when the reader presses the store button:
 }
 ```
 
-Release URLs must be `https://`. The newest release whose `minAppVersion` is
-not newer than the running application is the one the panel shows.
+Release URLs must be `https://`. `sha256` is the hex SHA-256 of the exact
+`.girsa-plugin` bytes and is required before the store will install a release:
+a download whose checksum, package, manifest id, version or compatibility
+does not match the catalogue is refused before anything is written. The
+newest release whose `minAppVersion` is not newer than the running application
+is the one the panel shows.
 
 ## Installed plugins
 
