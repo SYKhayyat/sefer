@@ -2495,6 +2495,10 @@ export type Note =
 export interface HitGroup {
   work: string;
   title: string;
+  /** How many hits this sefer has in the whole result set (F1), not only the
+   * rows of it on the page in hand. Equal to `hits.length` when the answer
+   * carried no per-sefer totals. */
+  count: number;
   hits: number[];
 }
 

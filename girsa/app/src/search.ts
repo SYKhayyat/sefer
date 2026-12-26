@@ -1069,7 +1069,9 @@ export class SearchView {
         const head = document.createElement("button");
         head.type = "button";
         head.className = "find-group-head";
-        head.textContent = `${group.title} · ${group.hits.length}`;
+        // F1: the count is the whole result set's hits for this sefer, not
+        // only the rows of it that landed on this page.
+        head.textContent = `${group.title} · ${group.count}`;
         head.title = say("groupBySeferWhy");
         head.addEventListener("click", () => {
           this.dock();
