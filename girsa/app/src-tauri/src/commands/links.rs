@@ -132,9 +132,8 @@ pub(crate) fn links(
             .iter()
             .map(|work| CitingRow {
                 work: work.work.clone(),
-                title: language
-                    .title_of(&work.he_title, &work.en_title)
-                    .to_string(),
+                he_title: work.he_title.clone(),
+                en_title: work.en_title.clone(),
                 links: work
                     .links
                     .iter()

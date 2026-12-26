@@ -18,6 +18,7 @@ import { Latest } from "./latest.ts";
 import { fill, linkKind, say } from "./say.ts";
 import { dock, undock, wideAs } from "./dock.ts";
 import { workOf } from "./yoursview.ts";
+import { sefer } from "./names.ts";
 
 /**
  * What a kind of link is called.
@@ -655,7 +656,7 @@ export class LinksView {
       const row = document.createElement("p");
       row.className = "links-citing";
       const name = document.createElement("strong");
-      name.textContent = one.title;
+      name.textContent = sefer(one);
       row.append(name);
       for (const link of one.links) {
         const jump = button(placeSaid(link), link.said || link.at, () =>

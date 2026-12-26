@@ -1342,8 +1342,11 @@ impl LinkRow {
 #[derive(Serialize)]
 pub struct CitingRow {
     pub work: String,
-    /// The work's name in the window's language.
-    pub title: String,
+    /// The work's name in Hebrew. Both names travel so the window chooses
+    /// which to print, never this row (W41).
+    pub he_title: String,
+    /// The work's name in English.
+    pub en_title: String,
     /// The citing links from this work, in the panel's own order.
     pub links: Vec<LinkRow>,
 }

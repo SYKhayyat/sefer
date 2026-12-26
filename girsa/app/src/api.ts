@@ -327,8 +327,11 @@ export interface LinkedRef {
 /** One work that cites this place (#45), as the links panel draws it. */
 export interface CitingRow {
   work: string;
-  /** The work's name in the window's language. */
-  title: string;
+  /** The work's name in Hebrew. Both names travel so the window chooses which
+   * to print, through `names.ts` (W41). */
+  he_title: string;
+  /** The work's name in English. */
+  en_title: string;
   /** The citing links from this work, in the panel's own order. */
   links: LinkRow[];
 }
