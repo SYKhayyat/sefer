@@ -365,10 +365,13 @@ fn quote(handle: &tauri::AppHandle, reference: &Ref, asked: &Asked, text: bool) 
         pointing,
         shemos,
     ) {
-        Ok(sent) => match sent.packet.to_json() {
-            Ok(json) => Reply::ok(json),
-            Err(e) => Reply::refused(500, e.to_string()),
-        },
+        Ok(mut sent) => {
+            crate::state::carry_quoted_sources(&mut state, &mut sent.packet, pointing, shemos);
+            match sent.packet.to_json() {
+                Ok(json) => Reply::ok(json),
+                Err(e) => Reply::refused(500, e.to_string()),
+            }
+        }
         Err(e) => Reply::refused(404, e.to_string()),
     }
 }

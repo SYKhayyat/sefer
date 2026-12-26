@@ -324,8 +324,21 @@ export interface LinkedRef {
   reference: string;
 }
 
+/** One work that cites this place (#45), as the links panel draws it. */
+export interface CitingRow {
+  work: string;
+  /** The work's name in the window's language. */
+  title: string;
+  /** The citing links from this work, in the panel's own order. */
+  links: LinkRow[];
+}
+
 export interface Links {
   links: LinkRow[];
+  /** The works whose units cite this place (#45) — the reverse index.
+   * Commentaries on it and claimed parallels are not citations and are left
+   * out, and so is a link the reader rejected. */
+  cited_by: CitingRow[];
   /** No companions cache, so the incoming half is missing — said, never
    * swallowed. */
   incoming_unknown: boolean;
@@ -3187,6 +3200,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "links":
       return {
         links: [],
+        cited_by: [],
         incoming_unknown: false,
         incoming_damaged: false,
         types: [],

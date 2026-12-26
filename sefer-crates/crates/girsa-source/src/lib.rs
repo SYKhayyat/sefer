@@ -205,6 +205,16 @@ pub struct SourcePacket {
     /// small and `Copy`; the words are optional and belong to the same moment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub was: Option<String>,
+
+    /// The sources the quoted line itself cites, in its own words (#45).
+    ///
+    /// Canonical refs — what the unit points at, beside where the unit sits.
+    /// A commentary is both: its anchor is the verse it comments on, and its
+    /// quoted sources are the places its words name. Carrying them together
+    /// means a citation into a document says not just where the text is but
+    /// what it cites.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quoted: Vec<String>,
 }
 
 fn default_lang() -> String {
@@ -257,6 +267,7 @@ impl SourcePacket {
             } else {
                 Some(text.clone())
             },
+            quoted: Vec::new(),
             text,
             nikud: false,
             lang: default_lang(),

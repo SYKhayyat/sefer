@@ -10,7 +10,7 @@
 // about the texts (`curated`) is answered in Rust, because it is a rule about
 // evidence and not about a stylesheet.
 
-import { api, type Cited, type Citing, type LensRow, type LinkKind, type LinkRow, type Links, type Words, type Yours } from "./api.ts";
+import { api, type Cited, type Citing, type CitingRow, type LensRow, type LinkKind, type LinkRow, type Links, type Words, type Yours } from "./api.ts";
 
 import { sayTrouble } from "./trouble.ts";
 import { about, button, choice, glyph, shut } from "./controls.ts";
@@ -593,6 +593,27 @@ export class LinksView {
     drawer.append(what, this.drawRow(found.types));
     this.list.append(drawer);
 
+    // The reverse index of the corpus (#45): which works across the shelf
+    // cite this place. The rows come from the same incoming half the list above
+    // was drawn from and leave out a commentary's anchor and a claimed
+    // parallel; each is a jump to the citing line.
+    const citedBy = document.createElement("details");
+    citedBy.className = "links-drawer";
+    const citedHead = document.createElement("summary");
+    citedHead.textContent =
+      found.cited_by.length > 0
+        ? `${say("linksCitedByOpen")} · ${found.cited_by.length}`
+        : say("linksCitedByOpen");
+    citedBy.append(citedHead);
+    if (found.cited_by.length === 0) {
+      const none = document.createElement("p");
+      none.textContent = say("linksCitedByNone");
+      citedBy.append(none);
+    } else {
+      citedBy.append(this.citedByCorpus(found.cited_by));
+    }
+    this.list.append(citedBy);
+
     // And the question the corpus's graph cannot answer because it is about
     // **your own writing**: which of your documents cite this line. Folded,
     // and read only if opened — the registry can be stale on disk and the
@@ -618,6 +639,27 @@ export class LinksView {
     });
     citing.append(who);
     this.list.append(citing);
+  }
+
+  /** The corpus works that cite this place (#45), as rows. */
+  private citedByCorpus(works: CitingRow[]): HTMLElement {
+    const box = document.createElement("div");
+    for (const one of works) {
+      const row = document.createElement("p");
+      row.className = "links-citing";
+      const name = document.createElement("strong");
+      name.textContent = one.title;
+      row.append(name);
+      for (const link of one.links) {
+        const jump = button(placeSaid(link), link.said || link.at, () =>
+          void this.goTo?.(link.work, link.at),
+        );
+        jump.classList.add("yours-where");
+        row.append(jump);
+      }
+      box.append(row);
+    }
+    return box;
   }
 
   /** The *who cites this* answer, as rows; `none` is {@link whoCitesSaid}'s. */

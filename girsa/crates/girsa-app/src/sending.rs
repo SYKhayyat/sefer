@@ -886,6 +886,51 @@ fn span_of(letters: &[char], from_char: usize, to_char: Option<usize>) -> std::o
     start..end
 }
 
+/// The sources the quoted line names in its own words, where the graph holds
+/// them (#45).
+///
+/// Canonical refs — the place each quoted source is today, so a citation to a
+/// se'if upstream pushed down names where it moved. This travels on the
+/// [`SourcePacket`] beside the anchor: the packet says both where the quoted
+/// unit sits and what it cites.
+///
+/// Counted over the same drawn text the pane shows, so a citation split by a
+/// line break or hidden by markup is still found. A quoted source the graph
+/// no longer holds, or one upstream deleted, contributes nothing: a link to an
+/// address that is now somebody else's reads as a citation and is not one.
+#[must_use]
+pub fn quoted_sources(
+    shelf: &crate::Shelf,
+    sefer: &Open,
+    from: &SegmentId,
+    to: &SegmentId,
+    pointing: Pointing,
+    shemos: crate::shemos::Shemos,
+    lexicon: &girsa_ref::Lexicon,
+) -> Vec<String> {
+    let (Some(first), Some(last)) = (sefer.position_of(from), sefer.position_of(to)) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for segment in sefer.segments.get(first..=last).unwrap_or_default().iter() {
+        let standing = sefer.standing(&segment.id);
+        let touching = crate::links::touching(shelf, shelf.repairs(), &standing);
+        let said = crate::shemos::written(&segment.text, shemos);
+        let drawn = display::Shown::of(&said, pointing);
+        for cited in crate::quoted::in_the_words(shelf, lexicon, &drawn, &touching.links) {
+            for place in cited.places {
+                let Some(reference) = place.reference() else {
+                    continue;
+                };
+                if !out.contains(&reference) {
+                    out.push(reference);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// One segment's text as the reader was shown it, for placing a quote's words
 /// against it.
 fn shown_of(

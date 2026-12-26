@@ -365,12 +365,88 @@ pub fn lines_in(
     style: girsa_cite::CiteStyle,
     lexicon: Option<&girsa_ref::Lexicon>,
 ) -> Vec<Line> {
+    draw_lines(sefer, from, to, pointing, shemos, style, lexicon, None)
+}
+
+/// The same, with the sources each line quotes in its own words as live
+/// citations (#45).
+///
+/// A commentary's quoted mekor is turned into a `Run::cite` over the words the
+/// reader sees, pointing at the place the graph holds today. The outgoing half
+/// of the link graph is read once for the whole window, not once per line —
+/// see [`crate::links::touching_each`].
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn lines_quoting(
+    sefer: &crate::Open,
+    shelf: &crate::shelf::Shelf,
+    from: usize,
+    to: usize,
+    pointing: crate::session::Pointing,
+    shemos: crate::shemos::Shemos,
+    style: girsa_cite::CiteStyle,
+    lexicon: Option<&girsa_ref::Lexicon>,
+) -> Vec<Line> {
+    draw_lines(
+        sefer,
+        from,
+        to,
+        pointing,
+        shemos,
+        style,
+        lexicon,
+        Some(shelf),
+    )
+}
+
+/// One window of lines, with the quoted sources of each line looked up where
+/// there is a shelf to look them up in.
+#[allow(clippy::too_many_arguments)]
+fn draw_lines(
+    sefer: &crate::Open,
+    from: usize,
+    to: usize,
+    pointing: crate::session::Pointing,
+    shemos: crate::shemos::Shemos,
+    style: girsa_cite::CiteStyle,
+    lexicon: Option<&girsa_ref::Lexicon>,
+    shelf: Option<&crate::shelf::Shelf>,
+) -> Vec<Line> {
     let from = from.min(sefer.segments.len());
     let to = to.min(sefer.segments.len());
     let addresser = crate::sending::Addresser::new(&sefer.work, Some(sefer.sections()));
-    sefer.segments[from..to]
+    let slice = &sefer.segments[from..to];
+    let quoted: Vec<Vec<crate::quoted::Quoted>> = match (shelf, lexicon) {
+        (Some(shelf), Some(lexicon)) => {
+            let standings: Vec<girsa_corpus::standing::Standing> =
+                slice.iter().map(|s| sefer.standing(&s.id)).collect();
+            crate::links::touching_each(shelf, shelf.repairs(), &standings)
+                .into_iter()
+                .zip(slice)
+                .map(|(touching, segment)| {
+                    let said = crate::shemos::written(&segment.text, shemos);
+                    let shown = display::Shown::of(&said, pointing);
+                    crate::quoted::in_the_words(shelf, lexicon, &shown, &touching.links)
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    slice
         .iter()
-        .map(|s| Line::of_with(sefer, s, pointing, shemos, style, lexicon, &addresser))
+        .enumerate()
+        .map(|(nth, s)| {
+            Line::of_everything(
+                sefer,
+                s,
+                pointing,
+                shemos,
+                style,
+                lexicon,
+                &addresser,
+                quoted.get(nth).map_or(&[], Vec::as_slice),
+            )
+        })
         .collect()
 }
 
@@ -389,6 +465,25 @@ pub fn window_in(
     lexicon: Option<&girsa_ref::Lexicon>,
 ) -> Vec<Line> {
     let mut lines = lines_in(sefer, from, to, pointing, shemos, style, lexicon);
+    only_when_it_changes(&mut lines);
+    lines
+}
+
+/// The window the reading pane receives, with each line's quoted sources as
+/// live citations (#45).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn window_quoting(
+    sefer: &crate::Open,
+    shelf: &crate::shelf::Shelf,
+    from: usize,
+    to: usize,
+    pointing: crate::session::Pointing,
+    shemos: crate::shemos::Shemos,
+    style: girsa_cite::CiteStyle,
+    lexicon: Option<&girsa_ref::Lexicon>,
+) -> Vec<Line> {
+    let mut lines = lines_quoting(sefer, shelf, from, to, pointing, shemos, style, lexicon);
     only_when_it_changes(&mut lines);
     lines
 }
@@ -1243,10 +1338,25 @@ impl LinkRow {
     }
 }
 
+/// One work that cites this place (#45), as the links panel draws it.
+#[derive(Serialize)]
+pub struct CitingRow {
+    pub work: String,
+    /// The work's name in the window's language.
+    pub title: String,
+    /// The citing links from this work, in the panel's own order.
+    pub links: Vec<LinkRow>,
+}
+
 /// What the links panel needs to draw itself.
 #[derive(Serialize)]
 pub struct Links {
     pub links: Vec<LinkRow>,
+    /// The works whose units cite this place (#45) — the reverse index, from
+    /// the same incoming half the rows were drawn from. The commentary anchor
+    /// (`comments-on`) and a claimed parallel are not citations and are left
+    /// out; a link the reader rejected is not a statement any more.
+    pub cited_by: Vec<CitingRow>,
     /// No inbound cache, so the incoming half is missing. Said out loud: a
     /// sidebar quietly short of half its links reads as a sefer nobody comments
     /// on.
@@ -2264,6 +2374,7 @@ impl Line {
     /// line. The line is otherwise built by the same body, so there is one
     /// answer to what a line says.
     #[must_use]
+    #[allow(clippy::too_many_arguments)]
     pub fn of_with(
         sefer: &crate::Open,
         segment: &girsa_corpus::import::Segment,
@@ -2272,6 +2383,30 @@ impl Line {
         style: girsa_cite::CiteStyle,
         lexicon: Option<&girsa_ref::Lexicon>,
         addresser: &crate::sending::Addresser<'_>,
+    ) -> Self {
+        Self::of_everything(
+            sefer,
+            segment,
+            pointing,
+            shemos,
+            style,
+            lexicon,
+            addresser,
+            &[],
+        )
+    }
+
+    /// One line, drawn with the sources it quotes in its own words (#45).
+    #[allow(clippy::too_many_arguments)]
+    fn of_everything(
+        sefer: &crate::Open,
+        segment: &girsa_corpus::import::Segment,
+        pointing: crate::session::Pointing,
+        shemos: crate::shemos::Shemos,
+        style: girsa_cite::CiteStyle,
+        lexicon: Option<&girsa_ref::Lexicon>,
+        addresser: &crate::sending::Addresser<'_>,
+        quoted: &[crate::quoted::Quoted],
     ) -> Self {
         let corrected = sefer.correction(&segment.id);
         // The text the pane is about to draw, and the one linkify is run over.
@@ -2285,12 +2420,14 @@ impl Line {
         // nothing: every offset below still lands where it did.
         let said = crate::shemos::written(&segment.text, shemos);
         let shown = display::pointed(&said, pointing);
-        let cites = match lexicon {
+        let mut cites = match lexicon {
             Some(lexicon) if sefer.work.source == girsa_corpus::work::Source::Mine => {
                 crate::linkify(lexicon, &shown)
             }
             _ => Vec::new(),
         };
+        // The quoted sources the graph holds, on the words that name them.
+        cites.extend(crate::quoted::cited_runs(quoted));
         let runs = display::runs_citing(&shown, &[], &cites);
         // The margin says what a citation would say — and only the part of it
         // that is about *this* line. See `printed_address_split_in`: a Mishnah

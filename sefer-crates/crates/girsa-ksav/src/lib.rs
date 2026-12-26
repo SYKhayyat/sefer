@@ -71,11 +71,12 @@ pub fn to_ksav(packet: &SourcePacket, placement: CitationPlacement) -> String {
         out.push_str(&quote_block(&packet.text));
     }
     match placement {
-        CitationPlacement::Mekor => out.push_str(&mekor_with_words(
+        CitationPlacement::Mekor => out.push_str(&mekor_with_sources(
             &packet.display,
             Some(&packet.reference),
             packet.range,
             packet.was.as_deref(),
+            &packet.quoted,
         )),
         CitationPlacement::Inline if quoting => {
             out.push(' ');
@@ -84,11 +85,12 @@ pub fn to_ksav(packet: &SourcePacket, placement: CitationPlacement) -> String {
         // With nothing in front of it there is nothing for a citation to be
         // *inline* with, and `#מקור[…]` alone is a source note floating in the
         // prose. A mareh makom is what a sefer writes here.
-        CitationPlacement::Inline => out.push_str(&mekor_with_words(
+        CitationPlacement::Inline => out.push_str(&mekor_with_sources(
             &packet.display,
             Some(&packet.reference),
             packet.range,
             packet.was.as_deref(),
+            &packet.quoted,
         )),
     }
     if let Some(note) = &packet.note {
@@ -144,15 +146,42 @@ pub fn mekor_with_words(
     range: Option<Range>,
     was: Option<&str>,
 ) -> String {
+    mekor_with_sources(citation, reference, range, was, &[])
+}
+
+/// The same, carrying also the sources the quoted unit itself cites (#45).
+///
+/// `מצטט: "girsa:… girsa:…"` rides beside the anchor ref. A commentary is both
+/// where it sits and what it points at, and a document that holds only the
+/// first has lost the second.
+#[must_use]
+pub fn mekor_with_sources(
+    citation: &str,
+    reference: Option<&str>,
+    range: Option<Range>,
+    was: Option<&str>,
+    quoted: &[String],
+) -> String {
     match reference {
         Some(reference) => format!(
-            "#מראה_מקום(מקור: \"{}\"{}{})[{}]",
+            "#מראה_מקום(מקור: \"{}\"{}{}{})[{}]",
             in_a_string(reference),
             characters(range),
             words(range, was),
+            sources(quoted),
             escape(citation)
         ),
         None => format!("#מראה_מקום[{}]", escape(citation)),
+    }
+}
+
+/// `מצטט: "…"` — the sources the quoted unit cites, or nothing when it cites
+/// none this library could hold.
+fn sources(quoted: &[String]) -> String {
+    if quoted.is_empty() {
+        String::new()
+    } else {
+        format!(", מצטט: \"{}\"", in_a_string(&quoted.join(" ")))
     }
 }
 
@@ -205,6 +234,8 @@ pub struct Cited {
     /// `None` is not the same as words that are gone, which is a citation
     /// whose range cannot be placed at all.
     pub was: Option<String>,
+    /// The sources the quoted unit itself cites, where the document said (#45).
+    pub quoted: Vec<String>,
 }
 
 /// Every citation the document stores, in the order they appear.
@@ -234,6 +265,7 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
             reference: found.to_string(),
             range: range_in(args),
             was: words_in(args),
+            quoted: quoted_in(args),
         });
     }
     out
@@ -506,6 +538,19 @@ fn words_in(args: &str) -> Option<String> {
     arg_string(args, "מילים:")
 }
 
+/// `מצטט: "…"` read back off the markup: the sources the unit cites.
+fn quoted_in(args: &str) -> Vec<String> {
+    arg_string(args, "מצטט:")
+        .map(|value| {
+            value
+                .split_whitespace()
+                .filter(|reference| reference.starts_with("girsa:"))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The string value of `key:` in a call's arguments, with Typst string escapes
 /// read back. Scanned outside string literals, so the words of one argument
 /// cannot be mistaken for the next argument's key.
@@ -773,7 +818,7 @@ mod tests {
     use girsa_source::Ref;
 
     fn packet() -> SourcePacket {
-        let r: Ref = "girsa:shulchan-arukh/orach-chayim/1:1"
+        let r: girsa_source::Ref = "girsa:shulchan-arukh/orach-chayim/1:1"
             .parse()
             .expect("the ref parses");
         SourcePacket::new(
@@ -1343,5 +1388,29 @@ mod retargeting {
         let inner = mekor("שו\"ע", Some("girsa:bavli/berakhot/2a:1"), None);
         let markup = format!("#הערה[וראה {inner}]");
         assert_eq!(cited_in(&markup).len(), 1, "{markup}");
+    }
+
+    #[test]
+    fn the_sources_a_quoted_unit_cites_travel_on_its_citation() {
+        // #45: a commentary's packet carries its anchor and what it cites.
+        let r: girsa_source::Ref = "girsa:shulchan-arukh/orach-chayim/1:1"
+            .parse()
+            .expect("the ref parses");
+        let plain = SourcePacket::new(&r, "שו\"ע או\"ח סימן א' סעיף א'", "יתגבר כארי");
+        let mut one = plain.clone();
+        one.quoted = vec![
+            "girsa:bavli/berakhot/2a:1".to_string(),
+            "girsa:shulchan-arukh/orach-chayim/1:3".to_string(),
+        ];
+        let document = to_ksav(&one, CitationPlacement::Mekor);
+        assert!(document.contains("מצטט:"), "{document}");
+        let read = cited_in(&document);
+        assert_eq!(read.len(), 1, "{document}");
+        assert_eq!(read[0].quoted, one.quoted);
+        assert_eq!(read[0].reference, one.reference);
+
+        // A packet that cites nothing writes exactly what it wrote before.
+        let plain = to_ksav(&plain, CitationPlacement::Mekor);
+        assert!(!plain.contains("מצטט:"), "{plain}");
     }
 }

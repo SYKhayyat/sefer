@@ -94,6 +94,35 @@ impl Place {
     pub fn opens(&self) -> Option<&SegmentId> {
         (!self.gone).then_some(&self.at)
     }
+
+    /// The canonical ref to open for this place, under the address it has
+    /// **today** — a quoted se'if that was pushed down opens where it moved.
+    #[must_use]
+    pub fn reference(&self) -> Option<String> {
+        self.opens().map(|at| at.to_ref().to_string())
+    }
+}
+
+/// The quoted sources as the pane's own citation runs (W19's `Run::cite`).
+///
+/// One run per citation, over the words the reader sees, pointing at the place
+/// the graph holds today. A citation with no place to open — the graph does
+/// not hold it, or the place was deleted — is left out rather than made a link
+/// to an address that is now somebody else's.
+#[must_use]
+pub fn cited_runs(quoted: &[Quoted]) -> Vec<crate::Linked> {
+    quoted
+        .iter()
+        .filter_map(|cited| {
+            let reference = cited.places.iter().find_map(Place::reference)?;
+            Some(crate::Linked {
+                from: cited.from,
+                to: cited.to,
+                text: cited.words.clone(),
+                reference,
+            })
+        })
+        .collect()
 }
 
 /// One work that cites a place, and the links that say so.
@@ -134,8 +163,18 @@ pub struct Citations {
 #[must_use]
 pub fn cited_by(shelf: &Shelf, at: &Standing) -> Citations {
     let found = crate::links::touching(shelf, shelf.repairs(), at);
+    citations_in(&found.links, found.incoming_unknown, found.incoming_damaged)
+}
+
+/// The same reverse index over links already in hand (#45).
+///
+/// For a surface that has just read the rows of a line — the links panel asks
+/// this question as it opens, and reading the incoming half twice for one open
+/// would be the second answer to the same fact.
+#[must_use]
+pub fn citations_in(links: &[Link], incoming_unknown: bool, incoming_damaged: bool) -> Citations {
     let mut works: Vec<Citing> = Vec::new();
-    for link in found.links {
+    for link in links {
         // Incoming half only: this place is the `to` end of the row. A link
         // the reader rejected is not a statement any more, and the anchor and
         // the parallel relation are not citations.
@@ -143,13 +182,13 @@ pub fn cited_by(shelf: &Shelf, at: &Standing) -> Citations {
             continue;
         }
         if let Some(row) = works.iter().position(|one| one.work == link.work) {
-            works[row].links.push(link);
+            works[row].links.push(link.clone());
         } else {
             works.push(Citing {
                 work: link.work.clone(),
                 he_title: link.he_title.clone(),
                 en_title: link.en_title.clone(),
-                links: vec![link],
+                links: vec![link.clone()],
             });
         }
     }
@@ -160,8 +199,8 @@ pub fn cited_by(shelf: &Shelf, at: &Standing) -> Citations {
     });
     Citations {
         works,
-        incoming_unknown: found.incoming_unknown,
-        incoming_damaged: found.incoming_damaged,
+        incoming_unknown,
+        incoming_damaged,
     }
 }
 
