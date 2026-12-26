@@ -252,6 +252,21 @@ export function byClass(links: LinkRow[]): ClassGroup[] {
 }
 
 /**
+ * The classes the panel shows: every one, or only the class the reader asked
+ * for (D2's *filter* half).
+ *
+ * A filter that empties the panel is not a filter — it says the line has no
+ * links of that kind, which is a different claim from *the list changed under
+ * you*. So a class that is not among these answers with all of them, and the
+ * panel's state is not left naming a class nobody can see.
+ */
+export function onlyClass(classes: ClassGroup[], which: string | null): ClassGroup[] {
+  if (which === null) return classes;
+  const kept = classes.filter((cls) => cls.class === which);
+  return kept.length === 0 ? classes : kept;
+}
+
+/**
  * Whether a sefer's rows are drawn open, which is also whether its words are
  * asked for as the panel is drawn.
  *
@@ -288,6 +303,10 @@ export class LinksView {
   private lens: string | null = null;
   /** The highlight the panel was opened on, when it was opened on one. */
   private span: [number, number] | null = null;
+  /** D2: the corpus class the reader narrowed the list to, or every class. */
+  private classFilter: string | null = null;
+  /** The last answer drawn, so a class click redraws without re-reading it. */
+  private lastFound: { found: Links; yours: Yours | null } | null = null;
   private goTo: ((work: string, at: string) => Promise<void>) | null = null;
   /** D3: open a class's seforim beside the pane the reader is in. */
   private openAll: ((places: [string, string][]) => Promise<void>) | null = null;
@@ -390,6 +409,8 @@ export class LinksView {
       // the line under it has just changed. Keeping it would filter the new
       // line's links by the old line's character offsets.
       this.span = null;
+      // A class chosen on the last line is a question about that line's links.
+      this.classFilter = null;
       void this.draw();
     }, FOLLOW_SETTLED);
   }
@@ -434,6 +455,7 @@ export class LinksView {
     this.cancelFollow();
     this.at = at;
     this.span = span ?? null;
+    this.classFilter = null;
   // Docked, not laid over the reading. The reading is made **narrower** and this
   // stands beside it — the same answer the bookcase and the search already give,
   // and the reader's complaint that produced it was about a panel exactly like
@@ -480,6 +502,7 @@ export class LinksView {
 
   private drawFound(found: Links, yours: Yours | null): void {
     this.firstFor = found.pinned;
+    this.lastFound = { found, yours };
     this.hidePeek();
     this.list.replaceChildren();
     if (yours && yours.folders.length > 0) {
@@ -490,10 +513,17 @@ export class LinksView {
     }
     const shown = found.links.filter((link) => !link.rejected);
     const words = this.span ? ` ${say("linksOnWords")}` : "";
+    const allClasses = byClass(found.links);
+    const classes = onlyClass(allClasses, this.classFilter);
+    if (classes === allClasses) this.classFilter = null;
+    const only =
+      this.classFilter === null
+        ? ""
+        : ` · ${fill("linkClassOnly", { what: classSaid(this.classFilter) })}`;
     this.note.textContent =
-      shown.length === 0
+      (shown.length === 0
         ? `${say("linksNone")}${words}`
-        : `${shown.length} ${say("links")}${words}`;
+        : `${shown.length} ${say("links")}${words}`) + only;
     this.list.append(this.lensRow(found));
     if (found.incoming_damaged) {
       // **Not** the sentence above. The links are all there — the index was
@@ -529,13 +559,24 @@ export class LinksView {
     // Every sefer drawn open wants its words now. They are asked for together,
     // in one request, after the last of them is on the page.
     const open: Drawn[] = [];
-    for (const cls of byClass(found.links)) {
+    for (const cls of classes) {
       const head = document.createElement("div");
       head.className = "link-class";
       head.dataset.class = cls.class;
-      const label = document.createElement("span");
-      label.className = "link-class-title";
+      // D2: the class heading is also the filter. Pressing one keeps only
+      // that kind of book; pressing it again puts the rest back. The count
+      // stays a count of the class's own edges, not of what is on screen.
+      const on = this.classFilter === cls.class;
+      const label = document.createElement("button");
+      label.type = "button";
+      label.className = "link-class-title" + (on ? " is-on" : "");
       label.textContent = classSaid(cls.class);
+      label.setAttribute("aria-pressed", String(on));
+      label.title = on ? say("linkClassAllWhy") : say("linkClassOnlyWhy");
+      label.addEventListener("click", () => {
+        this.classFilter = on ? null : cls.class;
+        if (this.lastFound) this.drawFound(this.lastFound.found, this.lastFound.yours);
+      });
       const total = document.createElement("span");
       total.className = "link-class-count";
       total.textContent = String(cls.links);

@@ -1952,6 +1952,25 @@ body {
   color: var(--ink-quiet);
 }
 
+/* D2: the class heading is also the filter — press it to keep only that
+ * kind of book, press it again to bring the rest back. A button so it is
+ * reachable by keyboard, then stripped back to the header it always was. */
+.link-class-title {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.link-class-title:hover,
+.link-class-title.is-on {
+  color: var(--mark);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .link-class-count {
   font-family: var(--plain);
   font-size: 11px;
