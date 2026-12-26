@@ -1,6 +1,6 @@
 # Every command this repository can be told to run
 
-Girsa is a window, and behind it are **18**<!--=bins--> binaries and
+Girsa is a window, and behind it are **19**<!--=bins--> binaries and
 **17**<!--=examples--> examples: the ones that build the corpus, the ones that
 read the same data on a terminal so a feature can be checked without a window,
 and the ones that measure a claim somebody made in prose.
@@ -51,7 +51,9 @@ binaries that are already built and compiles none. `--help` for the options.
 **Asking for the newest release, or bringing one by hand.** `--refresh-otzaria`
 asks the release API once, compares the release's provenance sha256 with the
 library's, and downloads only when they differ; it is a flag somebody passes
-and nothing runs on a schedule (§14). `--otzaria-bundle <folder>` takes an
+and nothing runs on a schedule (§14). The window's *Refresh the library*
+button (Settings) runs the same tool with the same flag, and says when the
+shelf is between two libraries. `--otzaria-bundle <folder>` takes an
 `otzaria_latest.zip` and its `otzaria_release_provenance.json` from a folder
 brought by hand, verifies the archive against that provenance, and fetches
 nothing. In every path the unpacked tree is held to the archive's own central

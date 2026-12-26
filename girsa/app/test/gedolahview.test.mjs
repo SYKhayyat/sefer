@@ -1,0 +1,91 @@
+// The chooser: which shelf a tick list starts on, what is ticked, and that a
+// tick changes one box rather than the whole set.
+//
+// Issue #44. Rust decides the list (`girsa_app::gedolah::available`), the
+// shelves the sefer stands on and every kept profile (`kept_profiles`). What is
+// left for the window is three small things a reader can see being wrong:
+//
+//  1. the chooser starts on a shelf that keeps something, where there is one —
+//     a reader who came to change a kept set lands on it, not on the sefer's
+//     own empty shelf above it;
+//  2. a tick on a class the shelf keeps already comes up ticked;
+//  3. ticking one box does not lose the others.
+
+import { check, ok } from "./harness.mjs";
+import { keptKeys, profileNames, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
+import { speakInterface } from "../.tmp-test/say.mjs";
+
+const shelf = (key, title, kept = false) => ({ key, title, kept });
+const one = (name, en_name = null) => ({ class: name, name, en_name, works: [name] });
+const kept = (cls, name, en_name = null) => ({ class: cls, name, en_name });
+
+/** Berakhot, on a shelf that keeps Rashi and Tosafot, with the Ran chosen for
+ * the masechta below it. */
+const PROFILES = [
+  {
+    key: "Talmud/Bavli",
+    title: "בבלי",
+    classes: [kept("רשי", "רש\"י", "Rashi"), kept("תוספות", "תוספות", "Tosafot")],
+  },
+];
+
+const VIEW = {
+  base: "bavli/berakhot",
+  shelves: [
+    shelf("Talmud/Bavli/Berakhot", "ברכות"),
+    shelf("Talmud/Bavli", "בבלי", true),
+    shelf("Talmud", "תלמוד"),
+  ],
+  classes: [one("רשי", "Rashi"), one("תוספות", "Tosafot"), one("יהונתן אייבשיץ")],
+};
+
+export function run() {
+  speakInterface("hebrew");
+
+  // ------------------------------------------------------- which shelf, first
+  check(
+    "the chooser starts on the shelf that keeps something, not on the sefer's own",
+    startShelf(VIEW, PROFILES),
+    "Talmud/Bavli",
+  );
+  check(
+    "with nothing kept it starts on the sefer's own shelf",
+    startShelf(VIEW, []),
+    "Talmud/Bavli/Berakhot",
+  );
+  check(
+    "and with no shelf above the sefer there is no shelf to start on",
+    startShelf({ ...VIEW, shelves: [] }, []),
+    null,
+  );
+
+  // ----------------------------------------------------------------- what is ticked
+  check(
+    "a shelf that keeps two shows both ticked",
+    keptKeys(PROFILES, "Talmud/Bavli"),
+    ["רשי", "תוספות"],
+  );
+  check("a shelf that keeps nothing shows nothing ticked", keptKeys(PROFILES, "Talmud"), []);
+  check("a shelf that has gone keeps nothing", keptKeys(PROFILES, "gone"), []);
+
+  // ----------------------------------------------------------------- one box
+  check("ticking a third adds it", toggled(["רשי"], "תוספות", true), ["רשי", "תוספות"]);
+  check("unticking one leaves the other", toggled(["רשי", "תוספות"], "רשי", false), ["תוספות"]);
+  check(
+    "ticking one already ticked does not double it",
+    toggled(["רשי", "תוספות"], "רשי", true),
+    ["רשי", "תוספות"],
+  );
+  check("unticking the only one leaves nothing", toggled(["רשי"], "רשי", false), []);
+
+  // ------------------------------------------------------------------ the names
+  check(
+    "a kept class is named in Hebrew in a Hebrew window",
+    profileNames(PROFILES[0].classes),
+    ["רש\"י", "תוספות"],
+  );
+  ok(
+    "and a class the catalogue names only in Hebrew is not left blank",
+    profileNames([kept("יהונתן אייבשיץ", "יהונתן אייבשיץ")]).every((name) => name.trim().length > 0),
+  );
+}

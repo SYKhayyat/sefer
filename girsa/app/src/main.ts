@@ -33,6 +33,7 @@ import {
 } from "./api.ts";
 import { FixBox } from "./fix.ts";
 import { strip } from "./gedolah.ts";
+import { GedolahChooser } from "./gedolahview.ts";
 import { build } from "./layout.ts";
 import { ChainView } from "./chainview.ts";
 import { BookView } from "./bookview.ts";
@@ -86,6 +87,7 @@ import { about, announces, ask, button, choice, field, glyph, region, shut, tap 
 import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { homeLearning, homeRecent } from "./home.ts";
+import { lexiconSaid } from "./lexicon.ts";
 import { reportText } from "./report.ts";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -123,6 +125,9 @@ const timeline = new TimelineView();
 const navbox = new NavBox();
 const sheetview = new SheetView();
 const desksview = new DesksView();
+/** The shelf's own list of commentary classes, and every shelf that keeps one
+ * (#44). */
+const chooser = new GedolahChooser();
 const views = new Map<PaneId, PaneView>();
 /** Panes holding a scan (W25). A second map rather than a union: a scan has no
  * lines, so none of the questions asked of a reading pane — what is
@@ -234,6 +239,13 @@ async function main(): Promise<void> {
     scans.clear();
     backs.clear();
     await reload();
+  });
+  // What is chosen from the shelf's list changes the columns beside the sefer
+  // being read, so the strip is redrawn — the chooser itself redraws its own
+  // list after the same answer (#44).
+  chooser.onChanged({
+    changed: () => reload(),
+    announce: (said, trouble) => announce(said, trouble),
   });
   // The one setting that cannot be redrawn into place — see
   // `SettingsView.onInterfaceChanged`. Whatever is in the writing drawer goes to
@@ -467,6 +479,101 @@ let datePanel: HTMLElement | null = null;
 function closeDatePanel(): void {
   datePanel?.remove();
   datePanel = null;
+}
+
+let lexiconPanel: HTMLElement | null = null;
+
+function closeLexiconPanel(): void {
+  lexiconPanel?.remove();
+  lexiconPanel = null;
+}
+
+/** #22 items 1–2: what this shelf's dictionary says of one word. */
+function openLexiconPanel(): void {
+  closeLexiconPanel();
+  closeDatePanel();
+  closePrintPanel();
+  const panel = document.createElement("div");
+  panel.className = "print-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", say("dictionary"));
+  panel.append(about(say("dictionaryWhy")));
+  const kind = choice(say("dictionaryKind"), "dictionary-kind");
+  for (const [value, label] of [
+    ["aramaic", say("dictionaryAramaic")],
+    ["acronyms", say("dictionaryAcronyms")],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    kind.append(option);
+  }
+  const word = field(say("dictionaryWord"), { className: "dictionary-word" });
+  const out = document.createElement("div");
+  out.className = "date-out";
+  out.setAttribute("role", "status");
+  const run = (): void => {
+    tap((async () => {
+      out.replaceChildren();
+      const typed = word.value.trim();
+      if (!typed) return;
+      try {
+        const lookup = await api.dictionaryLookup(
+          kind.value as "aramaic" | "acronyms",
+          typed,
+        );
+        const said = lexiconSaid(lookup.answer);
+        const line = document.createElement("p");
+        line.textContent = said.said;
+        out.append(line);
+        if (said.entries.length > 0) {
+          const list = document.createElement("ul");
+          list.className = "lexicon-entries";
+          for (const entry of said.entries) {
+            const item = document.createElement("li");
+            const head = document.createElement("strong");
+            head.textContent = entry.headword;
+            const meaning = document.createElement("span");
+            meaning.textContent = ` — ${entry.meaning}`;
+            const source = document.createElement("div");
+            source.className = "lexicon-source";
+            source.textContent = fill("dictionarySource", { source: entry.source });
+            item.append(head, meaning, source);
+            list.append(item);
+          }
+          out.append(list);
+        }
+      } catch (e) {
+        out.textContent = trouble(e).said;
+      }
+    })());
+  };
+  const row = document.createElement("div");
+  row.className = "print-panel-row";
+  row.append(kind, word);
+  const actions = document.createElement("div");
+  actions.className = "print-panel-actions";
+  actions.append(
+    button(say("dictionaryGo"), say("dictionaryGoWhy"), run),
+    shut(() => closeLexiconPanel()),
+  );
+  panel.append(row, out, actions);
+  panel.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      if (event.target instanceof HTMLButtonElement) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeLexiconPanel();
+    }
+  });
+  document.body.append(panel);
+  lexiconPanel = panel;
+  word.focus();
 }
 
 /** H3: convert one date between the civil and Hebrew calendars. */
@@ -1209,6 +1316,7 @@ function mefarshimStrip(view: GedolahView): HTMLElement {
       }
       await reload();
     },
+    choose: () => chooser.open(),
     titleOf,
   });
 }
@@ -2200,6 +2308,8 @@ function toolBar(): HTMLElement {
   const pluginsButton = button(say("plugins"), say("pluginsWhy"), () => void pluginsview.toggle());
   const dates = button(say("dateConvert"), say("dateConvertWhy"), () => openDatePanel());
   dates.classList.add("tools-advanced");
+  const lexicon = button(say("dictionary"), say("dictionaryWhy"), () => openLexiconPanel());
+  lexicon.classList.add("tools-advanced", "tools-dictionary");
   daf.classList.add("tools-advanced");
   theme.classList.add("tools-advanced");
   ruler.classList.add("tools-advanced");
@@ -2225,7 +2335,7 @@ function toolBar(): HTMLElement {
     back.dataset.back = returnTo.slug;
     bar.append(back);
   }
-  bar.append(daf, theme, ruler, nikud, showing, smaller, bigger, setup, pluginsButton, dates, moreTools, where);
+  bar.append(daf, theme, ruler, nikud, showing, smaller, bigger, setup, pluginsButton, dates, lexicon, moreTools, where);
 
   // Presence (spec.md §10.6): the affordance is never offered when it would
   // fail. Live, it is a button; not live, it is a word saying which of the two
@@ -3170,6 +3280,14 @@ const PANELS: readonly Held[] = Object.freeze([
       escape: "anywhere",
       toggle: "desks",
     },
+    // The chooser is a column of tick boxes and a list of kept shelves; a
+    // letter typed there is the reader's, not a reading shortcut.
+    {
+      panel: chooser,
+      keyboard: "typing",
+      escape: "anywhere",
+      toggle: "mefarshim",
+    },
   ]);
 
 /**
@@ -3223,6 +3341,10 @@ function shortcut(event: KeyboardEvent): void {
     case "desks":
       event.preventDefault();
       void desksview.toggle();
+      return;
+    case "mefarshim":
+      event.preventDefault();
+      void chooser.toggle();
       return;
     case "timeline":
       event.preventDefault();

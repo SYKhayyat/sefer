@@ -170,6 +170,95 @@ pub(crate) fn forget_mefarshim(
     Ok(had)
 }
 
+service! {
+    mefarshim_choices_service, "mefarshim_choices", "panes",
+    call: mefarshim_choices,
+    required { }
+    optional { }
+    order { }
+}
+
+/// The commentary classes the shelf offers on the sefer being read, the
+/// shelves it stands on, and every shelf that already keeps a set (#44).
+///
+/// `None` where no tab is open with a sefer to choose beside. What is in the
+/// list, and which seforim each class has here, is `girsa_app::gedolah::available`'s
+/// — the same answer `choose_mefarshim` accepts keys from — and the profiles
+/// are `girsa_app::gedolah::kept_profiles`'s, so a shelf can be forgotten from
+/// the chooser with no strip open on one of its seforim.
+pub(crate) fn mefarshim_choices(
+    shared: tauri::State<'_, Shared>,
+) -> Result<Option<girsa_app::view::GedolahChoices>, String> {
+    let state = shared.lock().map_err(|_| State::poisoned())?;
+    let shelf = state.shelf()?;
+    Ok(girsa_app::view::GedolahChoices::of(
+        &state.session.workspace,
+        &shelf,
+        &state.kept,
+    ))
+}
+
+service! {
+    mefarshim_profiles_service, "mefarshim_profiles", "panes",
+    call: mefarshim_profiles,
+    required { }
+    optional { }
+    order { }
+}
+
+/// Every shelf that keeps commentary classes, with its title and what it keeps
+/// (#44).
+///
+/// Askable with no sefer open: a shelf that keeps a set can be listed and
+/// forgotten without a strip standing over one of its seforim.
+pub(crate) fn mefarshim_profiles(
+    shared: tauri::State<'_, Shared>,
+) -> Result<Vec<girsa_app::gedolah::KeptProfile>, String> {
+    let state = shared.lock().map_err(|_| State::poisoned())?;
+    let shelf = state.shelf()?;
+    Ok(girsa_app::gedolah::kept_profiles(&shelf, &state.kept))
+}
+
+service! {
+    choose_mefarshim_service, "choose_mefarshim", "panes",
+    call: choose_mefarshim,
+    required { shelf: String, classes: Vec<String> }
+    optional { }
+    order { shelf, classes }
+}
+
+/// Keep a chosen set of commentary classes for a shelf, from the shelf's own
+/// list rather than only from the columns open on this sefer (#44).
+///
+/// The keys are the classes `mefarshim_choices` offered here; every refusal —
+/// no base to choose beside, a shelf this sefer does not stand on, a key the
+/// shelf names nowhere, a layer that will not take the write — is
+/// `girsa_app::gedolah::choose`'s, and nothing in memory moves when one is
+/// raised.
+pub(crate) fn choose_mefarshim(
+    shared: tauri::State<'_, Shared>,
+    shelf: String,
+    classes: Vec<String>,
+) -> Result<Vec<girsa_app::workspace::Class>, String> {
+    let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let trouble = state.trouble();
+    let State {
+        shelf: held,
+        session,
+        kept,
+        ..
+    } = &mut *state;
+    let held = held
+        .as_ref()
+        .ok_or(trouble)?
+        .read()
+        .map_err(|_| State::poisoned())?;
+    let chosen = girsa_app::gedolah::choose(&mut session.workspace, &held, kept, &shelf, &classes)?;
+    drop(held);
+    state.save();
+    Ok(chosen)
+}
+
 /// One sefer that is open, for the switcher.
 ///
 /// **Both names, and the window chooses.** This row used to answer with one

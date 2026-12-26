@@ -1017,6 +1017,40 @@ export interface PluginStore {
   plugins: StorePlugin[];
 }
 
+/** One step marker the shelf build wrote (`girsa_app::library::Marker`). */
+export interface LibraryMarker {
+  at: string;
+  /** Which library the step was done for, as the tool names it. */
+  library: string | null;
+  /** The logical content hash of that library, when the marker names one. */
+  content: string | null;
+}
+
+/** One long step of the shelf build: what finished and what began. */
+export interface LibraryStep {
+  step: string;
+  done: LibraryMarker | null;
+  begun: LibraryMarker | null;
+}
+
+/** Where the shelf stands between two libraries (#21). */
+export interface LibraryStanding {
+  between: boolean;
+  steps: LibraryStep[];
+  /** The library that stands, when a record beside the shelf names it. */
+  library?: { archive: string | null; content: string | null };
+}
+
+/** What a refresh did, as the window is told (`girsa_app::library::Refreshed`). */
+export interface LibraryRefreshed {
+  ok: boolean;
+  code: number | null;
+  /** The library was already the newest release; nothing was fetched. */
+  current: boolean;
+  /** The last lines the shelf tool printed, for the details hover. */
+  said: string;
+}
+
 /** A saved report, and the version written at its head (G11, I4). */
 export interface SavedReport {
   path: string;
@@ -1164,6 +1198,41 @@ export interface Luach {
   tomorrow: Limud[];
 }
 
+/** One entry in a shelf's dictionary — `girsa_corpus::dictionary::Entry`. */
+export interface DictionaryEntry {
+  /** The headword as the file writes it. */
+  headword: string;
+  /** The gloss under it for Aramaic, the expansion for rashei tevot. */
+  meaning: string;
+  /** Where these words came from. */
+  source: string;
+  /** The edition of the file they were read out of. */
+  version: string;
+}
+
+/**
+ * What a shelf's dictionary says of one word —
+ * `girsa_corpus::dictionary::Answer`.
+ *
+ * Four states, because *no file*, *the file was refused*, *the file was read
+ * and does not say this word* and *the file says this* are four different
+ * things to tell a reader, and none of the nothings is an empty meaning.
+ */
+export type DictionaryAnswer =
+  | { state: "no_file" }
+  | { state: "unread"; why: string }
+  | { state: "silent"; version: string; entries: number; headwords: number }
+  | { state: "told"; version: string; entries: DictionaryEntry[] };
+
+/** A dictionary lookup as the window receives it. */
+export interface DictionaryLookup {
+  kind: "aramaic" | "acronyms";
+  word: string;
+  /** The normalized key the lookup was joined by. */
+  key: string;
+  answer: DictionaryAnswer;
+}
+
 /** How one commentator stands in the tab being read —
  * `girsa_app::workspace::Standing`. `absent` is *he has nothing on this
  * sefer*, which is said and not left out. */
@@ -1204,6 +1273,40 @@ export interface GedolahView {
   shelves: GedolahShelf[];
   /** How many commentators keeping would keep; nought is nothing to keep. */
   keeps: number;
+}
+
+/** One class the shelf's own list offers beside the sefer being read (#44) —
+ * what the chooser draws as a tick. `girsa_app::view::GedolahChoice`. */
+export interface GedolahChoice {
+  class: string;
+  name: string;
+  en_name: string | null;
+  /** His seforim on this base, by slug, in printed order. */
+  works: string[];
+}
+
+/** One commentator kept for a shelf, as `girsa_app::gedolah::Kept` writes him. */
+export interface KeptClass {
+  class: string;
+  name: string;
+  en_name: string | null;
+}
+
+/** A shelf that keeps classes, with its title and what it keeps —
+ * `girsa_app::gedolah::KeptProfile`. */
+export interface KeptProfile {
+  key: string;
+  title: string;
+  classes: KeptClass[];
+}
+
+/** What the chooser draws: the classes the shelf offers on the sefer being
+ * read, and the shelves it stands on (#44). `girsa_app::view::GedolahChoices`. */
+export interface GedolahChoices {
+  base: string;
+  /** The shelves the base stands on, nearest first. */
+  shelves: GedolahShelf[];
+  classes: GedolahChoice[];
 }
 
 /** A base sefer a commentator is printed on, with both names (`view::CommentatorOn`). */
@@ -1888,6 +1991,17 @@ export const api = {
   /** Stop keeping any for a shelf. Answers whether it had any; the columns
    * that are open stay open. */
   forgetMefarshim: (shelf: string) => call<boolean>(svc.forget_mefarshim({ shelf })),
+  /** What the chooser can offer on the sefer being read: its commentary
+   * classes, the shelves it stands on, and every shelf that keeps a set
+   * (#44). `null` where no sefer is open with a base to choose beside. */
+  mefarshimChoices: () => call<GedolahChoices | null>(svc.mefarshim_choices()),
+  /** Every shelf that keeps classes, with its title and classes — askable
+   * with no sefer open, so one can be forgotten from anywhere (#44). */
+  mefarshimProfiles: () => call<KeptProfile[]>(svc.mefarshim_profiles()),
+  /** Keep a chosen set of classes for a shelf, from the shelf's own list
+   * (#44). Every refusal is `girsa_app::gedolah::choose`'s. */
+  chooseMefarshim: (shelf: string, classes: string[]) =>
+    call<unknown[]>(svc.choose_mefarshim({ shelf, classes })),
   setShemos: (shemos: Shemos) => call<void>(svc.set_shemos({ shemos })),
   /** **The window says which day, and what time it is.** `std::time` knows
    * seconds since 1970 and nothing about this machine's timezone; `new Date()`
@@ -1901,6 +2015,11 @@ export const api = {
     call<DateAnswer>(svc.convert_date({ mode, year, month, day })),
   /** The hour the daf turns over, 0–23. */
   setDayTurnsAt: (hour: number) => call<void>(svc.set_day_turns_at({ hour })),
+  /** What this shelf's Aramaic–Hebrew or rashei-tevot dictionary says of one
+   * word (#22 items 1–2). The loader owns the four answers; nothing is decided
+   * here. */
+  dictionaryLookup: (kind: "aramaic" | "acronyms", word: string) =>
+    call<DictionaryLookup>(svc.dictionary_lookup({ kind, word })),
   /** Find a phrase inside one sefer — Ctrl+F. The whole sefer, not the lines
    * the pane happens to be holding. */
   seferFind: (slug: string, query: string) =>
@@ -1951,6 +2070,12 @@ export const api = {
   /** The releases page, on the machine's own browser. No argument: one address,
    * compiled into Rust — see `girsa_app::newer::open_releases`. */
   openReleases: () => call<void>(svc.open_releases()),
+  /** Where the shelf stands between two libraries (#21). Local only: reads
+   * the shelf-build markers; nothing is asked over the wire. */
+  libraryUpdate: () => call<LibraryStanding>(svc.library_update()),
+  /** The refresh-library button: runs the shelf tool with `--refresh-otzaria`
+   * once, because a person pressed it — never on a timer or on start (§14). */
+  refreshLibrary: () => call<LibraryRefreshed>(svc.refresh_library()),
   /** Save a reader's report under their personal folder (G11, I4). */
   saveReport: (content: string) => call<SavedReport>(svc.save_report({ content })),
   desks: () => call<DeskRow[]>(svc.desks()),
@@ -3298,6 +3423,16 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       throw new Error("the luach is the shell's");
     case "convert_date":
       throw new Error("the date converter is the shell's");
+    // The dictionaries are files at the corpus root and there is no corpus out
+    // here. *No file* is the honest answer and is exactly what a shelf without
+    // one says; nothing is invented.
+    case "dictionary_lookup":
+      return {
+        kind: args?.kind,
+        word: args?.word,
+        key: args?.word,
+        answer: { state: "no_file" },
+      } as T;
     // Same: the fold that makes `שהחיינו` match `שֶׁהֶחֱיָנוּ` is in Rust, and a
     // second one written here would be a second answer to *what matches*.
     case "sefer_find":
@@ -3345,6 +3480,9 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     // would be the browser build teaching whoever is looking that it works.
     case "keep_mefarshim":
     case "forget_mefarshim":
+    case "mefarshim_choices":
+    case "mefarshim_profiles":
+    case "choose_mefarshim":
       throw new Error("keeping mefarshim for a shelf is the shell's");
     // An arrangement is a thing the session holds and there is no session out
     // here — the browser build's workspace is a fixture. An empty list is the
@@ -3366,6 +3504,12 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       throw new Error("installing plugins is the shell's");
     case "plugin_store":
       throw new Error("the plugin store is the shell's");
+    // The browser build has no shelf build to read markers from, and no tool
+    // to run: no markers is the honest standing, and a refresh is refused.
+    case "library_update":
+      return { between: false, steps: [] } as T;
+    case "refresh_library":
+      throw new Error("refreshing the library is the shell's");
     // The scope is the shell's: it lives beside the index, and there is no
     // index out here. An empty one is the honest answer — the whole shelf —
     // rather than a panel that looks editable and forgets every click.

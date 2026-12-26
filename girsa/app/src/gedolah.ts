@@ -108,6 +108,8 @@ export interface Doing {
   keep: (shelf: string) => void | Promise<void>;
   /** Stop keeping anything for this shelf. */
   forget: (shelf: string) => void | Promise<void>;
+  /** Pick a set of classes from the shelf's own list (#44). */
+  choose: () => void | Promise<void>;
   /** What a sefer is called — for the ones that cannot be kept. */
   titleOf: (slug: string) => string;
 }
@@ -175,6 +177,10 @@ export function strip(view: GedolahView, doing: Doing): HTMLElement {
   }
   shelves.value = keepsFor(view) ?? "";
 
+  const choose = button(say("gedolahChooseOpen"), say("gedolahChooseOpen"), () =>
+    doing.choose(),
+  );
+  choose.classList.add("gedolah-choose");
   const keep = button(say("gedolahKeep"), say("gedolahKeepWhy"), () => doing.keep(shelves.value));
   keep.classList.add("gedolah-keep");
   const forget = button(say("gedolahForget"), say("gedolahForgetWhy"), () =>
@@ -193,7 +199,7 @@ export function strip(view: GedolahView, doing: Doing): HTMLElement {
   shelves.addEventListener("change", settle);
   settle();
 
-  tools.append(shelves, keep, forget);
+  tools.append(shelves, choose, keep, forget);
   out.append(tools);
   return out;
 }

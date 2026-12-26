@@ -2174,6 +2174,7 @@ dependencies = [
 name = "girsa-plugin"
 version = "0.1.0"
 dependencies = [
+ "girsa-plain",
  "semver",
  "serde",
  "serde_json",

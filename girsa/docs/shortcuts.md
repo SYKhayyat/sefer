@@ -41,6 +41,7 @@ there rebinds by pressing the keys you want. `↺` puts one back.
 | `Ctrl+=` | Larger | הגדל |
 | `Ctrl+-` | Smaller | הקטן |
 | `Ctrl+Shift+D` | Named arrangements | שולחנות |
+| `Ctrl+Shift+P` | Mefarshim for a shelf | המפרשים למדף |
 | `Ctrl+P` | Print this section | הדפס את הסימן |
 | `Ctrl+G` | Go to a place | לך למקום |
 | `Ctrl+,` | Settings | הגדרות |

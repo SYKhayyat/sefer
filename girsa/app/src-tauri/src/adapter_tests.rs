@@ -1596,6 +1596,73 @@ fn mefarshim_kept_for_a_shelf_open_with_the_tab_and_can_be_forgotten() {
 }
 
 #[test]
+fn commentary_classes_are_chosen_from_the_shelfs_list_and_kept_profiles_are_listed() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("choose-mefarshim", false);
+    let shared = app.state::<Shared>().clone();
+
+    // Nothing is open: there is no list to choose from, and that is not an
+    // error.
+    assert!(
+        crate::commands::panes::mefarshim_choices(shared.clone())
+            .expect("asking with nothing open")
+            .is_none(),
+        "no sefer is open to choose beside"
+    );
+
+    crate::commands::panes::open_tab(shared.clone(), "bavli/berakhot".to_string(), None)
+        .expect("opening a tab");
+    let choices = crate::commands::panes::mefarshim_choices(shared.clone())
+        .expect("the class list is answered")
+        .expect("a sefer is open");
+    assert_eq!(choices.base, "bavli/berakhot");
+    assert!(
+        !choices.classes.is_empty(),
+        "the shelf offers at least one class on Berakhot"
+    );
+    assert!(
+        crate::commands::panes::mefarshim_profiles(shared.clone())
+            .expect("the kept shelves are listed")
+            .is_empty(),
+        "no shelf keeps anything yet"
+    );
+
+    let key = choices.shelves[0].key.clone();
+    let chosen = choices.classes[0].class.clone();
+    let kept =
+        crate::commands::panes::choose_mefarshim(shared.clone(), key.clone(), vec![chosen.clone()])
+            .expect("a class from the shelf's own list is kept");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].key, chosen);
+
+    let after = crate::commands::panes::mefarshim_choices(shared.clone())
+        .expect("the class list is answered")
+        .expect("a sefer is open");
+    assert!(after.shelves[0].kept, "the shelf keeps the chosen class");
+    let profiles = crate::commands::panes::mefarshim_profiles(shared.clone())
+        .expect("the kept shelves are listed");
+    assert_eq!(profiles.len(), 1);
+    assert_eq!(profiles[0].key, key);
+    assert_eq!(profiles[0].classes[0].class, chosen);
+
+    // A shelf the sefer does not stand on is refused, and nothing is kept.
+    let said = crate::commands::panes::choose_mefarshim(
+        shared.clone(),
+        "not/a-shelf".to_string(),
+        vec![chosen],
+    )
+    .refused("a shelf the sefer does not stand on is refused");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
+
+    // And the chooser's own list can forget the shelf again.
+    assert!(
+        crate::commands::panes::forget_mefarshim(shared, key).expect("forgetting is answered"),
+        "the shelf had something kept a moment ago"
+    );
+}
+
+#[test]
 fn a_corpus_can_be_chosen_and_a_folder_that_is_not_one_is_refused() {
     use tauri::Manager;
 
@@ -2122,6 +2189,121 @@ fn the_update_check_asks_the_release_endpoint_and_reports_what_it_found() {
     let said = crate::commands::updates::check_for_update(shared)
         .refused("an unreachable check is refused, never answered as up to date");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::Offline));
+}
+
+#[test]
+fn the_refresh_button_hands_the_shelf_tool_to_the_runner_and_says_where_the_shelf_stands() {
+    use std::sync::atomic::Ordering;
+    use std::sync::Mutex;
+    use tauri::Manager;
+
+    let personal = fresh_personal("library-refresh");
+    let state = fixture_state(&personal, false);
+    let corpus = state
+        .shelf()
+        .expect("the fixture shelf opens")
+        .root()
+        .to_path_buf();
+    let base = corpus.parent().expect("the fixture root").to_path_buf();
+    let markers = corpus.join(".shelf-build");
+    let libraries = base.join("libraries");
+    let tools = base.join("tools");
+    std::fs::create_dir_all(&markers).expect("the markers folder");
+    std::fs::create_dir_all(&libraries).expect("the libraries folder");
+    std::fs::create_dir_all(&tools).expect("a tools folder beside the shelf");
+    // A tool where `tool_near` looks for one, so the plan is built without
+    // setting a process-wide variable in a parallel test run.
+    std::fs::write(tools.join("build-a-shelf.mjs"), "// a stand-in\n").expect("the toy tool");
+    // The record of the library that stands, and a step done for another one.
+    std::fs::write(
+        libraries.join("otzaria_latest.done"),
+        r#"{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","content":{"sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","files":3,"bytes":9}}"#,
+    )
+    .expect("the library record");
+    std::fs::write(
+        markers.join("import.done"),
+        r#"{"at":"2026-12-23T00:00:00.000Z","library":"sha256 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","content":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}"#,
+    )
+    .expect("a step done for another library");
+
+    let app = app(state);
+    let shared = app.state::<Shared>().clone();
+    let said = crate::commands::updates::library_update(shared.clone())
+        .expect("where the shelf stands is read off the markers");
+    let json = serde_json::to_value(&said).expect("the standing serializes");
+    assert_eq!(json["between"], serde_json::json!(true), "{json}");
+    assert_eq!(
+        json["steps"][0]["done"]["library"],
+        serde_json::json!(
+            "sha256 cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        ),
+        "{json}"
+    );
+    assert_eq!(
+        json["library"]["content"],
+        serde_json::json!("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+        "{json}"
+    );
+
+    // The runner is the seam: no Node, no checkout and no network is touched.
+    let seen: Arc<Mutex<Vec<girsa_app::library::Plan>>> = Arc::new(Mutex::new(Vec::new()));
+    {
+        let mut state = shared.lock().expect("the state is not poisoned");
+        let seen = Arc::clone(&seen);
+        state.refresh_runner = Arc::new(move |plan| {
+            seen.lock()
+                .expect("the list is not poisoned")
+                .push(plan.clone());
+            Ok(girsa_app::library::Refreshed {
+                ok: true,
+                code: Some(0),
+                current: false,
+                said: "Done.".to_string(),
+            })
+        });
+    }
+    let done = crate::commands::updates::refresh_library(shared.clone())
+        .expect("the pressed button runs the tool it was given");
+    assert!(done.ok);
+    let plan = seen.lock().expect("the list is not poisoned").remove(0);
+    assert_eq!(
+        plan.args[0],
+        tools.join("build-a-shelf.mjs").display().to_string()
+    );
+    assert_eq!(plan.args[1], corpus.display().to_string());
+    assert_eq!(plan.args[2], "--refresh-otzaria");
+    let flag = plan
+        .args
+        .iter()
+        .position(|arg| arg == "--libraries")
+        .expect("--libraries is passed");
+    assert_eq!(plan.args[flag + 1], libraries.display().to_string());
+    let flag = plan
+        .args
+        .iter()
+        .position(|arg| arg == "--personal")
+        .expect("--personal is passed");
+    assert_eq!(plan.args[flag + 1], personal.display().to_string());
+    // The claim on the long job is let go however the call ended.
+    {
+        let state = shared.lock().expect("the state is not poisoned");
+        assert!(!state.working.load(Ordering::SeqCst));
+        state.working.store(true, Ordering::SeqCst);
+    }
+    let busy = crate::commands::updates::refresh_library(shared.clone())
+        .refused("a second long job while one is running is refused");
+    assert_eq!(
+        refusal(&busy),
+        Some(girsa_app::trouble::Code::AlreadyWorking)
+    );
+    {
+        let state = shared.lock().expect("the state is not poisoned");
+        state.working.store(false, Ordering::SeqCst);
+    }
+
+    let _ = std::fs::remove_dir_all(&markers);
+    let _ = std::fs::remove_dir_all(&libraries);
+    let _ = std::fs::remove_dir_all(&tools);
 }
 
 #[test]
@@ -2857,4 +3039,66 @@ fn the_plugin_commands_install_switch_and_remove_a_package() {
             .expect("removes");
     assert!(left.is_empty());
     let _ = std::fs::remove_dir_all(&personal);
+}
+
+#[test]
+fn the_dictionary_command_hands_back_the_four_answers_and_refuses_an_unknown_kind() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("dictionary", false);
+    let shared = built.state::<Shared>().clone();
+    let root = {
+        let state = shared.lock().expect("unpoisoned");
+        let shelf = state.shelf().expect("the fixture shelf");
+        shelf.root().to_path_buf()
+    };
+
+    // No file on this shelf: the answer is *no file*, and that is not an error.
+    let none = crate::commands::dictionary::dictionary_lookup(
+        shared.clone(),
+        "aramaic".to_string(),
+        "קקק".to_string(),
+    )
+    .expect("a shelf with no dictionary is an answer, not a failure");
+    assert_eq!(none["kind"], "aramaic");
+    assert_eq!(none["answer"]["state"], "no_file");
+
+    // An invented acronym, in a file this fixture shelf never shipped.
+    let file = r#"{"version":"fixture-edition-1","source":"invented for this test","entries":[{"headword":"קק״ק","meaning":"an invented expansion"}]}"#;
+    std::fs::write(root.join("acronyms.json"), file).expect("write the fixture dictionary");
+    let told = crate::commands::dictionary::dictionary_lookup(
+        shared.clone(),
+        "acronyms".to_string(),
+        "קק\"ק".to_string(),
+    )
+    .expect("a word with a row answers");
+    assert_eq!(told["answer"]["state"], "told");
+    assert_eq!(told["answer"]["version"], "fixture-edition-1");
+    assert_eq!(
+        told["answer"]["entries"][0]["meaning"],
+        "an invented expansion"
+    );
+    assert_eq!(
+        told["answer"]["entries"][0]["source"],
+        "invented for this test"
+    );
+
+    let silent = crate::commands::dictionary::dictionary_lookup(
+        shared.clone(),
+        "acronyms".to_string(),
+        "אבג".to_string(),
+    )
+    .expect("a word the file does not hold is an answer");
+    assert_eq!(silent["answer"]["state"], "silent");
+    assert_eq!(silent["answer"]["headwords"], 1);
+
+    let _ = std::fs::remove_file(root.join("acronyms.json"));
+
+    let said = crate::commands::dictionary::dictionary_lookup(
+        shared,
+        "nonsense".to_string(),
+        "אבג".to_string(),
+    )
+    .refused("an unknown dictionary kind is refused by name");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
 }

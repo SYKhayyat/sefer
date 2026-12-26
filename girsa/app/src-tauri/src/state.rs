@@ -29,6 +29,18 @@ pub(crate) type CheckRelease = Arc<
     dyn Fn(&str) -> Result<girsa_app::newer::Newer, girsa_app::newer::CheckError> + Send + Sync,
 >;
 
+/// How the window runs the library refresh the button builds (#21).
+///
+/// A function in the state for the reason [`State::check_release`] is one: the
+/// window runs the one `girsa_app::library::run`, and the adapter test presses
+/// the button without Node, a checkout or a network. It is handed the exact
+/// plan — program and arguments — and answers with what the tool said.
+pub(crate) type RefreshRunner = Arc<
+    dyn Fn(&girsa_app::library::Plan) -> Result<girsa_app::library::Refreshed, String>
+        + Send
+        + Sync,
+>;
+
 /// Where the two long lane jobs tell the window how far they have got.
 ///
 /// A closure in the state rather than an `AppHandle` argument on the command,
@@ -214,6 +226,8 @@ pub(crate) struct State {
     pub(crate) lane_events: Option<LaneEvents>,
     /// How the update check asks the releases — see [`CheckRelease`].
     pub(crate) check_release: CheckRelease,
+    /// How the refresh-library button runs the tool — see [`RefreshRunner`].
+    pub(crate) refresh_runner: RefreshRunner,
     /// Slug → the sefer, read once. Cleared oldest-first.
     /// The seforim in memory, most recently read last (`girsa_app::held`).
     pub(crate) open: girsa_app::held::Held<Arc<Open>>,
@@ -350,6 +364,7 @@ impl State {
             app: None,
             lane_events: None,
             check_release: Arc::new(girsa_app::newer::check),
+            refresh_runner: Arc::new(girsa_app::library::run),
             open: girsa_app::held::Held::default(),
             marks: HashMap::new(),
             pointed: HashMap::new(),

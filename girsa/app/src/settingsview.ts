@@ -30,6 +30,7 @@ import {
   type CiteStyle,
   type CiteStyleName,
   type Contrast,
+  type LibraryStanding,
   type Pointing,
   type Settings,
   type Shemos,
@@ -43,6 +44,37 @@ import { fill, interfaceLanguage, say } from "./say.ts";
 import { sayTrouble } from "./trouble.ts";
 import { THEME_ROUND, themeSaid } from "./toolbar.ts";
 import { applyRuler } from "./ruler.ts";
+
+/**
+ * The lines the settings panel shows for a shelf between two libraries (#21):
+ * the headline and one line per long step of the shelf build, naming the step
+ * the way the window names every other one.
+ *
+ * A pure function so it is testable without a DOM: what the window says about a
+ * standing is this function's answer and nothing else.
+ */
+export function libraryStandingLines(standing: LibraryStanding): string[] {
+  if (!standing.between) return [];
+  const label: Record<string, string> = {
+    import: say("libraryStepImport"),
+    links: say("libraryStepLinks"),
+    types: say("libraryStepTypes"),
+    companions: say("libraryStepCompanions"),
+    index: say("libraryStepIndex"),
+  };
+  const lines = [say("libraryBetween")];
+  for (const step of standing.steps) {
+    const name = label[step.step] ?? step.step;
+    lines.push(
+      step.begun
+        ? fill("libraryStepBegun", { step: name })
+        : step.done
+          ? fill("libraryStepDone", { step: name })
+          : fill("libraryStepNotDone", { step: name }),
+    );
+  }
+  return lines;
+}
 
 /**
  * What a theme row offers — the same round the toolbar button turns, and the
@@ -367,6 +399,9 @@ export class SettingsView {
       ),
     );
 
+    // The library's own update (#21), beside the app's: the same kind of
+    // thing — a button a person presses and nothing that runs on its own.
+    this.body.append(this.library());
     // Whether there is a newer Girsa. At the foot of the panel and not on the
     // toolbar, because it is a thing a person does twice a year — and it is a
     // **button**, because a window that checks on its own is a window making a
@@ -531,6 +566,74 @@ export class SettingsView {
 // on this panel is a yes-or-no: the pointing is three settings, the two
 // languages are two of two, and the rest are numbers, fonts and keys. A helper
 // kept for a caller that does not exist is the next reader's ten minutes.
+
+  /**
+   * The library's update: a button, and the sentence for a shelf left between
+   * two libraries by a refresh that stopped (#21).
+   *
+   * The button is the one command the shelf build already owns —
+   * `tools/build-a-shelf.mjs --refresh-otzaria` — run by the shell through
+   * `library::plan_for`. It asks the release API once, downloads the whole
+   * archive only when the release's provenance differs from the library's, and
+   * verifies before and after. **Nothing here checks on start or on a timer**
+   * (spec.md §14), which is why it is a button in the settings panel and not a
+   * banner.
+   */
+  private library(): HTMLElement {
+    const row = document.createElement("div");
+    row.className = "settings-row";
+    const answer = document.createElement("span");
+    answer.className = "settings-said";
+    answer.setAttribute("aria-live", "polite");
+    const standing = document.createElement("div");
+    standing.className = "settings-said";
+    standing.setAttribute("aria-live", "polite");
+    const ask = button(say("libraryRefresh"), say("libraryRefreshWhy"), () => {
+      answer.replaceChildren(document.createTextNode(say("libraryRefreshing")));
+      ask.disabled = true;
+      tap((async () => {
+        try {
+          const done = await api.refreshLibrary();
+          answer.textContent = !done.ok
+            ? say("libraryRefreshStopped")
+            : done.current
+              ? say("libraryIsCurrent")
+              : say("libraryRefreshed");
+          // The tool's own last lines, in the details hover — never the
+          // message, the same split `sayTrouble` keeps.
+          answer.title = done.said;
+          await this.libraryStanding(standing);
+        } catch (e) {
+          answer.replaceChildren();
+          sayTrouble(answer, e, "library");
+        } finally {
+          ask.disabled = false;
+        }
+      })());
+    });
+    row.append(ask, answer);
+    const box = document.createElement("div");
+    box.append(row, standing, about(say("libraryRefreshAbout")));
+    void this.libraryStanding(standing);
+    return box;
+  }
+
+  /** One line per step of a shelf that is between two libraries, or nothing. */
+  private async libraryStanding(into: HTMLElement): Promise<void> {
+    try {
+      const found = await api.libraryUpdate();
+      into.replaceChildren();
+      for (const text of libraryStandingLines(found)) {
+        const line = document.createElement("div");
+        line.textContent = text;
+        into.append(line);
+      }
+    } catch {
+      // No shelf, no standing to report: the rest of the panel already says
+      // why a window opened without one. The button above still exists.
+      into.replaceChildren();
+    }
+  }
 
   /** A button, a sentence, and nothing that happens on its own. */
   private update(): HTMLElement {

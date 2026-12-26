@@ -159,6 +159,39 @@ const WORDS = {
     "אין עדכון אוטומטי, ובכוונה: התקנה של קובץ מהרשת דורשת אימות חתימה, וזה חלק מתהליך ההוצאה ולא מהיישום.",
     "Nothing installs itself, deliberately: running a file off the internet needs a signature verified, and that belongs to the release process rather than to the application.",
   ] as Both,
+  /** Refreshing the library — the other button, and the other thing that is
+   * never checked on its own (§14). It runs the shelf tool, not the window. */
+  libraryRefresh: ["רענן ספרייה", "Refresh the library"] as Both,
+  libraryRefreshWhy: [
+    "שואל פעם אחת אם יש ספרייה חדשה יותר, ומוריד רק אם יש",
+    "Asks once whether there is a newer library, and downloads only if there is",
+  ] as Both,
+  libraryRefreshing: [
+    "בודק… מוריד ומאמת אם צריך",
+    "checking… downloading and verifying if needed",
+  ] as Both,
+  libraryIsCurrent: ["הספרייה כבר בגרסה האחרונה", "The library is already the newest release"] as Both,
+  libraryRefreshed: [
+    "הספרייה רוענה. יש לפתוח את החלון מחדש כדי לראות את הספרים החדשים.",
+    "The library was refreshed. Reopen the window to see the new seforim.",
+  ] as Both,
+  libraryRefreshStopped: [
+    "הרענון נעצר והמדף נשאר כמו שהיה",
+    "The refresh stopped and the shelf is as it was",
+  ] as Both,
+  libraryRefreshAbout: [
+    "הכפתור מריץ פעם אחת את כלי בניית המדף: משווה את sha256 של המהדורה לספרייה שעל הדיסק, מוריד את כל הארכיון רק אם הם שונים, מאמת לפני ואחרי, ומריץ את שלבי הבנייה. שום דבר לא נבדק מאליו.",
+    "The button runs the shelf-build tool once: it compares the release's sha256 with the library on disk, downloads the whole archive only when they differ, verifies it before and after, and runs the build steps. Nothing is checked on its own.",
+  ] as Both,
+  libraryBetween: ["המדף בין שתי ספריות", "This shelf is between two libraries"] as Both,
+  libraryStepBegun: ["{step}: התחיל ולא נגמר", "{step}: began and did not finish"] as Both,
+  libraryStepDone: ["{step}: הושלם", "{step}: done"] as Both,
+  libraryStepNotDone: ["{step}: לא התחיל", "{step}: not started"] as Both,
+  libraryStepImport: ["ייבוא", "import"] as Both,
+  libraryStepLinks: ["קישורים", "links"] as Both,
+  libraryStepTypes: ["מפתחות הקישור", "link caches"] as Both,
+  libraryStepCompanions: ["ספרים לצד ספרים", "companions"] as Both,
+  libraryStepIndex: ["אינדקס החיפוש", "search index"] as Both,
   /** Named arrangements (Ctrl+Shift+D). */
   desks: ["שולחנות", "Arrangements"] as Both,
   desksWhy: ["סדרי ספרים ששמרת בשם", "Layouts you saved under a name"] as Both,
@@ -500,6 +533,44 @@ const WORDS = {
   ] as Both,
   gedolahKept: ["נקבעו למדף {shelf}", "kept for the shelf {shelf}"] as Both,
   gedolahForgot: ["המדף {shelf} כבר אינו שומר מפרשים", "the shelf {shelf} keeps none now"] as Both,
+  // The chooser: a shelf's own list of classes to tick, and every shelf that
+  // keeps one already (#44).
+  gedolahChooseOpen: [
+    "בחר מפרשים מתוך רשימת המדף",
+    "choose mefarshim from the shelf's list",
+  ] as Both,
+  gedolahChooser: ["המפרשים למדף", "Mefarshim for a shelf"] as Both,
+  gedolahChooserAbout: [
+    "סמן את המפרשים שתרצה לראות לצד כל ספר במדף. מפרש שאין לו ספר על הספר שאתה קורא נשאר ברשימה, ומסומן בחיוור היכן שאין לו מה לומר",
+    "tick the mefarshim you want beside every sefer on the shelf. One who has no sefer on the one you are reading stays on the list, and is greyed where he has nothing to say",
+  ] as Both,
+  gedolahChooserNoBase: [
+    "אין ספר פתוח שאפשר לבחור לו מפרשים",
+    "no sefer is open to choose mefarshim for",
+  ] as Both,
+  gedolahChooserNoClasses: [
+    "למדף הזה אין מפרשים על הספר הזה",
+    "this shelf has no mefarshim on this sefer",
+  ] as Both,
+  gedolahChooserKeep: ["קבע את המסומנים", "Keep the ticked"] as Both,
+  gedolahChooserKeepWhy: [
+    "המפרשים המסומנים ייפתחו לצד כל ספר במדף שיש להם ספר עליו",
+    "the ticked mefarshim will open beside every sefer on the shelf they have a sefer on",
+  ] as Both,
+  gedolahChooserNothing: ["לא סומן אף מפרש", "nothing is ticked"] as Both,
+  gedolahChooseChosen: [
+    "נקבעו למדף {shelf}: {count}",
+    "kept for the shelf {shelf}: {count}",
+  ] as Both,
+  gedolahProfiles: [
+    "מדפים ששומרים מפרשים",
+    "Shelves that keep mefarshim",
+  ] as Both,
+  gedolahProfilesNone: [
+    "אף מדף אינו שומר מפרשים עדיין",
+    "no shelf keeps any mefarshim yet",
+  ] as Both,
+  gedolahProfileCount: ["{count} מפרשים", "{count} mefarshim"] as Both,
   doingKeepMefarshim: ["קביעת המפרשים למדף", "keeping the mefarshim for the shelf"] as Both,
   nothingHere: ["אין כאן", "nothing here"] as Both,
   nothingHereWhy: [
@@ -1135,6 +1206,10 @@ const WORDS = {
     "there is no mefaresh here to keep — open one beside the sefer first",
   ] as Both,
   codeOffline: ["אין חיבור לרשת", "there is no network here"] as Both,
+  codeNoUpdater: [
+    "כלי רענון הספרייה (tools/build-a-shelf.mjs) לא נמצא ליד המדף — הפעילו אותו מתוך עותק של המאגר",
+    "the library updater (tools/build-a-shelf.mjs) was not found near the shelf — run it from a checkout of the repository",
+  ] as Both,
   codeAlreadyThere: [
     "כבר יש שם משהו — לא הוחלף",
     "something is already there — nothing was replaced",
@@ -1613,6 +1688,25 @@ const WORDS = {
   dateInvalid: ["תאריך לא תקין", "not a valid date"] as Both,
   dateCivil: ["לומודי", "Civil"] as Both,
   dateHebrew: ["עברי", "Hebrew"] as Both,
+  dictionary: ["מלון", "Dictionary"] as Both,
+  dictionaryWhy: ["מלון ארמי וראשי תיבות של המדף", "this shelf's Aramaic dictionary and rashei tevot"] as Both,
+  dictionaryKind: ["סוג המלון", "Dictionary"] as Both,
+  dictionaryAramaic: ["ארמית–עברית", "Aramaic–Hebrew"] as Both,
+  dictionaryAcronyms: ["ראשי תיבות", "Rashei tevot"] as Both,
+  dictionaryWord: ["מילה", "Word"] as Both,
+  dictionaryGo: ["חפש במלון", "Look up"] as Both,
+  dictionaryGoWhy: ["חפש את המילה במלון של המדף", "look the word up in this shelf's dictionary"] as Both,
+  dictionaryNoFile: [
+    "אין למדף הזה קובץ מלון",
+    "this shelf has no dictionary file",
+  ] as Both,
+  dictionaryUnread: ["הקובץ לא נקרא: {why}", "the file was refused: {why}"] as Both,
+  dictionarySilent: [
+    "אין ערך כזה בגרסה {version} ({headwords} ראשי תיבות, {entries} ערכים)",
+    "nothing under this word in {version} ({headwords} headwords, {entries} entries)",
+  ] as Both,
+  dictionaryTold: ["{count} פירושים, גרסה {version}", "{count} senses, {version}"] as Both,
+  dictionarySource: ["מקור: {source}", "source: {source}"] as Both,
   possibleDuplicate: ["אולי כפול של", "possible duplicate of"] as Both,
   bookLook: ["מראה לספר", "Look for this sefer"] as Both,
   bookLookPaper: ["נייר", "Paper"] as Both,
@@ -2181,6 +2275,7 @@ const WORDS = {
   doingPrint: ["בהדפסה", "printing"] as Both,
   doingDesks: ["בשולחנות", "reading the arrangements"] as Both,
   doingUpdate: ["בבדיקת גרסה", "checking for a newer version"] as Both,
+  doingLibrary: ["ברענון הספרייה", "refreshing the library"] as Both,
   doingMark: ["הסימון", "the mark"] as Both,
   doingKeepQuery: ["שמירת החיפוש", "keeping the query"] as Both,
   doingCopySource: ["העתקת המקור", "copying the source"] as Both,

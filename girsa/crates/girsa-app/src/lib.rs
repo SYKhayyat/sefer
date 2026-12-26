@@ -46,6 +46,9 @@ pub mod keys;
 // — kept apart (#50). Not the semantic lane: that is `girsa-lane`.
 pub mod lanes;
 pub mod lens;
+// The window's way to the one library updater (#21): where the shelf stands
+// between two libraries, and the command a pressed button runs.
+pub mod library;
 pub mod link_words;
 pub mod links;
 pub mod luach;
