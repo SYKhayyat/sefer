@@ -552,9 +552,16 @@ impl Note {
     }
 
     fn hold(&mut self, id: SegmentId, text: &str) {
+        // Trimmed at the end and not at the start. `to_text` writes the
+        // paragraph after the line its id is on, so the text as collected here
+        // carries the newline that ended that line and nothing else — and
+        // `trim()` also took the reader's indentation off the first line, so a
+        // paragraph written with a leading space or tab came back from its own
+        // file with the space gone. What is trailing is the separator; what is
+        // leading is the text.
         self.paras.push(Para {
             id,
-            text: text.trim().to_string(),
+            text: text.trim_end().to_string(),
         });
     }
 
@@ -1108,6 +1115,24 @@ pub(crate) mod tests {
         let (back, trouble) = Note::parse(&note.slug, &note.to_text());
         assert!(trouble.is_empty(), "{trouble:?}");
         assert_eq!(back, note);
+    }
+
+    #[test]
+    fn a_paragraph_indented_or_starting_on_a_new_line_keeps_its_whitespace() {
+        // `hold` trimmed both ends of what it read, so a paragraph whose first
+        // line was indented — or that began with a blank line, as a paragraph
+        // with a heading line above its words does — came back from its own
+        // file with the whitespace gone. The separator after the text is the
+        // only thing the file added.
+        let mut note = Note::new("note/מוסגר", "מוסגר", "me");
+        note.append("  שורה מוזחת");
+        note.append("\nשורה שניה אחרי שורה ריקה");
+        note.append("שורה\n  המשכה מוזחת");
+        let (back, trouble) = Note::parse(&note.slug, &note.to_text());
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(back, note);
+        assert_eq!(back.paras()[0].text, "  שורה מוזחת");
+        assert_eq!(back.paras()[1].text, "\nשורה שניה אחרי שורה ריקה");
     }
 
     #[test]
