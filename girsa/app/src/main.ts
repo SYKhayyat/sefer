@@ -84,7 +84,7 @@ import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
 import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
-import { homeLearning, homeRecent } from "./home.ts";
+import { HOME_LOOP, homeLearning, homeRecent } from "./home.ts";
 import { reportText } from "./report.ts";
 
 const root = document.querySelector<HTMLElement>("#app");
@@ -2867,7 +2867,7 @@ function nothingOpen(): HTMLElement {
   loopPart.classList.add("home-loop");
   const steps = document.createElement("ol");
   steps.className = "home-steps";
-  for (const key of ["homeStepSearch", "homeStepRashi", "homeStepKsav"] as const) {
+  for (const key of HOME_LOOP) {
     const step = document.createElement("li");
     step.textContent = say(key);
     steps.append(step);
@@ -2943,6 +2943,21 @@ function noCorpus(): HTMLElement[] {
   beside.className = "empty-detail";
   beside.textContent = say("corpusStepsWhere");
   out.push(title, steps, beside);
+
+  // B8: a first-run screen is a door, not only the command. Once the folder
+  // is chosen this is the loop the reader will be standing in, so the empty
+  // screen teaches it before they have to find it on their own.
+  const loopTitle = document.createElement("p");
+  loopTitle.className = "empty-hint";
+  loopTitle.textContent = say("homeLoop");
+  const loop = document.createElement("ol");
+  loop.className = "home-steps";
+  for (const key of HOME_LOOP) {
+    const step = document.createElement("li");
+    step.textContent = say(key);
+    loop.append(step);
+  }
+  out.push(loopTitle, loop);
 
   // Where it looked, for whoever is debugging an installation — as a hover on a
   // quiet line rather than as the screen.

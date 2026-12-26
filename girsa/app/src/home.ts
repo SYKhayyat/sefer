@@ -18,6 +18,10 @@ export function homeRecent(cards: readonly Card[], limit = 5): Card[] {
   return out;
 }
 
+/** The five-minute loop, in the order it is taught on the home and first-run
+ * surfaces (B1, B8). */
+export const HOME_LOOP = ["homeStepSearch", "homeStepRashi", "homeStepKsav"] as const;
+
 /** Today's tracks from the luach, without inventing any when it has none. */
 export function homeLearning(luach: Luach | null): Limud[] {
   return luach ? luach.today.slice(0, 3) : [];
