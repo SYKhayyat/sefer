@@ -714,7 +714,17 @@ impl Session {
     /// Move a session file that would not read out of the way, and say where it
     /// went.
     fn keep_aside(path: &Path, because: &str) -> String {
-        let aside = path.with_extension("json.unreadable");
+        // One damaged file kept aside must not stand in the way of keeping the
+        // next one: a rename onto an existing name fails on Windows, leaving
+        // the fresh damaged bytes where the next save overwrites them, and on
+        // Unix it replaced the earlier file. A second unreadable session gets
+        // its own name.
+        let mut aside = path.with_extension("json.unreadable");
+        let mut n = 1;
+        while aside.exists() {
+            n += 1;
+            aside = path.with_extension(format!("json.unreadable.{n}"));
+        }
         let where_it_went = match std::fs::rename(path, &aside) {
             Ok(()) => format!("it is at {}", aside.display()),
             // If it cannot be moved, it is still there and the next save will
@@ -757,6 +767,9 @@ impl Session {
         self.look = std::mem::take(&mut self.look).sane();
         self.writer = std::mem::take(&mut self.writer).sane();
         self.workspace.sane();
+        for desk in self.desks.values_mut() {
+            desk.sane();
+        }
     }
 
     /// Read the JSON blob Ksav wrote to its `ksav.settings` store into the one
@@ -1226,6 +1239,38 @@ mod tests {
     }
 
     #[test]
+    fn a_second_damaged_session_is_kept_beside_the_first_and_not_over_it() {
+        let dir = std::env::temp_dir().join("girsa-app-session-two-unreadable");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+
+        std::fs::write(&path, "first damaged").expect("writes");
+        assert!(Session::load(&path).1.is_some());
+        std::fs::write(&path, "second damaged").expect("writes");
+        assert!(Session::load(&path).1.is_some());
+
+        assert!(
+            !path.exists(),
+            "the second damaged file was left to be overwritten"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.unreadable")).expect("reads"),
+            "first damaged",
+            "the first file kept aside was replaced by the second"
+        );
+        let kept: Vec<String> = std::fs::read_dir(&dir)
+            .expect("lists")
+            .filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok())
+            .collect();
+        assert!(
+            kept.iter().any(|body| body == "second damaged"),
+            "the second damaged file was not kept: {kept:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn no_session_file_yet_is_not_a_complaint() {
         // The first run. A sentence here would be a lie told to every reader
         // once, which is how a real notice stops being read.
@@ -1497,6 +1542,33 @@ mod tests {
         assert_eq!(w.max_history_mb, 200.0);
         assert_eq!(w.compile_budget_s, None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_arrangement_is_clamped_like_the_open_workspace() {
+        let mut session = Session::default();
+        let gemara = session.workspace.open_tab("bavli/berakhot", None);
+        session
+            .workspace
+            .split(gemara, Axis::Vertical, "bavli/rashi-on-berakhot", true)
+            .expect("splits");
+        let mut desk = session.workspace.clone();
+        if let crate::workspace::Layout::Split { ratio, .. } = &mut desk.tabs[0].layout {
+            *ratio = 1;
+        }
+        session.desks.insert("my desk".to_string(), desk);
+
+        session.sane();
+        let crate::workspace::Layout::Split { ratio, .. } =
+            &session.desks["my desk"].tabs[0].layout
+        else {
+            panic!("the desk still holds its split");
+        };
+        assert_eq!(
+            *ratio,
+            crate::workspace::SMALLEST_SHARE,
+            "a ratio in a named arrangement is as real as one in the workspace"
+        );
     }
 
     #[test]
