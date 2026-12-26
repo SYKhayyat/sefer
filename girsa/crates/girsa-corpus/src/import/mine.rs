@@ -40,6 +40,7 @@
 //! moved off the desktop it was dropped from — and for a PDF the copy *is* the
 //! sefer, since the scan is the text (§6.3).
 
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -380,6 +381,12 @@ pub fn from_ksav(blocks: &[girsa_ksav::Block]) -> Vec<RawSegment> {
     // `["4"]` at the top level and `["4", "2"]` inside item four. Empty when
     // nothing is open, which is what ends a list.
     let mut list: Vec<String> = Vec::new();
+    // The labels a section's children have already taken, by the parent's
+    // path. Siblings have to be distinct however far apart they are written —
+    // the heading list in `open` only holds the ancestors of the heading being
+    // read, so two "ביאור" chapters separated by a "מבוא" were handed the same
+    // address and their lines collided as `ביאור:1` twice.
+    let mut siblings: HashMap<Vec<String>, HashSet<String>> = HashMap::new();
 
     for block in blocks {
         if let Block::Heading { level, text } = block {
@@ -388,8 +395,10 @@ pub fn from_ksav(blocks: &[girsa_ksav::Block]) -> Vec<RawSegment> {
                 open.pop();
                 lines.pop();
             }
-            let taken: Vec<&str> = open.iter().map(|(_, label)| label.as_str()).collect();
-            let label = unique(&crate::work::section_label_of(text), &taken);
+            let parent: Vec<String> = open.iter().map(|(_, label)| label.clone()).collect();
+            let taken = siblings.entry(parent).or_default();
+            let label = unique(&crate::work::section_label_of(text), taken);
+            taken.insert(label.clone());
             open.push((level, label));
             lines.push(0);
             // A heading ends whatever list was open. It also starts a new
@@ -504,14 +513,14 @@ pub fn from_ksav(blocks: &[girsa_ksav::Block]) -> Vec<RawSegment> {
 /// `_` and not `-`, for the reason [`crate::work::section_label_of`] gives: a
 /// hyphen in an address level is how `girsa-ref` writes a span. A silent
 /// collision would make one of two chapters unreachable.
-fn unique(label: &str, taken: &[&str]) -> String {
+fn unique(label: &str, taken: &HashSet<String>) -> String {
     let label = if label.is_empty() { "_" } else { label };
-    if !taken.contains(&label) {
+    if !taken.contains(label) {
         return label.to_string();
     }
     for n in 2..=u32::MAX {
         let candidate = format!("{label}_{n}");
-        if !taken.contains(&candidate.as_str()) {
+        if !taken.contains(&candidate) {
             return candidate;
         }
     }
@@ -1428,5 +1437,34 @@ mod tests {
             vec!["1".to_string(), "2".to_string()],
             "a second sub-point of item 1 is 1:2, not a deeper child: {paths:?}"
         );
+    }
+
+    #[test]
+    fn two_sibling_headings_with_one_name_do_not_share_an_address() {
+        use girsa_ksav::Block;
+        let blocks = vec![
+            Block::Heading {
+                level: 1,
+                text: "ביאור".into(),
+            },
+            Block::Paragraph("א".into()),
+            Block::Heading {
+                level: 1,
+                text: "סיכום".into(),
+            },
+            Block::Paragraph("ב".into()),
+            Block::Heading {
+                level: 1,
+                text: "ביאור".into(),
+            },
+            Block::Paragraph("ג".into()),
+        ];
+        let raw = from_ksav(&blocks);
+        let paths: Vec<Vec<String>> = raw.iter().map(|r| r.path.clone()).collect();
+        assert_ne!(
+            paths[0], paths[4],
+            "the second ביאור must not reuse the first one's address: {paths:?}"
+        );
+        assert_ne!(paths[1], paths[5], "nor may their lines collide: {paths:?}");
     }
 }
