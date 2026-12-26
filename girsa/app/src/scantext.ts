@@ -27,22 +27,35 @@ export function pageText(words: readonly WordBox[]): string {
   return out.trim();
 }
 
-/** The part of a page's OCR words that falls inside a rectangle, as page text.
+/** A rectangle on the page, in the same fractions of the page as a word box. */
+export interface Region {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** The OCR words that fall inside a rectangle, in the engine's reading order.
  *
  * A word belongs to the region when its box overlaps it at all: a reader
- * dragging around a line clips the edge of a letter, not a word. The words stay
- * in the engine's reading order and use the same line grouping as the whole
- * page, so a region reads the same way the page does. */
-export function regionText(
-  words: readonly WordBox[],
-  rect: { left: number; top: number; right: number; bottom: number },
-): string {
-  const inside = words.filter(
+ * dragging around a line clips the edge of a letter, not a word. */
+export function wordsInRegion<T extends Region>(
+  words: readonly T[],
+  rect: Region,
+): T[] {
+  return words.filter(
     (word) =>
       word.right > rect.left &&
       word.left < rect.right &&
       word.bottom > rect.top &&
       word.top < rect.bottom,
   );
-  return pageText(inside);
+}
+
+/** The part of a page's OCR words that falls inside a rectangle, as page text.
+ *
+ * The words stay in the engine's reading order and use the same line grouping
+ * as the whole page, so a region reads the same way the page does. */
+export function regionText(words: readonly WordBox[], rect: Region): string {
+  return pageText(wordsInRegion(words, rect));
 }

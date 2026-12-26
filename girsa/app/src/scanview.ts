@@ -38,7 +38,7 @@ import { sayTrouble } from "./trouble.ts";
 import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
 import { fill, say } from "./say.ts";
 import { proofMarks } from "./proof.ts";
-import { pageText, regionText } from "./scantext.ts";
+import { pageText, regionText, wordsInRegion, type Region } from "./scantext.ts";
 import { aspectRatio, pageTurn, quantizedWidth, spreadPair } from "./scanpage.ts";
 
 /**
@@ -120,7 +120,11 @@ export class ScanView {
   private readonly secondCanvas: HTMLCanvasElement;
   private readonly regionPane: HTMLElement;
   private readonly regionBox: HTMLElement;
-  private region: { left: number; top: number; right: number; bottom: number } | null = null;
+  private region: Region | null = null;
+  /** Set while the reader chose *Correct* on a selected region: only the words
+   * inside the rectangle are drawn and clickable, so the correction lands on
+   * the ink the reader is looking at (C9). */
+  private regionFixing = false;
   private selecting = false;
   private spread = false;
   /** Set while the read-the-scan job is running; cleared to stop it. */
@@ -597,8 +601,13 @@ export class ScanView {
     // name is the thing they cannot do. Otherwise only what a search asked for.
     const wanted = this.correcting || this.marking ? null : new Set(this.marked);
     if (wanted && wanted.size === 0) return;
+    // A region being corrected narrows the clickable boxes to the words the
+    // rectangle touches: the rest of the page is not what the reader selected.
+    const inRegion =
+      this.regionFixing && this.region ? new Set(wordsInRegion(this.words.words, this.region)) : null;
     this.words.words.forEach((word, index) => {
       if (wanted && !wanted.has(word.normalized)) return;
+      if (inRegion && !inRegion.has(word)) return;
       const box = el("div", "scan-mark");
       // Which word this box is, named rather than implied. The highlight boxes
       // above share this overlay, so "the nth child" was never the nth word the
@@ -779,6 +788,7 @@ export class ScanView {
       // than leaving a reader to find out which one they are in by clicking.
       if (this.marking) {
         this.correcting = false;
+        this.regionFixing = false;
         this.stopSelecting();
       }
       this.from = null;
@@ -798,6 +808,9 @@ export class ScanView {
   private correctButton(): HTMLElement {
     const btn = button(say("scanFix"), say("scanFixWhy"), () => {
       this.correcting = !this.correcting;
+      // The toolbar's own toggle corrects anywhere on the page, not only in a
+      // region that may still be drawn beside it.
+      this.regionFixing = false;
       if (this.correcting) {
         this.marking = false;
         this.stopSelecting();
@@ -1028,6 +1041,7 @@ export class ScanView {
     if (on) {
       this.correcting = false;
       this.marking = false;
+      this.regionFixing = false;
       this.from = null;
       this.stopCorrecting();
       this.drawMarks();
@@ -1056,6 +1070,7 @@ export class ScanView {
 
   private clearRegion(): void {
     this.region = null;
+    this.regionFixing = false;
     this.regionBox.hidden = true;
     this.regionPane.hidden = true;
     this.regionPane.replaceChildren();
@@ -1155,13 +1170,46 @@ export class ScanView {
     const look = button(say("scanRegionSearch"), say("scanRegionSearchWhy"), () => {
       this.onSearch(text);
     });
+    const fix = button(say("scanRegionCorrect"), say("scanRegionCorrectWhy"), () =>
+      this.correctInRegion(status),
+    );
     const save = button(say("scanRegionSave"), say("scanRegionSaveWhy"), () =>
       this.saveRegion(status),
     );
-    actions.append(copy, look, save);
+    actions.append(copy, look, fix, save);
     const body = el("p", "scan-text-body");
     body.textContent = text;
     this.regionPane.append(actions, body);
+  }
+
+  /**
+   * C9's *Correct*: fix a word the engine misread, from the region rather than
+   * by hunting every rectangle on the page.
+   *
+   * One word in the rectangle opens the correction box on it at once; several
+   * turn on correcting mode restricted to the rectangle, and the reader clicks
+   * the one that is wrong. The box is the same one the toolbar's *Correct a
+   * word* opens — this chooses which words can reach it.
+   */
+  private correctInRegion(status: HTMLElement): void {
+    if (!this.words || !this.region) return;
+    const inside = wordsInRegion(this.words.words, this.region);
+    if (inside.length === 0) return;
+    this.correcting = true;
+    this.marking = false;
+    this.regionFixing = true;
+    this.from = null;
+    this.drawMarks();
+    if (inside.length === 1) {
+      const word = inside[0]!;
+      const index = this.words.words.indexOf(word);
+      const box = this.overlay.querySelector<HTMLElement>(`[data-word="${index}"]`);
+      if (box) {
+        this.correct(index, word.text, box);
+        return;
+      }
+    }
+    status.textContent = say("scanRegionCorrectHint");
   }
 
   private async copyRegion(text: string, status: HTMLElement): Promise<void> {
