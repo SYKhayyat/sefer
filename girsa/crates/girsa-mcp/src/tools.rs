@@ -1801,6 +1801,16 @@ fn mitzvot(server: &Server, args: &Value) -> Result<Value, String> {
         ))
         .unwrap_or_else(|_| json!({"refused": "cannot write the answer"})));
     }
+    // `kind` or `number` without a numbering is a half question, and it used
+    // to fall through to the registry answer below: a caller that named a
+    // kind and a number was handed the file's version and row count instead,
+    // which is not a refusal and can be read as the answer it asked for.
+    if ["kind", "number"]
+        .iter()
+        .any(|key| args.get(*key).is_some_and(|v| !v.is_null()))
+    {
+        return Err("`numbering` is required with `kind` and `number`".to_string());
+    }
     // With no arguments, report the registry rather than refusing: the tool's
     // schema requires nothing, and a caller that only wants to know what the
     // shelf carries should get the file's version and row count (or the fact
