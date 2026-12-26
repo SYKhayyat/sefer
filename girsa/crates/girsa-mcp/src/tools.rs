@@ -1115,23 +1115,49 @@ fn search(server: &Server, args: &Value) -> Result<Value, String> {
     // cannot narrow by a rule the window does not have — and the two dimensions are
     // named by the same `Dimension`, so a chip that says `tag` and a flag that
     // applies it cannot drift.
-    for (arg, dimension) in [
-        ("sefer", girsa_search::facets::Dimension::Sefer),
-        ("tag", girsa_search::facets::Dimension::Tag),
-    ] {
-        if let Some(key) = args.get(arg).and_then(Value::as_str) {
-            chips.scope = girsa_search::facets::narrow(
-                &chips.scope,
-                server.bar.catalogue(),
-                dimension,
-                &girsa_search::facets::Row {
-                    key: key.to_string(),
-                    label: key.to_string(),
-                    count: 0,
-                    depth: 0,
-                },
-            );
+    //
+    // **A narrowing that names nothing is refused, not dropped.** `Scope::add`
+    // ignores a step whose seforim set is empty — right for a facet row nobody
+    // could click, wrong for a slug a caller typed: `sefer` naming a work not on
+    // the shelf, or `tag` naming a tag no note carries, resolved to an empty set,
+    // the step vanished, and the search ran over the **whole shelf** and reported
+    // `scope: ""`. A program that asked to search one sefer got every sefer, told
+    // nothing.
+    if let Some(slug) = args.get("sefer").and_then(Value::as_str) {
+        if server.bar.catalogue().facts(slug).is_none() {
+            return Err(format!("{slug} is not on this shelf"));
         }
+        chips.scope = girsa_search::facets::narrow(
+            &chips.scope,
+            server.bar.catalogue(),
+            girsa_search::facets::Dimension::Sefer,
+            &girsa_search::facets::Row {
+                key: slug.to_string(),
+                label: slug.to_string(),
+                count: 0,
+                depth: 0,
+            },
+        );
+    }
+    if let Some(tag) = args.get("tag").and_then(Value::as_str) {
+        // Your tags live on the notes, and the catalogue was built when the
+        // server opened — so a note tagged since then, or a tag nobody uses,
+        // resolved to no seforim. Read the notes as they are now.
+        let carrying: Vec<String> = server
+            .shelf
+            .notes()
+            .all()
+            .filter(|note| note.has_tag(tag))
+            .map(|note| note.slug.clone())
+            .collect();
+        if carrying.is_empty() {
+            return Err(format!("no note carries the tag {tag}"));
+        }
+        chips.scope =
+            chips
+                .scope
+                .clone()
+                .only_by(girsa_search::scope::Asked::Which, tag, carrying, tag);
     }
 
     // Scope the search to one of the reader's folders (F4, G5): *search this
