@@ -41,6 +41,7 @@ fn work(slug: &str, he: &str, en: &str, sections: &[&str]) -> Work {
         comp_date: None,
         version: None,
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     }
 }
 

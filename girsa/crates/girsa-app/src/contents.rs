@@ -205,6 +205,7 @@ mod tests {
             comp_date: None,
             version: None,
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         }
     }
 

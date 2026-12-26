@@ -280,6 +280,10 @@ async function main(): Promise<void> {
   sheetview.onGo(whenAskedFor);
   tocview.onOpen(openFound);
   shelf.onBook((slug) => tap(bookview.toggle(slug)));
+  bookview.onOpen((slug) => {
+    bookview.close();
+    void openSeferAt(slug);
+  });
   linksview.onHere(whereIAm);
   linksview.onPinTo(whatIsHighlighted);
   // The drawer asks the window for a source, because which pane is focused is

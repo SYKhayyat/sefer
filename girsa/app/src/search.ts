@@ -1040,6 +1040,26 @@ export class SearchView {
           : say("scanEmbeddedWhy");
         row.append(badge);
       }
+      // A3: another form of this sefer. A span rather than a button, because the
+      // row itself is a button and a button inside one is not allowed.
+      for (const form of hit.representations ?? []) {
+        const other = document.createElement("span");
+        other.className = "find-form";
+        other.setAttribute("role", "button");
+        other.tabIndex = 0;
+        other.textContent = form.form === "scan" ? say("otherFormScan") : say("otherFormText");
+        other.title = `${say("otherFormOpen")}: ${form.title}`;
+        const go = (event: Event): void => {
+          event.stopPropagation();
+          this.dock();
+          this.opened(form.slug, null, [], "tab");
+        };
+        other.addEventListener("click", go);
+        other.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") go(event);
+        });
+        row.append(other);
+      }
       row.append(text);
       // Three landings, and the keys are the picker's: plain is a tab, Ctrl is
       // beside what you are reading, Shift is a second view of its own. Said on

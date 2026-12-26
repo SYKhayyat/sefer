@@ -1841,6 +1841,7 @@ mod tests {
             comp_date: None,
             version: None,
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         }
     }
 
@@ -1886,6 +1887,7 @@ mod tests {
             version: None,
             he_sections: Vec::new(),
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         };
         let sections = tur_sections();
         let ids: [SegmentId; 3] = [

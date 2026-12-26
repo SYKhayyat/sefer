@@ -41,6 +41,32 @@ export interface Card {
   proof: ProofBook | null;
   /** The sefer's status column (A8): indexed, OCR partial, corrected. */
   status: BookStatus | null;
+  /** Other forms of this sefer (A3): a twin work in another shape. */
+  representations: RepresentationRow[];
+}
+
+/** One other form of the same sefer (A3) — `form` is `text` or `scan`. */
+export interface RepresentationRow {
+  slug: string;
+  form: "text" | "scan";
+  title: string;
+}
+
+/** One volume in a suggested series (A7). */
+export interface SuggestedMember {
+  slug: string;
+  title: string;
+  /** The part of the title after the series prefix. */
+  volume: string;
+  /** Where the sefer stands now. */
+  shelf: string;
+}
+
+/** A series the catalogue's own punctuation suggests (A7). */
+export interface SuggestedSeries {
+  key: string;
+  title: string;
+  members: SuggestedMember[];
 }
 
 /**
@@ -1390,6 +1416,8 @@ export interface BookView {
   /** The sefer's status column (A8). */
   status: BookStatus | null;
   credits: CreditRow[];
+  /** Other forms of this sefer (A3). */
+  representations: RepresentationRow[];
 }
 
 /** One word on a page, and the rectangle of the page its ink is on — in
@@ -1928,6 +1956,8 @@ export const api = {
   // The tree carries counts and no seforim: 7,189 cards is not a browse, it is
   // a dump. The works of one shelf are asked for when that shelf is opened.
   shelfTree: (typed?: string) => call<Branch[]>("shelf_tree", { typed: typed ?? null }),
+  /** Multi-volume series the catalogue's titles spell out (A7). */
+  shelfSeries: () => call<SuggestedSeries[]>("shelf_series"),
   shelfWorks: (key: string) => call<Card[]>("shelf_works", { key }),
   /** What these seforim are called, off the catalogue — no sefer is opened.
    * What the tab strip asks at boot so it stops printing internal slugs. */
@@ -2407,6 +2437,8 @@ export interface Hit extends At {
   proof: ProofBook | null;
   /** The status of the sefer this row belongs to (A8). */
   status: BookStatus | null;
+  /** Other forms of the sefer this row is in (A3). */
+  representations: RepresentationRow[];
 }
 
 /** A rung of the relaxation ladder, priced before the click (spec.md §9.6). */
@@ -2894,6 +2926,9 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       );
       return (shelves[String(args?.key)] ?? []) as T;
     }
+    case "shelf_series": {
+      return [] as T;
+    }
     // A sefer's own page in the browser is only as rich as the sample card
     // files can make it: identity and source are real, the personal-path
     // credit fields are absent, and the reader's own note is not kept here.
@@ -2912,6 +2947,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         comp_date: null,
         sections: [],
         edition: null,
+        representations: [],
         provenance: null,
         license: null,
         segments: 0,

@@ -383,6 +383,7 @@ impl Note {
             // So `girsa-cite` prints *פסקה ג* rather than a bare number.
             he_sections: vec![LEVEL.to_string()],
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         }
     }
 

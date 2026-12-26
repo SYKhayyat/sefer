@@ -11,7 +11,7 @@
 // change anything is a command, and each of those writes one file in your own
 // layer.
 
-import { api, isShell, type Branch, type Card } from "./api.ts";
+import { api, isShell, type Branch, type Card, type SuggestedSeries } from "./api.ts";
 import { clearTrouble, sayTrouble } from "./trouble.ts";
 import { ask, button, confirmThat, field, glyph, shut } from "./controls.ts";
 import { dock, isDocked, minimise, undock } from "./dock.ts";
@@ -151,6 +151,9 @@ export class ShelfView {
   readonly element: HTMLElement;
   private readonly tree: HTMLElement;
   private readonly list: HTMLElement;
+  /** A7: series the catalogue suggests collecting onto a shelf. */
+  private readonly seriesBox: HTMLElement;
+  private series: SuggestedSeries[] = [];
   private readonly heading: HTMLElement;
   private readonly note: HTMLElement;
   private branches: Branch[] = [];
@@ -243,9 +246,12 @@ export class ShelfView {
     this.list.className = "shelf-list";
     const right = document.createElement("div");
     right.className = "shelf-column";
+    this.seriesBox = document.createElement("div");
+    this.seriesBox.className = "shelf-series";
+    this.seriesBox.hidden = true;
     this.heading = document.createElement("p");
     this.heading.className = "shelf-heading";
-    right.append(this.heading, this.list);
+    right.append(this.seriesBox, this.heading, this.list);
     body.append(this.tree, right);
 
     this.note = document.createElement("p");
@@ -341,6 +347,8 @@ export class ShelfView {
     try {
       this.branches = await api.shelfTree();
       if (!this.chosen) this.chosen = this.branches[0]?.key ?? "";
+      this.series = await api.shelfSeries().catch(() => []);
+      this.drawSeries();
       this.drawTree();
       await this.drawList();
     } catch (e) {
@@ -352,6 +360,47 @@ export class ShelfView {
   }
 
   // --- the shelves ---------------------------------------------------------
+
+  /** A7: a series whose volumes are scattered. The reader collects it with one
+   * button, which makes a shelf and moves the volumes onto it; renaming and
+   * splitting are the ordinary shelf verbs. */
+  private drawSeries(): void {
+    this.seriesBox.replaceChildren();
+    this.seriesBox.hidden = this.series.length === 0;
+    if (this.series.length === 0) return;
+    const title = document.createElement("p");
+    title.className = "shelf-series-title";
+    title.textContent = say("seriesTitle");
+    title.title = say("seriesWhy");
+    this.seriesBox.append(title);
+    for (const series of this.series) {
+      const row = document.createElement("div");
+      row.className = "shelf-series-row";
+      const name = document.createElement("span");
+      name.className = "shelf-series-name";
+      name.textContent = series.title;
+      const count = document.createElement("span");
+      count.className = "shelf-series-count";
+      count.textContent = say("seriesVolumes").replace("{count}", String(series.members.length));
+      const collect = button(say("seriesCollect"), say("seriesCollectWhy"), () => {
+        void this.collectSeries(series);
+      });
+      collect.className = "shelf-series-collect";
+      row.append(name, count, collect);
+      this.seriesBox.append(row);
+    }
+  }
+
+  private async collectSeries(series: SuggestedSeries): Promise<void> {
+    if (!isShell()) return;
+    await this.edit(async () => {
+      const key = await api.shelfMake("", series.title);
+      for (const member of series.members) await api.shelfPutWork(member.slug, key);
+      this.chosen = key;
+      this.open.add(key);
+      this.note.textContent = say("seriesCollected").replace("{name}", series.title);
+    });
+  }
 
   private drawTree(): void {
     if (this.mapMode) {
@@ -726,6 +775,48 @@ export class ShelfView {
     aside.textContent = card.source === "mine" ? said || say("mine") : said;
     if (card.source === "mine") aside.classList.add("is-mine");
 
+    // A8: the status column — independent facts, each in its own word.
+    const badges = document.createElement("span");
+    badges.className = "shelf-work-status";
+    if (card.status) {
+      const status = document.createElement("span");
+      status.className = card.status.indexed
+        ? "shelf-status is-indexed"
+        : "shelf-status is-unindexed";
+      status.textContent = card.status.indexed ? say("statusIndexed") : say("statusNotIndexed");
+      badges.append(status);
+      if (card.status.ocr_partial) {
+        const partial = document.createElement("span");
+        partial.className = "shelf-status is-partial";
+        partial.textContent = say("statusOcrPartial");
+        badges.append(partial);
+      }
+      if (card.status.corrected) {
+        const fixed = document.createElement("span");
+        fixed.className = "shelf-status is-corrected";
+        fixed.textContent = say("statusCorrected");
+        badges.append(fixed);
+      }
+    }
+
+    // A3: another form of the same sefer, opened from this row.
+    const forms = document.createElement("span");
+    forms.className = "shelf-work-forms";
+    for (const form of card.representations ?? []) {
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "shelf-work-form";
+      const label = form.form === "scan" ? say("otherFormScan") : say("otherFormText");
+      open.textContent = label;
+      open.title = `${say("otherFormOpen")}: ${form.title}`;
+      open.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.dock();
+        this.opened(form.slug, "tab");
+      });
+      forms.append(open);
+    }
+
     // **Into the tab you are already in**, and it is its own control rather
     // than a modifier on the click. A held key is a thing you have to be told
     // about, and the reader who asked for this asked for *a way to open a new
@@ -745,7 +836,7 @@ export class ShelfView {
     });
     info.className = "shelf-work-info";
 
-    row.append(title, aside, info, here);
+    row.append(title, aside, badges, forms, info, here);
     // One gesture, once. `dblclick` and `click` both opened the sefer, so a
     // double click opened it, focused it, and opened it again.
     row.addEventListener("click", () => {

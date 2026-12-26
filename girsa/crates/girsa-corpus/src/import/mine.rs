@@ -177,6 +177,7 @@ pub fn add(personal: &Path, file: &Path, title: Option<&str>) -> Result<Imported
         }),
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
 
     let imported = ImportedWork::assemble(work, raw);

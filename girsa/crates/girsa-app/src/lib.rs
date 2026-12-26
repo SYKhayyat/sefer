@@ -87,6 +87,9 @@ pub mod taxonomy;
 // The window turned an error into a Hebrew sentence by matching 21 regexes
 // against the English prose of Rust's `Display` impls.
 pub mod trouble;
+// Other forms of one sefer (A3): declared twins and paged scans, met in one
+// place.
+pub mod twins;
 // The offline installer (`#21`): a signed release carried on a USB stick,
 // verified against the key compiled into the build, then handed to the
 // platform's own installer. Refuses everything until a key is configured.

@@ -3322,6 +3322,88 @@ body {
   color: var(--mark);
 }
 
+/* A8: the status column, and A7's suggested series. Quiet facts on the row. */
+.shelf-work-status,
+.shelf-work-forms {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.shelf-status,
+.shelf-work-form {
+  font-family: var(--plain);
+  font-size: 10px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  padding: 1px 6px;
+  color: var(--ink-quiet);
+  background: var(--page);
+  white-space: nowrap;
+}
+
+.shelf-status.is-unindexed {
+  border-style: dashed;
+}
+
+.shelf-status.is-corrected {
+  color: var(--mark);
+}
+
+.shelf-work-form {
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+}
+
+.shelf-work-form:hover,
+.shelf-work-form:focus-visible {
+  border-color: var(--mark);
+  color: var(--mark);
+}
+
+.shelf-series {
+  border-block-end: 1px solid var(--rule);
+  padding: 6px 10px;
+}
+
+.shelf-series-title {
+  margin: 0 0 4px;
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+}
+
+.shelf-series-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.shelf-series-name {
+  font-family: var(--hebrew);
+  font-size: 15px;
+}
+
+.shelf-series-count {
+  font-family: var(--plain);
+  font-size: 11px;
+  color: var(--ink-quiet);
+  margin-inline-start: auto;
+}
+
+.shelf-series-collect {
+  font-family: var(--plain);
+  font-size: 11px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink);
+  cursor: pointer;
+  padding: 2px 8px;
+}
+
 /* Open this one **into the tab I am already in**, beside what I am reading.
  *
  * Quiet until the row is under the pointer, because the row's own click is
@@ -4431,6 +4513,23 @@ body {
 .find-badge.is-guessed {
   border-style: dashed;
   border-color: var(--mark-quiet);
+  color: var(--mark);
+}
+
+.find-form {
+  font-family: var(--plain);
+  font-size: 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin-inline-start: 6px;
+  color: var(--ink-quiet);
+  cursor: pointer;
+}
+
+.find-form:hover,
+.find-form:focus-visible {
+  border-color: var(--mark);
   color: var(--mark);
 }
 
@@ -6340,6 +6439,28 @@ body {
 
 .book-credits-about {
   margin: 0 0 6px;
+}
+
+.book-form {
+  display: block;
+  width: 100%;
+  text-align: start;
+  margin: 4px 0;
+  font-family: var(--hebrew);
+  font-size: 14px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--page);
+  color: var(--ink);
+  cursor: pointer;
+  padding: 4px 8px;
+}
+
+.book-status-line {
+  margin: 0;
+  font-family: var(--plain);
+  font-size: 12px;
+  color: var(--ink);
 }
 
 .book-own {

@@ -65,6 +65,7 @@ fn shelf_with_a_typo(root: &Path) -> Vec<SegmentId> {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
     let imported = ImportedWork::assemble(work, raw);
     import::write(root, &imported).expect("writes");

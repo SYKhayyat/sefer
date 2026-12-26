@@ -140,6 +140,7 @@ fn work(slug: &str, title: &str, lines: &[&str]) -> ImportedWork {
             comp_date: None,
             version: None,
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         },
         raw,
     )

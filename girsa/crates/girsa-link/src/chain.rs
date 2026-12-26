@@ -1327,6 +1327,7 @@ mod tests {
             comp_date: (!comp_date.is_empty()).then(|| comp_date.to_string()),
             version: None,
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         }
     }
 

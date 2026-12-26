@@ -267,6 +267,8 @@ pub struct Card {
     /// The sefer's status column (A8): indexed, OCR partial, corrected. `None`
     /// where the caller has no shelf or personal layer to answer from.
     pub status: Option<BookStatus>,
+    /// Other forms of this sefer (A3): a twin work in another shape.
+    pub representations: Vec<RepresentationRow>,
 }
 
 impl Card {
@@ -285,6 +287,7 @@ impl Card {
             scan: crate::is_scan(work),
             proof: None,
             status: None,
+            representations: Vec::new(),
         }
     }
 }
@@ -930,6 +933,19 @@ pub struct BookView {
     pub proof: Option<ProofBook>,
     /// Sources & credits, generated from the catalogue record.
     pub credits: Vec<CreditRow>,
+    /// Other forms of this sefer (A3): a twin work in another shape.
+    pub representations: Vec<RepresentationRow>,
+}
+
+/// One other form of the same sefer (A3).
+///
+/// `form` is `text` or `scan`; `title` is the twin's title as the catalogue
+/// spells it, so a row can name what it offers without a second request.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RepresentationRow {
+    pub slug: String,
+    pub form: &'static str,
+    pub title: String,
 }
 
 /// How much of a scan's pages the reader has proofed (I1).
@@ -1759,6 +1775,8 @@ pub struct HitRow {
     /// The status of the sefer this row belongs to (A8): indexed, OCR partial,
     /// corrected. `None` where there is no shelf to answer from.
     pub status: Option<BookStatus>,
+    /// Other forms of the sefer this row is in (A3).
+    pub representations: Vec<RepresentationRow>,
 }
 
 /// One shelf above the sefer a gedolah is built round — somewhere its columns

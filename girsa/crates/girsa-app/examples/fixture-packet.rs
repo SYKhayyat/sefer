@@ -100,6 +100,7 @@ fn main() -> ExitCode {
         }),
         he_sections: vec!["סימן".into(), "סעיף".into()],
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
 
     let raw = vec![RawSegment {
