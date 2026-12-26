@@ -88,4 +88,31 @@ export async function run() {
     "the reading ruler overlay is hidden from the accessibility tree",
     /band\.setAttribute\("aria-hidden", "true"\)/.test(await source("ruler.ts")),
   );
+
+  // --- K3: a narrow window folds the advanced toolbar under one button -------
+  ok(
+    "the narrow-window More toggle states whether it is expanded",
+    /moreTools\.setAttribute\("aria-expanded", String\(open\)\)/.test(main) &&
+      /moreTools\.setAttribute\("aria-expanded", "false"\)/.test(main),
+  );
+  ok(
+    "the advanced toolbar controls are marked as the ones the narrow rule hides",
+    /dates\.classList\.add\("tools-advanced"\)/.test(main) &&
+      /ruler\.classList\.add\("tools-advanced"\)/.test(main),
+  );
+  ok(
+    "the narrow-width rule hides them until More is pressed",
+    /@media \(max-width: 760px\)\s*\{[\s\S]*?\.tools \.tools-advanced\s*\{\s*display:\s*none;/.test(css) &&
+      /\.tools\.is-more-open \.tools-advanced\s*\{\s*display:\s*inline-block;/.test(css),
+  );
+
+  // --- K2: a sefer's own look falls back to the window's ---------------------
+  ok(
+    "a sefer's own page offers its own paper and width",
+    /book\.look\?\.paper/.test(book) && /book\.look\?\.column_ch/.test(book),
+  );
+  ok(
+    "its own font is saved separately from the window's",
+    /api\.setBookFont\(slug, font \|\| null\)/.test(book) && /api\.setBookLook\(slug, paper, columnCh\)/.test(book),
+  );
 }
