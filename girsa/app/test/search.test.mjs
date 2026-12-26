@@ -33,4 +33,19 @@ export async function run() {
   const closeAt = src.indexOf("  close(): void {");
   const closeBody = closeAt >= 0 ? src.slice(closeAt, src.indexOf("\n  }", closeAt)) : "";
   ok("closing the search panel burns its ticket too", closeBody.includes("this.draws.take();"));
+
+  // --- J2: the search budget's shape ----------------------------------------
+  //
+  // What the review asked for is a shape, not a latency: counts first, one page
+  // of bodies at a time rather than the whole set, and the page number visible.
+  // The engine pages at `enough::A_PAGE` (25, held in Rust) and the window asks
+  // for one page and draws only that page's hits.
+  ok(
+    "the panel asks the engine for one page, not the whole set",
+    /api\.find\(typed, page\)/.test(src),
+  );
+  ok("the header counts the whole set", /found\.total/.test(src));
+  ok("and says which page of how many is on screen", /found\.pages/.test(src));
+  ok("the next-page button advances the page it asks for", /this\.page \+= 1;/.test(src));
+  ok("only the page's own hits are drawn", /for \(const hit of found\.hits\) drawHit\(hit, false\);/.test(src));
 }
