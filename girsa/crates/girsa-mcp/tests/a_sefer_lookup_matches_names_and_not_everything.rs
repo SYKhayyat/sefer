@@ -49,7 +49,7 @@ fn a_title_query_with_no_letters_in_it_matches_no_sefer() {
             answered["total"],
             json!(0),
             "{query:?} matched the whole shelf: {}",
-            &answered.to_string().chars().take(300).collect::<String>()
+            answered.to_string().chars().take(300).collect::<String>()
         );
         assert_eq!(
             answered["seforim"].as_array().map(Vec::len),

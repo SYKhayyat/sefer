@@ -33,8 +33,11 @@ fn server(personal: &std::path::Path, writable: bool) -> Server {
     let shelf = shelf();
     let opened = Server::open(shelf.root(), personal, shelf.index())
         .unwrap_or_else(|e| panic!("the fixture server will not open: {e}"));
-    let opened = if writable { opened.writable() } else { opened };
-    opened
+    if writable {
+        opened.writable()
+    } else {
+        opened
+    }
 }
 
 fn ask(server: &mut Server, method: &str, params: Value) -> Value {
