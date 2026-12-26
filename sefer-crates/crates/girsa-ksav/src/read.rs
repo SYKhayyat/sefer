@@ -518,7 +518,15 @@ impl Reader<'_> {
             }
             Role::Note(kind) => {
                 let (body, mut inside) = self.content(depth);
-                if !body.is_empty() {
+                // A note is a note whether or not any of its words are its own.
+                // One whose body is only a block — a footnote that opens with a
+                // quotation, a table, a list — has no words to hand back by the
+                // time the body has been read apart, and the note was dropped
+                // whole with it: no marker left in the sentence that carried it
+                // and no note anywhere, only the block standing where the
+                // footnote had been. `inside` is non-empty in exactly those
+                // cases, and it is the note's content, so the note stands.
+                if !body.is_empty() || !inside.is_empty() {
                     self.notes += 1;
                     // The marker goes where the note was, so the sentence still
                     // says that something hangs here — which is the whole
@@ -536,12 +544,12 @@ impl Reader<'_> {
             }
             Role::Inline => {
                 let (inner, mut inside) = self.content(depth);
-                if !inner.is_empty() {
-                    if !text.is_empty() && !text.ends_with(char::is_whitespace) {
-                        text.push(' ');
-                    }
-                    text.push_str(&inner);
-                }
+                // The command's words go in where the command stands, with no
+                // space put in for them. Typst leaves no gap either side of a
+                // content block that was written without one, so a word with a
+                // letter of it made bold — `א#הדגשה[ב]ג` — is one word on the
+                // page, and reading it as `א בג` invented two.
+                text.push_str(&inner);
                 self.pending.append(&mut inside);
                 text
             }
@@ -608,17 +616,30 @@ impl Reader<'_> {
         self.notes = inner.notes;
         let mut blocks = inner.out;
 
-        // The item's own words. A list inside a list item ends the item's
-        // paragraph before the item is finished, so those words are already a
-        // block by the time the body is read out — and taking them back is the
-        // difference between an item that says `חיצוני` and one that says
-        // nothing while a stray paragraph floats beside it.
+        // The body's own words, and there are three places they can be.
+        //
+        // A block inside a list item — a nested list, a quote, a heading — ends
+        // the item's paragraph before the item is finished, so the words
+        // written before it are already a block by the time the body is read
+        // out. Taking them back is the difference between an item that says
+        // `חיצוני` and one that says nothing while a stray paragraph floats
+        // beside it.
+        //
+        // And taking them back from the *front*, not from the end: this used
+        // to reach for the trailing words whenever there were any, so
+        // `פריט[אחד #ציטוט[מובאה] שניים]` came out as an item reading `שניים`
+        // with `אחד` as a paragraph after it — the item's first word detached
+        // and read one block too late, which is words out of the order
+        // somebody wrote them in. The leading paragraph is the body's own
+        // words; the words after a block go back to where they were written,
+        // behind that block.
         let mut text = tidy(&trailing);
-        if text.is_empty() {
-            if let Some(Block::Paragraph(first)) = blocks.first() {
-                text = first.clone();
-                blocks.remove(0);
+        if let Some(Block::Paragraph(leading)) = blocks.first().cloned() {
+            blocks.remove(0);
+            if !text.is_empty() {
+                blocks.push(Block::Paragraph(text));
             }
+            text = leading;
         }
         (text, blocks)
     }
@@ -739,11 +760,40 @@ impl Reader<'_> {
     }
 
     /// The value of a `key: value` setting — up to the comma that ends it.
+    ///
+    /// # A string is one value, and its characters are not the call's
+    ///
+    /// `מילים:` is the words the range named, and a sefer's words have brackets
+    /// and parentheses in them constantly — `(הגה)`, `[הרמ"א]`. Read as
+    /// ordinary characters, the `]` in those words was the end of the call's
+    /// argument list: the citation came out with no printed form, the `)` that
+    /// followed was taken for the opening of an unterminated string, and every
+    /// block after that citation in the document vanished with it. That is a
+    /// document that looks like it simply ended.
+    ///
+    /// A Typst string is opened and closed by `"`, so nothing inside one is a
+    /// bracket, a separator or an end of anything — a backslash escapes the
+    /// character after it, and the scan says so here exactly as [`Self::args`]
+    /// already did outside a value.
     fn setting(&mut self) -> String {
         let mut out = String::new();
         let mut depth = 0usize;
         while let Some(c) = self.peek() {
             match c {
+                '"' => {
+                    out.push(c);
+                    self.at += 1;
+                    while let Some(c) = self.next() {
+                        out.push(c);
+                        if c == '\\' {
+                            if let Some(escaped) = self.next() {
+                                out.push(escaped);
+                            }
+                        } else if c == '"' {
+                            break;
+                        }
+                    }
+                }
                 ',' | ')' if depth == 0 => break,
                 '(' | '[' => {
                     depth += 1;
@@ -1033,6 +1083,128 @@ mod tests {
     }
 
     #[test]
+    fn a_body_keeps_the_words_it_opened_with_and_the_rest_stay_where_they_were_written() {
+        // Every body this file reads apart has the same shape — a list item, a
+        // quote, a heading, a footnote, a table cell — and a block inside one
+        // ends the paragraph it is in. So the words written *before* the block
+        // were already a block of their own by the time the body came back,
+        // and the reader reached for the words at the *end* instead: an item
+        // written `אחד <ציטוט> שניים` came out as an item reading `שניים` with
+        // `אחד` detached as a paragraph after it. Every word was still there
+        // and in the wrong order, which is the kind of loss this project
+        // refuses: it does not look like a loss, it looks like a document
+        // somebody wrote that way.
+        assert_eq!(
+            read("#רשימה(פריט[אחד #ציטוט[מובאה] שניים])"),
+            vec![
+                Block::Item {
+                    depth: 0,
+                    ordinal: None,
+                    text: "אחד".into()
+                },
+                Block::Quote("מובאה".into()),
+                Block::Paragraph("שניים".into()),
+            ]
+        );
+        assert_eq!(
+            read("#ציטוט[אחד #כותרת2[כותרת] שניים]"),
+            vec![
+                Block::Quote("אחד".into()),
+                Block::Heading {
+                    level: 2,
+                    text: "כותרת".into()
+                },
+                Block::Paragraph("שניים".into()),
+            ]
+        );
+        // A note's own words are the ones it opened with too, and the marker
+        // is still left in the sentence that carried it.
+        assert_eq!(
+            read("טקסט#הערה[אחד #ציטוט[מובאה] שניים] המשך"),
+            vec![
+                Block::Paragraph("טקסט1 המשך".into()),
+                Block::Note {
+                    kind: NoteKind::Foot,
+                    marker: 1,
+                    text: "אחד".into()
+                },
+                Block::Quote("מובאה".into()),
+                Block::Paragraph("שניים".into()),
+            ]
+        );
+        // And the shape that already worked still does: an item that opened
+        // with a block has no leading words to take, so its trailing words are
+        // still its own.
+        assert_eq!(
+            read("#רשימה(פריט[#ציטוט[מובאה] שניים])"),
+            vec![
+                Block::Item {
+                    depth: 0,
+                    ordinal: None,
+                    text: "שניים".into()
+                },
+                Block::Quote("מובאה".into()),
+            ]
+        );
+    }
+
+    /// A footnote that opens with a block is still a footnote.
+    ///
+    /// The sibling of the table-in-a-footnote case below, and the last shape a
+    /// note can lose its identity in. A note whose body is *only* a block — a
+    /// footnote that begins with a quotation or a table rather than with words
+    /// of its own — had nothing to hand back by the time the body was read
+    /// apart, so the whole note went: no marker in the sentence that carried
+    /// it, and no note anywhere in the reading, only the block standing where
+    /// the footnote had been. A footnote that vanishes is worse than one drawn
+    /// plainly.
+    #[test]
+    fn a_footnote_that_opens_with_a_block_is_still_a_footnote() {
+        assert_eq!(
+            read("טקסט#הערה[#ציטוט[מובאה]] המשך"),
+            vec![
+                Block::Paragraph("טקסט1 המשך".into()),
+                Block::Note {
+                    kind: NoteKind::Foot,
+                    marker: 1,
+                    text: String::new()
+                },
+                Block::Quote("מובאה".into()),
+            ]
+        );
+        // The same for the other kinds, and for a note whose one block is a
+        // table: the row is still there and so is the note that held it.
+        let blocks = read("טקסט#הערת_צד[#טבלה(עמודות: 1, תא[א])] המשך");
+        assert!(
+            blocks.iter().any(|b| matches!(
+                b,
+                Block::Note {
+                    kind: NoteKind::Side,
+                    marker: 1,
+                    ..
+                }
+            )),
+            "{blocks:#?}"
+        );
+        assert!(
+            blocks.iter().any(|b| matches!(b, Block::Row { .. })),
+            "{blocks:#?}"
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|b| matches!(b, Block::Paragraph(text) if text == "טקסט1 המשך")),
+            "{blocks:#?}"
+        );
+        // A note with nothing in it at all is still nothing, and no marker is
+        // left behind for it.
+        assert_eq!(
+            read("טקסט#הערה[] המשך"),
+            vec![Block::Paragraph("טקסט המשך".into())]
+        );
+    }
+
+    #[test]
     fn a_footnote_with_a_table_in_it_is_still_a_footnote() {
         // Found in Ksav's own sample document, and it is the sharpest form of
         // the bug: the table ended the note's paragraph while the note was
@@ -1088,6 +1260,27 @@ mod tests {
             read("#פקודה_שאין[מילים]"),
             vec![Block::Paragraph("מילים".into())]
         );
+        assert_eq!(
+            read("א #הדגשה[ב] ג"),
+            vec![Block::Paragraph("א ב ג".into())]
+        );
+    }
+
+    /// An inline command between two letters prints between two letters.
+    ///
+    /// Typst puts no space either side of a content block that was written
+    /// with none, so a word somebody put emphasis on in the middle of — a
+    /// letter of a d'rush made bold, a word linkified in place — is still one
+    /// word on the page. The reader inserted a space between the text and the
+    /// command's own words, and `אבג` came back as `א בג`: two words, neither
+    /// of which is in the sefer, and a search for either of them misses.
+    #[test]
+    fn an_inline_command_does_not_open_a_gap_inside_a_word() {
+        assert_eq!(read("א#הדגשה[ב]ג"), vec![Block::Paragraph("אבג".into())]);
+        // …and the same in the middle of a Hebrew word with a niqqud under it,
+        // where the command sits on a letter and not between words.
+        assert_eq!(read("שָׁ#הדגשה[לו]ם"), vec![Block::Paragraph("שָׁלום".into())]);
+        // A space the writer did write is still a space.
         assert_eq!(
             read("א #הדגשה[ב] ג"),
             vec![Block::Paragraph("א ב ג".into())]
@@ -1254,5 +1447,53 @@ mod tests {
             read("א\n#מעבר_עמוד\nב"),
             vec![Block::Paragraph("א".into()), Block::Paragraph("ב".into())]
         );
+    }
+
+    /// A citation's words are a string, and sefer words have brackets in them.
+    ///
+    /// `מילים:` is what [`crate::mekor_with_words`] writes the quoted words as
+    /// — `(הגה)`, `[הרמ"א]`, and every other parenthetical in a Shulchan Arukh.
+    /// The argument scanner read a string's characters as the call's own, so
+    /// the `]` in those words closed the argument list early, the `)` that
+    /// followed opened a string that never closed, and everything from the
+    /// citation on was eaten: the printed citation gone out of its own note,
+    /// and every block after it in the document gone with it. A sefer that
+    /// stops mid-sentence looks exactly like a document that ended there.
+    ///
+    /// Written through the writer rather than by hand, because this is the
+    /// round trip: what [`crate::mekor_with_words`] writes, this file has to be
+    /// able to read.
+    #[test]
+    fn a_citation_whose_words_carry_a_bracket_does_not_swallow_the_document() {
+        for words in ["(הגה)", "[הרמ\"א]", "א]ב", "א)ב", "א[ב", "א(ב"] {
+            let markup = format!(
+                "{}\n{}\n#כותרת1[סוף]\n",
+                crate::quote_block("יתגבר כארי"),
+                crate::mekor_with_words(
+                    "שו\"ע או\"ח א' א'",
+                    Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+                    Some(girsa_source::Range {
+                        from: 0,
+                        to: Some(4),
+                    }),
+                    Some(words),
+                )
+            );
+            let blocks = read(&markup);
+            assert!(
+                blocks.iter().any(|b| matches!(
+                    b,
+                    Block::Note { kind: NoteKind::Mekor, text, .. }
+                        if text == "שו\"ע או\"ח א' א'"
+                )),
+                "{words:?}: the citation lost its printed form: {blocks:#?}"
+            );
+            assert!(
+                blocks
+                    .iter()
+                    .any(|b| matches!(b, Block::Heading { text, .. } if text == "סוף")),
+                "{words:?}: the rest of the document was read as part of the citation: {blocks:#?}"
+            );
+        }
     }
 }
