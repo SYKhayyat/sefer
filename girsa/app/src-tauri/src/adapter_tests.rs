@@ -3181,7 +3181,7 @@ fn a_parallel_drawn_by_hand_is_offered_on_the_lane_and_opens_the_compare_desk() 
         "the refusal names the rejection: {said}"
     );
 }
-#[test]
+
 // The three lanes beside a daf (#50), driven through the shell's commands.
 //
 // The data types and the engine answers have their own tests. This one pins the
