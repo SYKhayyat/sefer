@@ -22,7 +22,7 @@
 
 import { readFileSync } from "node:fs";
 import { check, ok, notOk } from "./harness.mjs";
-import { countedOn, dropping, duplicateWarning, landing } from "../.tmp-test/shelf.mjs";
+import { bookMenuVerbs, countedOn, dropping, duplicateWarning, landing } from "../.tmp-test/shelf.mjs";
 
 /** A shelf, with only the fields this decision reads. */
 function branch(key, here, count, children = []) {
@@ -37,6 +37,23 @@ function loose(parent, count) {
 export function run() {
   const dup = duplicateWarning("gemara.txt", "ברכות");
   check("a duplicate warning names the file and the existing sefer", dup.includes("gemara.txt") && dup.includes("ברכות"), true);
+  // B4: the four Girsa-native verbs, and the last one follows the kind of book.
+  check("a sefer's own menu has open here, new tab, pin, details and correct", bookMenuVerbs(false), [
+    "open",
+    "newTab",
+    "here",
+    "pin",
+    "details",
+    "correct",
+  ]);
+  check("a scan's menu offers the scan/correct workplace instead of text correction", bookMenuVerbs(true), [
+    "open",
+    "newTab",
+    "here",
+    "pin",
+    "details",
+    "scan",
+  ]);
   // --- a leaf: one number, one meaning -------------------------------------
   const leaf = countedOn(branch("torah/genesis", 5, 5));
   check("a shelf with nothing under it counts what stands on it", leaf.said, "5");

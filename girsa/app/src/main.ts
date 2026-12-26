@@ -280,6 +280,12 @@ async function main(): Promise<void> {
   sheetview.onGo(whenAskedFor);
   tocview.onOpen(openFound);
   shelf.onBook((slug) => tap(bookview.toggle(slug)));
+  // B4: the scan/correct verb. A scan opens its reader, where reading and
+  // correcting a page live; a text sefer opens the scanning-error queue.
+  shelf.onProof((card) => {
+    if (card.scan) tap(openFound(card.slug, null));
+    else void suspects.toggle();
+  });
   linksview.onHere(whereIAm);
   linksview.onPinTo(whatIsHighlighted);
   // The drawer asks the window for a source, because which pane is focused is

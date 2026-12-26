@@ -61,6 +61,13 @@ export function duplicateWarning(file: string, title: string): string {
   return `${file} — ${say("possibleDuplicate")} ${title}`;
 }
 
+/** B4: the verbs a sefer's own right-click menu carries, in order. The last
+ * one depends on the book: a scan opens its reader (where *read* and *correct*
+ * live), a text sefer opens the scanning-error queue for correction. */
+export function bookMenuVerbs(scan: boolean): string[] {
+  return ["open", "newTab", "here", "pin", "details", scan ? "scan" : "correct"];
+}
+
 /** What is being dragged: a sefer by slug, or a shelf by key. */
 export interface Held {
   what: "work" | "shelf";
@@ -160,6 +167,8 @@ export class ShelfView {
   private opened: Opened = () => {};
   /** Asked to open a sefer's own page (A4) from its row's info glyph. */
   private book: ((slug: string) => void) | null = null;
+  /** B4: asked to open the scan/correct workplace for a sefer. */
+  private proof: ((card: Card) => void) | null = null;
   /** One answer at a time — a reader who clicks three shelves quickly used to
    * be shown whichever of the three answered last. See `latest.ts`. */
   private readonly draws = new Latest();
@@ -277,6 +286,11 @@ export class ShelfView {
   /** The row's info glyph asks the window for the sefer's own page. */
   onBook(book: (slug: string) => void): void {
     this.book = book;
+  }
+
+  /** B4: the menu's scan/correct verb asks the window to open that workplace. */
+  onProof(proof: (card: Card) => void): void {
+    this.proof = proof;
   }
 
   async show(opened: Opened): Promise<void> {
@@ -689,7 +703,20 @@ export class ShelfView {
       this.dock();
       this.opened(card.slug, "here");
     });
+    const verbs = bookMenuVerbs(card.scan);
+    if (verbs.includes("pin")) {
+      item(say("pinBook"), say("pinBookWhy"), () => {
+        void this.edit(() => api.shelfPin(this.chosen, card.slug));
+      });
+    }
     item(say("bookTitle"), say("bookWhy"), () => this.book?.(card.slug));
+    if (verbs.includes(card.scan ? "scan" : "correct")) {
+      item(
+        say(card.scan ? "bookProofScan" : "bookProofCorrect"),
+        say("bookProofWhy"),
+        () => this.proof?.(card),
+      );
+    }
     this.element.append(menu);
     const left = Math.max(8, Math.min(x, window.innerWidth - 240));
     const top = Math.max(8, Math.min(y, window.innerHeight - 180));
