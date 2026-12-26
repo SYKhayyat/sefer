@@ -438,11 +438,14 @@ impl Chips {
     /// Regex offers no together chip, and `regex_mode::Query::parse` refuses a
     /// proximity with [`crate::regex_mode::RegexError::NoProximity`] — so a
     /// proximity left over from the words mode made switching to Regex answer
-    /// with a refusal about a control no longer on screen (#109). The chip row
-    /// is the whole of what is set, so a setting that is not on it is cleared.
+    /// with a refusal about a control no longer on screen (#109). Citation and
+    /// Instruments hide the together chip too; a setting still held while it
+    /// is hidden would come back into effect on the next switch, or answer
+    /// for a control the reader cannot see (#113). The chip row is the whole
+    /// of what is set, so a setting that is not on it is cleared.
     fn enter_mode(&mut self, mode: Mode) {
         self.mode = mode;
-        if mode == Mode::Regex {
+        if !matches!(mode, Mode::ToratEmet | Mode::Smart | Mode::Mistyped) {
             self.together = Together::Anywhere;
         }
     }
@@ -675,6 +678,31 @@ mod tests {
         assert!(chips.choose("mode", "Regex").is_ok());
         assert_eq!(chips.together, Together::Anywhere);
         assert!(crate::regex_mode::Query::parse("ק.*ש", chips.together).is_ok());
+    }
+
+    #[test]
+    fn citation_and_instruments_let_go_of_a_together_their_row_no_longer_shows() {
+        // #113: Citation and Instruments hide the together chip just as Regex
+        // does. Choosing either must clear it, so a proximity or a phrase is
+        // not kept in effect while the control is off screen.
+        for mode in ["Citation", "Instruments"] {
+            let mut chips = Chips::default();
+            assert!(chips.choose("together", "Near5").is_ok());
+            assert!(chips.choose("mode", mode).is_ok());
+            assert_eq!(chips.together, Together::Anywhere, "{mode} clears together");
+            let row = chips.row();
+            assert!(
+                !row.iter().any(|chip| chip.key == "together"),
+                "{mode} offers no together chip"
+            );
+        }
+        // And the sigils take the same path.
+        let chips = Chips {
+            together: Together::Phrase,
+            ..Chips::default()
+        };
+        assert_eq!(chips.read("@ברכות ב.").0.together, Together::Anywhere);
+        assert_eq!(chips.read("=613").0.together, Together::Anywhere);
     }
 
     #[test]
