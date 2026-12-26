@@ -980,10 +980,11 @@ anyway because they are nearly free:
 ## 14. Non-goals
 
 - **Not a web app.** Offline desktop is the product. Network use is sanctioned in
-  exactly three places and each is a button somebody presses: a corpus update,
+  exactly four places and each is a button somebody presses: a corpus update,
   bringing in a semantic-lane model (§9.9) — behind a setting that is off in a
-  fresh install — and asking GitHub whether a newer release exists. The release
-  check never runs on start and has no background timer. Two further sites reach
+  fresh install — asking GitHub whether a newer release exists, and reading the
+  plugin store's catalogue, a file in this repository. Neither of the last two
+  runs on start or has a background timer. Two further sites reach
   only this machine and ship in nothing: the browser fallback reads its own
   bundled fixture, and a developer harness asks its own loopback browser for a
   page list. Nothing Girsa does to read, search, cite or write needs the network

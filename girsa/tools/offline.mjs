@@ -729,7 +729,7 @@ function measure() {
     for (const file of rustFiles(where)) {
       scanned.rust++;
       const hits = siteIn(file, RUST_DIALS);
-      if (hits.length > 0) sightings.push({ file: path.relative(ROOT, file), hits });
+      if (hits.length > 0) sightings.push({ file: path.relative(ROOT, file).split(path.sep).join("/"), hits });
     }
   }
 
@@ -740,7 +740,7 @@ function measure() {
       const hits = siteIn(file, WINDOW_DIALS, WINDOW_NAMES_A_HOST);
       if (hits.length > 0) {
         windowSightings.push({
-          file: path.relative(ROOT, file),
+          file: path.relative(ROOT, file).split(path.sep).join("/"),
           hits,
           // `app/src` is the bundle that ships inside the installer. `app/test`
           // and `app/tools` are a harness and a driver, which start the browser

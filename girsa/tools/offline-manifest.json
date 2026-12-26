@@ -26,6 +26,14 @@
       "kind": "rust"
     },
     {
+      "crate": "girsa-plugin",
+      "file": "crates/girsa-plugin/src/store.rs",
+      "use": "reading the plugin store's catalogue",
+      "why": "spec.md §14 names it fourth: reading the plugin store's catalogue, a file in this repository. It runs only when somebody presses the store button (the `plugin_store` command): no check on start and no background timer. It reads the list and downloads no plugin.",
+      "button": "plugin_store",
+      "kind": "rust"
+    },
+    {
       "kind": "window",
       "crate": "girsa-app",
       "file": "app/src/api.ts",
