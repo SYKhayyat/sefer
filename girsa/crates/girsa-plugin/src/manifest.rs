@@ -348,19 +348,51 @@ pub fn check_relative_path(field: &str, path: &str) -> Result<(), Refusal> {
             "must use forward slashes and stay inside the package",
         ));
     }
-    if path
-        .split('/')
-        .any(|part| part.is_empty() || part == "." || part == "..")
-    {
-        return Err(Refusal::at(
-            field,
-            "must not contain empty, '.' or '..' segments",
-        ));
+    if path.chars().any(|c| c.is_control()) {
+        return Err(Refusal::at(field, "must not contain control characters"));
     }
     if path.contains(':') {
         return Err(Refusal::at(field, "must not contain a drive or scheme"));
     }
+    for part in path.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(Refusal::at(
+                field,
+                "must not contain empty, '.' or '..' segments",
+            ));
+        }
+        // Windows strips a trailing dot or space from a path component, so
+        // `index.js.` would land on top of `index.js`, and a reserved device
+        // name (`CON`, `NUL`, `COM1`, with or without an extension) reaches a
+        // device rather than a file. Refuse both on every platform so one
+        // package means the same thing wherever it is opened.
+        if part.ends_with('.') || part.ends_with(' ') {
+            return Err(Refusal::at(
+                field,
+                "a path segment must not end with a dot or a space",
+            ));
+        }
+        if is_reserved_windows_name(part) {
+            return Err(Refusal::at(field, "must not use a reserved device name"));
+        }
+    }
     Ok(())
+}
+
+/// Whether one path component is one of Windows' device names. The device is
+/// named by the stem before the first dot, in either case.
+fn is_reserved_windows_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => {
+            let bytes = stem.as_bytes();
+            bytes.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && bytes[3].is_ascii_digit()
+                && bytes[3] != b'0'
+        }
+    }
 }
 
 #[cfg(test)]
@@ -467,6 +499,12 @@ mod tests {
             "a\\b.js",
             "a//b.js",
             "C:index.js",
+            "index.js.",
+            "index.js ",
+            "CON",
+            "aux.txt",
+            "a/COM1.js",
+            "a/line\nbreak.js",
         ] {
             let mut json = sample();
             json["contributes"]["toolTab"]["entry"] = serde_json::json!(entry);
