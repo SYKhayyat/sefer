@@ -650,17 +650,30 @@ service! {
     order { slug, written }
 }
 
+/// What the *go to daf* box asked for and what the scan can answer (H7).
+///
+/// `page` is exact or `None`: a scan opened one daf away with the header
+/// naming the daf that was asked for is wrong in the way nobody checks.
+/// `nearest` is the sentence a miss gets — *the nearest page is here* — and is
+/// filled from the mapping when `page` is `None`. It names a page; it does not
+/// open one.
+#[derive(serde::Serialize)]
+pub struct PageLookup {
+    pub page: Option<usize>,
+    pub nearest: Option<PageSaid>,
+}
+
 /// The page a place is printed on — the *go to daf* box.
 ///
-/// `None` where this scan does not carry it, and never the nearest page it
-/// does: a scan opened one daf away with the header naming the daf that was
-/// asked for is wrong in the way nobody checks.
+/// `page: None` where this scan does not carry it, and never the nearest page
+/// it does. The nearest mapped page is named beside it rather than opened.
 pub(crate) fn scan_page_of(
     shared: tauri::State<'_, Shared>,
     slug: String,
     written: String,
-) -> Result<Option<usize>, String> {
+) -> Result<PageLookup, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let style = state.session.cite;
     state.sefer(&slug)?;
     let shelf = state.shelf()?;
     let sefer = state
@@ -673,10 +686,53 @@ pub(crate) fn scan_page_of(
     // A ref pasted in, or a place typed the way a reader writes one. Both are
     // read by `girsa-ref`, which is the one thing in this system that knows
     // what `ב ע"ב` is.
-    if let Ok(reference) = written.parse::<girsa_ref::Ref>() {
-        return Ok(scan.page_of_ref(&reference));
+    let reference = written.parse::<girsa_ref::Ref>().ok();
+    let address = girsa_ref::Address::parse(&written);
+    let page = match &reference {
+        Some(reference) => scan.page_of_ref(reference),
+        None => address.as_ref().and_then(|address| scan.page_of(address)),
+    };
+    if page.is_some() {
+        return Ok(PageLookup {
+            page,
+            nearest: None,
+        });
     }
-    Ok(girsa_ref::Address::parse(&written).and_then(|address| scan.page_of(&address)))
+    // The nearest page: the address the box named, when it is in this sefer.
+    let asked = match &reference {
+        Some(reference) => {
+            let citing = scan.paging().of().unwrap_or_else(|| scan.slug());
+            (reference.work_slug() == citing)
+                .then(|| {
+                    reference
+                        .from()
+                        .levels()
+                        .first()
+                        .map(|level| girsa_ref::Address::new(vec![level.clone()]))
+                })
+                .flatten()
+        }
+        None => address,
+    };
+    let nearest = asked
+        .and_then(|address| scan.nearest_page(&address))
+        .map(|page| {
+            let sent = girsa_app::scanning::naming(&shelf, &scan)
+                .ok()
+                .and_then(|naming| {
+                    girsa_app::mareh_makom(&scan, page, &naming, &sefer.work, style)
+                });
+            PageSaid {
+                page,
+                display: sent.as_ref().map(|s| s.display().to_string()),
+                reference: sent.as_ref().map(|s| s.packet.reference.clone()),
+                id: girsa_app::scanning::page_id(sefer, page).map(|id| id.to_string()),
+            }
+        });
+    Ok(PageLookup {
+        page: None,
+        nearest,
+    })
 }
 
 service! {

@@ -395,15 +395,38 @@ export class ScanView {
   private async goToPlace(written: string): Promise<void> {
     const asked = written.trim();
     if (!asked) return;
-    const page = await api.scanPageOf(this.slug, asked);
-    if (page === null) {
-      // Never the nearest page it does have — see `girsa_scan::Paging`.
-      this.note.textContent = fill("scanNotInThis", { asked });
+    const looked = await api.scanPageOf(this.slug, asked);
+    if (looked.page === null) {
+      // Never the nearest page it does have silently — see `girsa_scan::Paging`.
+      // H7: the miss names the nearest mapped page and offers to go there,
+      // rather than opening a page under a header that would be wrong.
       this.note.classList.add("is-empty");
+      const nearest = looked.nearest;
+      if (!nearest) {
+        this.note.textContent = fill("scanNotInThis", { asked });
+        return;
+      }
+      const place =
+        nearest.display ??
+        fill("scanPageOfFile", {
+          page: nearest.page,
+          pages: this.open?.pages ?? nearest.page,
+        });
+      this.note.textContent = fill("scanNotInThisNearest", {
+        asked,
+        place,
+        page: nearest.page,
+      });
+      const go = button(say("scanGoNearest"), fill("scanGoNearestWhy", { place }), () => {
+        this.goBox.value = "";
+        void this.goTo(nearest.page);
+      });
+      go.classList.add("scan-nearest");
+      this.note.append(" ", go);
       return;
     }
     this.goBox.value = "";
-    await this.goTo(page);
+    await this.goTo(looked.page);
   }
 
   private async draw(): Promise<void> {

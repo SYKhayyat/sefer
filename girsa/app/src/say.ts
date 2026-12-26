@@ -1456,6 +1456,15 @@ const WORDS = {
 
   /** The scan pane, which counts pages in two different orders. */
   scanNotInThis: ["{asked} אינו בסריקה הזאת", "{asked} is not in this scan"] as Both,
+  scanNotInThisNearest: [
+    "{asked} אינו בסריקה הזאת. הדף הממופה הקרוב ביותר: {place} (עמוד {page})",
+    "{asked} is not in this scan. The nearest mapped page is {place} (page {page})",
+  ] as Both,
+  scanGoNearest: ["לך לדף הקרוב", "Go to the nearest page"] as Both,
+  scanGoNearestWhy: [
+    "קפוץ לדף הממופה הקרוב ביותר: {place}",
+    "jump to the nearest mapped page: {place}",
+  ] as Both,
   scanPageOfFile: [
     "עמוד {page} מתוך {pages} בקובץ",
     "page {page} of {pages} in the file",

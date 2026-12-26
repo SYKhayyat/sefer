@@ -1348,6 +1348,14 @@ export interface PageSaid {
   id: string | null;
 }
 
+/** What the *go to daf* box asked for and what the scan can answer (H7).
+ * `page` is exact or null; `nearest` names the closest mapped page so a miss
+ * can say so without opening a page under the wrong header. */
+export interface PageLookup {
+  page: number | null;
+  nearest: PageSaid | null;
+}
+
 /**
  * How far a scan has been read (spec.md §6.3, W26).
  *
@@ -1999,10 +2007,10 @@ export const api = {
   scanMap: (slug: string, scheme: Scheme, anchors: Anchor[], of: string | null) =>
     call<ScanOpen>(svc.scan_map({ slug, scheme, anchors, of })),
   scanForget: (slug: string) => call<ScanOpen>(svc.scan_forget({ slug })),
-  /** The *go to daf* box. `null` where the scan does not carry it — never the
-   * nearest page it does. */
+  /** The *go to daf* box. `page` is null where the scan does not carry it —
+   * never the nearest page it does — and `nearest` names that page (H7). */
   scanPageOf: (slug: string, written: string) =>
-    call<number | null>(svc.scan_page_of({ slug, written })),
+    call<PageLookup>(svc.scan_page_of({ slug, written })),
   /** Ctrl+C on a page: the mareh makom, with no quote behind it. */
   scanCopy: (slug: string, page: number) => call<Copied>(svc.scan_copy({ slug, page })),
 
@@ -3013,7 +3021,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "scan_at":
       return { page: Number(args?.page ?? 1), display: null, reference: null, id: null } as T;
     case "scan_page_of":
-      return null as T;
+      return { page: null, nearest: null } as T;
     // Corrections are the shell's: they are written into your own layer, and
     // a browser has none. Saying so beats a fix that looks like it landed.
     case "fix":

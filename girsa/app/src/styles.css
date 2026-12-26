@@ -782,6 +782,19 @@ body {
   cursor: help;
 }
 
+/* H7: the nearest mapped page, offered beside the sentence that names it. A
+ * plain inline button, not a .tool: it sits inside one line of the header. */
+.pane-note .scan-nearest {
+  margin-inline-start: 0.4em;
+  padding: 0 0.4em;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
 /* *"scrolling with ברכות"* is longer than *"גלילה עם ברכות"*, and in a narrow
  * column the header ran out of room and clipped it at the edge — the one label
  * on the header whose whole job is to name the pane this one follows. It
