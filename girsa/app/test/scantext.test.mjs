@@ -1,5 +1,5 @@
 import { check } from "./harness.mjs";
-import { pageText, regionText } from "../.tmp-test/scantext.mjs";
+import { pageText, regionText, wordsInRegion } from "../.tmp-test/scantext.mjs";
 
 const box = (text, top, left = 0) => ({
   text,
@@ -36,4 +36,15 @@ export function run() {
     "ברכות כג\nעמוד",
   );
   check("an empty rectangle in empty space has no text", regionText(words, { left: 0.6, top: 0.1, right: 0.9, bottom: 0.2 }), "");
+  const touched = wordsInRegion(words, { left: 0.05, top: 0.08, right: 0.35, bottom: 0.16 });
+  check(
+    "a region's words are the boxes it touches, in reading order (C9 correct)",
+    touched.map((w) => w.text),
+    ["ברכות"],
+  );
+  check(
+    "every word of a full-page region is inside it, in order",
+    wordsInRegion(words, { left: 0, top: 0, right: 1, bottom: 1 }).map((w) => w.text),
+    ["ברכות", "כג", "עמוד"],
+  );
 }

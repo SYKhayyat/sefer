@@ -1790,6 +1790,15 @@ const WORDS = {
   scanRegionCopyWhy: ["העתק את הטקסט שבתוך המלבן", "copy the text inside the rectangle"] as Both,
   scanRegionSearch: ["חפש את הקטע", "Search this region"] as Both,
   scanRegionSearchWhy: ["חפש את מילות הקטע במדף", "search the shelf for this region's words"] as Both,
+  scanRegionCorrect: ["תקן מילה", "Correct a word"] as Both,
+  scanRegionCorrectWhy: [
+    "תקן מילה שבתוך המלבן — לחצו על המילה השגויה",
+    "correct a word inside the rectangle — click the wrong one",
+  ] as Both,
+  scanRegionCorrectHint: [
+    "לחצו על המילה השגויה שבתוך המלבן",
+    "click the wrong word inside the rectangle",
+  ] as Both,
   scanRegionSave: ["שמור תמונה", "Save image"] as Both,
   scanRegionSaveWhy: ["שמור את המלבן כתמונת PNG", "save the rectangle as a PNG"] as Both,
   scanRegionClear: ["נקה", "Clear"] as Both,
