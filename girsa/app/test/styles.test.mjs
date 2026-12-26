@@ -82,6 +82,30 @@ export async function run() {
     "the stylesheet styles the optional link-count glyph (E2)",
     /\.line-links\s*\{/.test(css),
   );
+
+  // --- J5: font weight and the Rashi fallback chain --------------------------
+  //
+  // No face is shipped: the promises are that every stack ends in the system's
+  // generic family, that nothing is fetched by URL, and that the commentary has
+  // its own Rashi chain that still puts the reader's choice first.
+  for (const name of ["--hebrew", "--plain", "--rashi"]) {
+    const found = css.match(new RegExp(`${name}:\\s*([^;]+);`));
+    ok(`the stylesheet defines the ${name} stack`, found);
+    const last = found ? found[1].trim().split(",").pop().trim() : "";
+    ok(`${name} ends in a generic family, so no machine is left without text`, ["serif", "sans-serif", "system-ui"].includes(last));
+  }
+  ok(
+    "the Rashi chain puts the reader's chosen family before its own fallbacks",
+    /--rashi:\s*var\(--hebrew-chosen\),\s*"Noto Rashi Hebrew"/.test(css),
+  );
+  ok(
+    "the mefarshim are set in the Rashi fallback chain",
+    /\.said-line\s*\{[^}]*font-family:\s*var\(--rashi\);/.test(css),
+  );
+  ok(
+    "no font file is bundled or fetched by the stylesheet",
+    !/@font-face/.test(css) && !/url\([^)]*\.(?:woff2?|ttf|otf)/i.test(css),
+  );
 }
 
 /**
