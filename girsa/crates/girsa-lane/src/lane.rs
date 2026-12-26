@@ -242,8 +242,18 @@ impl Settings {
     #[must_use]
     pub fn open(personal: &Path) -> (Self, Vec<String>) {
         let path = Self::path_in(personal);
-        let Ok(body) = std::fs::read_to_string(&path) else {
-            return (Self::default(), Vec::new());
+        // A missing file is a lane nobody has configured, which is the default
+        // and draws nothing. A read that failed for any other reason is not
+        // that absence: reporting it as *nothing configured* hid a settings
+        // file that was there and could not be read.
+        let body = match std::fs::read_to_string(&path) {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), Vec::new());
+            }
+            Err(e) => {
+                return (Self::default(), vec![format!("{}: {e}", path.display())]);
+            }
         };
         match serde_json::from_str(&body) {
             Ok(settings) => (settings, Vec::new()),
@@ -944,6 +954,18 @@ mod tests {
         let (settings, trouble) = Settings::open(&dir);
         assert!(!settings.on, "the safe answer is off");
         assert_eq!(trouble.len(), 1, "{trouble:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_reported_rather_than_called_absent() {
+        let dir = std::env::temp_dir().join("girsa-lane-settings-unreadable");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(Settings::path_in(&dir)).expect("a directory in its place");
+        let (settings, trouble) = Settings::open(&dir);
+        assert!(!settings.on, "the safe answer is still off");
+        assert_eq!(trouble.len(), 1, "the failed read was silent: {trouble:?}");
+        assert!(trouble[0].contains("settings.json"), "{trouble:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

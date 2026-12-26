@@ -171,8 +171,19 @@ impl Chosen {
     #[must_use]
     pub fn open(personal: &Path) -> (Self, Vec<String>) {
         let path = Self::path_in(personal);
-        let Ok(body) = std::fs::read_to_string(&path) else {
-            return (Self::nothing(), Vec::new());
+        // NotFound is a lane nobody has chosen anything in, which is the
+        // ordinary state. Any other failed read — a directory in the file's
+        // place, a permission, a torn character — is not absence, and saying
+        // nothing here told the reader the selection was empty when it could
+        // not be read at all.
+        let body = match std::fs::read_to_string(&path) {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::nothing(), Vec::new());
+            }
+            Err(e) => {
+                return (Self::nothing(), vec![format!("{}: {e}", path.display())]);
+            }
         };
         match serde_json::from_str(&body) {
             Ok(chosen) => (chosen, Vec::new()),
@@ -264,5 +275,20 @@ mod tests {
         assert!(trouble.is_empty());
         assert!(chosen.is_nothing());
         assert!(!chosen.covers(&id("x", &["1"])));
+    }
+
+    #[test]
+    fn a_chosen_file_that_cannot_be_read_is_reported_rather_than_read_as_nothing() {
+        let dir = std::env::temp_dir().join("girsa-lane-chosen-unreadable");
+        let _ = std::fs::remove_dir_all(&dir);
+        // A directory where the file belongs: `read_to_string` fails with an
+        // IO error that is not NotFound, and the selection is not empty because
+        // the reader chose nothing.
+        std::fs::create_dir_all(Chosen::path_in(&dir)).expect("a directory in its place");
+        let (chosen, trouble) = Chosen::open(&dir);
+        assert!(chosen.is_nothing(), "nothing can be read out of it");
+        assert_eq!(trouble.len(), 1, "the failed read was silent: {trouble:?}");
+        assert!(trouble[0].contains("chosen.json"), "{trouble:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
