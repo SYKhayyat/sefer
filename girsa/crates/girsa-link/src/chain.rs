@@ -507,21 +507,18 @@ impl Held {
                 // of every candidate, and an anchor is not obliged to hand
                 // those two in order. Same work only — `covers` refuses a
                 // cross-work stretch outright, so a slice across two works
-                // would be an answer to nothing.
-                let (lo, hi) = if to.work() == work {
-                    if at.from.ordinal() <= to.ordinal() {
+                // would be an answer to nothing, and with the works the wrong
+                // way round the two bounds cross and the slice panics.
+                if to.work() == work {
+                    let (lo, hi) = if at.from.ordinal() <= to.ordinal() {
                         (&at.from, to)
                     } else {
                         (to, &at.from)
-                    }
-                } else {
-                    // No stretch to offer; the per-boundary look-ups below
-                    // still stand, which is all `overlaps` could grant.
-                    (&at.from, to)
-                };
-                let lower = self.points.partition_point(|(id, _)| id < lo);
-                let upper = self.points.partition_point(|(id, _)| id > hi);
-                out.extend(self.points[lower..upper].iter().map(|(_, at)| *at));
+                    };
+                    let lower = self.points.partition_point(|(id, _)| id < lo);
+                    let upper = self.points.partition_point(|(id, _)| id > hi);
+                    out.extend(self.points[lower..upper].iter().map(|(_, at)| *at));
+                }
                 // Plus each boundary and its coarser spellings, which cover it.
                 for boundary in [&at.from, to] {
                     if boundary.work() != work {
@@ -2151,6 +2148,31 @@ mod tests {
         assert!(
             !held.near(&at).is_empty(),
             "the index hid an edge its own decider accepts"
+        );
+    }
+
+    #[test]
+    fn a_span_that_crosses_two_works_does_not_slice_between_them() {
+        // `Anchor::span` does not require both ends to be in one work, and a
+        // hand-written or damaged row can name two. The two bounds of the
+        // contiguous slice then belong to different works and can cross, which
+        // panics a slice; there is no stretch to offer, so offer none.
+        let a = SegmentId::new("a/work", vec!["1".into()], Ordinal::root(1));
+        let b = SegmentId::new("a/work", vec!["2".into()], Ordinal::root(2));
+        let z = SegmentId::new("z/work", vec!["1".into()], Ordinal::root(1));
+        let to = SegmentId::new("a/work", vec!["5".into()], Ordinal::root(5));
+        let held = Held::of(vec![Repaired::of(crate::Edge {
+            from: Anchor::point(a),
+            to: Anchor::point(b),
+            edge_type: EdgeType::CommentsOn,
+            method: crate::Method::SefariaSeed,
+            direction: crate::Direction::NotRecorded,
+            source_label: "commentary".into(),
+        })]);
+        let found = held.near(&Anchor::span(z, to));
+        assert!(
+            found.is_empty(),
+            "no edge in a work is in a stretch that is not in that work"
         );
     }
 }
