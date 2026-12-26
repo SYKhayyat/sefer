@@ -442,6 +442,45 @@ mod tests {
     }
 
     #[test]
+    fn a_named_section_holding_a_numeral_and_a_space_reads_back_with_the_schema() {
+        // #110: `Part 2` is one named level. The whitespace grammar splits it
+        // into `Part` and `2`; a caller that has read the work's schema knows
+        // the title and passes it, and then every style reads back.
+        let mut lexicon = Lexicon::default();
+        lexicon.add(
+            girsa_ref::Work {
+                slug: "bavli/berakhot".into(),
+                he_title: "ברכות".into(),
+                en_title: "Berakhot".into(),
+            },
+            &["ברכות", "Berakhot"],
+        );
+        let sefer = Sefer::new("ברכות", "Berakhot");
+        let reference: Ref = "girsa:bavli/berakhot/Part 2:12:1".parse().expect("a ref");
+        let names = vec!["Part 2".to_string()];
+        for style in [
+            CiteStyle::HebrewShort,
+            CiteStyle::HebrewFull,
+            CiteStyle::English,
+        ] {
+            let printed = cite(&sefer, &reference, style);
+            let back = girsa_ref::resolve::resolve_with_section_names(
+                &lexicon,
+                &printed,
+                &girsa_ref::resolve::Context::default(),
+                &names,
+            );
+            match back {
+                Resolution::Exact(got) => assert_eq!(
+                    got, reference,
+                    "{printed:?} ({style:?}) read back as a different ref"
+                ),
+                other => panic!("{printed:?} ({style:?}) did not read back: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn a_ref_to_a_whole_sefer_is_its_name() {
         // The trailing slash is the ref saying it has no address —
         // `girsa:bavli/berakhot` without it means the work `bavli` at a
