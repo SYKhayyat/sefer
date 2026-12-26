@@ -30,6 +30,7 @@ import {
   added,
   byLine,
   cutRuns,
+  foldAnchor,
   foldHiding,
   foldedRows,
   framedAt,
@@ -133,6 +134,33 @@ export async function run() {
     "and a folded heading hides the seam line rather than showing its heading again",
     foldedRows(seam, 2, 4, new Set(["above:פרק ד"])).map((r) => [r.index, r.above, r.row]),
     [],
+  );
+
+  // A fetched chunk that starts after a standalone heading begins with its
+  // containing perek repeated. Reading the fold state up to a window's start
+  // by looking only at the line just before it treated that repeated seam line
+  // as a fresh heading and hid the lines after it — lines the full window drew.
+  const afterHeading = [
+    { id: "1", address: "1", above: "A", kind: "text" },
+    { id: "2", address: "2", above: "", kind: "heading" },
+    { id: "3", address: "3", above: "A", kind: "text" },
+    { id: "4", address: "4", above: "", kind: "text" },
+  ];
+  const onlyA = new Set(["above:A"]);
+  check(
+    "a standalone heading ends the perek's fold in the full window",
+    foldedRows(afterHeading, 0, 4, onlyA).map((r) => [r.index, r.row]),
+    [[0, false], [1, true], [2, true], [3, true]],
+  );
+  check(
+    "and a window that begins after the repeated seam line draws the same lines",
+    foldedRows(afterHeading, 3, 4, onlyA).map((r) => r.index),
+    [3],
+  );
+  check(
+    "the fold query agrees that the last line is on the page",
+    foldHiding(afterHeading, 3, onlyA),
+    null,
   );
   const later = [
     { id: "1", address: "1", above: "פרק ד" },
@@ -598,6 +626,21 @@ export async function run() {
     "above:A",
   );
   ok("a jump opens the fold it is about to land inside", pane.includes("foldHiding(this.lines, index, this.folded)"));
+
+  // Folding a heading whose body holds the top visible line used to hand that
+  // line to `scrollTo`, which asked `foldHiding`, found the fold just made,
+  // opened it again — so the heading snapped back open as it was clicked.
+  const bodyIds = new Map(foldable.map((line, index) => [line.id, index]));
+  check(
+    "a fold will not scroll to the body line it has just hidden",
+    foldAnchor(foldable, bodyIds, "a", "h", closed),
+    null,
+  );
+  check(
+    "a fold keeps the visible line above it where it is",
+    foldAnchor(foldable, bodyIds, "c", "h", closed),
+    "c",
+  );
 
   // The upward edge redraws only the new chunk above the page. The old page's
   // first row may still carry the seam heading that the fetched chunk repeats;
