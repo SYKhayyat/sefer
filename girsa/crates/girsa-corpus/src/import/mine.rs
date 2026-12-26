@@ -440,6 +440,7 @@ pub fn from_ksav(blocks: &[girsa_ksav::Block]) -> Vec<RawSegment> {
         match block {
             Block::Item { depth, .. } => {
                 let depth = *depth as usize;
+                let want = depth + 1;
                 if depth == 0 || list.is_empty() {
                     // A new list, or a new item at the top of one: a line
                     // number, like every other block in the section.
@@ -451,17 +452,22 @@ pub fn from_ksav(blocks: &[girsa_ksav::Block]) -> Vec<RawSegment> {
                     // A document whose first item is already indented. Padded
                     // rather than flattened: the writer meant a level, and the
                     // level it is at is the one they wrote.
-                    while list.len() <= depth {
+                    while list.len() < want {
                         list.push("1".to_string());
                     }
-                } else if list.len() == depth + 1 {
-                    // A sibling of the item before it.
+                } else if list.len() >= want {
+                    // A sibling of the item before it, whether the item just
+                    // read was at this level or deeper. Coming back up from a
+                    // sub-point keeps the parents that are still open and
+                    // advances the one the new item is at; truncating first is
+                    // what makes that a sibling and not another child of the
+                    // point we just left.
+                    list.truncate(want);
                     let next = list[depth].parse::<usize>().unwrap_or(0) + 1;
                     list[depth] = next.to_string();
                 } else {
                     // Deeper. Padded where a level was skipped, for the reason
                     // above.
-                    list.truncate(depth + 1);
                     while list.len() < depth {
                         list.push("1".to_string());
                     }
@@ -1388,5 +1394,39 @@ mod tests {
         let raw = docx_paragraphs(xml);
         assert_eq!(raw.len(), 1, "{raw:?}");
         assert_eq!(raw[0].text, "א \nב");
+    }
+
+    #[test]
+    fn a_list_that_comes_back_up_a_level_is_addressed_where_it_really_sits() {
+        use girsa_ksav::Block;
+        let blocks = vec![
+            Block::Item {
+                depth: 0,
+                ordinal: Some("1".into()),
+                text: "א".into(),
+            },
+            Block::Item {
+                depth: 1,
+                ordinal: None,
+                text: "ב".into(),
+            },
+            Block::Item {
+                depth: 2,
+                ordinal: None,
+                text: "ג".into(),
+            },
+            Block::Item {
+                depth: 1,
+                ordinal: None,
+                text: "ד".into(),
+            },
+        ];
+        let raw = from_ksav(&blocks);
+        let paths: Vec<Vec<String>> = raw.iter().map(|r| r.path.clone()).collect();
+        assert_eq!(
+            paths[3],
+            vec!["1".to_string(), "2".to_string()],
+            "a second sub-point of item 1 is 1:2, not a deeper child: {paths:?}"
+        );
     }
 }
