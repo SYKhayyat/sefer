@@ -139,6 +139,8 @@ export class ScanView {
     private readonly onMove: (pane: PaneId, at: string) => void,
     private readonly onFocus: (pane: PaneId) => void,
     private readonly onSearch: (text: string) => void = () => undefined,
+    /** The page's level changed: the book's aggregate, for a row or a tab. */
+    private readonly onProof: (book: import("./api.ts").ProofBook) => void = () => undefined,
   ) {
     this.id = id;
     this.slug = slug;
@@ -482,6 +484,7 @@ export class ScanView {
       const answer = await api.setProofLevel(this.slug, page, level);
       if (page !== this.page) return;
       this.showProof(answer, page);
+      this.onProof(answer.book);
       this.note.classList.remove("is-empty");
       this.note.textContent = say("proofSetDone");
     } catch (e) {
@@ -968,6 +971,7 @@ export class ScanView {
     this.textPane.append(head);
     if (!this.words || this.words.words.length === 0) {
       badge.textContent = say("scanTextBadgeNone");
+      badge.title = say("scanTextProofNone");
       badge.classList.remove("is-ocr");
       status.textContent = say("scanTextProofNone");
       copy.disabled = true;
@@ -978,6 +982,11 @@ export class ScanView {
     }
     const by = this.words.by ?? "";
     badge.textContent = this.words.guessed ? say("scanTextBadgeOcr") : say("scanTextBadgeFile");
+    // I8: what kind of reading this is, said on hover; the proof badge in the
+    // header is a separate claim and stays separate.
+    badge.title = this.words.guessed
+      ? `${say("scanGuessedWhy")}${by ? ` (${by})` : ""}`
+      : say("scanEmbeddedWhy");
     badge.classList.toggle("is-ocr", this.words.guessed);
     if (this.words.guessed) {
       status.textContent = by

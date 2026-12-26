@@ -4434,6 +4434,24 @@ body {
   color: var(--mark);
 }
 
+/* I1/I8: the proof badge sits beside the kind badge and is a separate claim. */
+.find-badge.is-proof {
+  border-color: var(--mark-quiet);
+  color: var(--mark);
+}
+
+.shelf-proof,
+.tab-proof {
+  font-family: var(--plain);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  border: 1px solid var(--mark-quiet);
+  border-radius: 999px;
+  padding: 0 5px;
+  color: var(--mark);
+  margin-inline-start: 5px;
+}
+
 /* ── Your own layer (spec.md §11, W27) ──────────────────────────────────────
  *
  * A drawer on the same side as the links, because it is the same kind of

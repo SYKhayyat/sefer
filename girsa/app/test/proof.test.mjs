@@ -1,7 +1,7 @@
 // The proof badge a scan carries (I1) — the short mark and what it claims.
 
 import { check } from "./harness.mjs";
-import { proofBadge, proofSaid, proofMarks } from "../.tmp-test/proof.mjs";
+import { proofBadge, proofSaid, proofMarks, proofRow } from "../.tmp-test/proof.mjs";
 
 export function run() {
   check("an unproofed scan has a dash", proofBadge({ pages: 4, checked: 0, read: 0, proofed: 0, percent: 0 }), "—");
@@ -12,4 +12,15 @@ export function run() {
   const partial = { pages: 4, checked: 2, read: 1, proofed: 2, percent: 50 };
   check("the hover title explains the badge", proofMarks(partial).title.includes("%"), true);
   check("the said sentence names the count", proofSaid(partial).includes("2"), true);
+
+  // I1/I8: a row shows the proof badge only when the reader has marked a page,
+  // and it is the same badge on a shelf row, a tab and a search hit.
+  check("an unmarked scan has no row badge", proofRow(null), null);
+  check("a text work has no row badge", proofRow(undefined), null);
+  check("a marked scan's row badge is its mark", proofRow(partial)?.mark, "50%");
+  check(
+    "a row badge carries its own hover explanation",
+    (proofRow(partial)?.title ?? "").includes("2"),
+    true,
+  );
 }

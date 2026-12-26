@@ -17,6 +17,7 @@ import { ask, button, confirmThat, field, glyph, shut } from "./controls.ts";
 import { dock, isDocked, minimise, undock } from "./dock.ts";
 import { Latest } from "./latest.ts";
 import { sefer } from "./names.ts";
+import { proofRow } from "./proof.ts";
 import { say } from "./say.ts";
 
 /**
@@ -745,7 +746,18 @@ export class ShelfView {
     });
     info.className = "shelf-work-info";
 
-    row.append(title, aside, info, here);
+    row.append(title);
+    // I1/I8: how far the reader has proofed this scan, independent of what
+    // kind of reading it is. A text work or an unmarked scan carries nothing.
+    const proof = proofRow(card.proof);
+    if (proof) {
+      const badge = document.createElement("span");
+      badge.className = "shelf-proof";
+      badge.textContent = proof.mark;
+      badge.title = proof.title;
+      row.append(badge);
+    }
+    row.append(aside, info, here);
     // One gesture, once. `dblclick` and `click` both opened the sefer, so a
     // double click opened it, focused it, and opened it again.
     row.addEventListener("click", () => {
