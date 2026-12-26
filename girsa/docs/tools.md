@@ -90,10 +90,17 @@ walkthrough; this is the list.
 cargo run -p girsa-corpus --bin girsa-fetch       corpus/sefaria         # the seforim
 cargo run -p girsa-corpus --bin girsa-import      corpus <library>...    # onto permanent ids
 cargo run -p girsa-link   --bin girsa-link-import corpus <library>...    # the links between them
-cargo run -p girsa-link   --bin girsa-link-types  corpus personal        # the caches that read them backwards
+cargo run -p girsa-link   --bin girsa-link-types  corpus personal        # the caches that read them backwards, and links/coverage.json
 cargo run --release -p girsa-app --bin girsa-companions corpus           # which seforim open beside which
 cargo run -p girsa-search --bin girsa-index build index corpus personal  # the search index
 ```
+
+`girsa-link-types` also writes `corpus/links/coverage.json` (E1): every line
+counted once, with the lines the graph reaches against the lines none of it
+touches, by corpus class and by sefer. `girsa-link-import` keeps links whose
+far end is a work this shelf does not hold (E6) and writes their citations to
+`corpus/links/outside.jsonl`; the panel shows those rows with a *not on this
+shelf* badge rather than hiding them.
 
 `girsa-companions` walks the whole edge graph once and writes
 `corpus/links/companions.jsonl` — *which seforim are worth opening beside

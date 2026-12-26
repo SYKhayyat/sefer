@@ -126,6 +126,12 @@ export function run() {
   );
   check("the same sefer is gathered inside its class", classes[2].groups[0].links.length, 2);
   check("a class with no rows is not drawn", byClass([]).length, 0);
+  // E6/E4: an off-shelf target is kept and grouped, and open-all skips it.
+  const outside = { ...link("missing", "נעלם", "א'"), class: "other", outside: true };
+  const off = byClass([{ ...link("here", "כאן", "א'"), class: "other", outside: false }, outside]);
+  check("an off-shelf target stays in the list", off[0].links, 2);
+  check("and is marked outside in its sefer group", off[0].groups.map((g) => [g.work, g.outside]), [["here", false], ["missing", true]]);
+  check("open all does not promise a pane it cannot open", openAllOf(off[0]).places, [["here", "here#1"]]);
   check("a known class has a reader's name", classSaid("talmud") === say("linkClassTalmud"), true);
   check("an unknown class falls back to its key", classSaid("unknown-class"), "unknown-class");
 

@@ -285,6 +285,7 @@ mod tests {
             // What kind of book the far end is (D2, E3): read off the work's
             // taxonomy by `links::link` and never stored on the edge.
             class: "halacha",
+            outside: false,
             address: "1".into(),
             span: None,
             gone: false,

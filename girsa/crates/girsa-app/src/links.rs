@@ -67,6 +67,11 @@ pub struct Link {
     /// the MCP `links` tool — and two places asking the shelf separately is how
     /// two answers to it get invented.
     pub class: &'static str,
+    /// True when the far work is not on this shelf at all (E6, E4).
+    ///
+    /// The edge is still a real edge and still listed; what the reader must
+    /// not be promised is that following it opens a sefer they don't have.
+    pub outside: bool,
     pub address: String,
     /// Which words of **the segment you are standing on** this link is about
     /// (spec.md §8.4, W24), as characters of the text the pane drew.
@@ -515,6 +520,7 @@ fn link(shelf: &Shelf, far: &mut FarEnds, repaired: Repaired, outgoing: bool) ->
     let he_title = named.map_or_else(|| work.clone(), |w| w.he_title.clone());
     let en_title = named.map_or_else(|| work.clone(), |w| w.en_title.clone());
     let class = named.map_or("other", girsa_corpus::taxonomy::class_of);
+    let outside = named.is_none();
     Link {
         // **Through the one formatter**, like the margin of a line and like a
         // chain hop. This was `SegmentId::address()` — the id's own spelling of
@@ -549,6 +555,7 @@ fn link(shelf: &Shelf, far: &mut FarEnds, repaired: Repaired, outgoing: bool) ->
         he_title,
         en_title,
         class,
+        outside,
         outgoing,
         repaired,
         span: None,
@@ -786,6 +793,29 @@ mod tests {
     }
 
     #[test]
+    fn a_link_into_a_work_not_on_the_shelf_is_marked_outside() {
+        // E6, E4: kept and flagged, never silently dropped.
+        let repairs = Repairs::nowhere();
+        let edge = Edge {
+            from: Anchor::point(id("mishnah/berakhot", 1)),
+            to: Anchor::point(id("nowhere/sefer", 1)),
+            edge_type: EdgeType::CommentsOn,
+            method: Method::SefariaSeed,
+            direction: girsa_link::Direction::NotRecorded,
+            source_label: "commentary".into(),
+        };
+        let shelf = crate::shelf::tests::shelf_of(
+            vec![crate::shelf::tests::work("mishnah/berakhot")],
+            &crate::shelf::tests::scratch("girsa-links-outside"),
+        );
+        let repaired = repairs.apply(vec![edge]).remove(0);
+        let link = link(&shelf, &mut FarEnds::default(), repaired, true);
+        assert!(link.outside, "an absent work is marked outside");
+        assert_eq!(link.class, "other");
+        assert_eq!(link.work, "nowhere/sefer");
+    }
+
+    #[test]
     fn links_group_by_class_then_sefer_with_counts() {
         // D2, E3. The drilldown: classes in the deliberate order with their
         // counts, and inside each class the sefarim that speak with theirs.
@@ -894,6 +924,7 @@ mod tests {
             he_title: "רמב\"ם".into(),
             en_title: "Rambam".into(),
             class: "other",
+            outside: false,
             address: String::new(),
             span: None,
             gone: false,

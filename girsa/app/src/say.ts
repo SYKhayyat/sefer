@@ -1118,6 +1118,11 @@ const WORDS = {
   linksReading: ["קורא…", "reading…"] as Both,
   linksAll: ["הכל", "All"] as Both,
   linksOpen: ["פתח את המקום", "open the place"] as Both,
+  linksOutside: ["לא על המדף", "not on this shelf"] as Both,
+  linksOutsideWhy: [
+    "הספר שהקישור מצביע אליו אינו על המדף הזה, ולכן אי אפשר לפתוח אותו",
+    "the sefer this link points to is not on this shelf, so it cannot be opened",
+  ] as Both,
   linksCurated: ["טענה על הטקסטים", "a claim about the texts"] as Both,
   linksUncurated: [
     "הקורפוס לא אמר איזה קשר — לא מוצג כעובדה",
