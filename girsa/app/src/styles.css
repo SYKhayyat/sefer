@@ -2688,6 +2688,9 @@ body {
 .empty-title {
   margin: 0;
   font-family: var(--hebrew);
+  /* It is an `h1` for the reading order (K6) and a wordmark to the eye, so it
+   * carries the same weight the paragraph used to. */
+  font-weight: 400;
   font-size: 54px;
   color: var(--mark);
 }
