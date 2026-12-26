@@ -98,10 +98,13 @@ impl Scheme {
             Self::Amud => amud_index(level),
             // Either amud names the leaf it is printed on, and so does the bare
             // number a reader is most likely to type.
+            // The upper filter is not decoration: a bare daf is stored as
+            // two amud indices below, and `u32::MAX / 2` is the largest daf a
+            // span of two amudim can be written as.
             Self::Daf => amud_index(level)
                 .map(|index| index / 2)
                 .or_else(|| level.as_number())
-                .filter(|daf| *daf >= FIRST_DAF),
+                .filter(|daf| *daf >= FIRST_DAF && *daf <= u32::MAX / 2),
             Self::Numbered => level.as_number().filter(|n| *n >= 1),
         }
     }
@@ -113,10 +116,18 @@ impl Scheme {
                 from: amud_address(unit),
                 to: None,
             },
-            Self::Daf => Placed::At {
-                from: amud_address(unit * 2),
-                to: Some(amud_address(unit * 2 + 1)),
-            },
+            Self::Daf => {
+                let Some(from) = unit.checked_mul(2) else {
+                    return Placed::Unpaged;
+                };
+                let Some(to) = from.checked_add(1) else {
+                    return Placed::Unpaged;
+                };
+                Placed::At {
+                    from: amud_address(from),
+                    to: Some(amud_address(to)),
+                }
+            }
             Self::Numbered => Placed::At {
                 from: Address::new(vec![Level::number(unit)]),
                 to: None,
@@ -478,7 +489,7 @@ fn amud_index(level: &Level) -> Option<u32> {
     let mut chars = canonical.chars();
     let side = chars.next_back()?;
     let daf: u32 = chars.as_str().parse().ok()?;
-    Some(daf * 2 + u32::from(side == 'b'))
+    daf.checked_mul(2)?.checked_add(u32::from(side == 'b'))
 }
 
 /// And back: 4 is `2a`.
@@ -583,5 +594,38 @@ mod tests {
             matches!(gone, Refused::NotInTheSefer { .. }),
             "{gone}: the refusal names the anchor"
         );
+    }
+
+    #[test]
+    fn a_daf_too_large_to_count_as_an_amud_is_refused_rather_than_overflowing() {
+        // A hand-edited scans.json can carry any string `Anchor::written`
+        // parses. `2147483648a` is a well-formed daf that does not fit an
+        // amud index (daf * 2 overflows u32), and declaring it used to panic
+        // in debug arithmetic instead of refusing it with NotThisScheme.
+        let huge = format!("{}a", u32::MAX / 2 + 1);
+        let anchor = Anchor::written(5, &huge).expect("a written daf");
+        let declared =
+            std::panic::catch_unwind(|| Paging::declare(None, Scheme::Amud, vec![anchor]))
+                .unwrap_or_else(|_| panic!("declaring {huge} panicked instead of refusing it"));
+        assert!(
+            declared.is_err(),
+            "{huge} is not an address this scheme can count: {declared:?}"
+        );
+
+        // The daf scheme writes a bare number as two amud indices, so the
+        // same bound applies one level down and a page past the last one the
+        // span can express carries nothing rather than panicking.
+        let too_big = format!("{}", u32::MAX / 2 + 1);
+        let anchor = Anchor::written(5, &too_big).expect("a written daf");
+        assert!(Paging::declare(None, Scheme::Daf, vec![anchor]).is_err());
+
+        let last = format!("{}", u32::MAX / 2);
+        let paging = Paging::declare(
+            None,
+            Scheme::Daf,
+            vec![Anchor::written(5, &last).expect("a written daf")],
+        )
+        .expect("the last daf a span can name declares");
+        assert_eq!(paging.at(6), Placed::Unpaged);
     }
 }
