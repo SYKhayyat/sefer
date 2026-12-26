@@ -608,17 +608,30 @@ impl Reader<'_> {
         self.notes = inner.notes;
         let mut blocks = inner.out;
 
-        // The item's own words. A list inside a list item ends the item's
-        // paragraph before the item is finished, so those words are already a
-        // block by the time the body is read out — and taking them back is the
-        // difference between an item that says `חיצוני` and one that says
-        // nothing while a stray paragraph floats beside it.
+        // The body's own words, and there are three places they can be.
+        //
+        // A block inside a list item — a nested list, a quote, a heading — ends
+        // the item's paragraph before the item is finished, so the words
+        // written before it are already a block by the time the body is read
+        // out. Taking them back is the difference between an item that says
+        // `חיצוני` and one that says nothing while a stray paragraph floats
+        // beside it.
+        //
+        // And taking them back from the *front*, not from the end: this used
+        // to reach for the trailing words whenever there were any, so
+        // `פריט[אחד #ציטוט[מובאה] שניים]` came out as an item reading `שניים`
+        // with `אחד` as a paragraph after it — the item's first word detached
+        // and read one block too late, which is words out of the order
+        // somebody wrote them in. The leading paragraph is the body's own
+        // words; the words after a block go back to where they were written,
+        // behind that block.
         let mut text = tidy(&trailing);
-        if text.is_empty() {
-            if let Some(Block::Paragraph(first)) = blocks.first() {
-                text = first.clone();
-                blocks.remove(0);
+        if let Some(Block::Paragraph(leading)) = blocks.first().cloned() {
+            blocks.remove(0);
+            if !text.is_empty() {
+                blocks.push(Block::Paragraph(text));
             }
+            text = leading;
         }
         (text, blocks)
     }
@@ -1059,6 +1072,72 @@ mod tests {
             b,
             Block::Item { text, .. } if text.contains("פנימי")
         )));
+    }
+
+    #[test]
+    fn a_body_keeps_the_words_it_opened_with_and_the_rest_stay_where_they_were_written() {
+        // Every body this file reads apart has the same shape — a list item, a
+        // quote, a heading, a footnote, a table cell — and a block inside one
+        // ends the paragraph it is in. So the words written *before* the block
+        // were already a block of their own by the time the body came back,
+        // and the reader reached for the words at the *end* instead: an item
+        // written `אחד <ציטוט> שניים` came out as an item reading `שניים` with
+        // `אחד` detached as a paragraph after it. Every word was still there
+        // and in the wrong order, which is the kind of loss this project
+        // refuses: it does not look like a loss, it looks like a document
+        // somebody wrote that way.
+        assert_eq!(
+            read("#רשימה(פריט[אחד #ציטוט[מובאה] שניים])"),
+            vec![
+                Block::Item {
+                    depth: 0,
+                    ordinal: None,
+                    text: "אחד".into()
+                },
+                Block::Quote("מובאה".into()),
+                Block::Paragraph("שניים".into()),
+            ]
+        );
+        assert_eq!(
+            read("#ציטוט[אחד #כותרת2[כותרת] שניים]"),
+            vec![
+                Block::Quote("אחד".into()),
+                Block::Heading {
+                    level: 2,
+                    text: "כותרת".into()
+                },
+                Block::Paragraph("שניים".into()),
+            ]
+        );
+        // A note's own words are the ones it opened with too, and the marker
+        // is still left in the sentence that carried it.
+        assert_eq!(
+            read("טקסט#הערה[אחד #ציטוט[מובאה] שניים] המשך"),
+            vec![
+                Block::Paragraph("טקסט1 המשך".into()),
+                Block::Note {
+                    kind: NoteKind::Foot,
+                    marker: 1,
+                    text: "אחד".into()
+                },
+                Block::Quote("מובאה".into()),
+                Block::Paragraph("שניים".into()),
+            ]
+        );
+        // And the shape that already worked still does: an item that opened
+        // with a block has no leading words to take, so its trailing words are
+        // still its own.
+        assert_eq!(
+            read("#רשימה(פריט[#ציטוט[מובאה] שניים])"),
+            vec![
+                Block::Item {
+                    depth: 0,
+                    ordinal: None,
+                    text: "שניים".into()
+                },
+                Block::Quote("מובאה".into()),
+            ]
+        );
     }
 
     #[test]
