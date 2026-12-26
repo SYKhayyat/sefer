@@ -197,6 +197,33 @@ export function headingKey(line: Pick<Line, "id" | "above" | "kind"> | undefined
   return "";
 }
 
+/** The heading and fold in force immediately before one line. */
+function foldStateBefore(
+  lines: readonly (Line | undefined)[],
+  index: number,
+  collapsed: ReadonlySet<string>,
+): { said: string; active: string | null } {
+  let said = "";
+  let active: string | null = null;
+  const settle = (row: Line | undefined): void => {
+    if (!row) return;
+    const above = !!row.above && row.above !== said;
+    if (above) said = row.above ?? "";
+    const heading = row.kind === "heading";
+    if (above && !heading) {
+      const key = headingKey(row);
+      active = collapsed.has(key) ? key : null;
+      return;
+    }
+    if (heading) {
+      const key = headingKey(row);
+      active = collapsed.has(key) ? key : null;
+    }
+  };
+  for (let i = 0; i < index; i += 1) settle(lines[i]);
+  return { said, active };
+}
+
 /** One row a window should draw after headings are folded. */
 export interface FoldRow {
   /** Index into the pane's `lines`. */
@@ -229,21 +256,14 @@ export function foldedRows(
   to: number,
   collapsed: ReadonlySet<string>,
 ): FoldRow[] {
-  // What heading was already on the page before this stretch begins. Scanning
-  // from `from - 1`, not `from`: a fetched stretch always leaves `above` on
-  // its first line, and treating that line's own copy as the context made the
-  // seam draw the perek's heading a second time instead of dropping it as the
-  // one the reader can already see.
-  let said = headingBefore(lines, from);
-  let active: string | null = null;
-  for (let i = from - 1; i >= 0; i -= 1) {
-    const line = lines[i];
-    if (!line) continue;
-    const key = headingKey(line);
-    if (!key) continue;
-    active = collapsed.has(key) ? key : null;
-    break;
-  }
+  // What heading was already on the page before this stretch begins, and
+  // which fold is in force. Replayed from the start with the same rules the
+  // rows below use; a single look at `from - 1` treated a seam's repeated
+  // heading as a fresh one, so the same line was drawn in one window and
+  // hidden in the next.
+  const before = foldStateBefore(lines, from, collapsed);
+  let said = before.said;
+  let active = before.active;
   const out: FoldRow[] = [];
   for (let i = from; i < to; i += 1) {
     const line = lines[i];
@@ -288,32 +308,38 @@ export function foldHiding(
 ): string | null {
   const line = lines[index];
   if (!line || line.kind === "heading") return null;
-  // Walk the rules `foldedRows` applies up to this line, so the two cannot
-  // disagree about which heading is in force.
-  let said = "";
-  let active: string | null = null;
-  const settle = (row: Line | undefined): void => {
-    if (!row) return;
-    const above = !!row.above && row.above !== said;
-    if (above) said = row.above ?? "";
-    const heading = row.kind === "heading";
-    if (above && !heading) {
-      const key = headingKey(row);
-      active = collapsed.has(key) ? key : null;
-      return;
-    }
-    if (heading) {
-      const key = headingKey(row);
-      active = collapsed.has(key) ? key : null;
-    }
-  };
-  for (let i = 0; i < index; i += 1) settle(lines[i]);
-  const own = !!line.above && line.above !== said;
+  // The same replay `foldedRows` uses, so the two cannot disagree about which
+  // heading is in force.
+  const before = foldStateBefore(lines, index, collapsed);
+  const own = !!line.above && line.above !== before.said;
   if (own) {
     const key = headingKey(line);
     return collapsed.has(key) ? key : null;
   }
-  return active;
+  return before.active;
+}
+
+/**
+ * The line to bring back to the top after a fold, or `null` when the fold
+ * hides it.
+ *
+ * `toggleFold` used to hand `scrollTo` the line that had been at the top, and
+ * `scrollTo` opens any fold hiding its destination — so folding a perek whose
+ * first body line was at the top of the viewport opened the fold again in the
+ * same gesture. A fold owns its rows; scrolling to keep one of them put is an
+ * anchor, never a jump.
+ */
+export function foldAnchor(
+  lines: readonly (Line | undefined)[],
+  byId: ReadonlyMap<string, number>,
+  topId: string | null,
+  lineId: string,
+  collapsed: ReadonlySet<string>,
+): string | null {
+  const anchor = topId ?? lineId;
+  const at = byId.get(anchor);
+  if (at === undefined) return null;
+  return foldHiding(lines, at, collapsed) === null ? anchor : null;
 }
 
 /** One drawn line's place in the scroll content, measured once per DOM change. */
@@ -993,8 +1019,8 @@ export class PaneView {
     if (this.folded.has(key)) this.folded.delete(key);
     else this.folded.add(key);
     this.renderWindow(this.from, this.to);
-    const anchor = topId && this.byId.has(topId) ? topId : lineId;
-    if (this.byId.has(anchor)) this.scrollTo([anchor], false);
+    const anchor = foldAnchor(this.lines, this.byId, topId, lineId, this.folded);
+    if (anchor !== null) this.scrollTo([anchor], false);
   }
 
   /**
