@@ -467,7 +467,32 @@ function closeDatePanel(): void {
   datePanel = null;
 }
 
-/** H3: convert one date between the civil and Hebrew calendars. */
+/** What a lifecycle line is called, and what a moved date says about itself. */
+function lifeLineSaid(key: string): string {
+  switch (key) {
+    case "yahrzeitNext":
+      return say("lifeYahrzeitNext");
+    case "barMitzvah":
+      return say("lifeBarMitzvah");
+    case "batMitzvah":
+      return say("lifeBatMitzvah");
+    case "shivaEnds":
+      return say("lifeShivaEnds");
+    case "shloshim":
+      return say("lifeShloshim");
+    default:
+      return key;
+  }
+}
+
+function lifeNoteSaid(note: string | null): string {
+  if (note === "adar") return ` (${say("lifeNoteAdar")})`;
+  if (note === "shortMonth") return ` (${say("lifeNoteShortMonth")})`;
+  return "";
+}
+
+/** H3: convert one date between the civil and Hebrew calendars, and work out a
+ * lifecycle date — a yahrzeit, a bar/bat mitzvah, or the days of aveilut. */
 function openDatePanel(): void {
   closeDatePanel();
   closePrintPanel();
@@ -485,6 +510,21 @@ function openDatePanel(): void {
     option.value = value;
     option.textContent = label;
     mode.append(option);
+  }
+  // H3: what the date is a date of. The same date converts either way; this
+  // picks the question asked of it.
+  const kind = choice(say("lifeEvent"), "date-kind");
+  for (const [value, label] of [
+    ["none", say("lifeEventNone")],
+    ["yahrzeit", say("lifeEventYahrzeit")],
+    ["bar", say("lifeEventBar")],
+    ["bat", say("lifeEventBat")],
+    ["aveilut", say("lifeEventAveilut")],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    kind.append(option);
   }
   const now = new Date();
   const year = field(say("dateYear"), {
@@ -516,7 +556,27 @@ function openDatePanel(): void {
           return;
         }
         const answer = await api.convertDate(mode.value as "civil" | "hebrew", y, m, d);
-        out.textContent = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
+        const said = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
+        if (kind.value === "none") {
+          out.textContent = said;
+          return;
+        }
+        const life = await api.lifeEvent(
+          kind.value as "yahrzeit" | "bar" | "bat" | "aveilut",
+          mode.value as "civil" | "hebrew",
+          y,
+          m,
+          d,
+          { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() },
+        );
+        const lines = [said];
+        for (const line of life.lines) {
+          lines.push(
+            `${lifeLineSaid(line.key)}: ${line.answer.civil.year}/${line.answer.civil.month}/${line.answer.civil.day} · ${line.answer.hebrew_said}${lifeNoteSaid(line.note)}`,
+          );
+        }
+        if (kind.value === "aveilut") lines.push(say("lifeAveilutWhy"));
+        out.textContent = lines.join("\n");
       } catch (e) {
         out.textContent = trouble(e, "date").said;
       }
@@ -524,7 +584,7 @@ function openDatePanel(): void {
   };
   const row = document.createElement("div");
   row.className = "print-panel-row";
-  row.append(mode, year, month, day);
+  row.append(mode, kind, year, month, day);
   const actions = document.createElement("div");
   actions.className = "print-panel-actions";
   actions.append(

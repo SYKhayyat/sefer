@@ -461,6 +461,52 @@
       ]
     },
     {
+      "name": "life_event",
+      "family": "luach",
+      "params": [
+        {
+          "name": "kind",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "mode",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "year",
+          "optional": false,
+          "rust": "i32"
+        },
+        {
+          "name": "month",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "day",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "today_year",
+          "optional": false,
+          "rust": "i32"
+        },
+        {
+          "name": "today_month",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "today_day",
+          "optional": false,
+          "rust": "u32"
+        }
+      ]
+    },
+    {
       "name": "set_shemos",
       "family": "luach",
       "params": [

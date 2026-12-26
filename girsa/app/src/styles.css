@@ -6438,6 +6438,11 @@ body {
   align-items: center;
   margin: 10px 0;
 }
+
+/* H3: a lifecycle answer is several lines, one per date. */
+.date-out {
+  white-space: pre-line;
+}
 .print-panel-actions {
   display: flex;
   gap: 8px;

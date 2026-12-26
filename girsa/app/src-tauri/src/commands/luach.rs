@@ -111,6 +111,58 @@ pub(crate) fn convert_date(
 }
 
 service! {
+    life_event_service, "life_event", "luach",
+    bare: life_event,
+    required {
+        kind: String, mode: String, year: i32, month: u32, day: u32,
+        today_year: i32, today_month: u32, today_day: u32
+    }
+    optional { }
+    order { kind, mode, year, month, day, today_year, today_month, today_day }
+}
+
+/// A lifecycle date from the Hebrew calendar (H3): a yahrzeit, a bar or bat
+/// mitzvah, and the days a mourner counts from the day of passing.
+///
+/// `mode` is `"civil"` or `"hebrew"`, as `convert_date` takes it; the today
+/// numbers are the window's own date, for the same reason the luach takes a
+/// date rather than reading a clock. An impossible date is refused rather than
+/// nudged, and an unknown kind by name.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn life_event(
+    kind: String,
+    mode: String,
+    year: i32,
+    month: u32,
+    day: u32,
+    today_year: i32,
+    today_month: u32,
+    today_day: u32,
+) -> Result<girsa_app::dates::LifeAnswer, String> {
+    let date = match mode.as_str() {
+        "civil" => girsa_app::dates::from_civil(girsa_app::luach::Civil { year, month, day }),
+        "hebrew" => girsa_app::dates::from_hebrew(girsa_app::luach::Hebrew { year, month, day }),
+        other => {
+            return Err(girsa_app::trouble::refuse(
+                girsa_app::trouble::Code::NoSuch,
+                format!("no such date kind: {other}"),
+            ))
+        }
+    }
+    .map_err(|e| girsa_app::trouble::refuse(girsa_app::trouble::Code::NoSuch, e))?;
+    girsa_app::dates::life_of(
+        &kind,
+        &date,
+        girsa_app::luach::Civil {
+            year: today_year,
+            month: today_month,
+            day: today_day,
+        },
+    )
+    .map_err(|e| girsa_app::trouble::refuse(girsa_app::trouble::Code::NoSuch, e))
+}
+
+service! {
     set_shemos_service, "set_shemos", "luach",
     call: set_shemos,
     required { shemos: String }

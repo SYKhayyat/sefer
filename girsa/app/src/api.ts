@@ -952,6 +952,20 @@ export interface DateAnswer {
   weekday: string;
 }
 
+/** One lifecycle date — `girsa_app::dates::LifeLine`. */
+export interface LifeLine {
+  key: string;
+  answer: DateAnswer;
+  note: string | null;
+}
+
+/** A lifecycle question and its answers — `girsa_app::dates::LifeAnswer`. */
+export interface LifeAnswer {
+  kind: string;
+  input: DateAnswer;
+  lines: LifeLine[];
+}
+
 /** What an update check found — `girsa_app::newer::Newer`. */
 export interface Newer {
   /** What is running. */
@@ -1880,6 +1894,27 @@ export const api = {
   /** Convert between the civil and Hebrew calendars (H3). */
   convertDate: (mode: "civil" | "hebrew", year: number, month: number, day: number) =>
     call<DateAnswer>(svc.convert_date({ mode, year, month, day })),
+  /** Yahrzeit, bar/bat mitzvah and the days of aveilut from one date (H3). */
+  lifeEvent: (
+    kind: "yahrzeit" | "bar" | "bat" | "aveilut",
+    mode: "civil" | "hebrew",
+    year: number,
+    month: number,
+    day: number,
+    today: { year: number; month: number; day: number },
+  ) =>
+    call<LifeAnswer>(
+      svc.life_event({
+        kind,
+        mode,
+        year,
+        month,
+        day,
+        todayYear: today.year,
+        todayMonth: today.month,
+        todayDay: today.day,
+      }),
+    ),
   /** The hour the daf turns over, 0–23. */
   setDayTurnsAt: (hour: number) => call<void>(svc.set_day_turns_at({ hour })),
   /** Find a phrase inside one sefer — Ctrl+F. The whole sefer, not the lines
@@ -3269,6 +3304,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "luach":
       throw new Error("the luach is the shell's");
     case "convert_date":
+    case "life_event":
       throw new Error("the date converter is the shell's");
     // Same: the fold that makes `שהחיינו` match `שֶׁהֶחֱיָנוּ` is in Rust, and a
     // second one written here would be a second answer to *what matches*.

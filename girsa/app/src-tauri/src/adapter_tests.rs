@@ -2617,6 +2617,50 @@ fn a_date_converts_both_ways_and_an_impossible_one_is_refused() {
 }
 
 #[test]
+fn a_life_event_is_answered_and_an_unknown_one_is_refused() {
+    let answer = crate::commands::luach::life_event(
+        "yahrzeit".to_string(),
+        "hebrew".to_string(),
+        5780,
+        8,
+        12,
+        2024,
+        1,
+        1,
+    )
+    .expect("a yahrzeit is arithmetic");
+    let json = serde_json::to_value(&answer).expect("a life answer serializes");
+    assert_eq!(
+        json.get("kind").and_then(serde_json::Value::as_str),
+        Some("yahrzeit")
+    );
+    assert!(
+        json.pointer("/lines/0/key")
+            .and_then(serde_json::Value::as_str)
+            == Some("yahrzeitNext"),
+        "the life answer names its line: {json}"
+    );
+    assert!(
+        json.pointer("/lines/0/answer/hebrew_said")
+            .and_then(serde_json::Value::as_str)
+            .is_some(),
+        "and says the Hebrew date: {json}"
+    );
+    let said = crate::commands::luach::life_event(
+        "birthday".to_string(),
+        "civil".to_string(),
+        1990,
+        1,
+        1,
+        2024,
+        1,
+        1,
+    )
+    .refused("an invented life event is refused");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
+}
+
+#[test]
 fn a_book_look_is_kept_per_sefer_and_falls_back_when_cleared() {
     use tauri::Manager;
 
