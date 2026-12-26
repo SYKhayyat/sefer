@@ -307,6 +307,15 @@ impl Catalogue {
             // answer rather than a missed arm.
             return Vec::new();
         }
+        if dimension == Dimension::Sefer {
+            // The key of a sefer row **is** the slug, and a row exists for a
+            // work the catalogue has not heard of too — `Facets::of` counts
+            // an uncatalogued sefer out loud and puts it in this column. Asking
+            // the catalogue for its seforim found none of them, so clicking
+            // that row was a step naming no sefer, `Scope::add` dropped it and
+            // the click did nothing at all.
+            return vec![key.to_string()];
+        }
         self.rows
             .iter()
             .filter(|(slug, facts)| {
@@ -703,6 +712,38 @@ mod tests {
         assert_eq!(facets.uncatalogued, 4);
         assert!(facets.shelf.is_empty());
         assert_eq!(facets.sefer.len(), 1, "it is still a sefer row");
+    }
+
+    #[test]
+    fn clicking_the_row_of_a_sefer_the_catalogue_does_not_know_narrows_to_it() {
+        // The row is drawn (`Facets::of` counts it out loud as uncatalogued)
+        // and clicking it used to do nothing: the catalogue answered with no
+        // slug for a work it had never heard of, `Scope` dropped the empty
+        // step, and the scope stayed the whole shelf under a click that looked
+        // like it had landed on one sefer.
+        let catalogue = shelf();
+        let facets = Facets::of(
+            &counts(&[("who-is-this", 4), ("bavli/berakhot", 2)], &[], false),
+            &catalogue,
+        );
+        let row = facets
+            .sefer
+            .iter()
+            .find(|r| r.key == "who-is-this")
+            .expect("an uncatalogued sefer row");
+        let scope = narrow(&Scope::everything(), &catalogue, Dimension::Sefer, row);
+        assert_eq!(
+            scope.works().into_iter().collect::<Vec<_>>(),
+            ["who-is-this"],
+            "the click narrows to the sefer it named"
+        );
+
+        let excluded = exclude(&Scope::everything(), &catalogue, Dimension::Sefer, row);
+        assert_eq!(
+            excluded.excluded_works().into_iter().collect::<Vec<_>>(),
+            ["who-is-this"],
+            "and excluding it rules that sefer out"
+        );
     }
 
     #[test]
