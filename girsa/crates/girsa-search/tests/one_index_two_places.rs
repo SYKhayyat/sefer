@@ -217,3 +217,22 @@ fn the_words_of_a_page_are_marked_where_the_ink_is() {
     );
     assert_eq!(page.covering(marks[0]), Some(1));
 }
+
+#[test]
+fn a_page_of_no_rows_is_no_rows_and_still_says_how_many_there_were() {
+    // `TopDocs` refuses a limit of zero, and `.max(1)` quietly answered one
+    // row instead — so a caller asking for none (an MCP `limit: 0`, a
+    // `--size 0` on the command line) was handed one, and the text-scan
+    // instruments took the zero for what it says and returned none. A page of
+    // zero is a page of zero in both places.
+    let index = loaded();
+    let found = index
+        .search_in(
+            &girsa_search::torat_emet::Query::new("מאימתי"),
+            &girsa_search::scope::Scope::everything(),
+            girsa_search::index::Paging::of(0),
+        )
+        .expect("a search");
+    assert_eq!(found.total, 3, "the count is over the whole result set");
+    assert!(found.hits.is_empty(), "{:?}", ids(&found.hits));
+}

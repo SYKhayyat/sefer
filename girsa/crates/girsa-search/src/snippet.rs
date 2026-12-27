@@ -110,10 +110,20 @@ pub fn snippet(text: &str, marks: &[(usize, usize)], width: usize) -> Snippet {
         if !started {
             if byte < first_mark_byte {
                 // Keep only what the window could still need.
-                if ring.len() == lead {
-                    ring.pop_front();
+                //
+                // A window narrower than four characters has `lead == 0` and
+                // keeps nothing. The old `len() == lead` test was true for an
+                // empty ring against zero and popped nothing, so every offset
+                // before the mark was pushed and kept — the window then began
+                // at the start of the text, and a mark past `width` left
+                // `chars_taken` already greater than the width, so the window
+                // never closed and the snippet was the whole segment.
+                if lead > 0 {
+                    if ring.len() == lead {
+                        ring.pop_front();
+                    }
+                    ring.push_back(byte);
                 }
-                ring.push_back(byte);
                 continue;
             }
             started = true;
@@ -127,7 +137,7 @@ pub fn snippet(text: &str, marks: &[(usize, usize)], width: usize) -> Snippet {
         // that used to set them was the second walk's whole reason for
         // restarting from zero.
         {
-            if chars_taken == width {
+            if chars_taken >= width {
                 to_byte = byte;
                 break;
             }
@@ -300,6 +310,34 @@ mod tests {
             assert_eq!(shown.text, shown.text.clone(), "width {width}");
             assert!(shown.text.chars().count() <= width + 2, "width {width}");
         }
+    }
+
+    #[test]
+    fn a_window_narrower_than_four_characters_starts_at_the_mark() {
+        // `lead` is a quarter of the width, and a quarter of one, two or three
+        // is zero. The ring that remembers what came before the mark kept
+        // everything when it was told to keep nothing: the window began at the
+        // start of the text, and the mark past `width` left `chars_taken`
+        // already above the width, so the window never closed at all.
+        let text = "אב גד אב הו";
+        let mark = text.match_indices("אב").nth(1).expect("a second אב").0;
+        let marks = [(mark, mark + "אב".len())];
+        for width in [1, 2, 3] {
+            let shown = snippet(text, &marks, width);
+            // Two ellipses and up to two brackets around what is shown.
+            assert!(
+                shown.text.chars().count() <= width + 4,
+                "width {width}: {}",
+                shown.text
+            );
+            assert!(shown.before, "width {width}: the window starts at the mark");
+        }
+        // At three characters the marked word itself fits, and is bracketed.
+        let three = snippet(text, &marks, 3).text;
+        assert!(
+            three.starts_with("…[אב]") && three.ends_with('…'),
+            "the window begins at the mark, not before the text: {three}"
+        );
     }
 
     #[test]
