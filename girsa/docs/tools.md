@@ -277,6 +277,27 @@ a byte-order mark, which is what makes Excel read the Hebrew as UTF-8. With no
 file it prints the same lines with no mark, for a pipe. Do not redirect that
 into a file from Windows PowerShell, which re-encodes it on the way.
 
+`girsa-shelf corpus personal coverage <elsewhere.csv>` is the coverage report
+behind A2: it diffs a catalogue you already have against the shelf and says what
+is present and what is absent. The file is CSV with a header row; `title`,
+`category` and `kind` are required, and `id`, `author` and `licence` are read
+where they are there. Titles and authors are compared on the same normalised key
+the catalogue uses, so pointing, punctuation and a comma after a series name do
+not hide a match, and a row whose author disagrees with the shelf's is not a
+match. The report is Markdown on stdout, or into the file `--out` names. Two
+other flags: `--list <file>` writes the absent works as an ingestion list, and
+`--upstream <file>` reads a CSV of `title,upstream,licence` and records a source
+for an absent work only where both a source and a licence are stated. It adds
+nothing to the shelf and fetches nothing; the catalogue compared is one you
+already hold.
+
+A twin (A3) is data, not a title comparison. `representations.json` at the
+corpus root declares one with `{"version", "source", "rows": [{"work", "twin",
+"form"}]}` where `form` is `text` or `scan`; the shelf writes the reverse edge
+as well, and a scan's declared page mapping is the second source of the same
+relation. The file is read when the shelf opens; a bad row is refused with its
+row number and the whole file is not trusted.
+
 `girsa-read` is the one worth knowing: `words`, `ocr`, `show`, `status` and
 `fix` over a scan you brought, all on a terminal.
 

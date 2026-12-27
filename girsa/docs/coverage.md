@@ -67,7 +67,7 @@ runs.
 | girsa-note | notes, marks, saved queries, two people's layers | **1**<!--=integration-girsa-note--> integration file and unit tests |
 | girsa-scan | OCR, paging schemes, anchors, the daf a page is | **3**<!--=integration-girsa-scan--> integration files and unit tests |
 | girsa-lane | the semantic lane: vectors, signatures, coverage | unit tests in the crate, plus **1**<!--=integration-girsa-lane--> integration file |
-| girsa-app | the library the shell calls: sending, held, workspace, gedolah, luach, arrangement, session | **45**<!--=integration-girsa-app--> integration files, including the gates that read the whole tree |
+| girsa-app | the library the shell calls: sending, held, workspace, gedolah, luach, arrangement, session | **46**<!--=integration-girsa-app--> integration files, including the gates that read the whole tree |
 | girsa-export | fixed seforim out to text and word files | **2**<!--=integration-girsa-export--> integration files |
 | girsa-nearby | adjacency, what you have not seen, and the regular/semantic/hybrid search | **2**<!--=integration-girsa-nearby--> integration files and unit tests |
 | girsa-desk | the desk: sessions, refreshing, citing, documents | unit tests in the crate, plus **1**<!--=integration-girsa-desk--> integration file |

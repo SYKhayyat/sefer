@@ -53,6 +53,7 @@ pub fn sefer(slug: &str, he_title: &str, sections: &[&str], texts: &[&str]) -> O
             license: Some("Public Domain".into()),
         }),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
     let segments = texts
         .iter()

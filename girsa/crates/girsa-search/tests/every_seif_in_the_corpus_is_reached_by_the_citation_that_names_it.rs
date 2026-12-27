@@ -87,6 +87,7 @@ fn shelf(name: &str) -> PathBuf {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
     let dir = import::work_dir(&root, ORACH_CHAYIM);
     std::fs::create_dir_all(&dir).expect("a work directory");

@@ -255,6 +255,7 @@ mod tests {
                     mapping: Mapping::ManyToOne,
                 })
                 .collect(),
+            representations: Vec::new(),
         }
     }
 

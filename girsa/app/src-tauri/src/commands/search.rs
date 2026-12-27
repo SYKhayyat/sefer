@@ -61,6 +61,7 @@ fn hit_row(
         marked_normalized: normalized,
         proof: None,
         status: None,
+        representations: Vec::new(),
     }
 }
 
@@ -81,6 +82,7 @@ fn with_row_facts(
         (
             Option<girsa_app::view::ProofBook>,
             Option<girsa_app::view::BookStatus>,
+            Vec<girsa_app::view::RepresentationRow>,
         ),
     > = std::collections::HashMap::new();
     for hit in &mut hits {
@@ -90,11 +92,13 @@ fn with_row_facts(
             .or_insert_with(|| {
                 let proof = shelf.and_then(|shelf| girsa_app::proof::badge(shelf, levels, &slug));
                 let status = shelf.and_then(|shelf| girsa_app::status::of(shelf, &slug, index));
-                (proof, status)
+                let twins = shelf.map_or_else(Vec::new, |shelf| girsa_app::twins::of(shelf, &slug));
+                (proof, status, twins)
             })
             .clone();
         hit.proof = facts.0;
         hit.status = facts.1;
+        hit.representations = facts.2;
     }
     hits
 }

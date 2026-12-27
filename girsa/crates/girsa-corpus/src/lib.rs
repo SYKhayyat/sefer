@@ -103,6 +103,9 @@ pub mod dictionary;
 // Sixteen binaries, five conventions for reading a command line, and three
 // parsers that could not tell a switch from a value flag.
 pub mod commentator;
+// The coverage report (A2): a catalogue from elsewhere diffed against this
+// shelf, before anything is ingested from it.
+pub mod coverage;
 pub mod csv;
 pub mod era;
 pub mod fetch;
@@ -131,12 +134,17 @@ pub mod oversized;
 // Where the people the register names were, where a file says so (#46). The
 // corpus carries no geography; coordinates are optional beside the place.
 pub mod places;
+// The twin relation (A3): the same work in another form, declared or paged.
+pub mod representation;
 // Three modules compose "what this answer could not see", each documented as
 // the only one, and what drifted was the separator and the number format
 // between them.
 pub mod roots;
 pub mod sections;
 pub mod segment;
+// Series suggestions (A7): a group of volumes the catalogue's own punctuation
+// spells out, offered to the reader and never applied on its own.
+pub mod series;
 // What `spec.md` says about a corpus, read out of `spec.md`. The importer used to
 // remember these numbers itself, which made three copies of one fact in the one
 // document that is supposed to be the authority (#34).

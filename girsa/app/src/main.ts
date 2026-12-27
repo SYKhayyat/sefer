@@ -308,6 +308,10 @@ async function main(): Promise<void> {
     if (card.scan) tap(openFound(card.slug, null));
     else void suspects.toggle();
   });
+  bookview.onOpen((slug) => {
+    bookview.close();
+    void openSeferAt(slug);
+  });
   linksview.onHere(whereIAm);
   linksview.onPinTo(whatIsHighlighted);
   // The drawer asks the window for a source, because which pane is focused is

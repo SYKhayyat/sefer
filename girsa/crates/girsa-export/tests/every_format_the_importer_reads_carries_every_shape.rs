@@ -195,6 +195,7 @@ fn write_sefer(root: &Path, shape: &Shape) -> String {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
     let imported = ImportedWork::assemble(work, raw);
     import::write(root, &imported).expect("the sefer is written");

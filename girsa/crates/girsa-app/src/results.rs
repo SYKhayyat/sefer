@@ -274,6 +274,7 @@ mod tests {
             marked_normalized: Vec::new(),
             proof: None,
             status: None,
+            representations: Vec::new(),
         }
     }
 

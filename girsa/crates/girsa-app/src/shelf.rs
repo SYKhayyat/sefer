@@ -324,6 +324,14 @@ impl Shelf {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => bad_lines.push(format!("{}: {e}", mine_index.display())),
         }
+        // A3: twins the corpus declared — the same work in another form. A file
+        // that is there and will not read is named like every other damaged
+        // file; a missing one is simply a shelf with no declared twins yet.
+        let (declared, declared_trouble) = girsa_corpus::representation::open(root);
+        if let Some(line) = declared_trouble {
+            bad_lines.push(line);
+        }
+        girsa_corpus::representation::apply(&mut works, &declared);
 
         let (arrangement, mut trouble) = Arrangement::load(&personal.join("shelf.json"));
         // A correction that will not read is one correction, and it is said out
@@ -1194,6 +1202,13 @@ impl Shelf {
         taxonomy::tree(&self.works, &self.arrangement, &self.shipped)
     }
 
+    /// Multi-volume series the catalogue's own titles spell out (A7), offered
+    /// as suggestions for a shelf. Never applied on its own.
+    #[must_use]
+    pub fn suggested_series(&self) -> Vec<taxonomy::SuggestedSeries> {
+        taxonomy::suggested_series(&self.works, &self.arrangement, &self.shipped)
+    }
+
     /// The seforim standing on one shelf — not the ones on the shelves under
     /// it, which is what makes browsing a walk rather than a dump.
     ///
@@ -1973,6 +1988,7 @@ pub(crate) mod tests {
             version: None,
             he_sections: Vec::new(),
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         }
     }
 

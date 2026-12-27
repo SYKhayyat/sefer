@@ -49,6 +49,7 @@ fn work(slug: &str, title: &str, categories: &[&str], era: &str, author: &str) -
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     }
 }
 

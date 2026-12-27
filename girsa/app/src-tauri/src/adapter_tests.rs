@@ -3383,3 +3383,33 @@ fn the_three_lanes_beside_a_daf_reach_the_window_and_keep_their_settings() {
         let _ = std::fs::remove_file(root.join(name));
     }
 }
+
+#[test]
+fn shelf_series_answers_the_suggestions_and_a_shelf_is_still_required() {
+    use tauri::Manager;
+
+    // No shelf: the refusal is the ordinary one, not an empty list that looks
+    // like a shelf with no series.
+    let without = app(no_shelf(Some("no seforim yet")));
+    let said = crate::commands::shelf::shelf_series(without.state::<Shared>().clone())
+        .refused("shelf_series answered without a shelf");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoShelf));
+
+    // On the fixture shelf the answer is a JSON array, and every suggestion it
+    // makes has at least two members with a slug and a volume.
+    let (built, _) = fixture_app("shelf-series", false);
+    let series = crate::commands::shelf::shelf_series(built.state::<Shared>().clone())
+        .expect("a shelf answers its series suggestions");
+    let json = serde_json::to_value(&series).expect("the suggestions serialize");
+    let rows = json.as_array().expect("an array");
+    for row in rows {
+        assert!(row["title"].as_str().is_some_and(|title| !title.is_empty()), "{row}");
+        let members = row["members"].as_array().expect("members");
+        assert!(members.len() >= 2, "a series is at least two volumes: {row}");
+        assert!(row["key"].as_str().is_some_and(|key| !key.is_empty()), "{row}");
+        for member in members {
+            assert!(member["slug"].as_str().is_some_and(|slug| !slug.is_empty()), "{row}");
+            assert!(member["volume"].as_str().is_some_and(|v| !v.is_empty()), "{row}");
+        }
+    }
+}

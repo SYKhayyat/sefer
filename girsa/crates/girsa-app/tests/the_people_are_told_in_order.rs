@@ -129,6 +129,7 @@ fn commentary(slug: &str, he_title: &str, en_title: &str, author: &str, on: &str
             slug: on.to_string(),
             mapping: Mapping::ManyToOne,
         }],
+        representations: Vec::new(),
     }
 }
 

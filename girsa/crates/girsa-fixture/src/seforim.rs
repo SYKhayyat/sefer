@@ -187,6 +187,7 @@ fn lay_down(root: &Path, sefer: &Sefer) -> Work {
                 // Read off `merged.json` by the importer, not set here.
                 version: None,
                 commentary_on,
+                representations: Vec::new(),
             }
         }
         Body::Otzaria { txt } => {
@@ -209,6 +210,7 @@ fn lay_down(root: &Path, sefer: &Sefer) -> Work {
                 comp_date: sefer.comp_date.clone(),
                 version: None,
                 commentary_on,
+                representations: Vec::new(),
             }
         }
     }

@@ -77,6 +77,7 @@ fn work(slug: &str, he: &str, order: &[i32]) -> Work {
         comp_date: None,
         version: None,
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     }
 }
 

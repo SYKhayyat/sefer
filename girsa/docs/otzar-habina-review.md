@@ -195,6 +195,13 @@ upstream open source. Add only what is licensed; record the licence.
 **Verdict — TAKE · L · P2.** A coverage report first, then a curated ingestion
 list. Do not add the site's scans to the repo.
 
+**Taken.** `girsa_corpus::coverage` reads a catalogue CSV, matches titles on
+`match_key` (and refuses a match when both sides state different authors), and
+reports present/absent by category with an optional upstream `title,upstream,licence`
+file. `girsa-shelf coverage <file>` prints the Markdown report and can write the
+absent works as an ingestion list with `--list`; `docs/tools.md` names the
+format. No catalogue was fetched and nothing was ingested.
+
 ### A3 · One work, several representations, resolved as one
 
 **Site.** `flTwinOf(id)` maps a text book to its typeset twin. Search merges the
@@ -213,6 +220,12 @@ query, not a string comparison.
 **Verdict — TAKE · M · P2.** Add a representation/twin relation to the work
 model; use it in search results and the shelf. Keep the permanent id as the
 identity.
+
+**Taken.** A `Work` carries `representations` (`slug` + `form: text|scan`).
+`representations.json` at the corpus root declares corpus twins (format in
+`girsa_corpus::representation`); a scan's own paging declaration is the other
+source, and `girsa_app::twins` meets them. A shelf card, a search row and the
+sefer's page all offer the other form to open.
 
 ### A4 · A book's own page
 
@@ -285,6 +298,12 @@ override — and the honest suffix that says which form a row is.
 
 **Verdict — TAKE · S · P2.** Suggest series in the shelf build; let the reader
 rename/merge/split. Do not infer a series from a single shared word.
+
+**Taken.** `girsa_corpus::series` splits only on an explicit `, ` or `: ` and
+requires two works with different remainders. `girsa_app::taxonomy::suggested_series`
+drops a series whose volumes already share a shelf; the shelf panel's *Series*
+section collects one with the ordinary make-and-move verbs. Renaming and
+splitting stay the reader's own shelf verbs.
 
 ### A8 · Duplicate detection and book status
 

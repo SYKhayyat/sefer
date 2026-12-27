@@ -209,6 +209,7 @@ pub fn book_about(shelf: &Shelf, sefer: &Open, reading: Option<ReadingRow>) -> B
                 value: credit.value,
             })
             .collect(),
+        representations: crate::twins::of(shelf, slug),
     }
 }
 
@@ -246,6 +247,7 @@ mod tests {
             comp_date: None,
             version,
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         }
     }
 
