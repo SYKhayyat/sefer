@@ -340,6 +340,9 @@ export class SearchView {
     // old one.
     this.scope.onChanged(() => {
       this.page = 1;
+      // Narrowing or widening where the search looks is a different search:
+      // a rung applied to the old one must not silently carry over to it.
+      this.rung = null;
       void this.run();
     });
 

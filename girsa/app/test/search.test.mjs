@@ -34,6 +34,17 @@ export async function run() {
   const closeBody = closeAt >= 0 ? src.slice(closeAt, src.indexOf("\n  }", closeAt)) : "";
   ok("closing the search panel burns its ticket too", closeBody.includes("this.draws.take();"));
 
+  // --- changing where the search looks is a new search -----------------------
+  //
+  // A rung the reader clicked (the widening that the count under a zero offered)
+  // travels with the search as `this.rung`, and every other way of making a new
+  // question clears it. Changing the scope did not, so a widened search stayed
+  // widened under the new scope and the panel sent `findRung` silently.
+  const scopeAt = src.indexOf("this.scope.onChanged(() => {");
+  const scopeBody = scopeAt >= 0 ? src.slice(scopeAt, src.indexOf("});", scopeAt)) : "";
+  ok("the scope-change handler is where this guard looks", scopeBody.length > 0);
+  ok("changing the scope drops a rung applied to the old search", scopeBody.includes("this.rung = null;"));
+
   // --- regular, semantic or hybrid (#19) ------------------------------------
   //
   // The search bar offers the three choices the engine answers, defaults to
