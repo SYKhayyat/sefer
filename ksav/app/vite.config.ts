@@ -165,7 +165,10 @@ const assetBase = assetBaseOf(publicBase);
  * does from `actions/configure-pages`.
  */
 const HOSTED_SHARE_BASE = "https://sykhayyat.github.io/sefer/";
-const shareBase = publicBase || HOSTED_SHARE_BASE;
+// With a trailing slash, always: `configure-pages` hands out the host without
+// one, and a link to `/sefer` is outside a worker scoped to `/sefer/` — so an
+// offline reader could not open a share link saved from the desktop build.
+const shareBase = (publicBase || HOSTED_SHARE_BASE).replace(/\/*$/, "/");
 
 export default defineConfig({
   base: assetBase,
