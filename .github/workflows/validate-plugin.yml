@@ -40,6 +40,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: SYKhayyat/girsa
+          # `defaults.run.working-directory` is `girsa`, so the checkout has to
+          # land there: without `path:` the repository sits at the workspace
+          # root and every step fails before `cargo` starts because the
+          # directory does not exist.
+          path: girsa
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
       - name: Check the package
         env:
