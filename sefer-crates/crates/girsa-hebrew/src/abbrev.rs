@@ -76,7 +76,7 @@ impl AbbreviationTable {
                     for (key, other) in [(normalize(short), long), (normalize(long), short)] {
                         for spelling in [key.clone(), bare(&key)] {
                             let others = index.entry(spelling).or_default();
-                            if !others.contains(&other) {
+                            if !others.contains(other) {
                                 others.push(other);
                             }
                         }
