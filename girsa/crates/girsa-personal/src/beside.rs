@@ -73,6 +73,26 @@ pub fn temp_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Move a file that would not parse out of the way, without ever overwriting an
+/// earlier damaged copy.
+///
+/// Returns a phrase for the trouble sentence: where it went, or that it could
+/// not be moved. A second damaged file gets its own suffix; renaming onto an
+/// existing name fails on Windows and replaces the earlier file on Unix.
+#[must_use]
+pub fn keep_aside(path: &Path) -> String {
+    let mut aside = path.with_extension("json.unreadable");
+    let mut n = 1;
+    while aside.exists() {
+        n += 1;
+        aside = path.with_extension(format!("json.unreadable.{n}"));
+    }
+    match std::fs::rename(path, &aside) {
+        Ok(()) => format!("it is at {}", aside.display()),
+        Err(_) => "it could not be moved aside either".to_string(),
+    }
+}
+
 /// Write `body` to `path` so that the file is never seen half-written.
 ///
 /// Creates the parent directory if it is not there. See the module note for
@@ -122,6 +142,29 @@ mod tests {
         assert!(
             !temp_path(&path).exists(),
             "the file beside is not left behind"
+        );
+    }
+
+    #[test]
+    fn damaged_files_are_kept_apart_rather_than_over_each_other() {
+        let dir = std::env::temp_dir().join("girsa-beside-aside-tests");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let path = dir.join("damaged.json");
+        std::fs::write(&path, "one").expect("writes");
+        let first = keep_aside(&path);
+        assert!(first.contains("json.unreadable"));
+        assert!(!path.exists());
+        std::fs::write(&path, "two").expect("writes again");
+        let second = keep_aside(&path);
+        assert!(second.contains("json.unreadable.2"), "{second}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("damaged.json.unreadable")).expect("reads"),
+            "one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("damaged.json.unreadable.2")).expect("reads"),
+            "two"
         );
     }
 

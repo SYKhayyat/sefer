@@ -166,12 +166,7 @@ pub fn path_in(personal: &Path) -> PathBuf {
 
 /// Move a damaged lenses file aside and say where it went.
 fn keep_aside(path: &Path) -> String {
-    let aside = path.with_extension("json.unreadable");
-    if std::fs::rename(path, &aside).is_ok() {
-        format!("it is at {}", aside.display())
-    } else {
-        "it could not be moved aside either".to_string()
-    }
+    girsa_personal::beside::keep_aside(path)
 }
 
 impl Lenses {

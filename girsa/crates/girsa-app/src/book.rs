@@ -114,12 +114,7 @@ impl BookNotes {
         match serde_json::from_slice::<Self>(&body) {
             Ok(notes) => (notes, None),
             Err(e) => {
-                let aside = path.with_extension("json.unreadable");
-                let where_it_went = if std::fs::rename(&path, &aside).is_ok() {
-                    format!("it is at {}", aside.display())
-                } else {
-                    "it could not be moved aside either".to_string()
-                };
+                let where_it_went = girsa_personal::beside::keep_aside(&path);
                 (
                     Self::default(),
                     Some(refuse(
