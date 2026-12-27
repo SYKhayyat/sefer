@@ -282,6 +282,50 @@ export async function run() {
     );
   }
 
+  // ---- the splice's questions do not walk the document (#238) ---------------
+  // The work a keystroke's carry and its window rescan cost is counted as facts
+  // touched (`spans.scanWorkCount`): one per fact copied out of a piece and one
+  // per piece a query looked at. The queries used to walk every fact of the
+  // document — 14,426 visits per keystroke at 634 KB, growing with every
+  // chained descriptor — where the index answers in a handful per list.
+  {
+    const doc = sefer(810);
+    const mid = doc.indexOf("דברי הפוסקים", doc.length >> 1) + 3;
+
+    spans.clearScanCache();
+    spans.scan(doc); // the whole scan is the baseline, not counted
+    let text = doc;
+    let at = mid;
+    spans.resetScanInstrumentation();
+    let worstCarry = 0;
+    for (let i = 0; i < 20; i++) {
+      const next = text.slice(0, at) + "א" + text.slice(at);
+      const w0 = spans.scanWorkCount();
+      ok(`carried keystroke ${i} in the sefer`, spans.carryScan(text, [{ from: at, to: at, insert: "א" }], next));
+      worstCarry = Math.max(worstCarry, spans.scanWorkCount() - w0);
+      text = next;
+      at += 1;
+    }
+    ok("20 carried prose keystrokes at 634 KB touch at most 64 facts each", worstCarry <= 64, worstCarry);
+
+    spans.clearScanCache();
+    text = doc;
+    at = mid;
+    spans.scan(text);
+    spans.resetScanInstrumentation();
+    let worstRescan = 0;
+    for (let i = 0; i < 20; i++) {
+      const next = text.slice(0, at) + "א" + text.slice(at);
+      const w0 = spans.scanWorkCount();
+      spans.scan(next);
+      worstRescan = Math.max(worstRescan, spans.scanWorkCount() - w0);
+      text = next;
+      at += 1;
+    }
+    ok("20 window rescans at 634 KB touch at most 64 facts each", worstRescan <= 64, worstRescan);
+    check("and none of them took a whole-document scan", spans.scanMissCount(), 0);
+  }
+
   // ---- the mirror ---------------------------------------------------------
   {
     const engine = fakeEngine();
