@@ -38,8 +38,28 @@ impl Pinned {
     #[must_use]
     pub fn load(personal: &Path) -> (Self, Option<String>) {
         let path = path_in(personal);
-        let Ok(body) = std::fs::read(&path) else {
-            return (Self::default(), None);
+        let body = match std::fs::read(&path) {
+            Ok(body) => body,
+            // No file yet is a first run, and saying so would be noise.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            // A file that exists and will not be read is the same class as
+            // one that will not parse: reporting nothing would let the next
+            // save overwrite it with the defaults.
+            Err(e) => {
+                let where_it_went = girsa_personal::beside::keep_aside(&path);
+                return (
+                    Self::default(),
+                    Some(refuse(
+                        Code::Unreadable,
+                        format!(
+                            "the commentaries you pinned would not read ({e}) — \
+                             {where_it_went}, and no sefer has one pinned first"
+                        ),
+                    )),
+                );
+            }
         };
         match serde_json::from_slice::<Self>(&body) {
             Ok(pins) => (pins, None),
