@@ -88,8 +88,9 @@ pub struct Document {
     /// document being typed changes length almost every save, and this costs
     /// nothing — `metadata` was already being read for the time.
     ///
-    /// `0` for a row written before this field existed, which reads as *no size
-    /// recorded* rather than as *the file was empty*; see `is_stale`.
+    /// `0` for a row written before this field existed, and for a file that
+    /// really was empty when it was read. Either way a file that is no longer
+    /// empty is a change and is re-read once; see `is_stale`.
     #[serde(default)]
     pub read_size: u64,
 }
@@ -135,10 +136,12 @@ impl Document {
             return true;
         }
         // A row from before the size was recorded says `0`, and so does a row
-        // for a file that really is empty. Neither is a reason to claim a
-        // change: `read_at` still catches every save outside the second.
+        // for a file that really was empty when it was read. Comparing
+        // unconditionally re-reads an old row once (and records its size), and
+        // catches the empty document that gained text inside the same second —
+        // which is exactly the save the size is here for.
         let size = size_of(path).unwrap_or(0);
-        self.read_size != 0 && size != self.read_size
+        size != self.read_size
     }
 
     /// Whether the file is where the registry says it is.
@@ -529,6 +532,44 @@ mod tests {
         let row = documents.get(&doc).unwrap();
         assert_eq!(row.name, "שני", "the new name");
         assert_eq!(row.refs, ["girsa:tur:1"], "and the refs it already had");
+    }
+
+    #[test]
+    fn an_empty_document_that_gained_text_in_the_same_second_is_stale() {
+        // `read_size == 0` is both an old row and a file that really was empty
+        // when read. Skipping the size check for it lost the first save of a
+        // brand-new document: the file grows inside the same second, the
+        // modification time is still equal to `read_at`, and the new refs are
+        // never read.
+        let dir = scratch("empty-then-text");
+        let personal = dir.join("personal");
+        std::fs::create_dir_all(&personal).unwrap();
+        let doc = dir.join("new.ksav");
+        std::fs::write(&doc, "").unwrap();
+        stamp(&doc, std::time::Duration::from_secs(10));
+        let when = modified(&doc).unwrap();
+
+        let (mut documents, _) = Documents::open(&personal);
+        documents.remember(&doc, None).unwrap();
+        assert_eq!(documents.refreshed().unwrap(), 1);
+        let read = documents.get(&doc).unwrap();
+        assert_eq!(read.read_size, 0);
+        assert_eq!(read.read_at, when);
+
+        std::fs::write(&doc, girsa_ksav::mekor("", Some("girsa:tur:2"), None)).unwrap();
+        // Put the modification time back to the second the empty file was
+        // read, as a save inside that same second leaves it.
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(when);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&doc)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+
+        assert!(documents.get(&doc).unwrap().is_stale());
+        assert_eq!(documents.refreshed().unwrap(), 1);
+        assert_eq!(documents.get(&doc).unwrap().refs, ["girsa:tur:2"]);
     }
 
     #[test]
