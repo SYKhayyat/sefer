@@ -307,6 +307,14 @@ impl Catalogue {
             // answer rather than a missed arm.
             return Vec::new();
         }
+        if dimension == Dimension::Sefer {
+            // The key of a sefer row is already the slug, including for a work
+            // the catalogue has never heard of (`Facets::of` draws such a row
+            // and counts it aloud). Asking the catalogue for its seforim found
+            // nothing, so narrowing dropped the step and the click did
+            // nothing.
+            return vec![key.to_string()];
+        }
         self.rows
             .iter()
             .filter(|(slug, facts)| {
@@ -703,6 +711,30 @@ mod tests {
         assert_eq!(facets.uncatalogued, 4);
         assert!(facets.shelf.is_empty());
         assert_eq!(facets.sefer.len(), 1, "it is still a sefer row");
+    }
+
+    #[test]
+    fn clicking_the_row_of_a_sefer_the_catalogue_does_not_know_narrows_to_it() {
+        let catalogue = shelf();
+        let facets = Facets::of(
+            &counts(&[("who-is-this", 4), ("bavli/berakhot", 2)], &[], false),
+            &catalogue,
+        );
+        let row = facets
+            .sefer
+            .iter()
+            .find(|r| r.key == "who-is-this")
+            .expect("an uncatalogued sefer row");
+        let scope = narrow(&Scope::everything(), &catalogue, Dimension::Sefer, row);
+        assert_eq!(
+            scope.works().into_iter().collect::<Vec<_>>(),
+            ["who-is-this"]
+        );
+        let excluded = exclude(&Scope::everything(), &catalogue, Dimension::Sefer, row);
+        assert_eq!(
+            excluded.excluded_works().into_iter().collect::<Vec<_>>(),
+            ["who-is-this"]
+        );
     }
 
     #[test]
