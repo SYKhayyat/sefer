@@ -892,7 +892,7 @@ interface Indexed {
 const MAX_PIECES = 96;
 
 /** The index of a base array, built once and kept for as long as the array is. */
-const BASES = new WeakMap<object, FactBase<unknown>>();
+const BASES = new WeakMap<object, unknown>();
 
 /**
  * How many facts the splice's questions have touched, since the last reset:
@@ -909,7 +909,7 @@ export function scanWorkCount(): number {
 }
 
 function baseOf<T>(items: readonly T[], key: (t: T) => number, end: (t: T) => number): FactBase<T> {
-  const held = BASES.get(items as unknown as object);
+  const held = BASES.get(items);
   if (held !== undefined) return held as FactBase<T>;
   const n = items.length;
   const keys = new Array<number>(n);
@@ -925,7 +925,7 @@ function baseOf<T>(items: readonly T[], key: (t: T) => number, end: (t: T) => nu
     prefMax[i] = max;
   }
   const base: FactBase<T> = { items, keys, ends, prefMax, tree: null, size: 0 };
-  BASES.set(items as unknown as object, base as FactBase<unknown>);
+  BASES.set(items, base);
   return base;
 }
 
@@ -1124,7 +1124,7 @@ const MOVE_HEAD = (h: Head, by: number): Head => ({ ...h, from: h.from + by, nam
 const KEY_RANGE = (r: { from: number }): number => r.from;
 const END_RANGE = (r: { to: number }): number => r.to;
 const MOVE_RANGE = <T extends { from: number; to: number }>(r: T, by: number): T =>
-  ({ ...r, from: r.from + by, to: r.to + by }) as T;
+  ({ ...r, from: r.from + by, to: r.to + by });
 const KEY_FRAME = (f: Frame): number => f.open;
 const END_FRAME = (f: Frame): number => f.close;
 const MOVE_FRAME = (f: Frame, by: number): Frame => ({ ...f, open: f.open + by, close: f.close + by });
