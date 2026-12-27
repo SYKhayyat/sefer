@@ -2429,6 +2429,97 @@ mod boot_tests {
         assert_eq!(value["writer"]["linkedHeadingShift"], 2);
     }
 
+    /// Every field the view's `Settings` interface names has a field here.
+    ///
+    /// The merge moved the schema into this crate and the interface stayed in
+    /// TypeScript; nothing compared the two, so four fields sefer had added
+    /// were silently dropped by serde on every save (#69). This reads the
+    /// interface out of the source and holds the serialized snapshot's keys
+    /// against it, both ways.
+    #[test]
+    fn every_type_script_setting_has_a_rust_field() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../ksav/app/src/settings.ts");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} reads: {e}", path.display()));
+        let body = text
+            .split_once("export interface Settings {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("the Settings interface is in settings.ts");
+        let mut named: Vec<String> = Vec::new();
+        for line in body.lines() {
+            let Some(rest) = line.strip_prefix("  ") else {
+                continue;
+            };
+            let Some((key, _)) = rest.split_once(':') else {
+                continue;
+            };
+            let key = key.trim_end_matches('?');
+            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                named.push(key.to_string());
+            }
+        }
+        assert!(!named.is_empty(), "the interface named no fields");
+        // The JSON names of `Writer`'s fields, read from its declaration: a
+        // default snapshot omits the optional ones on the way out, so the
+        // serialized shape would not name them.
+        let source = include_str!("lib.rs");
+        let writer = source
+            .split_once("pub struct Writer {")
+            .and_then(|(_, rest)| rest.split_once("\n}\n"))
+            .map(|(body, _)| body)
+            .expect("the Writer struct is in this file");
+        let mut rust: Vec<String> = vec![
+            "lang".to_string(),
+            "theme".to_string(),
+            "keybindings".to_string(),
+        ];
+        let mut renamed: Option<String> = None;
+        for line in writer.lines() {
+            if let Some(rest) = line.trim().strip_prefix("#[serde(rename = \"") {
+                renamed = rest.split('"').next().map(str::to_string);
+                continue;
+            }
+            let Some(rest) = line.trim().strip_prefix("pub ") else {
+                continue;
+            };
+            let Some((name, _)) = rest.split_once(':') else {
+                continue;
+            };
+            if let Some(json) = renamed.take() {
+                rust.push(json);
+                continue;
+            }
+            let mut camel = String::new();
+            let mut up = false;
+            for c in name.chars() {
+                if c == '_' {
+                    up = true;
+                } else if up {
+                    camel.extend(c.to_uppercase());
+                    up = false;
+                } else {
+                    camel.push(c);
+                }
+            }
+            rust.push(camel);
+        }
+        let missing: Vec<&String> = named.iter().filter(|k| !rust.contains(*k)).collect();
+        assert!(
+            missing.is_empty(),
+            "these TypeScript settings have no Rust field: {missing:?}"
+        );
+        let extra: Vec<&String> = rust
+            .iter()
+            .filter(|k| !named.iter().any(|n| n == *k))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "these Rust fields are not on the Settings interface: {extra:?}"
+        );
+    }
+
     #[test]
     fn the_type_script_test_fixture_is_this_snapshot_and_these_rules() {
         // `ksav/app/test/settings-boot.json` is what the unit suite hands
