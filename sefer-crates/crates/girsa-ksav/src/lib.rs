@@ -524,24 +524,40 @@ pub fn retargeted(markup: &str, mut moved: impl FnMut(&str) -> Option<String>) -
     // into the whole document, so there is only the one of them now.
     let mut written = 0usize;
     for key in keys_in(markup) {
+        let args = &markup[key.args_from..];
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
         // The value's own offsets, with its Typst string escapes read back —
         // see [`cited_in`]: a ref read between the first two quote characters
         // is not the ref the writer wrote when one of them is an escape.
-        let Some((start, end, value)) = value_of(&markup[key.args_from..], KEY) else {
-            continue;
-        };
-        let (start, end) = (key.args_from + start, key.args_from + end);
-        if start < written {
-            continue;
-        }
-        if value.starts_with("girsa:") {
-            if let Some(now) = moved(&value) {
-                out.push_str(&markup[written..start]);
-                // Escaped, because it is going into a Typst string and the
-                // replacement is a ref this function did not choose.
-                out.push_str(&in_a_string(&now));
-                written = end;
+        if let Some((start, end, value)) = value_of(args, KEY) {
+            if value.starts_with("girsa:") {
+                if let Some(now) = moved(&value) {
+                    edits.push((
+                        key.args_from + start,
+                        key.args_from + end,
+                        // Escaped, because it is going into a Typst string and
+                        // the replacement is a ref this function did not choose.
+                        in_a_string(&now),
+                    ));
+                }
             }
+        }
+        // The sources the quoted unit cites are refs the document stores too,
+        // and they move with the same re-segmentation. Leaving them behind sent
+        // a retargeted citation to the old name in its own מצטט list.
+        for (start, end, value) in quoted_tokens(args) {
+            if let Some(now) = moved(&value) {
+                edits.push((key.args_from + start, key.args_from + end, in_a_ref(&now)));
+            }
+        }
+        edits.sort_by_key(|edit| edit.0);
+        for (start, end, replacement) in edits {
+            if start < written {
+                continue;
+            }
+            out.push_str(&markup[written..start]);
+            out.push_str(&replacement);
+            written = end;
         }
     }
     out.push_str(&markup[written..]);
@@ -575,39 +591,64 @@ fn words_in(args: &str) -> Option<String> {
 /// survives the round trip. Documents written before the escaping still split
 /// at every space, exactly as they did.
 fn quoted_in(args: &str) -> Vec<String> {
+    quoted_tokens(args)
+        .into_iter()
+        .map(|(_, _, reference)| reference)
+        .collect()
+}
+
+/// Where each ref in the `מצטט:` list sits in `args`, byte offsets into the
+/// **raw** string (escapes still on) and the ref with them read back.
+fn quoted_tokens(args: &str) -> Vec<(usize, usize, String)> {
     let Some((start, end, _)) = value_of(args, "מצטט:") else {
         return Vec::new();
     };
     let raw = &args[start..end];
-    let mut out: Vec<String> = Vec::new();
+    let mut out: Vec<(usize, usize, String)> = Vec::new();
     let mut token: String = Default::default();
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => {
-                if let Some(escaped) = chars.next() {
-                    token.push(match escaped {
-                        'n' => '\n',
-                        'r' => '\r',
-                        't' => '\t',
-                        other => other,
-                    });
-                } else {
-                    token.push('\\');
-                }
+    let mut token_start: Option<usize> = None;
+    let mut at = 0usize;
+    while at < raw.len() {
+        let Some(c) = raw[at..].chars().next() else {
+            break;
+        };
+        if c == '\\' {
+            if token_start.is_none() {
+                token_start = Some(at);
             }
-            c if c.is_whitespace() => {
+            at += 1;
+            if let Some(escaped) = raw[at..].chars().next() {
+                token.push(match escaped {
+                    'n' => '\n',
+                    'r' => '\r',
+                    't' => '\t',
+                    other => other,
+                });
+                at += escaped.len_utf8();
+            } else {
+                token.push('\\');
+            }
+        } else if c.is_whitespace() {
+            if let Some(from) = token_start.take() {
                 if token.starts_with("girsa:") {
-                    out.push(std::mem::take(&mut token));
+                    out.push((start + from, start + at, std::mem::take(&mut token)));
                 } else {
                     token.clear();
                 }
             }
-            c => token.push(c),
+            at += c.len_utf8();
+        } else {
+            if token_start.is_none() {
+                token_start = Some(at);
+            }
+            token.push(c);
+            at += c.len_utf8();
         }
     }
-    if token.starts_with("girsa:") {
-        out.push(token);
+    if let Some(from) = token_start {
+        if token.starts_with("girsa:") {
+            out.push((start + from, start + raw.len(), token));
+        }
     }
     out
 }
@@ -1362,6 +1403,41 @@ mod retargeting {
         let cited = cited_in(&after);
         assert_eq!(cited.len(), 1, "{after}");
         assert_eq!(cited[0].reference, r#"girsa:foo"bar/1:1"#);
+    }
+
+    #[test]
+    fn a_moved_source_inside_the_quoted_list_is_retargeted_too() {
+        // The sources the quoted unit cites are refs stored in the document,
+        // so a re-segmentation that moved one had to move it here as well —
+        // leaving it behind sent the citation to the old name.
+        let markup = mekor_with_sources(
+            "מקור",
+            Some("girsa:bavli/berakhot/2a:1"),
+            None,
+            None,
+            &[
+                "girsa:foo bar/1:1".to_string(),
+                "girsa:shulchan-arukh/orach-chayim/1:3".to_string(),
+            ],
+        );
+        let after = retargeted(&markup, |old| match old {
+            "girsa:foo bar/1:1" => Some("girsa:foo bar/1:2".into()),
+            "girsa:shulchan-arukh/orach-chayim/1:3" => {
+                Some("girsa:shulchan-arukh/orach-chayim/1:4".into())
+            }
+            _ => None,
+        });
+        let cited = cited_in(&after);
+        assert_eq!(cited.len(), 1, "{after}");
+        assert_eq!(cited[0].reference, "girsa:bavli/berakhot/2a:1");
+        assert_eq!(
+            cited[0].quoted,
+            [
+                "girsa:foo bar/1:2".to_string(),
+                "girsa:shulchan-arukh/orach-chayim/1:4".to_string()
+            ],
+            "{after}"
+        );
     }
 
     #[test]
