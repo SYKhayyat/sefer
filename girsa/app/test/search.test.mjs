@@ -34,6 +34,26 @@ export async function run() {
   const closeBody = closeAt >= 0 ? src.slice(closeAt, src.indexOf("\n  }", closeAt)) : "";
   ok("closing the search panel burns its ticket too", closeBody.includes("this.draws.take();"));
 
+  // --- changing where the search looks is a new search -----------------------
+  //
+  // A rung the reader clicked (the widening that the count under a zero offered)
+  // travels with the search as `this.rung`, and every other way of making a new
+  // question clears it. Changing the scope did not, so a widened search stayed
+  // widened under the new scope and the panel sent `findRung` silently.
+  const scopeAt = src.indexOf("this.scope.onChanged(() => {");
+  const scopeBody = scopeAt >= 0 ? src.slice(scopeAt, src.indexOf("});", scopeAt)) : "";
+  ok("the scope-change handler is where this guard looks", scopeBody.length > 0);
+  ok("changing the scope drops a rung applied to the old search", scopeBody.includes("this.rung = null;"));
+  // The facet rail's narrow and take-out buttons are the same kind of new
+  // question as a scope change: keeping the old rung asked the engine for a
+  // widening the reader had not clicked under the new facet.
+  const narrowAt = src.indexOf("narrow.addEventListener(\"click\"");
+  const narrowBody = narrowAt >= 0 ? src.slice(narrowAt, src.indexOf("const count =", narrowAt)) : "";
+  const outAt = src.indexOf("const out = glyph(\"−\"");
+  const outBody = outAt >= 0 ? src.slice(outAt, src.indexOf("out.classList.add", outAt)) : "";
+  ok("narrowing by a facet row drops the old rung", narrowBody.includes("this.rung = null;"));
+  ok("taking a facet row out drops the old rung too", outBody.includes("this.rung = null;"));
+
   // --- regular, semantic or hybrid (#19) ------------------------------------
   //
   // The search bar offers the three choices the engine answers, defaults to
@@ -60,6 +80,23 @@ export async function run() {
     src.includes('fill("searchFellBack"') && src.includes("found.fell_back"),
   );
   ok("a semantic-only answer says the words were not searched", src.includes('say("searchSemanticOnly")'));
+
+  // --- the lane is asked for the newest search, not the last one to finish --
+  //
+  // After the literal answer is drawn, `run` awaits the scope refresh and then
+  // asks the adjacent lane. A newer search can begin during that round trip;
+  // the older run then called `lane.show(oldTyped)` last, took the lane's
+  // newest ticket, and drew the old query's semantic rows under the new hits.
+  const runAt = src.indexOf("private async run(): Promise<void> {");
+  const runBody = runAt >= 0 ? src.slice(runAt, src.indexOf("  private drawChips(", runAt)) : "";
+  ok("the search run is where this guard looks", runBody.length > 0);
+  ok("every run carries a ticket, the clear included", /const mine = \+\+this\.runCount;/.test(runBody));
+  const afterScope = runBody.slice(runBody.indexOf("await this.scope.refresh();"));
+  ok(
+    "a run superseded during the scope refresh does not ask the lane",
+    /if \(mine !== this\.runCount\) return;/.test(afterScope) &&
+      afterScope.indexOf("if (mine !== this.runCount) return;") < afterScope.indexOf("this.lane.show("),
+  );
 
   // --- F1: a group's count is the sefer's hits in the whole result set --------
   //

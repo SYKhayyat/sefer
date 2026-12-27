@@ -51,7 +51,7 @@ function section(className: string, title?: string): HTMLElement {
   return out;
 }
 
-function row(label: string, value: string | null | undefined): HTMLElement | null {
+function row(label: string, value: string | null | undefined, ltr = false): HTMLElement | null {
   if (value === null || value === undefined || value === "") return null;
   const out = document.createElement("div");
   out.className = "book-field";
@@ -60,6 +60,9 @@ function row(label: string, value: string | null | undefined): HTMLElement | nul
   name.textContent = label;
   const said = document.createElement("span");
   said.className = "book-field-value";
+  // A bare `read / pages` pair has no strong character to settle its
+  // direction, so in a right-to-left field it is laid out backwards.
+  if (ltr) said.setAttribute("dir", "ltr");
   said.textContent = value;
   out.append(name, said);
   return out;
@@ -234,6 +237,7 @@ export class BookView {
         row(
           say("bookPagesRead"),
           reading ? `${reading.read} / ${reading.pages}` : `0 / ${book.pages}`,
+          true,
         ),
         row(say("bookPaged"), book.paged ? say("bookPagedYes") : say("bookPagedNo")),
         row(say("bookScanOf"), book.scan_of),

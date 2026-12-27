@@ -2,7 +2,7 @@
 // threshold and the order in which "close others" has to be sent to the shell.
 
 import { check, ok } from "./harness.mjs";
-import { closeOthersOrder, livePaneIds, overflowing, TAB_OVERFLOW } from "../.tmp-test/tabs.mjs";
+import { closeOthersOrder, draggedFrom, livePaneIds, overflowing, TAB_OVERFLOW } from "../.tmp-test/tabs.mjs";
 
 export async function run() {
   ok("the tab menu waits until the strip has outgrown a scan", overflowing(TAB_OVERFLOW + 1));
@@ -34,4 +34,18 @@ export async function run() {
   check("panes in every tab are live, not only the active tab's", [...livePaneIds(tabs)].sort((a, b) => a - b), [1, 2, 3]);
   check("a workspace with no tabs has no live panes", [...livePaneIds([])], []);
   check("a closed pane is not live", livePaneIds([{ panes: [{ id: 1 }] }]).has(2), false);
+
+  // --- a drop that is not a tab carries no tab index -------------------------
+  //
+  // `Number("")` is 0, so a selected word or a file dropped on the strip moved
+  // tab 0 to the drop target. Only a whole non-negative number names a tab.
+  check("the tab a drag started on is its index", draggedFrom("3"), 3);
+  check("zero is a real tab when it is said", draggedFrom("0"), 0);
+  check("surrounding space does not make an index", draggedFrom(" 2 "), 2);
+  check("an empty payload is not tab zero", draggedFrom(""), null);
+  check("nor is a missing payload", draggedFrom(undefined), null);
+  check("nor a null one", draggedFrom(null), null);
+  check("nor words", draggedFrom("hello"), null);
+  check("nor a fraction", draggedFrom("1.5"), null);
+  check("nor a negative index", draggedFrom("-1"), null);
 }

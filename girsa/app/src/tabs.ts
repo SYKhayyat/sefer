@@ -41,3 +41,19 @@ export function closeOthersOrder(count: number, active: number): number[] {
     .filter((index) => index !== active)
     .sort((a, b) => b - a);
 }
+
+/**
+ * Which tab a drag started on, or `null` when the drag carries no tab index.
+ *
+ * `Number("")` is `0`, so a drop from somewhere else — selected text, a file,
+ * a drag whose dataTransfer has no `text/plain` — read as *tab 0* and silently
+ * moved the first tab to the drop target. Only a non-empty whole number names
+ * a tab.
+ */
+export function draggedFrom(raw: string | null | undefined): number | null {
+  if (raw === null || raw === undefined) return null;
+  const text = raw.trim();
+  if (text === "") return null;
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}

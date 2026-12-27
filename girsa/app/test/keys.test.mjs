@@ -13,8 +13,10 @@
 // `Press::said` does. If the two ever drift, this says so — rather than a reader
 // discovering that Ctrl+Shift+C stopped sending.
 
+import { readFileSync } from "node:fs";
+
 import { check, ok, notOk } from "./harness.mjs";
-import { pressOf, said, whatKey } from "../.tmp-test/keys.mjs";
+import { bindingOf, pressOf, said, whatKey } from "../.tmp-test/keys.mjs";
 import { say } from "../.tmp-test/say.mjs";
 
 function press(key, mods = {}) {
@@ -131,6 +133,16 @@ export function run() {
   check("Ctrl++ is the larger-text key and not Ctrl+Shift+=", whatKey({ "Ctrl+=": "bigger" }, plus), "bigger");
   check("and it spells the way the table does", said(plus), "Ctrl+=");
   check("a plain key is left exactly as it came", pressOf(press("f", { ctrlKey: true })), press("f", { ctrlKey: true }));
+  // Rebinding captured the raw spelling of the press instead of the one the
+  // handler normalises to: a shortcut bound by pressing Ctrl++ was stored as
+  // `Ctrl+Shift++` and no press could ever match it again.
+  check(
+    "a shortcut captured from Ctrl++ is stored as Ctrl+=",
+    bindingOf(press("+", { ctrlKey: true, shiftKey: true })),
+    "Ctrl+=",
+  );
+  const settingsSource = readFileSync(new URL("../src/settingsview.ts", import.meta.url), "utf8");
+  ok("the settings capture spells a press the same way the handler does", settingsSource.includes("bindingOf(pressed)"));
 
   // Ctrl+Shift+L is the lane, and it is a fix: the lane button's tooltip said
   // Ctrl+L, which the links panel already had — so the tooltip named a key that
