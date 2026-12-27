@@ -73,23 +73,40 @@ fn best_of(store: &SegmentStore) -> (Duration, usize) {
 
 #[test]
 fn a_sweep_of_the_whole_sefer_doubles_when_the_sefer_does() {
-    // Quadratic would be 4×; the allowance is 3.2×, because a doubling is the
-    // claim and the measurement runs on a machine that is not only doing this.
-    // It was 3.0 and a loaded machine measured 3.0 once and failed the run —
-    // the gap between the claim and the defect is what the bound is for, not a
-    // race against scheduling noise.
-    const ALLOWED_DOUBLING: f64 = 3.2;
+    // Quadratic would be 16× for four times the sefer; linear is about 4×. The
+    // allowance is 8×, and the two sizes are measured interleaved so a busy
+    // machine stretches both ends rather than one. This was a 2× ratio with an
+    // allowance of 3.2 and it failed at 3.4 on a loaded Windows machine at an
+    // unchanged commit (issue #120): a bound that close to the claim cannot
+    // tell a scheduling hiccup from a regression. The 4× size asks a question
+    // whose two answers are far enough apart for the noise not to be one of
+    // them.
+    const ALLOWED_QUADRUPLE: f64 = 8.0;
 
-    let (small, read) = best_of(&sefer(4_000));
-    assert_eq!(read, 4_000, "the whole sefer was walked");
-    let (large, read) = best_of(&sefer(8_000));
-    assert_eq!(read, 8_000, "the whole sefer was walked");
+    let small = sefer(4_000);
+    let large = sefer(16_000);
+    let mut best_small: Option<(Duration, usize)> = None;
+    let mut best_large: Option<(Duration, usize)> = None;
+    for _ in 0..7 {
+        let (one, read_small) = best_of(&small);
+        assert_eq!(read_small, 4_000, "the whole sefer was walked");
+        let (four, read_large) = best_of(&large);
+        assert_eq!(read_large, 16_000, "the whole sefer was walked");
+        if best_small.is_none_or(|(had, _)| one < had) {
+            best_small = Some((one, read_small));
+        }
+        if best_large.is_none_or(|(had, _)| four < had) {
+            best_large = Some((four, read_large));
+        }
+    }
+    let (small, _) = best_small.expect("seven small runs happened");
+    let (large, _) = best_large.expect("seven large runs happened");
 
     let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
     assert!(
-        ratio < ALLOWED_DOUBLING,
-        "twice the sefer cost {ratio:.1}× the sweep ({small:?} → {large:?}); \
-         quadratic is 4× and the positional walk is unindexed again"
+        ratio < ALLOWED_QUADRUPLE,
+        "four times the sefer cost {ratio:.1}× the sweep ({small:?} → {large:?}); \
+         quadratic is 16× and the positional walk is unindexed again"
     );
 }
 
