@@ -244,6 +244,54 @@ export async function run() {
     }
   }
 
+  // ------------------------------- a server that is not there is not asked again
+  //
+  // The structure, tag and word questions carry the whole document and are asked
+  // on every keystroke, so an HTTP backend whose server answered 404 (a static
+  // host with no engine) used to encode and post the whole document for every
+  // one of them on every keystroke. After one failed request it waits before
+  // asking again. A server that is there is never in this state.
+  {
+    const realFetch = globalThis.fetch;
+    const realNow = Date.now;
+    let clock = 1_000_000;
+    Date.now = () => clock;
+    let posts = 0;
+    globalThis.fetch = async () => {
+      posts += 1;
+      return new Response("not found", { status: 404 });
+    };
+    try {
+      const b = new HttpBackend();
+      let refused = false;
+      try {
+        await b.structure("text", 0);
+      } catch {
+        refused = true;
+      }
+      ok("a 404 from the server is a failed request", refused);
+      check("the request was sent once", posts, 1);
+      let askedAgain = false;
+      try {
+        await b.structure("text", 0);
+      } catch {
+        askedAgain = true;
+      }
+      ok("and the next question fails too", askedAgain);
+      check("without being posted again inside the wait", posts, 1);
+      clock += 2000;
+      try {
+        await b.structure("text", 0);
+      } catch {
+        /* the 404 again */
+      }
+      check("after the wait it asks once more", posts, 2);
+    } finally {
+      globalThis.fetch = realFetch;
+      Date.now = realNow;
+    }
+  }
+
   // ---------------------------------------------------- the desktop build
   //
   // One command, and the service is an argument. Thirteen `#[tauri::command]`s

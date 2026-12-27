@@ -237,8 +237,23 @@ abstract class ServiceClient {
    */
   protected abstract call(service: ServiceName, input?: string, opts?: CallOpts): Promise<string>;
 
+  /**
+   * Whether the next request is worth encoding and sending at all.
+   *
+   * A backend that knows it cannot be reached answers here false, so `ask`
+   * throws before `JSON.stringify(req)`: the structure, tag and word questions
+   * carry the whole document (634 KB in the sefer fixture) and are asked on
+   * every keystroke, so encoding one for a server that is not there cost
+   * several milliseconds a keystroke and never got an answer. Only `HttpBackend`
+   * ever says false.
+   */
+  protected willAsk(): boolean {
+    return true;
+  }
+
   /** A service, its request, and its answer parsed. */
   protected async ask<T>(service: ServiceName, req?: unknown, opts?: CallOpts): Promise<T> {
+    if (!this.willAsk()) throw new Error(`${service} unreachable`);
     return JSON.parse(await this.call(service, req === undefined ? "" : JSON.stringify(req), opts)) as T;
   }
 
@@ -746,8 +761,29 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
   readonly background = false;
   readonly hasMachine = true;
   readonly isDesktop = false;
-  constructor(private base = "") {
+  /**
+   * Until this time (ms, `Date.now()`) the server is not asked again.
+   *
+   * Set when the engine cannot be reached — the request failed on the network,
+   * or the server answered 404, which is what a static host with no engine
+   * answers every service with. A static build's `createBackend` knock fails and
+   * hands over a backend already waiting, so nothing is posted to a server that
+   * is not there; a server that comes up is found again by the first request
+   * after the wait.
+   */
+  private downUntil = 0;
+  constructor(private base = "", wait = 0) {
     super();
+    if (wait > 0) this.downUntil = Date.now() + wait;
+  }
+
+  protected willAsk(): boolean {
+    return Date.now() >= this.downUntil;
+  }
+
+  /** The engine was not there: do not encode another document for a while. */
+  private down(): void {
+    this.downUntil = Date.now() + UNREACHABLE_WAIT_MS;
   }
 
   /**
@@ -786,17 +822,32 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
   }
 
   protected async call(service: ServiceName, input = "", opts: CallOpts = {}): Promise<string> {
-    const res = await this.fetchService(service, input, opts.signal);
+    let res: Response;
+    try {
+      res = await this.fetchService(service, input, opts.signal);
+    } catch (e) {
+      this.down();
+      throw e;
+    }
     // A refusal is an error here rather than a parsed empty answer, which is
     // what lets `inbox()` above swallow one deliberately and everything else
     // report it.
+    if (res.status === 404) this.down();
     if (!res.ok) throw new Error(`${service} ${res.status}`);
     return res.text();
   }
 
   async compile(body: string, cfg: DocConfig, assets = NO_ASSETS, opts: CompileOpts = {}): Promise<CompileResult> {
     return this.cache.compile(async (extra) => {
-      const res = await this.fetchService("compile", JSON.stringify({ body, ...cfg, ...extra }), opts.signal);
+      if (!this.willAsk()) throw new Error("compile unreachable");
+      let res: Response;
+      try {
+        res = await this.fetchService("compile", JSON.stringify({ body, ...cfg, ...extra }), opts.signal);
+      } catch (e) {
+        this.down();
+        throw e;
+      }
+      if (res.status === 404) this.down();
       if (!res.ok) throw new Error(`compile ${res.status}`);
       return res.json();
     }, assets);
@@ -1197,6 +1248,15 @@ export class TauriBackend extends SourcesClient implements Backend, Sources, Dic
  *   - server reachable → HTTP (fast, tiny download)
  *   - otherwise      → in-browser wasm engine (works with no server)
  */
+/**
+ * How long an HTTP backend that could not reach its server waits before trying
+ * again. A keystroke asks several whole-document questions (`structure`, `tags`,
+ * `words`, the two mirrors), so a failed request would otherwise be retried —
+ * one JSON encoding and one POST of the whole document each time — on every
+ * keystroke.
+ */
+const UNREACHABLE_WAIT_MS = 2000;
+
 export async function createBackend(): Promise<Backend & Partial<Sources>> {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     return new TauriBackend();
@@ -1209,5 +1269,7 @@ export async function createBackend(): Promise<Backend & Partial<Sources>> {
     /* silent: no server — fall through to wasm if this build includes it */
   }
   if (__WASM__) return new WasmBackend();
-  return new HttpBackend();
+  // The knock got no engine: this build has none (a static host), and asking
+  // again per keystroke only encodes the whole document for nobody.
+  return new HttpBackend("", UNREACHABLE_WAIT_MS);
 }
