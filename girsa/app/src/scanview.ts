@@ -26,6 +26,7 @@ import type {
   Anchor,
   PageSaid,
   PaneId,
+  PageSuspect,
   PageWords,
   ProofPage,
   Reading,
@@ -92,6 +93,10 @@ export class ScanView {
   private said: PageSaid | null = null;
   /** The words of the page on the screen, for drawing over it (W26). */
   private words: PageWords | null = null;
+  /** The OCR queue's candidates on the page on the screen (I2): where the
+   * engine may have read a word wrong, so the reader correcting by hand is
+   * told where to look rather than left to compare every box. */
+  private candidates: PageSuspect[] = [];
   /** What is marked: the normalized words a search asked for. */
   private marked: string[] = [];
   /** Set while the reader is correcting the engine's words, which makes every
@@ -474,19 +479,23 @@ export class ScanView {
     const forPage = this.page;
     // The header is asked for in parallel: it is one small call, and a reader
     // turning pages should not wait for the render to find out where they are.
-    const [said, words, yours, proof] = await Promise.all([
+    const [said, words, yours, proof, candidates] = await Promise.all([
       api.scanAt(this.slug, forPage),
       api.scanWords(this.slug, forPage).catch(() => null),
       // Your own layer, which a browser build does not have — an empty list
       // rather than a failure, the answer every other own-layer call gives.
       api.scanMarks(this.slug, forPage).catch((): ScanMark[] => []),
       api.proofPage(this.slug, forPage).catch(() => null),
+      // The queue's verdict on this page, for the boxes it doubts. A page
+      // nobody has queued is not a failure either.
+      api.pageSuspects(this.slug, forPage).catch((): PageSuspect[] => []),
       mine,
     ]);
     if (forPage !== this.page) return;
     this.said = said;
     this.words = words;
     this.yours = yours;
+    this.candidates = candidates;
     this.showProof(proof, forPage);
     this.paint();
     this.drawMarks();
@@ -639,6 +648,12 @@ export class ScanView {
     // name is the thing they cannot do. Otherwise only what a search asked for.
     const wanted = this.correcting || this.marking ? null : new Set(this.marked);
     if (wanted && wanted.size === 0) return;
+    // What the OCR queue has already said about this page, by the word's own
+    // index in the reading. Decided rows are the reader's answer, not doubt.
+    const queued = new Map<number, PageSuspect>();
+    for (const suspect of this.candidates) {
+      if (suspect.word !== null && suspect.decided === null) queued.set(suspect.word, suspect);
+    }
     // A region being corrected narrows the clickable boxes to the words the
     // rectangle touches: the rest of the page is not what the reader selected.
     const inRegion =
@@ -664,6 +679,13 @@ export class ScanView {
         // reader hunting the wrong one is better served by being told where the
         // machine was least sure than by being left to compare all of them.
         if (word.confidence < DOUBTFUL) box.classList.add("is-doubtful");
+        // And where the queue has a candidate: the word, and what the
+        // correction box would open with.
+        const suspect = queued.get(index);
+        if (suspect) {
+          box.classList.add("is-suspect");
+          if (suspect.suggestion) box.title = `${word.text} → ${suspect.suggestion}`;
+        }
         if (this.marking) {
           box.classList.toggle("is-picked", this.from === index);
           box.addEventListener("click", () => void this.pick(index));
