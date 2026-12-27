@@ -172,6 +172,7 @@ supersede an earlier one without rewriting it.
 | 2026-12-22 | [typst-sticky-restore-leaves-notes](2026-12-22-typst-sticky-restore-leaves-notes.md) |
 | 2026-12-22 | [typst-relayout-keeps-placed-footnote](2026-12-22-typst-relayout-keeps-placed-footnote.md) |
 | 2026-12-22 | [typing-path-measurement](2026-12-22-typing-path-measurement.md) |
+| 2026-12-27 | [the-keystroke-budget](2026-12-27-the-keystroke-budget.md) |
 
 The index is intentionally only a map: the linked file is the durable reasoning.
 The two whole-repository reports that had been retained as tool output are
