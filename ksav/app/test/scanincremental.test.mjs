@@ -235,6 +235,12 @@ export async function run() {
     ok("a letter typed in top-level prose carries the scan", carried);
     const now = spans.cachedScan(edited);
     ok("and the carried scan is installed for the new text", !!now);
+    ok(
+      "and its moved tail is left as pieces until a reader asks for every node",
+      !!Object.getOwnPropertyDescriptor(now, "nodes")?.get,
+    );
+    const spot = spans.nodesBetween(now, mid + 1, mid + 2);
+    ok("only a wanted stretch is materialized", spot.length === 0 || spot[0].from >= mid + 1);
     check("and it is the fresh scan", firstDifference(plain(now), plain(spans.scanFromScratch(edited))), null);
     ok("the prefix nodes are the same objects", now.nodes[0] === was.nodes[0]);
     ok(

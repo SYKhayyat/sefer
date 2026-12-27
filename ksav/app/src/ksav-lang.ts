@@ -35,7 +35,9 @@ import {
   type Scan,
   docTextOf,
   editBetween,
+  forEachScanNode,
   nodesAcross,
+  nodesBetween,
   ownCopy,
   rangesAcross,
   scanDoc,
@@ -1190,9 +1192,7 @@ function carriedNumbering(doc: Scan, text: string, was: Numbering, edit: { head:
     // Appended below, after the stretch's own notes.
     keptTail.set(family, old.slice(hi));
   }
-  for (const s of doc.nodes) {
-    if (s.from < head) continue;
-    if (s.from >= tail) break;
+  for (const s of nodesBetween(doc, head, tail)) {
     const kind = noteKindOf(doc, text, s);
     if (!kind) continue;
     let list = starts.get(kind.family);
@@ -1825,8 +1825,7 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
   const { head, delta } = edit;
   const oldTail = edit.tail;
   const tail = oldTail + delta;
-  const gone = was.scan.nodes;
-  for (let i = firstAtLeast(gone, head, fromOf); i < gone.length && gone[i].from < oldTail; i++) if (isDeferred(gone[i])) return null;
+  for (const n of nodesBetween(was.scan, head, oldTail)) if (isDeferred(n)) return null;
 
   const narrowed = narrowedTo(state);
   const shown = shownIn(narrowed);
@@ -1849,7 +1848,7 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
   const stretch = {
     from: head,
     to: tail,
-    nodes: doc.nodes.slice(firstAtLeast(doc.nodes, head, fromOf), firstAtLeast(doc.nodes, tail, fromOf)),
+    nodes: nodesBetween(doc, head, tail),
     comments: doc.comments.slice(firstAtLeast(doc.comments, head, fromOf), firstAtLeast(doc.comments, tail, fromOf)),
   };
   const drawn = drawStretch(state, doc, stretch, {
@@ -1978,16 +1977,17 @@ function lineHeads(s: Scan): LineHead[] {
   const hit = LINE_HEADS.get(s);
   if (hit) return hit;
   const out: LineHead[] = [];
-  for (const n of s.nodes) {
-    if (n.role !== "heading") continue;
-    const lineFrom = s.text.lastIndexOf("\n", n.from - 1) + 1;
-    if (s.text.slice(lineFrom, n.from).trim() !== "") continue;
+  forEachScanNode(s, (n, shift) => {
+    if (n.role !== "heading") return;
+    const from = n.from + shift;
+    const lineFrom = s.text.lastIndexOf("\n", from - 1) + 1;
+    if (s.text.slice(lineFrom, from).trim() !== "") return;
     // One section per line: a second heading on the same line is not a section
     // opener, which is what the old scan-from-zero also concluded by returning
     // the first match.
-    if (out.length && out[out.length - 1].lineFrom === lineFrom) continue;
-    out.push({ from: n.from, lineFrom, level: n.level ?? 1 });
-  }
+    if (out.length && out[out.length - 1].lineFrom === lineFrom) return;
+    out.push({ from, lineFrom, level: n.level ?? 1 });
+  });
   LINE_HEADS.set(s, out);
   return out;
 }
@@ -2078,17 +2078,7 @@ export const ksavFold = foldService.of((state, lineStart) => {
   // halving. Walking to it from the top of the list cost every node above the
   // line, for every line on screen, on every edit — and for every list in the
   // document when they are folded by depth.
-  const nodes = s.nodes;
-  let lo = 0;
-  let hi = nodes.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (nodes[mid].from < line.from) lo = mid + 1;
-    else hi = mid;
-  }
-  for (let i = lo; i < nodes.length; i++) {
-    const n = nodes[i];
-    if (n.from > line.to) break;
+  for (const n of nodesBetween(s, line.from, line.to + 1)) {
     // The argument list first, then the body: `#רשימה(` folds its items and
     // `#הערה[` folds its prose, and a call with both folds whichever opens first.
     const opens = [n.args, ...n.bodies].filter(Boolean) as Group[];
@@ -2109,9 +2099,8 @@ function foldLabelText(state: EditorState, range: { from: number; to: number }):
     const named = text.match(/\/\/\{\s*(.*)$/); // //{ label
     if (named) return named[1].trim() || "…";
     const s = scanDoc(state.doc);
-    const head = s.nodes.find(
-      (n) => n.role === "heading" && n.from >= line.from && n.from <= line.to,
-    );
+    const onLine = nodesBetween(s, line.from, line.to + 1);
+    const head = onLine.find((n) => n.role === "heading");
     // A section fold starts at the end of the heading line, so the title is
     // still on screen right beside the chip; repeating it there says the same
     // words twice on one line.
@@ -2120,7 +2109,7 @@ function foldLabelText(state: EditorState, range: { from: number; to: number }):
     if (star) return (star[1].replace(/\*\/.*$/, "").trim() || "הערה") + " …";
     // The first call on the line, from the scan rather than a regex over `#`:
     // a `#` in a comment or a string is not a command (#304).
-    const cmd = s.nodes.find((n) => n.from >= line.from && n.from <= line.to);
+    const cmd = onLine[0];
     if (cmd) return cmd.name + " …";
     return "…";
   })();

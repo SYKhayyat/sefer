@@ -1270,6 +1270,275 @@ export function applyScanEdit(old: Scan, answer: ScanChanged, newText: string, r
   return fresh;
 }
 
+/** One run of source nodes, moved by a constant offset, in a spliced scan. */
+interface NodePiece {
+  readonly src: readonly Node[];
+  /** The half-open range of `src` this piece covers. */
+  lo: number;
+  hi: number;
+  /** Added to every position inside the source nodes. */
+  readonly offset: number;
+}
+
+/** Scans whose node list is still a list of pieces rather than one array. */
+const NODE_PIECES = new WeakMap<Scan, NodePiece[]>();
+/** Moved copies already made for a partial reader of one scan. */
+const NODE_CACHE = new WeakMap<Scan, Map<Node, Node>>();
+
+/** The pieces of a scan, or one whole piece for a scan still in one array. */
+function basePieces(scan: Scan): NodePiece[] {
+  const held = NODE_PIECES.get(scan);
+  return held ?? [{ src: scan.nodes, lo: 0, hi: scan.nodes.length, offset: 0 }];
+}
+
+function pushPiece(out: NodePiece[], piece: NodePiece): void {
+  if (piece.hi <= piece.lo) return;
+  const last = out[out.length - 1];
+  if (last && last.src === piece.src && last.offset === piece.offset && last.hi === piece.lo) {
+    last.hi = piece.hi;
+    return;
+  }
+  out.push({ src: piece.src, lo: piece.lo, hi: piece.hi, offset: piece.offset });
+}
+
+/** Where in a piece's source the first node at or after `at` (new coordinates) lies. */
+function pieceBound(piece: NodePiece, at: number): number {
+  let lo = piece.lo;
+  let hi = piece.hi;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (piece.src[mid].from + piece.offset < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** The node pieces after replacing `[head, tail)` and moving the tail by `shift`. */
+function spliceNodePieces(old: NodePiece[], head: number, tail: number, shift: number, mid: Node[]): NodePiece[] {
+  const out: NodePiece[] = [];
+  for (const piece of old) {
+    const cut = pieceBound(piece, head);
+    if (cut > piece.lo) pushPiece(out, { src: piece.src, lo: piece.lo, hi: cut, offset: piece.offset });
+  }
+  if (mid.length) pushPiece(out, { src: mid, lo: 0, hi: mid.length, offset: 0 });
+  for (const piece of old) {
+    const cut = pieceBound(piece, tail);
+    if (piece.hi > cut) pushPiece(out, { src: piece.src, lo: cut, hi: piece.hi, offset: piece.offset + shift });
+  }
+  return out;
+}
+
+/** The moved forest, materialized in one pass and linked as `contain` would. */
+function materializeNodes(pieces: NodePiece[]): { nodes: Node[]; roots: Node[] } {
+  const nodes: Node[] = [];
+  const bySource = new Map<Node, Node>();
+  for (const piece of pieces) {
+    for (let i = piece.lo; i < piece.hi; i++) {
+      const src = piece.src[i];
+      const node = piece.offset === 0 ? src : moveNode(src, piece.offset);
+      bySource.set(src, node);
+      nodes.push(node);
+    }
+  }
+  for (const piece of pieces) {
+    if (piece.offset === 0) continue;
+    for (let i = piece.lo; i < piece.hi; i++) {
+      const src = piece.src[i];
+      const node = bySource.get(src)!;
+      node.parent = src.parent ? bySource.get(src.parent) ?? null : null;
+      node.depth = src.depth;
+      node.children = [];
+      for (const child of src.children) {
+        const moved = bySource.get(child);
+        if (moved) node.children.push(moved);
+      }
+      if (src.cells !== undefined) {
+        node.cells = [];
+        for (const cell of src.cells) {
+          const moved = bySource.get(cell);
+          if (moved) node.cells.push(moved);
+        }
+      }
+    }
+  }
+  const roots = nodes.filter((n) => n.parent === null);
+  return { nodes, roots };
+}
+
+/** Install a spliced node list lazily: `nodes` and `roots` materialize on first read. */
+function holdNodePieces(scan: Scan, pieces: NodePiece[]): void {
+  NODE_PIECES.set(scan, pieces);
+  let ready = false;
+  const build = (): void => {
+    if (ready) return;
+    ready = true;
+    const whole = materializeNodes(pieces);
+    Object.defineProperty(scan, "nodes", { configurable: true, enumerable: true, writable: true, value: whole.nodes });
+    Object.defineProperty(scan, "roots", { configurable: true, enumerable: true, writable: true, value: whole.roots });
+  };
+  Object.defineProperty(scan, "nodes", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      build();
+      return scan.nodes;
+    },
+  });
+  Object.defineProperty(scan, "roots", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      build();
+      return scan.roots;
+    },
+  });
+}
+
+/** The piece a source node came from, or null. */
+function sourcePiece(pieces: NodePiece[], node: Node): NodePiece | null {
+  for (const piece of pieces) {
+    if (piece.hi <= piece.lo) continue;
+    const first = piece.src[piece.lo];
+    const last = piece.src[piece.hi - 1];
+    if (node.from < first.from || node.from > last.from) continue;
+    let lo = piece.lo;
+    let hi = piece.hi;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (piece.src[mid].from < node.from) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = Math.max(piece.lo, lo - 2); i < Math.min(piece.hi, lo + 3); i++) {
+      if (piece.src[i] === node) return piece;
+    }
+  }
+  return null;
+}
+
+/** One source node in the new coordinates, copied only when its piece moved. */
+function nodeFromPiece(scan: Scan, pieces: NodePiece[], src: Node, cache: Map<Node, Node>): Node {
+  const hit = cache.get(src);
+  if (hit) return hit;
+  const piece = sourcePiece(pieces, src);
+  if (!piece || piece.offset === 0) {
+    cache.set(src, src);
+    return src;
+  }
+  const node = moveNode(src, piece.offset);
+  cache.set(src, node);
+  node.parent = src.parent ? nodeFromPiece(scan, pieces, src.parent, cache) : null;
+  node.depth = src.depth;
+  let children: Node[] | null = null;
+  Object.defineProperty(node, "children", {
+    configurable: true,
+    enumerable: true,
+    get() {
+      if (!children) children = src.children.map((child) => nodeFromPiece(scan, pieces, child, cache));
+      return children;
+    },
+    set(value: Node[]) {
+      children = value;
+    },
+  });
+  if (src.cells !== undefined) {
+    let cells: Node[] | null = null;
+    Object.defineProperty(node, "cells", {
+      configurable: true,
+      enumerable: true,
+      get() {
+        if (!cells) cells = src.cells!.map((cell) => nodeFromPiece(scan, pieces, cell, cache));
+        return cells;
+      },
+      set(value: Node[]) {
+        cells = value;
+      },
+    });
+  }
+  return node;
+}
+
+function nodeCache(scan: Scan): Map<Node, Node> {
+  let cache = NODE_CACHE.get(scan);
+  if (!cache) {
+    cache = new Map();
+    NODE_CACHE.set(scan, cache);
+  }
+  return cache;
+}
+
+interface PiecePosition {
+  piece: number;
+  index: number;
+}
+
+/** Position of the first node at or after `at`, in document order. */
+function firstNodeAtOrAfter(pieces: NodePiece[], at: number): PiecePosition {
+  let lo = 0;
+  let hi = pieces.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const piece = pieces[mid];
+    const last = piece.src[piece.hi - 1].from + piece.offset;
+    if (last < at) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo >= pieces.length) return { piece: pieces.length, index: 0 };
+  const piece = pieces[lo];
+  return { piece: lo, index: pieceBound(piece, at) };
+}
+
+/** The node before a position, across pieces, or null. */
+function nodeBefore(pieces: NodePiece[], at: PiecePosition): PiecePosition | null {
+  if (at.piece >= pieces.length) {
+    for (let p = pieces.length - 1; p >= 0; p--) {
+      if (pieces[p].hi > pieces[p].lo) return { piece: p, index: pieces[p].hi - 1 };
+    }
+    return null;
+  }
+  if (at.index > pieces[at.piece].lo) return { piece: at.piece, index: at.index - 1 };
+  for (let p = at.piece - 1; p >= 0; p--) {
+    if (pieces[p].hi > pieces[p].lo) return { piece: p, index: pieces[p].hi - 1 };
+  }
+  return null;
+}
+
+/** The nodes whose calls begin in `[from, to)`, in document order. */
+export function nodesBetween(scan: Scan, from: number, to: number): Node[] {
+  const pieces = NODE_PIECES.get(scan);
+  if (!pieces) {
+    return scan.nodes.slice(lowerBound(scan.nodes, from, (n) => n.from), lowerBound(scan.nodes, to, (n) => n.from));
+  }
+  const cache = nodeCache(scan);
+  const out: Node[] = [];
+  const start = firstNodeAtOrAfter(pieces, from);
+  let pi = start.piece;
+  let index = start.index;
+  while (pi < pieces.length) {
+    const piece = pieces[pi];
+    while (index < piece.hi) {
+      const src = piece.src[index];
+      if (src.from + piece.offset >= to) return out;
+      out.push(nodeFromPiece(scan, pieces, src, cache));
+      index++;
+    }
+    pi++;
+    index = pi < pieces.length ? pieces[pi].lo : 0;
+  }
+  return out;
+}
+
+/** Visit every node of a scan with the offset its piece carries. */
+export function forEachScanNode(scan: Scan, visit: (node: Node, shift: number) => void): void {
+  const pieces = NODE_PIECES.get(scan);
+  if (!pieces) {
+    for (const node of scan.nodes) visit(node, 0);
+    return;
+  }
+  for (const piece of pieces) {
+    for (let i = piece.lo; i < piece.hi; i++) visit(piece.src[i], piece.offset);
+  }
+}
+
 function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | null {
   const oldWire = wireOf(old);
   if (!oldWire || answer.version !== 1 || answer.text_length !== newText.length) return null;
@@ -1290,28 +1559,21 @@ function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | nul
 
   // Nodes: none crosses a window boundary the engine called safe, so the three
   // runs are three forests and the window's heads are the only new nodes.
-  const nodes: Node[] = old.nodes.slice(0, lowerBound(old.nodes, head, (n) => n.from));
-  const roots: Node[] = old.roots.slice(0, lowerBound(old.roots, head, (n) => n.from));
+  //
+  // The tail is kept as pieces with a shared offset, not copied node by node:
+  // a prose keystroke in the middle of the sefer shifts about 7,700 calls, and
+  // allocating a moved copy of every one of them (plus its body groups and
+  // child list) was the largest cost left in the carry. A reader that only
+  // needs a window (the drawing's stretch, the fold gutter, syntax colouring,
+  // bidi) gets the few nodes it asks for; a reader that asks for `scan.nodes`
+  // still gets the whole moved forest, materialized once.
   const mid = win.heads.map((h) => buildNode(newText, h.from + head, h.nameFrom + head, h.nameTo + head, h.hash, h.ctx, winCloses));
-  contain(mid, roots);
+  contain(mid, []);
   tableParts(newText, mid);
-  for (const n of mid) nodes.push(n);
-  const from = lowerBound(old.nodes, tail, (n) => n.from);
-  if (shift === 0) {
-    for (let i = from; i < old.nodes.length; i++) nodes.push(old.nodes[i]);
-    for (let i = lowerBound(old.roots, tail, (n) => n.from); i < old.roots.length; i++) roots.push(old.roots[i]);
-  } else {
-    const moved: Node[] = [];
-    for (let i = from; i < old.nodes.length; i++) moved.push(moveNode(old.nodes[i], shift));
-    contain(moved, roots);
-    for (const n of moved) {
-      if (n.cells) n.cells = n.children.filter((c) => c.role === "cell");
-      nodes.push(n);
-    }
-  }
+  const pieces = spliceNodePieces(basePieces(old), head, tail, shift, mid);
   const fresh: Scan = {
-    nodes,
-    roots,
+    nodes: [],
+    roots: [],
     comments: [],
     recoveryComments: [],
     delims: [],
@@ -1347,6 +1609,7 @@ function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | nul
     return built;
   });
   lazyField("frames", () => listOf(framesSrc(w)));
+  holdNodePieces(fresh, pieces);
   demandByStart(fresh);
   WIRE_OF.set(fresh, newWire);
   let mark = MARK_OF.get(old);
@@ -1367,7 +1630,7 @@ const WORD_CHAR = /[\p{L}\p{M}\p{N}_-]/u;
 const MARKUP_CHAR = /[#`\\/"'()[\]{}:*_@<>=~$|]/;
 
 /** Whether a fact of `wire`, or a call, touches the stretch an edit changes. */
-function editTouchesMarkup(wire: ScanWire, nodes: readonly Node[], a: number, b: number): boolean {
+function editTouchesMarkup(wire: ScanWire, scan: Scan, a: number, b: number): boolean {
   // A fact touches the edit when it starts before the edit's end and ends after
   // its start; an insertion (`a === b`) touches only a fact that strictly
   // contains the point. Both are one question of a list's index: the largest
@@ -1383,7 +1646,7 @@ function editTouchesMarkup(wire: ScanWire, nodes: readonly Node[], a: number, b:
   if (overlaps(closesSrc(wire))) return true;
   if (overlaps(headsSrc(wire))) return true;
   const touches = (s: number, e: number): boolean => (a === b ? s < a && e > a : s < b && e > a);
-  for (const n of nodes) if (touches(n.from, n.to)) return true;
+  for (const n of nodesAcross(scan, a, b)) if (touches(n.from, n.to)) return true;
   // Only a replacement or deletion looks inside the delimiter list: a point,
   // counted on either side of the stretch the edit replaces.
   if (a !== b) {
@@ -1417,7 +1680,7 @@ export function carryScan(before: string, edits: readonly ScanChange[], after: s
     while (hi < current.length && WORD_CHAR.test(current[hi] ?? "")) hi++;
     if (current[lo - 1] === "#" || "[(.".includes(current[hi] ?? " ")) return false;
     const wire = wireOf(scan);
-    if (!wire || editTouchesMarkup(wire, scan.nodes, a, b)) return false;
+    if (!wire || editTouchesMarkup(wire, scan, a, b)) return false;
     const next = i === edits.length - 1 ? after : current.slice(0, a) + insert + current.slice(b);
     if (i === edits.length - 1 && next.length !== current.length - (b - a) + insert.length) return false;
     const delta = insert.length - (b - a);
@@ -3045,6 +3308,35 @@ export function ctxAt(scan: Scan, pos: number): Ctx {
  * where the screen begins still counts as on it.
  */
 export function nodesAcross(scan: Scan, from: number, to: number): Node[] {
+  const pieces = NODE_PIECES.get(scan);
+  if (pieces) {
+    const cache = nodeCache(scan);
+    const at = (pos: PiecePosition): Node => {
+      const piece = pieces[pos.piece];
+      return nodeFromPiece(scan, pieces, piece.src[pos.index], cache);
+    };
+    const start = firstNodeAtOrAfter(pieces, from);
+    const out: Node[] = [];
+    const prev = nodeBefore(pieces, start);
+    for (let n: Node | null = prev ? at(prev) : null; n; n = n.parent) {
+      if (n.to >= from) out.push(n);
+    }
+    out.reverse();
+    let pi = start.piece;
+    let index = start.index;
+    while (pi < pieces.length) {
+      const piece = pieces[pi];
+      while (index < piece.hi) {
+        const src = piece.src[index];
+        if (src.from + piece.offset > to) return out;
+        out.push(nodeFromPiece(scan, pieces, src, cache));
+        index++;
+      }
+      pi++;
+      index = pi < pieces.length ? pieces[pi].lo : 0;
+    }
+    return out;
+  }
   const nodes = scan.nodes;
   // The first call that begins at or after `from`.
   let lo = 0;
