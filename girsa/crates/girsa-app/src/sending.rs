@@ -563,7 +563,10 @@ pub fn send(
             last,
             first,
             selection.to_char.unwrap_or(0),
-            Some(selection.from_char),
+            // A selection that began at the start of its first line covers
+            // that whole line; after reversal it is the last line, so its
+            // end is the end of the line, not character zero.
+            (selection.from_char > 0).then_some(selection.from_char),
         )
     };
     // A drag that went backwards **inside one line** has both ends in the same
@@ -725,6 +728,9 @@ pub fn quote(
     let mut from_char = range.map_or(0, |range| range.from);
     let mut to_char = range.and_then(|range| range.to);
     let mut trouble: Option<String> = None;
+    // A span whose middle changed under a correction: anchoring the first and
+    // last words is not enough to say the stored quote is still there.
+    let mut expected_words: Option<&str> = None;
 
     // A range is where the words were when the quote was made, and the text
     // may have moved under it since — a correction above it, a corpus update.
@@ -780,6 +786,7 @@ pub fn quote(
                     Some((start, end)) => {
                         from_char = start;
                         to_char = end;
+                        expected_words = Some(words);
                     }
                     None => {
                         from_char = 0;
@@ -799,8 +806,8 @@ pub fn quote(
     let mut sent = send(
         sefer,
         &Selection {
-            from,
-            to,
+            from: from.clone(),
+            to: to.clone(),
             from_char,
             to_char,
         },
@@ -809,6 +816,30 @@ pub fn quote(
         shemos,
         None,
     )?;
+    if let Some(words) = expected_words {
+        if sent.packet.text != words {
+            // The ends still hold their words, but something between them is
+            // no longer what the citation quoted. Do not hand back a plausible
+            // slice of somebody else's text: regenerate the whole place and
+            // say why.
+            from_char = 0;
+            to_char = None;
+            sent = send(
+                sefer,
+                &Selection {
+                    from,
+                    to,
+                    from_char,
+                    to_char,
+                },
+                style,
+                pointing,
+                shemos,
+                None,
+            )?;
+            trouble = Some(WORDS_LOST.to_string());
+        }
+    }
     sent.trouble = trouble;
     Ok(sent)
 }
@@ -1318,6 +1349,25 @@ mod tests {
         assert_eq!(
             sent(&backwards, Pointing::Plain).packet.reference,
             "girsa:shulchan-arukh/orach-chayim/1:1-1:3"
+        );
+    }
+
+    #[test]
+    fn a_whole_lines_selection_dragged_upwards_keeps_every_word() {
+        // The ends were swapped, but `from_char == 0` means the start of the
+        // line and must become *the end* once that line is the last one —
+        // `Some(0)` made it empty and dropped the whole first se'if.
+        let backwards = Selection::run(id(3), id(1));
+        let sent = sent(&backwards, Pointing::Plain);
+        assert!(
+            sent.packet.text.contains("יתגבר כארי"),
+            "the first se'if was dropped: {:?}",
+            sent.packet.text
+        );
+        assert!(
+            sent.packet.text.contains("המשכים"),
+            "the last se'if was dropped: {:?}",
+            sent.packet.text
         );
     }
 

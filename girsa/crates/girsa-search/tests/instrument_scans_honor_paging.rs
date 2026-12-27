@@ -116,5 +116,15 @@ fn a_notarikon_scan_pages_like_any_other_search() {
         "a facet row counts the whole result set, not the page: {:?}",
         results.facets.sefer
     );
+    let row = results
+        .facets
+        .sefer
+        .iter()
+        .find(|row| row.key == "bavli/berakhot")
+        .expect("the sefer's facet row");
+    assert_eq!(
+        row.count, 2,
+        "the facet counts the whole scan, not just the page on screen"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

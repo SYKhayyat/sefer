@@ -696,9 +696,9 @@ fn cites(shelf: &Shelf, rest: &[String]) -> Result<(), String> {
 }
 
 /// Who is writing. Free text — this is a personal layer, not a registry.
+///
+/// The one implementation is `girsa_personal::who`, so the terminal and the
+/// window cannot disagree — nor treat an empty `GIRSA_WHO` as a name.
 fn whoami() -> String {
-    std::env::var("GIRSA_WHO")
-        .or_else(|_| std::env::var("USERNAME"))
-        .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "me".to_string())
+    girsa_personal::who()
 }
