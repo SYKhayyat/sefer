@@ -257,7 +257,23 @@ export class NotesListView {
     if (!sel.empty) return false;
     if (dir > 0 && sel.head < v.state.doc.length) return false;
     if (dir < 0 && sel.head > 0) return false;
-    return this.list.cross(rowId, dir);
+    const at = this.list.rows.findIndex((r) => r.id === rowId);
+    const to = at + dir;
+    if (!this.list.cross(rowId, dir)) return false;
+    // The row the arrows crossed into may be just outside the window; its
+    // editor is live now, so bring it on screen as well as into focus.
+    this.revealRow(to);
+    return true;
+  }
+
+  private revealRow(index: number): void {
+    if (index < 0 || index >= this.list.rows.length) return;
+    const top = this.pieceTop(index);
+    const bottom = top + (this.list.heights[index] ?? 48);
+    const view = this.scrollDOM;
+    if (top < view.scrollTop) view.scrollTop = top;
+    else if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
+    this.follow();
   }
 
   // ----------------------------------------------------- primary <-> rows
