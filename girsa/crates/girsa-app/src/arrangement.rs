@@ -191,9 +191,7 @@ impl Arrangement {
         let body = match std::fs::read(path) {
             Ok(body) => body,
             // No file yet is a first run, and saying so would be noise.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return (Self::default(), None)
-            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
             // A file that exists and will not be read is the same class as
             // one that will not parse: reporting nothing would let the next
             // save overwrite it with the shipped arrangement.
@@ -356,7 +354,10 @@ mod tests {
         std::fs::write(&path, "second damage").unwrap();
         let (_, second) = Arrangement::load(&path);
         assert!(second.is_some());
-        assert!(!path.exists(), "the second damaged file is out of the next save's way");
+        assert!(
+            !path.exists(),
+            "the second damaged file is out of the next save's way"
+        );
         assert_eq!(
             std::fs::read_to_string(path.with_extension("json.unreadable")).unwrap(),
             "first damage",
