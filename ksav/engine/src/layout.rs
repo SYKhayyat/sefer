@@ -36,8 +36,8 @@ use crate::lang::commands::{
     bundled_italic_families, calls_with_name, families_with_italic, first_italic,
 };
 use crate::lang::prelude::{
-    assemble_source, grow_inline_reserve, inline_reserve_cm_sheet, main_source, package_resolvers,
-    prelude_file_source, PreludePackage,
+    assemble_source, grow_inline_reserve, inline_reserve_cm_sheet, main_source, prelude_file_source,
+    PreludePackage,
 };
 // Native only, with the package roots it reads: the browser build has no disk.
 #[cfg(not(target_arch = "wasm32"))]
