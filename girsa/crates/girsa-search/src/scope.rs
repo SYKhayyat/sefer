@@ -433,9 +433,17 @@ impl Scope {
         scope.drop_key(asked, &key);
         let picked = scope.any_picked(asked);
         Some(match (on, was_in, was_out, picked) {
-            (true, _, true, false) => scope,
+            // A tick is always *only these seforim*: the box is a state, and
+            // ticking a folder that had been ruled out with nothing else
+            // picked has to narrow to it rather than put the whole shelf back.
             (true, ..) => scope.only_by(asked, &key, slugs, title),
+            // Unticking a ticked folder takes back the step it put in and no
+            // other.
             (false, true, ..) => scope,
+            // Unticking a folder that was only ruled out, with nothing else
+            // picked, brings the whole shelf back in.
+            (false, _, true, false) => scope,
+            // And with other seforim picked it rules this folder out.
             (false, ..) => scope.without_by(asked, &key, slugs, title),
         })
     }
@@ -770,6 +778,53 @@ mod tests {
         assert!(Scope::everything()
             .with_folder(&stale, "לא קיים", true, |_| false)
             .is_none());
+    }
+
+    #[test]
+    fn a_folder_tick_always_narrows_and_unticking_a_ruled_out_folder_restores_the_shelf() {
+        let folder = folder_of("לימוד"); // names a and b
+        let on_shelf = |slug: &str| matches!(slug, "a" | "b" | "c");
+
+        // Ticking a folder that had been ruled out narrows to it rather than
+        // restoring the whole shelf.
+        let ruled_out = Scope::everything().without_by(
+            Asked::Which,
+            &folder_key("thursday"),
+            ["a".to_string(), "b".to_string()],
+            "לימוד",
+        );
+        let reticked = ruled_out
+            .clone()
+            .with_folder(&folder, "לימוד", true, on_shelf)
+            .expect("a ruled-out folder can be ticked");
+        assert_eq!(
+            reticked.works().into_iter().collect::<Vec<_>>(),
+            ["a", "b"],
+            "a tick means only these seforim"
+        );
+
+        // Unticking a folder that was only ruled out, with nothing else
+        // picked, brings the whole shelf back in.
+        let back = ruled_out
+            .with_folder(&folder, "לימוד", false, on_shelf)
+            .expect("the folder is there to untick");
+        assert!(back.is_everything(), "the whole shelf is back");
+
+        // Unticking a ticked folder takes back only the step it put in, and a
+        // tick beside another sefer is an *or* with it.
+        let with_other =
+            Scope::everything().only(["a".to_string(), "b".to_string(), "c".to_string()], "תלמוד");
+        let ticked = with_other
+            .with_folder(&folder, "לימוד", true, on_shelf)
+            .expect("the folder is ticked");
+        let unticked = ticked
+            .with_folder(&folder, "לימוד", false, on_shelf)
+            .expect("the folder can be unticked");
+        assert_eq!(
+            unticked.works().into_iter().collect::<Vec<_>>(),
+            ["a", "b", "c"],
+            "the other pick stays and nothing else is added"
+        );
     }
 
     #[test]
