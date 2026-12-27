@@ -149,14 +149,33 @@ export function noteDepthAt(doc: string, pos: number): number {
   // inside it. It is the depth the caret stands in, not a claim about the list.
   if (!indexDescribes(doc)) {
     const sc = scanSpans(doc);
-    let depth = 0;
-    for (const n of sc.nodes) {
-      if (!n.hash) continue;
-      const name = canonicalName(n.name);
-      if (!opensNoteBody(name)) continue;
-      if (inBody(sc, n, pos)) depth++;
-    }
-    return depth;
+    const deferred = scanDeferred(doc);
+    const depthAt = (at: number, seen: Set<string>): number => {
+      let depth = 0;
+      for (const n of sc.nodes) {
+        if (!n.hash) continue;
+        const name = canonicalName(n.name);
+        if (!opensNoteBody(name)) continue;
+        if (inBody(sc, n, at)) depth++;
+      }
+      // A deferred body is a note's prose too, even though its text sits under
+      // `#גוף_הערה` rather than inside the marker. Its depth is its marker's
+      // place plus one. Without this the tier key inside a deferred note wrote
+      // tier א until the engine's index happened to land.
+      const def = deferred.defs
+        .filter((d) => at >= d.bodyFrom && at <= d.bodyTo)
+        .sort((a, b) => b.bodyFrom - a.bodyFrom)[0];
+      if (def && !seen.has(def.name)) {
+        const ref = deferred.refs.find((r) => r.name === def.name);
+        if (ref) {
+          const next = new Set(seen);
+          next.add(def.name);
+          depth += 1 + depthAt(ref.from, next);
+        }
+      }
+      return depth;
+    };
+    return depthAt(pos, new Set());
   }
   let best = -1;
   for (const n of notesIn(doc)) {

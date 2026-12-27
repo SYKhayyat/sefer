@@ -12,7 +12,7 @@ import {
   tierCommand,
   tieredNoteSnippet,
 } from "../.tmp-test/note-commands.mjs";
-import { noteDepthAt, tieredNoteAt, notesIn } from "../.tmp-test/notes.mjs";
+import { installIndex, noteDepthAt, tieredNoteAt, notesIn } from "../.tmp-test/notes.mjs";
 import { NOTE_COMMANDS as DEFERRED_COMMANDS } from "../.tmp-test/deferred.mjs";
 import { inline, install } from "./noterows.mjs";
 
@@ -85,6 +85,21 @@ check("a band above tier ג is a note", depthAt("#מדור_ד[x]", "#מדור_ד
 check("its English alias too", depthAt("#band4[x]", "#band4[", "x", 8, { command: "band4" }), 1);
 check("a page-band above tier ג is a note", depthAt("#מדף_ה[x]", "#מדף_ה[", "x", 8, { command: "מדף_ה" }), 1);
 check("ordinary prose is not", noteDepthAt("shalom olam", 4), 0);
+
+// Before the engine's note index lands there is no row to read, and the scan
+// fallback answers. A deferred body is still a note's prose: its depth is its
+// marker's place plus one, and a note inside it sits one deeper. The tier key
+// used to read it as prose until the index happened to arrive.
+{
+  const doc = 'טקסט#הערה_בשם("1") ס.\n\n#גוף_הערה("1")[עיין #הערה_ב[ועיין] שם]\n';
+  installIndex("מסמך אחר", []);
+  ok("the pending document has no installed index", notesIn(doc).length === 0);
+  check("a deferred note's body counts as inside it", noteDepthAt(doc, doc.indexOf("עיין ") + 1), 1);
+  check("and a note in that body is one tier deeper", noteDepthAt(doc, doc.indexOf("ועיין") + 2), 2);
+  check("so the tier key writes tier ב there", tieredNoteAt(doc, doc.indexOf("עיין ") + 1), "#הערה_ב[|]");
+  check("and tier ג in the nested note", tieredNoteAt(doc, doc.indexOf("ועיין") + 2), "#הערה_ג[|]");
+  check("while the marker's prose stays ordinary", noteDepthAt(doc, 2), 0);
+}
 
 // …and the command it produces follows the document, not the interface.
 //
