@@ -223,7 +223,7 @@ jobs:
     needs: changes
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     # A rare, exhaustive check: every declared mutation costs a full release
     # relink of the engine, and a push only needs to know the fences hold.
     # Nightly and manual dispatch run it; nothing was dropped from the gate,
@@ -248,11 +248,33 @@ jobs:
       # restores what that job built rather than a Typst compiler from cold.
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: "./ksav/engine -> target"
+          workspaces: |
+            ./ksav/wasm -> target
+            ./ksav/engine -> target
           cache-on-failure: true
       - name: Install
         working-directory: ./ksav/app
         run: npm ci
+      # The browser mutants drive the offline bundle, so this job builds the same
+      # wasm engine and Vite graph the `wasm` job does. Without them the mutants
+      # that need `KSAV_CHROMIUM` skip instead of testing their fence (#12).
+      - name: Install wasm-pack
+        run: |
+          if ! wasm-pack --version 2>/dev/null | grep -q '^wasm-pack 0\.13\.1 '; then
+            cargo install wasm-pack --version 0.13.1 --locked --force
+          fi
+      - name: Build the wasm engine
+        working-directory: ./ksav
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: node tools/wasmbuild.mjs
+      - name: Bundle the offline build
+        working-directory: ./ksav/app
+        run: |
+          mkdir -p src/wasmpkg
+          cp ../wasm/pkg/ksav_wasm.js ../wasm/pkg/ksav_wasm.d.ts src/wasmpkg/
+          cp ../wasm/pkg/ksav_wasm_bg.wasm ../wasm/pkg/ksav_wasm_bg.wasm.d.ts src/wasmpkg/
+          npm run build:wasm
       # `wordimport-footnote-loses-its-tail` runs `test/rules/wordimport.mjs`, which
       # makes its .docx files with pandoc and reads them with unzip, exactly as
       # the editor and latex jobs do. Without them the fence dies before printing
@@ -265,6 +287,24 @@ jobs:
       - name: Build the in-editor lexer
         working-directory: ./ksav/app
         run: npm run build:lex
+      # The browser mutants skip unless this names an executable that exists. The
+      # hosted runner has Chrome; find it once and pass the path to every later
+      # step rather than leaving forty mutants out of the run.
+      - name: Find the browser the rules drive
+        run: |
+          chrome=""
+          for candidate in google-chrome google-chrome-stable chromium chromium-browser; do
+            if command -v "$candidate" >/dev/null 2>&1; then
+              chrome="$(command -v "$candidate")"
+              break
+            fi
+          done
+          if [ -z "$chrome" ]; then
+            echo "no Chrome or Chromium for the browser mutants" >&2
+            exit 1
+          fi
+          echo "KSAV_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          echo "KSAV_CHROMIUM=$chrome"
       # So the first `build:engine` mutant relinks and does not compile a Typst
       # compiler from cold, and so a mutant whose recipe fails is a mutant that
       # failed and not a target that was never warm.
@@ -382,6 +422,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ksav/app/package-lock.json
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
       - name: TeX Live
         run: |
@@ -1220,6 +1262,10 @@ jobs:
     if: needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
@@ -1236,7 +1282,10 @@ jobs:
       # --all-targets` step before it: nextest builds every test target it runs
       # and clippy --all-targets below checks the rest.
       - name: Install nextest
-        run: cargo install cargo-nextest --version 0.9.154 --locked
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
       - run: cargo nextest run
         working-directory: girsa
       # Nextest does not run doctests; they stay on cargo test.
@@ -1399,6 +1448,10 @@ jobs:
     if: needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
@@ -1406,7 +1459,10 @@ jobs:
         with:
           workspaces: "./girsa -> target"
       - name: Install nextest
-        run: cargo install cargo-nextest --version 0.9.154 --locked
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
       - run: cargo nextest run
         working-directory: girsa
       - name: Doc tests
@@ -1550,6 +1606,10 @@ jobs:
     if: needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
@@ -1562,7 +1622,10 @@ jobs:
       # tests used to share one scratch directory across processes and failed
       # under nextest's process-per-test; the directory is per process now.
       - name: Install nextest
-        run: cargo install cargo-nextest --version 0.9.154 --locked
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
       - run: cargo nextest run
         working-directory: sefer-crates
       # Nextest does not run doctests; they stay on cargo test.
@@ -1596,7 +1659,10 @@ jobs:
             ./girsa -> target
             ./ksav/engine -> target
       - name: Install nextest
-        run: cargo install cargo-nextest --version 0.9.154 --locked
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
       - name: Build and test every dependent against this tree
         working-directory: sefer-crates
         run: bash tools/check-dependents.sh
@@ -1616,6 +1682,10 @@ jobs:
     if: needs.changes.outputs.ksav == 'true' || needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
