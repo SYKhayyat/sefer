@@ -44,6 +44,15 @@ export async function run() {
   const scopeBody = scopeAt >= 0 ? src.slice(scopeAt, src.indexOf("});", scopeAt)) : "";
   ok("the scope-change handler is where this guard looks", scopeBody.length > 0);
   ok("changing the scope drops a rung applied to the old search", scopeBody.includes("this.rung = null;"));
+  // The facet rail's narrow and take-out buttons are the same kind of new
+  // question as a scope change: keeping the old rung asked the engine for a
+  // widening the reader had not clicked under the new facet.
+  const narrowAt = src.indexOf("narrow.addEventListener(\"click\"");
+  const narrowBody = narrowAt >= 0 ? src.slice(narrowAt, src.indexOf("const count =", narrowAt)) : "";
+  const outAt = src.indexOf("const out = glyph(\"−\"");
+  const outBody = outAt >= 0 ? src.slice(outAt, src.indexOf("out.classList.add", outAt)) : "";
+  ok("narrowing by a facet row drops the old rung", narrowBody.includes("this.rung = null;"));
+  ok("taking a facet row out drops the old rung too", outBody.includes("this.rung = null;"));
 
   // --- regular, semantic or hybrid (#19) ------------------------------------
   //

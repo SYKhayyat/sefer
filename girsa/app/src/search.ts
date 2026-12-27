@@ -1300,6 +1300,7 @@ export class SearchView {
       tap((async () => {
         await api.findNarrow(dimension, row, false);
         this.page = 1;
+        this.rung = null;
         await this.run();
       })());
     });
@@ -1313,6 +1314,7 @@ export class SearchView {
       tap((async () => {
         await api.findNarrow(dimension, row, true);
         this.page = 1;
+        this.rung = null;
         await this.run();
       })());
     });
