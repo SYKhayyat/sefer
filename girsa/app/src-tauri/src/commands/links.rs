@@ -5,6 +5,7 @@
 //! anything — see the note at the top of `lib.rs` for why that rule is not
 //! negotiable.
 
+use girsa_app::display;
 use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{CitingRow, LensRow, LinkRow, Links};
 use girsa_corpus::segment::SegmentId;
@@ -71,9 +72,16 @@ pub(crate) fn links(
         // reading the text did not already cost.
         let segment = sefer.segments.get(nth);
         let text = segment.map(|s| s.text.clone()).unwrap_or_default();
+        // What the pane drew, in the characters its offsets count: markup off,
+        // the shemos as the reader has them and the pointing they asked for. A
+        // span is a pair of offsets in that text, and the stored text is only
+        // the same string when nothing was marked up or pointed.
+        let base = display::Shown::of(&girsa_app::shemos::written(&text, shemos), pointing)
+            .text()
+            .to_string();
         let anchors = segment.map(|s| s.anchors.clone()).unwrap_or_default();
         let printed = sefer.as_printed(&at).to_string();
-        (text, printed, anchors, sefer.standing(&at))
+        (base, printed, anchors, sefer.standing(&at))
     };
 
     let language = state.session.language;
@@ -218,6 +226,8 @@ pub(crate) fn link_pin(
         ));
     }
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let pointing = state.session.pointing;
+    let shemos = state.session.shemos;
     // The words the selection covers, so the pin is a place and not an offset.
     //
     // **Read here, from the text the pane drew**, which is the only text these
@@ -225,14 +235,21 @@ pub(crate) fn link_pin(
     // reader vouched for, and storing the numbers without the letters is what
     // made it the one that could not follow the line when a correction above it
     // moved everything — see `girsa_corpus::span::Anchored`.
+    //
+    // The pane draws the segment with the shemos written and as much pointing
+    // as the reader asked for — not the stored text, whose markup and nikud
+    // would put every offset of the selection on different letters.
     let was: String = {
         let sefer = state.sefer(at.work())?;
         let nth = sefer.position_of(&at).unwrap_or(0);
-        let drawn = sefer
+        let base = sefer
             .segments
             .get(nth)
             .map(|s| s.text.as_str())
             .unwrap_or("");
+        let drawn = display::Shown::of(&girsa_app::shemos::written(base, shemos), pointing)
+            .text()
+            .to_string();
         drawn
             .chars()
             .skip(from_char)
