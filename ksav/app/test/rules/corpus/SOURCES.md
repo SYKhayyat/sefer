@@ -12,6 +12,9 @@ his call (2026-12-13): they are his seforim and his drafts. The rows marked
 *ours* were written here, for a shape the bale does not carry, and each says
 which shape and which issue it reproduces.
 
+The owner's own writing here may be reused freely, under the same terms as the
+rest of this repository (MIT or Apache-2.0).
+
 Budget: the whole folder stays under 2 MB, asserted by
 `app/test/rules/corpus.mjs`. With `KSAV_CORPUS_DIR` set, the same rules run over
 every document in that directory instead — that is how the whole bale is used
