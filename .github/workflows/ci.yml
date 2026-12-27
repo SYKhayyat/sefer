@@ -228,7 +228,6 @@ jobs:
     # relink of the engine, and a push only needs to know the fences hold.
     # Nightly and manual dispatch run it; nothing was dropped from the gate,
     # it is listed in the nightly job set.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -814,7 +813,6 @@ jobs:
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -1029,7 +1027,6 @@ jobs:
     # Rare and network-dependent (it downloads package-lint from MELPA on every
     # run). Nightly and manual dispatch keep it measured; a push does not wait
     # for it. Nothing was dropped from the gate.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install Emacs
