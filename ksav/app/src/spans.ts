@@ -1851,13 +1851,8 @@ function scanBy(text: string): Scan {
   // whole scan.
   if (INSTALLED && INSTALLED.text !== text) {
     const before = INSTALLED.text;
-    const room = Math.min(before.length, text.length);
-    let p = 0;
-    while (p < room && before.charCodeAt(p) === text.charCodeAt(p)) p++;
-    let q = 0;
-    while (q < room - p && before.charCodeAt(before.length - 1 - q) === text.charCodeAt(text.length - 1 - q)) q++;
-    const insert = text.slice(p, text.length - q);
-    if (carryScan(before, [{ from: p, to: before.length - q, insert }], text)) {
+    const edit = editOf(before, text);
+    if (edit !== null && carryScan(before, [edit], text)) {
       const carried = cachedScan(text);
       if (carried) return carried;
     }
@@ -2715,6 +2710,40 @@ function windowWire(scan: Scan): ScanWire {
 }
 
 /**
+ * The edit between two versions of one text: the stretch between the longest
+ * common prefix and the longest common suffix, or null when the documents
+ * differ in a way that is not one replaced stretch.
+ *
+ * The comparisons are native chunk comparisons first: a keystroke in the
+ * middle of a 634 KB sefer used to walk one `charCodeAt` per character of the
+ * untouched half before it found the edit (4.2 ms a keystroke in the browser),
+ * and a keystroke near the top walked the whole rest of the document.
+ */
+function editOf(before: string, after: string): ScanChange | null {
+  const room = Math.min(before.length, after.length);
+  const delta = after.length - before.length;
+  const CHUNK = 4096;
+  let p = 0;
+  while (p + CHUNK <= room && before.slice(p, p + CHUNK) === after.slice(p, p + CHUNK)) p += CHUNK;
+  while (p < room && before.charCodeAt(p) === after.charCodeAt(p)) p++;
+  let q = 0;
+  for (let m = 16; ; m *= 2) {
+    const a = p + m;
+    const b = a + delta;
+    if (a >= before.length || b >= after.length) break;
+    if (b >= p && before.slice(a) === after.slice(b)) {
+      q = before.length - a;
+      break;
+    }
+  }
+  while (q < room - p && before.charCodeAt(before.length - 1 - q) === after.charCodeAt(after.length - 1 - q)) q++;
+  const from = p;
+  const to = before.length - q;
+  if (to < from) return null;
+  return { from, to, insert: after.slice(from, after.length - q) };
+}
+
+/**
  * The scan of `text`, from the most recent scan and a wasm scan of only the
  * stretch the edit touched — or null, to scan it whole.
  *
@@ -2732,34 +2761,14 @@ function rescan(text: string): Scan | null {
   const old = was.text;
 
   // The edit: what is left between the longest common prefix and suffix.
-  const room = Math.min(old.length, text.length);
   const delta = text.length - old.length;
-  // The prefix in native chunk comparisons first: a keystroke in the middle of
-  // a 634 KB sefer used to walk one charCodeAt per character of the untouched
-  // half before it found the edit.
-  const CHUNK = 4096;
-  let p = 0;
-  while (p + CHUNK <= room && old.slice(p, p + CHUNK) === text.slice(p, p + CHUNK)) p += CHUNK;
-  while (p < room && old.charCodeAt(p) === text.charCodeAt(p)) p++;
-  // The suffix by native comparison of ever longer tails first: a keystroke
-  // near the top would otherwise walk the whole rest of the document in a
-  // `charCodeAt` loop.
-  let q = 0;
-  for (let m = 16; ; m *= 2) {
-    const a = p + m;
-    const b = a + delta;
-    if (a >= old.length || b >= text.length) break;
-    if (b >= p && old.slice(a) === text.slice(b)) {
-      q = old.length - a;
-      break;
-    }
-  }
-  while (q < room - p && old.charCodeAt(old.length - 1 - q) === text.charCodeAt(text.length - 1 - q)) q++;
+  const found = editOf(old, text);
+  if (found === null) return null;
+  const { from: p, to: oldEnd, insert } = found;
 
   // The window: the edit's lines, widened until no fact of the old scan crosses
   // either boundary — so a call spanning several lines (a table, a list) is
   // included whole, the way the old scanner's `safe` newlines did.
-  const oldEnd = old.length - q;
   const lineStartAt = (pos: number): number =>
     pos === 0 ? 0 : old.lastIndexOf("\n", pos - 1) + 1;
   const lineEndAfter = (exclusiveEnd: number): number => {
@@ -2822,7 +2831,6 @@ function rescan(text: string): Scan | null {
   if (head === 0 && tail === old.length) return null;
 
   const shift = delta;
-  const insert = text.slice(p, text.length - q);
   const winText = old.slice(head, p) + insert + old.slice(oldEnd, tail);
   const reachesEnd = head + winText.length === text.length;
 
