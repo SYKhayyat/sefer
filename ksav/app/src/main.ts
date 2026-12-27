@@ -117,9 +117,10 @@ import { resetHydra, wireHydra } from "./hydra";
 import { revealCursor, renderPlaces } from "./reveal";
 import { docLang, wireInsert } from "./insertion";
 import { renderPaletteList, wirePalette } from "./palette";
-import { syncGlobals, fitDrawings, setEditingMode, reconfigureShortcuts, whose, phraseCompartment, themeCompartment, dirCompartment, autoCompartment, pairCompartment, whitespaceCompartment, editorTheme, autoExtension, pairExtension, whitespaceExtension } from "./compartments";
+import { syncGlobals, fitDrawings, setEditingMode, reconfigureShortcuts, whose, phraseCompartment, themeCompartment, dirCompartment, autoCompartment, pairCompartment, whitespaceCompartment, motionCompartment, editorTheme, autoExtension, pairExtension, whitespaceExtension } from "./compartments";
 import { focusCompartment, focusExtension } from "./focus";
 import { wireCompartments } from "./compartments";
+import { motionExtension } from "./sourcemotion";
 import "./keytips"; // Alt alone or F10: the ribbon's key tips (§8); it wires itself.
 /**
  * A fresh editor state for one document.
@@ -737,6 +738,10 @@ function applySettingChange(key: import("./settings").Field, value: unknown): vo
     // comments rather than leave them there until the next keystroke.
     clearSpellCheck();
     forceFullSpellCheck();
+  } else if (key === "sourceMotions") {
+    // The keys, not the text: flipping this mid-document keeps the caret where
+    // it is and reaches every pane.
+    toEveryPane(motionCompartment.reconfigure(motionExtension()));
   } else if (key === "autoPairBrackets" || key === "autoPairQuotes") {
     toEveryPane(pairCompartment.reconfigure(pairExtension()));
   } else if (key === "minimap") {

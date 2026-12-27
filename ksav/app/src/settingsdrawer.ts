@@ -920,6 +920,11 @@ export function buildSettingsDrawer(): HTMLElement {
       ["newTab", t("openIn.newTab")],
     ]),
     el("div", { class: "set-note" }, [t("openInNote")]),
+    selectRow("sourceMotionsLabel", "sourceMotions", [
+      ["raw", t("sourceMotions.raw")],
+      ["semantic", t("sourceMotions.semantic")],
+    ]),
+    el("div", { class: "set-note" }, [t("sourceMotionsNote")]),
     selectRow("noteDeleteLabel", "noteDelete", [
       ["twoStep", t("noteDelete.twoStep")],
       ["immediate", t("noteDelete.immediate")],

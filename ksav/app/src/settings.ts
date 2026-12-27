@@ -434,6 +434,15 @@ export interface Settings {
    * this value.
    */
   openIn?: "reuse" | "newTab" | "current";
+  /**
+   * What the caret steps over in the source: `"semantic"` or `"raw"` (#126).
+   *
+   * `"semantic"` makes word movement stop at prose boundaries and skip typst
+   * scaffolding while the bodies inside brackets stay reachable. `Alt+Arrow`
+   * is the escape hatch: one character at a time, as before. `"raw"` is the
+   * default and today's movement everywhere.
+   */
+  sourceMotions?: "semantic" | "raw";
   /** In the writer, what Backspace/Delete onto a note marker does (frontends §2). */
   noteDelete?: "twoStep" | "immediate";
   /**

@@ -151,6 +151,21 @@ the punctuation taken out — `table.rowBelow` is `M-x tablerowbelow`.
 this table because it is not one binding — it is a layer, and it is documented
 where it is implemented.
 
+**Moving over the markup** is a setting, off by default: *Settings ▸ What the
+caret steps over*. With **Skip the markup and stop at the words** on,
+`Ctrl+Left/Right` move word-over-word through prose and cross a whole
+`#command(…)` in one step, while the text inside brackets stays reachable.
+`Alt+Left/Right` always moves one character, so raw movement is one key away.
+Nothing about the text, the hiding or the preview changes — only where the arrow
+keys stop.
+
+**דילוג על הסימון** הוא הגדרה, כבויה כברירת מחדל: *הגדרות ▸ מה החצים מדלגים
+עליו*. כשאפשרות **לדלג על הסימון ולעצור במילים** דלוקה, `Ctrl+ימינה/שמאלה`
+נעים מילה-מילה מעל המילים וחוצים ‎#פקודה(…)‎ שלמה בצעד אחד, והטקסט שבתוך
+הסוגריים נשאר נגיש. `Alt+ימינה/שמאלה` תמיד מזיז תו אחד, כך שהתנועה הרגילה
+נמצאת במרחק מקש אחד. שום דבר בטקסט, בהסתרה או בתצוגה המקדימה לא משתנה —
+רק המקום שבו החצים עוצרים.
+
 **Ctrl+Shift+C in Girsa**, not here: that is what puts a mekor into whatever you
 are writing, and it is the one shortcut that spans both applications. See
 [Girsa's own start-here](https://github.com/SYKhayyat/sefer/blob/main/girsa/docs/start-here.md).

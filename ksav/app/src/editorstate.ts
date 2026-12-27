@@ -83,6 +83,8 @@ import { openSpellMenu } from "./spellcheck";
 import { searchPhrases } from "./starter";
 import { tagDim } from "./tagdim";
 import { tagSelectExtension } from "./tagselect";
+import { motionCompartment } from "./compartments";
+import { motionExtension } from "./sourcemotion";
 
 /** The one `main.ts` member an extension stack cannot import. */
 export interface StateDeps {
@@ -217,6 +219,9 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
     // order, so the mode gets first refusal on every key. See `keymodes.ts`
     // for why the mode wins rather than Ksav's own bindings.
     keymodes.modeCompartment.of([]),
+    // The source's semantic movement keys (#126). Empty while the setting is
+    // `"raw"`, so the editor's own arrows are exactly what remains.
+    motionCompartment.of(motionExtension()),
     // Dim everything but the paragraph in hand, and keep the caret line
     // centred. Two settings, in one compartment because they are reconfigured
     // together and never independently.
