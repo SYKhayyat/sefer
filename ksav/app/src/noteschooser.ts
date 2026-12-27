@@ -129,7 +129,10 @@ function openBoxFor(depth: number, series: string): panes.Leaf {
   const scope =
     depth > 1 ? { part: "notes" as const, depth } : { part: "notes" as const, series: [series], depth: 1 };
   const fresh = panes.leaf({ scope, mode: "writer" }, null, body ? { link: { leader: body.id, mode: "scroll" } } : {});
-  panestate.setTree(panes.split(tree, at.id, "row", fresh));
+  // The derived layout gives the body 0.7 of the row (layouts.BODY_SHARE).
+  // The first note a writer types came through here at the default 0.5 and
+  // silently halved their page.
+  panestate.setTree(panes.split(tree, at.id, "row", fresh, false, 0.7));
   return fresh;
 }
 
