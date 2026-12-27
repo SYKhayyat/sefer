@@ -31,7 +31,7 @@
 //!   `writer`, `interface`, `look.theme` and `keys` parts of the one
 //!   `session.json` while keeping every other field Girsa wrote.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -1786,6 +1786,58 @@ impl ReaderSession {
     }
 }
 
+/// Lay the change *this* window made over the settings another window saved.
+///
+/// A window holds the session it read at boot and sends the whole snapshot back
+/// on every change. Two windows therefore write whole snapshots built from the
+/// same starting point, and the later write replaced the whole `writer` block —
+/// so a shell handed back the value the other window had just changed. The
+/// session file is one file shared by every window, and a preference lost to
+/// whichever window saved last is the same bug the page-side hand-over had.
+///
+/// `base` is the snapshot this window started from, `next` is what it now wants,
+/// and `disk` is the session as it currently stands on disk (read again just
+/// before the write). Every field that differs between `base` and `next` is
+/// taken from `next`; every field this window did not touch keeps the value on
+/// disk. Compared as JSON objects, so a field added to the schema later is
+/// carried without touching this function.
+#[must_use]
+pub fn merge_changes(base: &Snapshot, next: &Snapshot, disk: &Snapshot) -> Snapshot {
+    let (Ok(base_value), Ok(next_value), Ok(mut disk_value)) = (
+        serde_json::to_value(base),
+        serde_json::to_value(next),
+        serde_json::to_value(disk),
+    ) else {
+        return next.clone();
+    };
+    let (Some(base_obj), Some(next_obj), Some(disk_obj)) = (
+        base_value.as_object(),
+        next_value.as_object(),
+        disk_value.as_object_mut(),
+    ) else {
+        return next.clone();
+    };
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    names.extend(base_obj.keys().map(String::as_str));
+    names.extend(next_obj.keys().map(String::as_str));
+    for name in names {
+        let before = base_obj.get(name);
+        let after = next_obj.get(name);
+        if before == after {
+            continue;
+        }
+        match after {
+            Some(value) => {
+                disk_obj.insert(name.to_string(), value.clone());
+            }
+            None => {
+                disk_obj.remove(name);
+            }
+        }
+    }
+    serde_json::from_value(disk_value).unwrap_or_else(|_| next.clone())
+}
+
 #[cfg(test)]
 mod tests {
     // A panic in a test is a failure report. The workspace denies these in
@@ -2070,6 +2122,44 @@ mod tests {
             Some("r")
         );
         assert!(back.shell.ribbon.is_some(), "and the ribbon is kept whole");
+    }
+
+    #[test]
+    fn a_window_change_is_laid_over_what_another_window_saved() {
+        // This window booted from the defaults and changed the theme and a
+        // keybinding. Another window, starting from the same defaults, changed
+        // the zoom and the editing mode and saved first.
+        let base = Snapshot::default();
+        let mut mine = base.clone();
+        mine.theme = Theme::Dark;
+        mine.keybindings
+            .insert("save".to_string(), "Mod-s".to_string());
+        let mut disk = base.clone();
+        disk.writer.zoom = 1.8;
+        disk.writer.editing_mode = EditingMode::Vim;
+
+        let merged = merge_changes(&base, &mine, &disk);
+        assert_eq!(merged.theme, Theme::Dark, "this window's change lands");
+        assert_eq!(
+            merged.keybindings.get("save").map(String::as_str),
+            Some("Mod-s")
+        );
+        assert_eq!(merged.writer.zoom, 1.8, "the other window's zoom survives");
+        assert_eq!(
+            merged.writer.editing_mode,
+            EditingMode::Vim,
+            "and its editing mode"
+        );
+
+        // And a field both windows set: this window's later answer wins.
+        let mut both = base.clone();
+        both.writer.editing_mode = EditingMode::Emacs;
+        let merged = merge_changes(&base, &both, &disk);
+        assert_eq!(merged.writer.editing_mode, EditingMode::Emacs);
+        assert_eq!(
+            merged.writer.zoom, 1.8,
+            "the untouched field still survives"
+        );
     }
 
     #[test]
