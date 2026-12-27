@@ -1083,6 +1083,55 @@ fn a_link_drawn_by_hand_lands_and_a_bad_reanchor_end_is_refused() {
 }
 
 #[test]
+fn a_pin_keeps_the_words_the_pane_drew_and_not_the_marked_text() {
+    use tauri::Manager;
+
+    // The pane draws the shemos written and only the pointing the reader asked
+    // for. `link_pin` took its words from the stored text instead, so a pin on
+    // a menukad line stored nikud the reader could not see, and the panel's
+    // offsets — which count the drawn characters — could not find it.
+    let personal = fresh_personal("link-pin-drawn");
+    let mut state = fixture_state(&personal, false);
+    state.session.pointing = girsa_app::session::Pointing::Plain;
+    let app = app(state);
+    let shared = app.state::<Shared>().clone();
+
+    // Berakhot 2a:1 is menukad: `מֵאֵימָתַי קוֹרִין …`, drawn without mark as
+    // `מאמתי קורין …`.
+    let at = "girsa:bavli/berakhot/2a:1#1";
+    let other = "girsa:bavli/berakhot/2a:1#2";
+    crate::commands::links::link_draw(
+        shared.clone(),
+        at.to_string(),
+        other.to_string(),
+        "comments-on".to_string(),
+    )
+    .expect("draws a link to pin");
+    crate::commands::links::link_pin(
+        shared.clone(),
+        format!("{at} → {other}"),
+        at.to_string(),
+        0,
+        4,
+    )
+    .expect("pins on the first four drawn characters");
+
+    let listed = crate::commands::links::links(shared, at.to_string(), None, None, None)
+        .expect("the links come back");
+    let row = listed
+        .links
+        .iter()
+        .find(|row| row.mine)
+        .expect("the drawn link is in the list");
+    assert_eq!(row.span, Some((0, 4)), "the pin lands on the words drawn");
+    assert_eq!(row.span_from, Some("pinned"));
+    assert!(
+        !row.lost,
+        "the words the reader highlighted are in the line"
+    );
+}
+
+#[test]
 fn a_chain_walk_and_its_forks_read_the_fixture_links_in_both_directions() {
     use tauri::Manager;
 
