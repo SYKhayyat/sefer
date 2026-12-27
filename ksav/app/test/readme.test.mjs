@@ -126,6 +126,11 @@ check("in both directions", DEFAULT_KEYS["heading.moveDown"], "Alt-Shift-ArrowDo
   const THEIRS = new Set(["Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+A"]);
   const KEYLIKE = /`((?:Ctrl|Alt|Shift|Cmd)(?:\+(?:Ctrl|Alt|Shift|Cmd))*\+[^`\s]+|F(?:[1-9]|1[0-2]))`/gu;
 
+  // Word motion, bound by `sourcemotion.ts` when the setting to skip markup is
+  // on. The arrows are written as a pair, which is not a binding's spelling.
+  for (const key of ["Ctrl+Left/Right", "Alt+Left/Right", "Ctrl+ימינה/שמאלה", "Alt+ימינה/שמאלה"])
+    THEIRS.add(key);
+
   let looked = 0;
   const wrong = [];
   for (const page of livingPages()) {

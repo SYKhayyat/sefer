@@ -166,6 +166,7 @@ const INVENTORY = {
   "src/actionsurface.ts:linkifySelection": "guarded; a newer linkify run supersedes this one",
   "src/main.ts:loadRegistries": "guarded; a registry that will not load is reported once",
   "src/save.ts:saveNow": "guarded; the save module's own try/catch and notice",
+  "src/save.ts:saveLeavingNow": "guarded; the same queued save as saveNow, or saveNow itself",
   // Reached through the same guarded functions as the entries above, at a second
   // address: `boot` starts the first compile rather than going through
   // `scheduleCompile`, and `runCompile` reports through the same path (#224).

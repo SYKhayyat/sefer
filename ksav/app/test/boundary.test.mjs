@@ -168,7 +168,10 @@ const codeLines = (body) =>
 // counter it replaced).
 // 78 → 77: the include graph moved into `scanmemo.ts`, which already imports
 // the grammar for its scan memo, so `parts.ts` itself holds none of it.
-const READERS = 77;
+// 77 → 79: the opt-in motion that skips markup (#27), `motion.ts` and
+// `sourcemotion.ts`. A caret key cannot wait on the engine, so it reads the scan
+// the editor already holds.
+const READERS = 79;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;

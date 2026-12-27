@@ -207,7 +207,7 @@ export function saveNow(opts: { force?: boolean } = {}): Promise<boolean> {
  * belong to. Otherwise the only copy of the last few characters was the
  * recovery stash, which the next boot offered as a new document (#77).
  */
-export function saveLeavingNow(): Promise<boolean> {
+function saveLeavingNow(): Promise<boolean> {
   if (!runtime.switching) return saveNow();
   const doc = runtime.currentDoc;
   if (!doc) return savePending;
