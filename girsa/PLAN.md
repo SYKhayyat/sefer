@@ -527,8 +527,10 @@ not as work to pick up.
 
 - [x] #20 corpus-based typo detection. **Landed 19 December in 904d69ce.** The queue still never writes text: every finding is a question in `personal/suspects.jsonl`, declining one leaves the correction layer at zero. Added context verification (`Suspect::verify_context`) over words two tokens either side of a first place, a persisted `context: Option<bool>` that is `None` when unchecked, page ranking that moves agreed rows up and disputed rows down, more edit classes (`split`, `final`), and `girsa-suspects` now prints how many candidates were context-checked and how many agreed with every run. Held by the expanded queue integration test and suspect unit tests. **Not yet**: no full real-corpus run in this pass; split/final detection is a class in the model, not every one produced by the one-edit walk.
 
-- [ ] Not started: #18 plugins, #50 lanes. #18 and #50 are named in *What I would drop* in
-  `docs/PLAN-2026-12-17.md`; #19 (embeddings) is closed as answered there and is
+- [x] #18 plugins and #50 lanes. **Landed**: `bc33d723` (shell plugin services and a
+  reachable plugins panel) and `3e1c9bb0` (textual variants, witnesses and
+  translations as three lanes). They are no longer *Not started*. #18 and #50 are
+  named in *What I would drop* in `docs/PLAN-2026-12-17.md`; #19 (embeddings) is closed as answered there and is
   off the open lines. Ordered plan items 18, 19, 20.
 
 # Done — the ledger, clustered
