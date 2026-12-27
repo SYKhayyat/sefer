@@ -697,6 +697,19 @@ impl Layer {
                     moved.push(patch.id.clone());
                 }
             } else {
+                // Not applied, but its words are still part of the text: copy
+                // the stretch through unchanged and move past it. Leaving `at`
+                // where it was made the final tail append the whole segment
+                // from the start again, duplicating everything before this
+                // patch (and everything between two noted patches).
+                let kept: String = letters
+                    .get(span.start..span.end)
+                    .unwrap_or_default()
+                    .iter()
+                    .collect();
+                wrote += kept.chars().count();
+                out.push_str(&kept);
+                at = span.end;
                 noted.push(mark);
             }
             last_end = span.end;
