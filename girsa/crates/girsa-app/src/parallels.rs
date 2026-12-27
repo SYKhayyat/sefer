@@ -112,6 +112,40 @@ impl Compared {
     /// places and says nothing of the lines after them, so a column that
     /// scrolled with its neighbour would be showing a correspondence nobody
     /// claimed.
+    /// The comparison as a Source Packet: the left place quoted, and the
+    /// right one carried in `related` (#47).
+    ///
+    /// A comparison is a pair of refs, and a packet that cites one side of it
+    /// has to say which other place it is being compared with. Both sides are
+    /// named at the addresses their words stand at today, so a document that
+    /// receives the pair can follow either side through the redirect table.
+    ///
+    /// # Errors
+    ///
+    /// If the left place cannot be read to build the packet — the comparison
+    /// was made from the same shelf a moment ago, so this can only mean the
+    /// shelf changed under it.
+    pub fn packet(
+        &self,
+        shelf: &Shelf,
+        style: girsa_cite::CiteStyle,
+        pointing: crate::session::Pointing,
+        shemos: crate::shemos::Shemos,
+    ) -> Result<crate::sending::Sent, Refused> {
+        let slug = self.left.at.work();
+        let open = shelf.read(slug).map_err(|why| Refused::WillNotOpen {
+            work: slug.to_string(),
+            why: why.to_string(),
+        })?;
+        let selection = crate::sending::Selection::whole(self.left.at.clone());
+        let mut sent = crate::sending::send(&open, &selection, style, pointing, shemos, None)
+            .map_err(|_| Refused::NoSuchPlace(self.left.at.clone()))?;
+        sent.packet = sent
+            .packet
+            .with_related(std::slice::from_ref(&self.right.at.to_ref()));
+        Ok(sent)
+    }
+
     pub fn seat(&self, workspace: &mut Workspace) -> Option<(PaneId, PaneId)> {
         let left = workspace.open_tab(self.left.at.work(), Some(self.left.at.clone()));
         let right = workspace.split(left, Axis::Vertical, self.right.at.work(), false)?;
