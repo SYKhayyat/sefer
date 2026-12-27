@@ -1085,7 +1085,18 @@ fn find(index_dir: &Path, args: &Argv) -> std::process::ExitCode {
         }
     }
     if let Some(page) = args.value("--page") {
-        paging = pages(paging, page);
+        match page_from(paging.size, page) {
+            Ok(from) => {
+                paging = Paging {
+                    from,
+                    size: paging.size,
+                }
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                return std::process::ExitCode::from(2);
+            }
+        }
     }
 
     // Before anything is searched for, and **before the index is even opened**:
@@ -1390,12 +1401,16 @@ fn row(key: &str) -> girsa_search::facets::Row {
     }
 }
 
-fn pages(paging: Paging, n: &str) -> Paging {
-    let page: usize = n.parse().unwrap_or(1);
-    Paging {
-        from: paging.size * page.saturating_sub(1),
-        size: paging.size,
-    }
+/// Where page `n` starts, given the page size.
+///
+/// A page number that will not read is refused, not quietly read as page 1 —
+/// the same rule `--size` follows. It used to `unwrap_or(1)`, so `--page 2a`
+/// answered with the first page and exited 0.
+fn page_from(size: usize, n: &str) -> Result<usize, String> {
+    let page: usize = n
+        .parse()
+        .map_err(|_| format!("--page wants a number, and got `{n}`"))?;
+    Ok(size.saturating_mul(page.saturating_sub(1)))
 }
 
 fn sounding_named(name: &str) -> Option<Sounding> {
@@ -1622,6 +1637,19 @@ mod tests {
         assert_eq!(root, "corpus");
         assert_eq!(query, ["מאימתי", "קורין"]);
         assert!(args.switch("--phrase"));
+    }
+
+    #[test]
+    fn a_page_number_that_is_not_a_number_is_refused_and_not_page_one() {
+        assert_eq!(page_from(20, "1"), Ok(0));
+        assert_eq!(page_from(20, "3"), Ok(40));
+        assert_eq!(page_from(20, "0"), Ok(0));
+        assert!(page_from(20, "2a").is_err());
+        assert_eq!(
+            page_from(usize::MAX, "4"),
+            Ok(usize::MAX),
+            "a page past the end of a usize saturates rather than overflowing"
+        );
     }
 
     #[test]
