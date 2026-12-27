@@ -3217,25 +3217,168 @@ fn defer_all_inline(text: &str, grouped: bool) -> (String, usize) {
 
 fn inline_all_deferred(text: &str) -> (String, usize) {
     let parts = crate::docmodel::deferred_of(text);
-    let mut counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let mut counts: HashMap<&str, usize> = HashMap::new();
     for r in &parts.refs {
         *counts.entry(r.name.as_str()).or_insert(0) += 1;
     }
-    let mut defs: std::collections::HashMap<&str, &crate::docmodel::Def> =
-        std::collections::HashMap::new();
+    let mut bodies: HashMap<&str, &str> = HashMap::new();
+    let mut def_of: HashMap<&str, &crate::docmodel::Def> = HashMap::new();
     for d in &parts.defs {
-        defs.entry(d.name.as_str()).or_insert(d);
+        def_of.entry(d.name.as_str()).or_insert(d);
+        bodies
+            .entry(d.name.as_str())
+            .or_insert(&text[d.body_from..d.body_to]);
     }
+    let inlinable =
+        |name: &str| counts.get(name).copied().unwrap_or(0) == 1 && bodies.contains_key(name);
+
+    // A deferred marker inside a deferred body is not an edit of its own: it
+    // lives inside the definition line that is being edited away, so its prose
+    // has to be substituted into the body text as that body is expanded. The
+    // flat pass this replaces left such a marker behind after deleting its
+    // definition, losing the inner note's prose (#kfoot).
+    struct Marker {
+        from: usize,
+        to: usize,
+        name: String,
+        kind: Option<String>,
+        rest: String,
+        lang: &'static str,
+        hash: bool,
+    }
+    struct Frame<'a> {
+        body: &'a str,
+        refs: Vec<Marker>,
+        next: usize,
+        cursor: usize,
+        out: String,
+        tail: &'static str,
+        name: Option<String>,
+    }
+    impl<'a> Frame<'a> {
+        fn new(body: &'a str, tail: &'static str, name: Option<String>) -> Self {
+            let parts = crate::docmodel::deferred_of(body);
+            let refs = parts
+                .refs
+                .into_iter()
+                .map(|r| Marker {
+                    from: r.from,
+                    to: r.to,
+                    name: r.name,
+                    kind: r.kind,
+                    rest: r.rest,
+                    lang: r.lang,
+                    hash: r.hash,
+                })
+                .collect();
+            Self {
+                body,
+                refs,
+                next: 0,
+                cursor: 0,
+                out: String::new(),
+                tail,
+                name,
+            }
+        }
+    }
+    // Explicit frames rather than recursion: nested deferred notes have no
+    // depth cap (#484), and a chain of thousands would overflow the stack.
+    let expand =
+        |root: &str, root_name: &str, tail: &'static str, used: &mut Vec<String>| -> String {
+            let mut frames: Vec<Frame> = vec![Frame::new(root, tail, Some(root_name.to_string()))];
+            let mut active: Vec<String> = vec![root_name.to_string()];
+            while let Some(top) = frames.last_mut() {
+                let Some(marker) = top.refs.get(top.next).map(|m| Marker {
+                    from: m.from,
+                    to: m.to,
+                    name: m.name.clone(),
+                    kind: m.kind.clone(),
+                    rest: m.rest.clone(),
+                    lang: m.lang,
+                    hash: m.hash,
+                }) else {
+                    let mut finished = frames.pop().expect("a frame was just seen");
+                    finished.out.push_str(&finished.body[finished.cursor..]);
+                    finished.out.push_str(finished.tail);
+                    if finished.name.is_some() {
+                        active.pop();
+                    }
+                    if let Some(parent) = frames.last_mut() {
+                        parent.out.push_str(&finished.out);
+                    } else {
+                        return finished.out;
+                    }
+                    continue;
+                };
+                top.next += 1;
+                let Marker {
+                    from,
+                    to,
+                    name,
+                    kind,
+                    rest,
+                    lang,
+                    hash,
+                } = marker;
+                if from < top.cursor {
+                    continue;
+                }
+                if !inlinable(&name) || active.iter().any(|n| n == &name) {
+                    continue;
+                }
+                let Some(body) = bodies.get(name.as_str()).copied() else {
+                    continue;
+                };
+                let cmd = kind.unwrap_or_else(|| default_kind(lang).to_string());
+                top.out.push_str(&top.body[top.cursor..from]);
+                if hash {
+                    top.out.push('#');
+                }
+                top.out.push_str(&cmd);
+                if !rest.is_empty() {
+                    top.out.push('(');
+                    top.out.push_str(&rest);
+                    top.out.push(')');
+                }
+                top.out.push('[');
+                top.cursor = to;
+                used.push(name.clone());
+                active.push(name.clone());
+                frames.push(Frame::new(body, "]", Some(name)));
+            }
+            String::new()
+        };
+
+    // A marker inside a definition's call is expanded with that call's body,
+    // never edited where it stands.
+    let mut ranges: Vec<(usize, usize)> = parts.defs.iter().map(|d| (d.from, d.to)).collect();
+    ranges.sort_unstable();
+    let mut reach: Vec<usize> = Vec::with_capacity(ranges.len());
+    let mut farthest = 0usize;
+    for &(_, to) in &ranges {
+        farthest = farthest.max(to);
+        reach.push(farthest);
+    }
+    let buried = |r: &crate::docmodel::Ref| -> bool {
+        let i = ranges.partition_point(|&(from, _)| from <= r.from);
+        i > 0 && reach[i - 1] >= r.to
+    };
+
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut inlined: Vec<String> = Vec::new();
     let mut moved = 0usize;
     for r in &parts.refs {
-        if counts.get(r.name.as_str()).copied().unwrap_or(0) > 1 {
+        if buried(r) {
             continue;
         }
-        let Some(def) = defs.get(r.name.as_str()).copied() else {
+        if !inlinable(&r.name) || inlined.iter().any(|n| n == &r.name) {
+            continue;
+        }
+        let Some(def) = def_of.get(r.name.as_str()).copied() else {
             continue;
         };
-        let body = &text[def.body_from..def.body_to];
+        let expanded_body = expand(&text[def.body_from..def.body_to], &r.name, "", &mut inlined);
         let cmd = r
             .kind
             .clone()
@@ -3249,18 +3392,26 @@ fn inline_all_deferred(text: &str) -> (String, usize) {
             } else {
                 format!("({})", r.rest)
             },
-            body
+            expanded_body
         );
         edits.push((r.from, r.to, call));
+        inlined.push(r.name.clone());
+        moved += 1;
+    }
+    if moved == 0 {
+        return (text.to_string(), 0);
+    }
+    // Every note that came inline has its definition removed, including a
+    // nested one whose marker was expanded inside its parent's body.
+    for name in &inlined {
+        let Some(def) = def_of.get(name.as_str()).copied() else {
+            continue;
+        };
         edits.push((
             line_start_alone(text, def.from, def.to),
             line_end_alone(text, def.from, def.to),
             String::new(),
         ));
-        moved += 1;
-    }
-    if moved == 0 {
-        return (text.to_string(), 0);
     }
     edits.sort_by_key(|b| std::cmp::Reverse(b.0));
     let mut applied: Vec<(usize, usize, String)> = Vec::new();
@@ -6218,6 +6369,38 @@ mod tests {
             json!({"op": "inline", "all": true}),
         );
         assert_eq!(out["edit"]["moved"], 0, "{out}");
+    }
+
+    #[test]
+    fn noteflow_inline_all_brings_back_a_deferred_note_written_inside_another() {
+        // A note on a note, both deferred: the inner marker lives inside the
+        // outer body. Recall-all must bring the inner prose in too, rather
+        // than deleting its definition and leaving its marker behind.
+        let doc = "א#הערה_בשם(\"1\") ב.
+
+#גוף_הערה(\"1\")[חיצונית #הערה_בשם(\"2\")]
+#גוף_הערה(\"2\")[פנימית]
+";
+        let out = noteflow(doc, json!({"op": "inline", "all": true}));
+        let text = out["edit"]["text"].as_str().unwrap();
+        assert_eq!(out["edit"]["moved"], 1, "{out}");
+        assert!(text.contains("#הערה[חיצונית #הערה[פנימית]]"), "{text}");
+        assert!(!text.contains("#הערה_בשם"), "{text}");
+        assert!(!text.contains("#גוף_הערה"), "{text}");
+
+        // Three deep, with a layout and an argument on the middle note: each
+        // level keeps its own command and arguments, and all three definitions
+        // go.
+        let deep = "א#הערה_בשם(\"1\", סוג: הערתסיום) ב.\n\n#גוף_הערה(\"1\")[אחת #הערה_בשם(\"2\", סוג: מדור_א) שתיים]\n#גוף_הערה(\"2\")[שתיים #הערה_בשם(\"3\") שלוש]\n#גוף_הערה(\"3\")[שלוש]\n";
+        let out = noteflow(deep, json!({"op": "inline", "all": true}));
+        let text = out["edit"]["text"].as_str().unwrap();
+        assert_eq!(out["edit"]["moved"], 1, "{out}");
+        assert!(
+            text.contains("#הערתסיום[אחת #מדור_א[שתיים #הערה[שלוש] שלוש] שתיים] ב."),
+            "{text}"
+        );
+        assert!(!text.contains("#הערה_בשם"), "{text}");
+        assert!(!text.contains("#גוף_הערה"), "{text}");
     }
 
     #[test]
