@@ -190,12 +190,49 @@ export function scheduleSave() {
  * answered the question and the overwrite is theirs to choose.
  */
 export function saveNow(opts: { force?: boolean } = {}): Promise<boolean> {
+  return queueSave(opts, null);
+}
+
+/**
+ * Write the document the editor is showing before the page goes away, even
+ * while a document switch is in flight.
+ *
+ * `saveNow` deliberately refuses to run while `runtime.switching` is set: a
+ * switch moves the view and `runtime.currentDoc` one after the other, and an
+ * ordinary save in that gap must not write the outgoing document's text over
+ * the arriving one. But a **reload** during the switch is a different case.
+ * The departing document and the view still hold the same text at that point
+ * (`openDoc` does not swap them across an await), so the leaving hooks capture
+ * that document and text synchronously and write them to the document they
+ * belong to. Otherwise the only copy of the last few characters was the
+ * recovery stash, which the next boot offered as a new document (#77).
+ */
+export function saveLeavingNow(): Promise<boolean> {
+  if (!runtime.switching) return saveNow();
+  const doc = runtime.currentDoc;
+  if (!doc) return savePending;
+  return queueSave({}, {
+    doc,
+    body: runtime.view ? runtime.docText() : doc.body,
+    binding: runtime.currentBinding,
+  });
+}
+
+/** A save captured synchronously for the leaving hooks while a switch is in flight. */
+interface SaveTarget {
+  doc: docs.KsavDoc;
+  body: string;
+  binding: files.FileBinding | null;
+}
+
+function queueSave(opts: { force?: boolean }, target: SaveTarget | null): Promise<boolean> {
   clearTimeout(saveTimer);
-  if (!runtime.currentDoc || runtime.switching) return savePending;
+  if (!runtime.currentDoc) return savePending;
+  if (runtime.switching && !target) return savePending;
   savePending = savePending.then(async () => {
-    const doc = runtime.currentDoc;
-    if (!doc || runtime.switching) return true;
-    doc.body = runtime.view ? runtime.docText() : doc.body;
+    const doc = target?.doc ?? runtime.currentDoc;
+    if (!doc || (runtime.switching && !target)) return true;
+    doc.body = target ? target.body : runtime.view ? runtime.docText() : doc.body;
     // A document the writer never renamed takes its title from its own first
     // heading, so the library is readable either way.
     if (doc.title === t("untitled")) {
@@ -213,7 +250,7 @@ export function saveNow(opts: { force?: boolean } = {}): Promise<boolean> {
       if (doc.fileBacked) {
         // `openDoc` recalls the binding a moment after the text is on screen;
         // a save scheduled right then still knows which file the document is.
-        let binding = runtime.currentBinding;
+        let binding = target ? target.binding : runtime.currentBinding;
         if (!binding || binding.kind !== "tauri") binding = await files.bindingFor(doc.id);
         if (!binding || !files.canWriteBack(binding)) {
           reportSaveFailure(
@@ -233,7 +270,7 @@ export function saveNow(opts: { force?: boolean } = {}): Promise<boolean> {
           return false;
         }
         await docs.putDoc(doc);
-        if (editGeneration === gen) {
+        if (editGeneration === gen && runtime.currentDoc?.id === doc.id) {
           unsavedChanges = false;
           markFileSaved(doc.id);
           updateTitleBar();
@@ -245,7 +282,7 @@ export function saveNow(opts: { force?: boolean } = {}): Promise<boolean> {
         return true;
       }
       await docs.putDoc(doc);
-      if (editGeneration === gen) {
+      if (editGeneration === gen && runtime.currentDoc?.id === doc.id) {
         unsavedChanges = false;
         // A document with no writable file has nothing for the dot to be
         // behind. `scheduleSave` marked it dirty to show the dot for a bound
@@ -491,9 +528,13 @@ export function wireUnloadGuard() {
     if (!doc) return;
     crash.stash(doc.title, runtime.docText(), doc.id);
   };
+  const flushLeaving = () => {
+    if (!unsavedChanges) return;
+    void saveLeavingNow();
+  };
   window.addEventListener("beforeunload", (e) => {
     stashLeaving();
-    if (unsavedChanges) void saveNow();
+    flushLeaving();
     const binding = runtime.currentBinding;
     // The asynchronous save above cannot be awaited before the page goes away,
     // so a document the editor still holds — even in the 600 ms debounce, and
@@ -518,11 +559,11 @@ export function wireUnloadGuard() {
   // `pagehide` is the one that actually fires there.
   window.addEventListener("pagehide", () => {
     stashLeaving();
-    if (unsavedChanges) void saveNow();
+    flushLeaving();
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "hidden") return;
     stashLeaving();
-    if (unsavedChanges) void saveNow();
+    flushLeaving();
   });
 }

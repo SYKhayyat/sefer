@@ -776,6 +776,58 @@ export async function run() {
       clearFor("leave-1");
       check("and a landed save clears it", recovery(), null);
     }
+
+    // ------------------------------- a reload during a document switch (#77)
+    //
+    // The outgoing document's just-typed text belongs in that document, not
+    // only in the recovery copy. `runtime.switching` suspends ordinary saves so
+    // the outgoing text cannot land on the incoming document, but the leaving
+    // hooks must still write it to the document it came from: otherwise the next
+    // boot offers the recovery as a new document and the original lacks the
+    // typing.
+    {
+      const listeners = new Map();
+      chrome.set("window", {
+        setTimeout: () => 0,
+        addEventListener(type, fn) {
+          listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+        },
+        removeEventListener() {},
+      });
+      chrome.set("document", { addEventListener() {}, getElementById: () => null });
+      wireUnloadGuard();
+      clearRecovery();
+      const leaving = await docs.createDoc("עוזב", "לפני");
+      runtime.setCurrentDoc(leaving);
+      runtime.setCurrentBinding(null);
+      runtime.setView({
+        state: { doc: { toString: () => "מה שכתבתי", length: 9 } },
+        dispatch() {},
+        focus() {},
+      });
+      markFileSaved(leaving.id);
+      scheduleSave();
+      runtime.setSwitching(true);
+      const ev = {
+        prevented: false,
+        preventDefault() {
+          this.prevented = true;
+        },
+        returnValue: undefined,
+      };
+      for (const fn of listeners.get("beforeunload") ?? []) fn(ev);
+      // The save the leaving hook started runs on the store's own queue; give
+      // fake-indexeddb its turn before asserting, while the switch is still in
+      // flight (as a reload is), so `flushSaves` cannot hide a skipped write.
+      await new Promise((r) => setTimeout(r, 30));
+      check(
+        "a reload during a switch writes the departing document",
+        (await docs.getDoc(leaving.id))?.body,
+        "מה שכתבתי",
+      );
+      check("…and the recovery copy is cleared once that save lands", recovery(), null);
+      runtime.setSwitching(false);
+    }
   } finally {
     runtime.setSwitching(false);
     runtime.setCurrentBinding(null);
