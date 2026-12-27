@@ -439,11 +439,31 @@ pub fn claim_children(
         }
         return natural;
     }
+    // The names this place already had are its to take again, even when they
+    // are not the natural `#7.1 … #7.n` (a previous run that ran out of room
+    // minted `#7.0`, `#7.0.1`). Without this the fallback below asked for new
+    // names every re-import and moved a cut place's children every time.
+    let previous: Vec<Ordinal> = mine
+        .iter()
+        .filter(|o| parent.covers(o) && *o != parent && high.is_none_or(|ceiling| *o < ceiling))
+        .cloned()
+        .collect();
+    if !previous.is_empty() {
+        let mut kept: Vec<Ordinal> = previous.iter().take(count).cloned().collect();
+        for child in &kept {
+            taken.insert(child.clone());
+        }
+        if kept.len() < count {
+            let low = kept.last().cloned();
+            kept.extend(mint_between(low.as_ref(), high, count - kept.len(), taken));
+        }
+        return kept;
+    }
     // Out of room under the obvious names, so the pieces go where an insertion
     // would: strictly between this place and whatever comes next, which is what
     // `mint_between` is. The names it returns are odd to read — `#7.0`,
     // `#7.0.1` — and they are in reading order, which is the property that
-    // matters. They are `mine` from the next import on, so this costs one run.
+    // matters.
     mint_between(Some(parent), high, count, taken)
 }
 
@@ -1070,5 +1090,25 @@ mod tests {
         let old = place(5, &["1", "5"], "•");
         let now = vec![fresh(&["1", "5"], "משהו אחר")];
         assert!(went_to(&old, &run(&now), 0..1).is_empty());
+    }
+
+    #[test]
+    fn a_cut_place_keeps_the_names_a_previous_run_minted_when_they_were_not_natural() {
+        // The natural children `#7.1` and `#7.2` are unavailable because an
+        // inserted se'if already lives at `#7.1`; the first run mints `#7.0`
+        // and `#7.0.1`. On the next import those names are in `mine`, and the
+        // place must keep them instead of minting another pair every run.
+        let parent = Ordinal::root(7);
+        let high = Ordinal::root(7).child(1);
+        let mut taken: BTreeSet<Ordinal> = [parent.clone(), high.clone()].into_iter().collect();
+        let first = claim_children(&parent, 2, Some(&high), &BTreeSet::new(), &mut taken);
+        assert_eq!(first.len(), 2);
+        let mine: BTreeSet<Ordinal> = first.iter().cloned().collect();
+
+        let mut taken_again: BTreeSet<Ordinal> =
+            [parent.clone(), high.clone()].into_iter().collect();
+        taken_again.extend(first.iter().cloned());
+        let second = claim_children(&parent, 2, Some(&high), &mine, &mut taken_again);
+        assert_eq!(second, first, "a cut place was renamed on every re-import");
     }
 }
