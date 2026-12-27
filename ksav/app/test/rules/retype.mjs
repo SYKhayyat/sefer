@@ -867,7 +867,7 @@ async function newPage(browser, panesTree) {
     serviceWorkers: "block",
     permissions: ["clipboard-read", "clipboard-write"],
   });
-  await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+  await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"));
   const page = await context.newPage();
   const consoleErrors = [];
   page.on("pageerror", (e) => consoleErrors.push(String(e.message ?? e).split("\n")[0]));
