@@ -226,6 +226,17 @@ pub struct SourcePacket {
     /// without a second wire shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<String>,
+
+    /// The commentators the reader keeps for the shelf this citation came
+    /// from (#44), as the corpus names them.
+    ///
+    /// A kept mefarshim set is the reader's own choice for a shelf, and a
+    /// document receiving a citation should open the right companions beside
+    /// it without being told twice. They are the class keys
+    /// (`girsa_corpus::commentator::key_of`), in the order the columns stand;
+    /// a plain citation whose shelf keeps none omits the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub companions: Vec<String>,
 }
 
 fn default_lang() -> String {
@@ -291,6 +302,7 @@ impl SourcePacket {
             // about and must regenerate whole for.
             range: Some(Range::all()),
             related: Vec::new(),
+            companions: Vec::new(),
         }
     }
 
@@ -339,6 +351,16 @@ impl SourcePacket {
             .iter()
             .map(|text| text.parse().map_err(|_| PacketError::BadRef(text.clone())))
             .collect()
+    }
+
+    /// Carry the commentators kept for the shelf with this packet (#44).
+    ///
+    /// Callers that send from a shelf that keeps mefarshim add the class keys
+    /// here rather than inventing a second wire field for each side.
+    #[must_use]
+    pub fn with_companions(mut self, classes: &[String]) -> Self {
+        self.companions = classes.to_vec();
+        self
     }
 
     /// Serialize for the clipboard or the loopback transport.
@@ -479,6 +501,35 @@ mod tests {
         assert_eq!(refs, vec![two]);
         assert_eq!(back.reference().expect("primary parses"), one);
         assert!(!packet().to_json().expect("serializes").contains("related"));
+    }
+
+    #[test]
+    fn the_kept_companions_travel_on_the_packet_and_a_plain_one_omits_them() {
+        let sent = packet().with_companions(&["rashi".into(), "tosafot".into()]);
+        let json = sent.to_json().expect("serializes");
+        assert!(
+            json.contains(r#""companions":["rashi","tosafot"]"#),
+            "{json}"
+        );
+        let back = SourcePacket::from_json(&json).expect("deserializes");
+        assert_eq!(
+            back.companions,
+            vec!["rashi".to_string(), "tosafot".to_string()]
+        );
+        assert!(!packet()
+            .to_json()
+            .expect("serializes")
+            .contains("companions"));
+    }
+
+    #[test]
+    fn a_packet_written_before_the_companions_existed_still_reads() {
+        // An optional field is what lets a newer producer talk to an older
+        // consumer; the older packet has no companions and reads as none.
+        let old = r#"{"schema":1,"ref":"girsa:tur/1","display":"טור א'","text":"…"}"#;
+        let packet = SourcePacket::from_json(old).expect("it reads");
+        assert!(packet.companions.is_empty());
+        assert!(packet.related.is_empty());
     }
 
     #[test]
