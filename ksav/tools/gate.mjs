@@ -436,9 +436,14 @@ export const CHECKS = [
   },
   // Every way in to a command does what its key does: the menu row, the
   // palette and the button, each from the same start (TEST-STAGES 4 B).
+  //
+  // It took 1796 s on its own in run 52026302395 — the single slowest check in
+  // the gate and the reason `browser-slow` was 62 minutes — so it moved to the
+  // nightly job (`browser-nightly`). No shard of it fits in the 20-minute
+  // budget a push has; it runs on the schedule and on workflow_dispatch.
   {
     id: "browser-doors",
-    group: "browser-slow",
+    group: "browser-nightly",
     tree: "editor",
     name: "a command's menu row, palette row and button do what its key does",
     cwd: "app",
@@ -525,9 +530,14 @@ export const CHECKS = [
   // The fences, shown red on demand (#371). Every `# mutants:` header in this
   // repository is a claim that the check beside it can fail; this applies each
   // claim and expects it to, and fails on a mutation that survives.
+  //
+  // 573 s of the editor job's 14 minutes (run 52026302395), most of it spent
+  // rebuilding the engine once per mutant that breaks Rust or the prelude. It
+  // is its own group now and the nightly job (`mutants`) runs it: the editor
+  // job on a push stays around five minutes.
   {
     id: "editor-mutants",
-    group: "editor",
+    group: "mutants",
     tree: "editor",
     name: "every declared mutation still turns its fence red",
     cwd: "app",
@@ -1117,6 +1127,8 @@ export const GROUP_NOTES = {
   editor: "the application: import graph, typecheck, lints, the whole suite",
   browser: "the whole suite again, in the one job whose bundle carries the engine",
   "browser-slow": "the longest browser rules, in a CI job of their own so neither job outgrows its time limit",
+  "browser-nightly": "the one browser rule too slow for a push (browser-doors, 1796 s), run on the nightly schedule",
+  mutants: "the declared mutations, each shown to turn its fence red — nightly, because it rebuilds the engine per mutant",
   engine: "the engine crate: lints, tests, and the wasm target still compiles",
   shell: "the desktop shell — needs WebKitGTK, which is the `desktop` dev shell",
   emacs: "the Emacs package: byte-compile, then the suite offline and live",
@@ -1150,6 +1162,7 @@ export function usage() {
     "  node tools/gate.mjs [name …] --require   a check this shell cannot build is a failure",
     "  node tools/gate.mjs [name …] --release   the cargo checks that take it, with it",
     "  node tools/gate.mjs [name …] --deep      the whole population, not this push's rotation",
+    "  KSAV_GATE_SHARD=N/M node tools/gate.mjs <name>  one shard of that name, as a CI matrix runs it",
     "",
     "A name is a group (a kind of check) or a tree (a body of code). Naming a",
     "tree runs every check about that tree, formatting included.",
@@ -1182,6 +1195,31 @@ export const NAMES = [...new Set([...GROUPS, ...TREES])];
 export function select(names) {
   if (!names.length) return CHECKS;
   return CHECKS.filter((c) => names.includes(c.group) || names.includes(c.tree));
+}
+
+/**
+ * One shard of a selection, for a CI job that cannot carry the whole group.
+ *
+ * `KSAV_GATE_SHARD=N/M` takes every M-th check, starting at the N-th (1-based),
+ * in the order the group is written down. CI puts the shard in the matrix and
+ * the job sets the variable, so the `run:` line still names a real group — a
+ * `${{ matrix.shard }}` inside the command would be a word the workflow sweep
+ * cannot check and a typo nobody would see until a job ran nothing (#5). Every
+ * shard of a group together is the whole group, exactly once.
+ *
+ * It is an environment variable and not a flag on purpose: a `--shard` flag
+ * would have to be spelled out in `ci.yml`, and the gate has one place where
+ * names live.
+ */
+export const SHARD_ENV = "KSAV_GATE_SHARD";
+
+export function shardOf(checks, spec) {
+  const m = /^(\d+)\/(\d+)$/.exec(String(spec ?? "").trim());
+  if (!m) throw new Error(`${SHARD_ENV} must be N/M, not ${JSON.stringify(spec)}`);
+  const n = Number(m[1]);
+  const of = Number(m[2]);
+  if (of < 1 || n < 1 || n > of) throw new Error(`${SHARD_ENV} ${spec}: need 1 <= N <= M`);
+  return checks.filter((_, i) => i % of === n - 1);
 }
 
 /**
@@ -1511,10 +1549,20 @@ function main() {
     process.exit(2);
   }
 
-  const chosen = select(wanted);
+  const shardSpec = (process.env[SHARD_ENV] ?? "").trim();
+  let chosen = select(wanted);
+  if (shardSpec) {
+    try {
+      chosen = shardOf(chosen, shardSpec);
+    } catch (e) {
+      console.error(e.message);
+      process.exit(2);
+    }
+  }
   console.log(
     `${chosen.length} check${chosen.length === 1 ? "" : "s"}` +
       (wanted.length ? ` in ${wanted.join(", ")}` : "") +
+      (shardSpec ? ` (shard ${shardSpec})` : "") +
       (release ? ", release" : ""),
   );
 

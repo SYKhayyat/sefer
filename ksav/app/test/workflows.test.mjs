@@ -62,8 +62,9 @@ check(
   areas({ GITHUB_EVENT_NAME: "push", GITHUB_REF: "refs/tags/v1.0.0" }),
   everything,
 );
-// Every job that can be skipped has to name the changes job; the installer job
-// is the one that is already gated on a tag, and `changes` itself is the first.
+// Every job that can be skipped has to name the changes job. The installer job
+// is already gated on a tag and the nightly job on the schedule, and `changes`
+// itself is the first.
 const jobs = [...ci.slice(ci.indexOf("\njobs:")).split(/^ {2}(?=[A-Za-z][\w-]*:$)/m).slice(1)];
 check("the first job is the one that says what changed", jobs[0]?.startsWith("changes:"), true);
 check(
@@ -72,8 +73,8 @@ check(
   true,
 );
 const unasked = jobs
-  .filter((b) => !/^changes:/.test(b) && !/^bundle:/.test(b))
-  .filter((b) => !/^ {4}needs: changes$/m.test(b))
+  .filter((b) => !/^changes:/.test(b) && !/^bundle:/.test(b) && !/^nightly:/.test(b))
+  .filter((b) => !/^ {4}needs: (?:changes|\[[^\]]*\bchanges\b[^\]]*\])$/m.test(b))
   .map((b) => b.slice(0, b.indexOf(":")));
 check("every job that can be skipped needs the changes job", unasked, []);
 }
