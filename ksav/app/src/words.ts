@@ -194,6 +194,24 @@ export async function wordsOfMany(
   return Promise.all(ranges.map(([from, to]) => wordsOf(text, from, to)));
 }
 
+/**
+ * The count of a document's words and characters, asked without the text.
+ *
+ * The status bar wants only the two numbers; the engine answers them for a
+ * `count` request without sending the plain text back (O6, item 10). `null`
+ * when there is no backend or the ask failed — the caller falls back to the
+ * words it already knows how to ask for.
+ */
+export async function wordCountOf(text: string): Promise<{ words: number; chars: number } | null> {
+  const backend = runtime.backend;
+  if (!backend || typeof backend.wordCount !== "function") return null;
+  try {
+    return await backend.wordCount(text);
+  } catch {
+    return null;
+  }
+}
+
 /** The cached answer for this range, or `null` — this function never asks. */
 export function wordsCached(text: string, from?: number, to?: number): string | null {
   const backend = runtime.backend;

@@ -6,7 +6,7 @@
 import { t } from "./i18n";
 import * as runtime from "./runtime";
 import { docTextOf } from "./spans";
-import { wordsOf } from "./words";
+import { wordCountOf, wordsOf } from "./words";
 
 /**
  * How many words and characters plain text holds.
@@ -28,13 +28,15 @@ async function countNow() {
   const el = document.getElementById("wordcount");
   if (!el || !runtime.view) return;
   const text = docTextOf(runtime.view.state.doc);
-  // The words are the engine's answer (#373): `plaintext.ts` used to strip the
-  // markup here, a second answer to the same question.
-  const plain = await wordsOf(text);
+  // The count is the engine's answer (#373): `plaintext.ts` used to strip the
+  // markup here, a second answer to the same question. Ask for the count alone
+  // first, so the text itself is not sent back for two numbers (O6, item 10);
+  // a backend that does not know that request falls back to the words.
+  const counted = await wordCountOf(text);
+  const { words, chars } = counted ?? tallyOf(await wordsOf(text));
   // A slower answer for a document nobody is still looking at must not land on
   // top of the one on screen.
   if (!runtime.view || docTextOf(runtime.view.state.doc) !== text) return;
-  const { words, chars } = tallyOf(plain);
   el.textContent = `${words} ${t("words")} · ${chars} ${t("chars")}`;
 }
 

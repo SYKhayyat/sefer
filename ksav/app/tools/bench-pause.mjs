@@ -86,10 +86,14 @@ const TYPES = {
 /** `pageserve.mjs::serve`, of any directory, with the words and spell services stubbed. */
 async function serve(dir) {
   const { base } = baseOf(await readFile(join(dir, "index.html"), "utf8"));
+  // Responses serialized once: this server is the engine, and an engine does not
+  // re-encode the same answer for two askers. The count path is compared on the
+  // client's work, not on how the server's event loop happened to queue.
+  const answers = new Map();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     const path = normalize(decodeURIComponent(url.pathname));
-    const rel = base === "/" ? path : path.replace(new RegExp(`^${base}(?=/|$)`), "");
+    const rel = (base === "/" ? path : path.replace(new RegExp(`^${base}(?=/|$)`), "")).replace(/\\/g, "/");
     const service = rel.replace(/^\/+/, "");
     if (req.method === "POST" && (service === "words" || service === "spell")) {
       const body = await new Promise((done) => {
@@ -109,11 +113,25 @@ async function serve(dir) {
       const text = typeof request.text === "string" ? request.text : "";
       const from = Number.isInteger(request.from) ? request.from : 0;
       const to = Number.isInteger(request.to) ? request.to : text.length;
-      const answer = service === "words"
-        ? { words: text.slice(from, to) }
-        : { misspellings: [], lexicon_sizes: { he: 1, en: 1 } };
-      res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify(answer));
+      const key = `${service}:${from}:${to}:${request.count === true}:${text.length}`;
+      let held = answers.get(key);
+      if (!held) {
+        const cut = text.slice(from, to);
+        let answer;
+        if (service === "spell") {
+          answer = { misspellings: [], lexicon_size: 2, lexicon_sizes: { he: 1, en: 1 } };
+        } else if (request.count) {
+          let words = cut ? 1 : 0;
+          for (let i = 0; i < cut.length; i++) if (cut.charCodeAt(i) === 0x20) words++;
+          answer = { count: { words, chars: cut.length } };
+        } else {
+          answer = { words: cut };
+        }
+        held = Buffer.from(JSON.stringify(answer));
+        answers.set(key, held);
+      }
+      res.writeHead(200, { "content-type": "application/json", "content-length": held.length });
+      return res.end(held);
     }
     const wantsDocument = (req.headers.accept ?? "").includes("text/html");
     for (const file of [join(dir, rel), ...(wantsDocument ? [join(dir, "index.html")] : [])]) {
@@ -161,6 +179,21 @@ async function run(b, dir, text) {
       },
       [text, boot],
     );
+    await page.addInitScript(() => {
+      // JSON.parse is where a plain-text words answer is read on the client;
+      // timing it directly tells the count's price apart from the wait for the
+      // engine, which a CPU profile cannot.
+      const real = JSON.parse;
+      window.__json = { ms: 0, chars: 0, n: 0 };
+      JSON.parse = function (s, rev) {
+        const t0 = performance.now();
+        const out = real(s, rev);
+        window.__json.ms += performance.now() - t0;
+        window.__json.chars += typeof s === "string" ? s.length : 0;
+        window.__json.n++;
+        return out;
+      };
+    });
     await page.goto(origin, { waitUntil: "networkidle" });
     await page.waitForSelector(".cm-content", { timeout: 20000 });
     await page.waitForTimeout(2500);
@@ -179,6 +212,18 @@ async function run(b, dir, text) {
     await cdp.send("Profiler.start");
     await page.evaluate(`(async () => {
       const view = window.__bench.body;
+      // When the status bar's count lands after the keystroke: the debounce
+      // plus the count's own work, the one part of the pause a wall clock can
+      // see without a profile's attribution of waiting to the caller.
+      window.__countAt = null;
+      const wc = document.getElementById("wordcount");
+      if (wc) {
+        new MutationObserver(() => {
+          if (window.__countAt === null) window.__countAt = performance.now();
+        }).observe(wc, { childList: true, characterData: true, subtree: true });
+      }
+      window.__typedAt = performance.now();
+      window.__json = { ms: 0, chars: 0, n: 0 };
       const at = view.state.selection.main.head;
       view.dispatch({ changes: { from: at, insert: "a" }, selection: { anchor: at + 1 }, userEvent: "input.type" });
       await null;
@@ -186,7 +231,9 @@ async function run(b, dir, text) {
     })()`);
     await page.waitForTimeout(PAUSE);
     const profile = (await cdp.send("Profiler.stop")).profile;
-    return { profile };
+    const countMs = await page.evaluate("window.__countAt === null ? null : window.__countAt - window.__typedAt");
+    const json = await page.evaluate("window.__json");
+    return { profile, countMs, json };
   } finally {
     await page.close().catch(() => {});
     server.close();
@@ -235,9 +282,13 @@ const summary = [];
 try {
   const watched = DISTS.map(() => new Map());
   const owned = DISTS.map(() => new Map());
+  const counted = DISTS.map(() => []);
+  const parsed = DISTS.map(() => []);
   for (let round = 0; round < ROUNDS; round++) {
     for (let d = 0; d < DISTS.length; d++) {
-      const { profile } = await run(b, DISTS[d], text);
+      const { profile, countMs, json } = await run(b, DISTS[d], text);
+      if (countMs !== null) counted[d].push(countMs);
+      parsed[d].push(json);
       const { own, withCalls } = tally(profile);
       for (const fn of WATCH) {
         const list = watched[d].get(fn) ?? [];
@@ -254,6 +305,14 @@ try {
   console.log("\nms a pause by profile, with everything each calls (median of the rounds)");
   for (let d = 0; d < DISTS.length; d++) {
     console.log(`  ${DISTS[d]}`);
+    const c = counted[d];
+    const j = parsed[d];
+    if (j.length) {
+      console.log(
+        `    JSON.parse during the pause: ${fmt(median(j.map((x) => x.ms)))} ms over ${median(j.map((x) => x.n)).toFixed(0)} calls and ${median(j.map((x) => x.chars)).toFixed(0)} characters (rounds ${j.map((x) => fmt(x.ms)).join(" ")})`,
+      );
+    }
+    if (c.length) console.log(`    status bar count lands ${fmt(median(c)).padStart(7)} ms after the keystroke (200 ms is the debounce; rounds ${c.map(fmt).join(" ")})`);
     for (const fn of WATCH) {
       const list = watched[d].get(fn) ?? [0];
       console.log(`    ${fn.padEnd(16)} ${fmt(median(list)).padStart(7)}   quickest ${fmt(Math.min(...list)).padStart(7)}   rounds ${list.map(fmt).join(" ")}`);
