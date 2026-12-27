@@ -524,28 +524,3 @@ pub(crate) fn marks(shared: tauri::State<'_, Shared>) -> Result<Vec<MarkRow>, St
         })
         .collect())
 }
-
-service! {
-    bookmarks_service, "bookmarks", "yours",
-    call: bookmarks,
-    required { }
-    optional { }
-    order {  }
-}
-
-/// Every bookmark, most recent first — the *take me back* list.
-pub(crate) fn bookmarks(shared: tauri::State<'_, Shared>) -> Result<Vec<MarkRow>, String> {
-    let state = shared.lock().map_err(|_| State::poisoned())?;
-    let shelf = state.shelf()?;
-    Ok(shelf
-        .marks()
-        .bookmarks()
-        .into_iter()
-        .map(|mark| {
-            MarkRow::of(&girsa_app::Marked {
-                mark: mark.clone(),
-                placed: girsa_note::mark::Placed::Whole,
-            })
-        })
-        .collect())
-}

@@ -304,6 +304,27 @@ export async function run() {
     }
   }
 
+  // A request the caller cancelled is not a server that went away.
+  {
+    const realFetch = globalThis.fetch;
+    try {
+      let posts = 0;
+      globalThis.fetch = async (_url, init) => {
+        posts += 1;
+        if (init?.signal?.aborted) throw new DOMException("cancelled", "AbortError");
+        return new Response("{}", { status: 200 });
+      };
+      const b = new HttpBackend();
+      const cancelled = new AbortController();
+      cancelled.abort();
+      await b.compile("a", {}, undefined, { signal: cancelled.signal }).catch(() => {});
+      await b.compile("b", {}).catch(() => {});
+      check("the compile after a cancelled one is still sent", posts, 2);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
   // ---------------------------------------------------- the desktop build
   //
   // One command, and the service is an argument. Thirteen `#[tauri::command]`s

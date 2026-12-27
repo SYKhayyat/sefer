@@ -177,7 +177,6 @@ pub(crate) const SERVICES: &[Service] = &[
     crate::commands::yours::mark_forget_service::SERVICE,
     crate::commands::yours::marks_in_service::SERVICE,
     crate::commands::yours::marks_service::SERVICE,
-    crate::commands::yours::bookmarks_service::SERVICE,
 ];
 
 /// The service with this name, if there is one.

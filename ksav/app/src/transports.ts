@@ -792,6 +792,17 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
     this.probing = false;
   }
 
+  /**
+   * A request that threw. One the caller cancelled says nothing about the
+   * server: a compile is cancelled by the next keystroke, and counting that as
+   * unreachable refused every compile that followed. A cancelled probe leaves
+   * the server as unknown as it was, and waits again.
+   */
+  private failed(probe: boolean, signal?: AbortSignal): void {
+    if (!signal?.aborted) return this.down();
+    if (probe) this.down();
+  }
+
   /** The engine was not there: do not encode another document for a while. */
   private down(): void {
     this.probeAt = Date.now() + UNREACHABLE_WAIT_MS;
@@ -840,7 +851,7 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
     try {
       res = await this.fetchService(service, input, opts.signal);
     } catch (e) {
-      this.down();
+      this.failed(probe, opts.signal);
       throw e;
     }
     if (res.status === 404) {
@@ -864,7 +875,7 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
       try {
         res = await this.fetchService("compile", JSON.stringify({ body, ...cfg, ...extra }), opts.signal);
       } catch (e) {
-        this.down();
+        this.failed(probe, opts.signal);
         throw e;
       }
       if (res.status === 404) {
