@@ -285,7 +285,7 @@ export class NotesListView {
 
   private setRowText(handle: RowHandle, text: string): void {
     const view = handle.view;
-    if (view.state.doc.toString() === text) return;
+    if (docTextOf(view.state.doc) === text) return;
     handle.applying.now = true;
     try {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
@@ -412,7 +412,7 @@ export class NotesListView {
       h.index = index;
       h.wrap.dataset.index = String(index);
       if (h.headEl.textContent !== h.row.label) h.headEl.textContent = h.row.label;
-      if (h.view.state.doc.toString() !== h.row.text) h.editor.setText(h.row.text);
+      if (docTextOf(h.view.state.doc) !== h.row.text) h.editor.setText(h.row.text);
     }
     this.applyPads(this.pads);
     this.applySpacers();
