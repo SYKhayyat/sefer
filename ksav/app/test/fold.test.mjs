@@ -138,6 +138,14 @@ export async function run() {
   // every node, so quadrupling the document multiplied this by ~16. The rewrite
   // walks the headings, so it should be flat. The threshold is 5x: loose enough
   // for a shared CI runner, tight enough that a per-line walk cannot pass.
+  //
+  // The ratio is taken between the *cheapest* of several interleaved rounds, not
+  // one timed loop per document. A busy machine only ever adds time to a round,
+  // so a single timed loop read 5.0x once in CI and 11.5x in a loaded local run
+  // while isolated runs all passed (#103). The minimum is the round least
+  // disturbed by everything else on the machine; interleaving the two documents
+  // means a spike cannot land on only one side. The threshold is unchanged, so
+  // the per-line walk this exists to catch still cannot pass.
   {
     const build = (chapters) => {
       const out = [];
@@ -147,19 +155,32 @@ export async function run() {
       }
       return out.join("\n");
     };
-    const lastFoldCost = (doc) => {
+    /** The query for the last heading in a document, warmed once it is built. */
+    const lastFoldQuery = (chapters) => {
+      const doc = build(chapters);
       const state = EditorState.create({ doc, extensions: [ksavFold] });
       const service = state.facet(foldService)[0];
       const line = state.doc.lineAt(doc.lastIndexOf("#כותרת1[פרק "));
       const query = () => service(state, line.from, line.to);
-      ok("the last heading folds", !!query());
       for (let i = 0; i < 200; i++) query(); // warm: the first loop pays for V8
-      const t0 = performance.now();
-      for (let i = 0; i < 500; i++) query();
-      return (performance.now() - t0) / 500;
+      return query;
     };
-    const small = lastFoldCost(build(100));
-    const big = lastFoldCost(build(400));
+    const smallQuery = lastFoldQuery(100);
+    const bigQuery = lastFoldQuery(400);
+    ok("the last heading folds", !!smallQuery() && !!bigQuery());
+    const ROUNDS = 5;
+    const QUERIES = 500;
+    const cost = (query) => {
+      const t0 = performance.now();
+      for (let i = 0; i < QUERIES; i++) query();
+      return (performance.now() - t0) / QUERIES;
+    };
+    let small = Infinity;
+    let big = Infinity;
+    for (let r = 0; r < ROUNDS; r++) {
+      small = Math.min(small, cost(smallQuery));
+      big = Math.min(big, cost(bigQuery));
+    }
     const grew = big / Math.max(small, 1e-6);
     ok(
       `four times the document does not cost four times the fold query (${grew.toFixed(1)}x)`,
