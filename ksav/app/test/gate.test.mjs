@@ -899,7 +899,8 @@ export async function run() {
     {
       const page = readFileSync(path.join(KSAV, "README.md"), "utf8");
       const table = page.slice(page.indexOf("| name | kind | what it runs |"));
-      const rows = [...table.slice(0, table.indexOf("\n\n")).matchAll(/^\|\s*`([a-z-]+)`/gmu)].map((m) => m[1]);
+      const end = table.search(/\r?\n\r?\n/);
+      const rows = [...table.slice(0, end < 0 ? table.length : end).matchAll(/^\|\s*`([a-z-]+)`/gmu)].map((m) => m[1]);
       check("the README's table names every group", GROUPS.filter((g) => !rows.includes(g)), []);
       check("…and only names the gate answers to", rows.filter((n) => !NAMES.includes(n)), []);
     }
