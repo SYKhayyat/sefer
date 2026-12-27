@@ -1870,9 +1870,18 @@ function scanBy(text: string): Scan {
   const resumed = rescan(text);
   if (resumed === null) SCAN_MISSES++;
   const fresh = resumed ?? scanThroughWasm(text);
-  CACHE.push(fresh);
-  if (CACHE.length > CACHE_SIZE) CACHE.shift();
-  if (text.length >= INCREMENTAL_FROM) RESUME = fresh;
+  if (text.length >= INCREMENTAL_FROM) {
+    // The document, not a snippet: this is the scan of the open document now,
+    // and the next keystroke is carried across from it by `carryScan` rather
+    // than found again by `rescan` (which pays a window lex and the crossing
+    // search). Without this, a build with no engine behind it had nothing in
+    // `INSTALLED` at all, so the carry branch above never ran and every
+    // keystroke made the windowed rescan.
+    rememberScan(fresh);
+  } else {
+    CACHE.push(fresh);
+    if (CACHE.length > CACHE_SIZE) CACHE.shift();
+  }
   return fresh;
 }
 

@@ -259,10 +259,12 @@ export async function run() {
     );
   }
 
-  // ---- the local window rescan ----------------------------------------------
+  // ---- the local rescan, and the carried prose edit ------------------------
   // Without an engine answer installed, a keystroke in a large document is
-  // rescanned from the previous scan's window, not from nothing: no whole-
-  // document lex, and one window lex. These are call counts, not wall clock.
+  // carried across a plain prose edit from the scan installed for the text
+  // before it (no whole-document lex and no window lex), and rescanned from
+  // the previous scan's window when the edit is markup (one window lex, no
+  // whole-document lex). These are call counts, not wall clock.
   {
     spans.clearScanCache();
     const doc = sefer(120);
@@ -274,10 +276,22 @@ export async function run() {
     spans.resetScanInstrumentation();
     const got = spans.scan(edited);
     check("a prose keystroke takes no whole-document scan", spans.scanMissCount(), 0);
+    check("and is carried across the edit without a lex", spans.lexPassCount(), 0);
+    check(
+      "the carried scan is the fresh scan",
+      firstDifference(plain(got), plain(spans.scanFromScratch(edited))),
+      null,
+    );
+    // A markup edit cannot be carried: the window is lexed instead.
+    const hash = doc.indexOf("#", doc.length >> 1);
+    const markup = doc.slice(0, hash + 1) + " " + doc.slice(hash + 1);
+    spans.resetScanInstrumentation();
+    const rescanned = spans.scan(markup);
+    check("a markup keystroke takes no whole-document scan either", spans.scanMissCount(), 0);
     check("and lexes only the window", spans.lexPassCount(), 1);
     check(
       "the windowed scan is the fresh scan",
-      firstDifference(plain(got), plain(spans.scanFromScratch(edited))),
+      firstDifference(plain(rescanned), plain(spans.scanFromScratch(markup))),
       null,
     );
   }
@@ -377,6 +391,28 @@ export async function run() {
     ok("closing tells the engine", engine.calls.some((c) => c.doc === "scan-key" && c.close === true));
   }
 
+  // A drawing asks `scan` for the new text before the mirror plugin runs (the
+  // body's drawing is a state field). The mirror must not carry the same edit a
+  // second time and install a second scan of one text: the next drawing is made
+  // from the first scan, `editBetween` answers null for a stranger, and every
+  // keystroke drew the whole document again.
+  {
+    const engine = fakeEngine();
+    let state = EditorState.create({ doc: "שלום עולם" });
+    const m = mirrorScan(engine, state.doc, "lineage");
+    await m.settled();
+    for (let i = 0; i < 6; i++) {
+      const before = spans.cachedScan(state.doc.toString());
+      const r = step(state, { changes: { from: 4, insert: "א" } });
+      // The state field's ask first, then the plugin's update.
+      const drawn = spans.scan(r.state.doc.toString());
+      m.update(r.update);
+      check(`keystroke ${i + 1}: the mirror keeps the scan the drawing used`, spans.cachedScan(r.state.doc.toString()), drawn);
+      ok(`keystroke ${i + 1}: and it was carried from the scan drawn last`, spans.editBetween(before, drawn) !== null);
+      state = r.state;
+    }
+    m.close();
+  }
   // A failed request, or an answer whose length disagrees, makes the mirror
   // open the whole text again on the next change rather than keep splicing a
   // document the engine no longer agrees about.
