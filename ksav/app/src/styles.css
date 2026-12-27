@@ -1871,6 +1871,17 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .form-modal-box { padding: 14px 16px 16px; max-height: 84vh; overflow: auto; }
 .form-modal-box .set-row { margin: 6px 0; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+.export-many-set { border: 0; padding: 0; margin: 8px 0 4px; }
+.export-many-set legend { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.export-many-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 14px; }
+.export-many-check { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.export-many-lines { margin: 8px 0; max-height: 190px; overflow: auto; border-top: 1px solid var(--line); padding-top: 6px; }
+.export-many-line { font-size: 12px; line-height: 1.6; color: var(--muted); white-space: pre-wrap; }
+.export-many-line.done { color: var(--fg); }
+.export-many-line.failed { color: #b91c1c; }
+.export-many-summary { font-size: 13px; margin: 4px 0 0; }
+.export-many-summary.failed { color: #b91c1c; }
+.export-many-summary.done { color: var(--fg); }
 .math-bits { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
 .math-bit {
   min-width: 30px; padding: 3px 7px; font-size: 13px;
