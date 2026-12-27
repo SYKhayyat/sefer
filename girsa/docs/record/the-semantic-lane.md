@@ -111,6 +111,10 @@ version of it:
   drawn in the window under every answer and read by the MCP surface from the
   same constant.
 
+  A query that reads as a question gets the limit in its own sentence too, in
+  the site's sentence shape: *it does not pasken: it only shows places that may
+  speak to the question, and the ruling is a rabbi's* (`girsa_lane::A_QUESTION`).
+
   It gained a clause it never had: **over 240 se'ifim, not over the whole shelf.**
   Every number in the table above is at n=240. A 0.11 cosine margin — 0.74 for the
   right answer against 0.63 for unrelated se'ifim — is a different claim at 240
