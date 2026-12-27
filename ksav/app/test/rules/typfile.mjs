@@ -86,8 +86,14 @@ const HEADER = 1024;
  *
  * Raised from 541_900 for #500: a heading suffix with no number is now
  * printed after the title in the contents, which means rebuilding that entry.
+ *
+ * Raised on 2026-12-27 (542_900 → 543_100) after the Ksav main merge: the
+ * merged prelude carries sefer's `מילים:` passage on `מראה_מקום` (the words
+ * the quote named, carried beside `תווים:` so a correction above it cannot
+ * move the range), measured at 543,037 bytes. That is code a writer's citation
+ * carries, not prose.
  */
-const PRELUDE = 542_900;
+const PRELUDE = 543_100;
 
 const results = [];
 const record = (id, ok, detail) => {
