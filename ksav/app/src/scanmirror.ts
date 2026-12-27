@@ -176,7 +176,15 @@ export function mirrorScan(
       const edits = u.transactions.flatMap((tr) => editsOf(tr.changes));
       // Until the engine answers, a keystroke in prose carries the scan
       // instead of making the next synchronous `scan` lex the text whole.
-      carryScan(docTextOf(was), edits, docTextOf(doc));
+      //
+      // Only when nothing holds the new text yet: the body's drawing is a
+      // state field and asks `scan` for the new text before this plugin is
+      // updated, so carrying the same edit again made a second scan of one
+      // text and installed that one. The next drawing then held a scan the
+      // new one was not made from (`spans.ts::editBetween` answered null) and
+      // every keystroke drew the document whole.
+      const after = docTextOf(doc);
+      if (!cachedScan(after)) carryScan(docTextOf(was), edits, after);
       const changes = u.transactions
         .map((tr) => tr.changes)
         .reduce((a, b) => a.compose(b));
