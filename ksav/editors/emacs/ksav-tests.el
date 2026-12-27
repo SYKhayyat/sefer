@@ -1383,16 +1383,25 @@ for, which is a refusal a reader would believe."
     (should (consp (nth 2 row)))
     (should (string-prefix-p "ksav-engine-" (ksav-release-asset row)))))
 
-(ert-deftest ksav-release-url-is-the-newest-unless-a-tag-is-named ()
-  "No tag means the newest release; a tag means that one.
+(ert-deftest ksav-release-url-is-built-from-the-release-tag ()
+  "A release tag names the release; there is no shared `latest' to rely on.
 
-Both spellings are GitHub's and they are not interchangeable — `latest/download'
-has no tag in it and `download/TAG' has no `latest'.  Getting this wrong is a
-404 at the one moment a new user is deciding whether this works."
+Ksav and Girsa share a repository and its releases, so GitHub's
+`releases/latest/download' can point at a Girsa release.  The tag is therefore
+resolved first and the download URL is built from it."
   (let ((row (car ksav-release-targets)))
-    (should (string-match-p "/releases/latest/download/" (ksav-release-url row nil)))
-    (should (string-match-p "/releases/download/v9\\.9\\.9/" (ksav-release-url row "v9.9.9")))
-    (should (string-suffix-p (ksav-release-asset row) (ksav-release-url row nil)))))
+    (should (string-match-p "/releases/download/ksav-v9\\.9\.9/"
+                            (ksav-release-url row "ksav-v9.9.9")))
+    (should (string-suffix-p (ksav-release-asset row)
+                             (ksav-release-url row "ksav-v9.9.9")))))
+
+(ert-deftest ksav-release-first-tag-skips-the-other-applications-releases ()
+  "The newest release overall may be Girsa's; only a ksav-v tag is ours."
+  (let ((releases '(((tag_name . "girsa-v9.9.9"))
+                    ((tag_name . "ksav-v0.2.0"))
+                    ((tag_name . "ksav-v0.1.0")))))
+    (should (equal (ksav-release-first-tag releases) "ksav-v0.2.0")))
+  (should (null (ksav-release-first-tag '(((tag_name . "girsa-v9.9.9")))))))
 
 (ert-deftest ksav-with-no-engine-anywhere-the-message-names-the-command ()
   "The one message a reader with nothing installed will ever see.

@@ -4,7 +4,7 @@
 ;; SPDX-License-Identifier: MIT OR Apache-2.0
 
 ;; Author: The Ksav Authors
-;; URL: https://github.com/SYKhayyat/ksav
+;; URL: https://github.com/SYKhayyat/sefer
 ;; Version: 0.1.1
 ;; Package-Requires: ((emacs "27.1"))
 ;; Keywords: languages, wp, hebrew
