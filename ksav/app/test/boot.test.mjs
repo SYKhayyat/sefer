@@ -87,6 +87,34 @@ export async function run() {
     at("wireUnloadGuard()") < at("await createBackend()"),
   );
 
+  // A browser that refuses storage throws from `localStorage` itself, and the
+  // English-starter test ran before the in-memory fallback below it — so the one
+  // build that needs that fallback never reached it.
+  ok(
+    "boot asks the guarded reader for the onboarding flag",
+    body.includes("isOnboarded()") && !body.includes('localStorage.getItem("ksav.onboarded")'),
+  );
+  {
+    const { isOnboarded, markOnboarded } = await import("../.tmp-test/starter.mjs");
+    const had = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem() {
+        throw new Error("SecurityError: storage is blocked");
+      },
+      setItem() {
+        throw new Error("SecurityError: storage is blocked");
+      },
+    };
+    try {
+      check("a blocked storage reads as not onboarded rather than throwing", isOnboarded(), false);
+      markOnboarded();
+      ok("and marking onboarded is allowed to fail silently", true);
+    } finally {
+      if (had) globalThis.localStorage = had;
+      else delete globalThis.localStorage;
+    }
+  }
+
   // Nothing in this file decides what the window looks like.
   notOk("boot does not compose the window itself", /buildHeader\(|contextBar\(/.test(BOOT));
 }

@@ -47,7 +47,7 @@ import { scheduleSpellCheck } from "./spellcheck";
 import { setEditingMode } from "./compartments";
 import { settings, settingsLoadFailure, reportSettingsWriteFailures, setPageSetup, rules } from "./settings";
 import { reportSaveFailure } from "./save";
-import { starterDoc } from "./starter";
+import { starterDoc, isOnboarded } from "./starter";
 import { takeSnapshot } from "./snapshots";
 import { voidAction } from "./asyncaction";
 import { toggleMinimap, minimapDeps } from "./actionsurface";
@@ -146,7 +146,10 @@ export async function boot() {
   //
   // It is decided here and applied below, after the document exists. Deciding
   // and applying have to be the same expression or this happens again.
-  const englishStarter = getLang() === "en" && !localStorage.getItem("ksav.onboarded");
+  // Guarded: a browser with storage blocked throws from `localStorage` itself,
+  // and this line ran before the fallback below could be reached — so the one
+  // build that needs the in-memory fallback most never got to it.
+  const englishStarter = getLang() === "en" && !isOnboarded();
   // The unload guard goes in before anything is awaited, so a slow engine start
   // cannot leave a window that would discard work on close. It used to sit
   // just before `createBackend()`; it is earlier now only because the desktop
