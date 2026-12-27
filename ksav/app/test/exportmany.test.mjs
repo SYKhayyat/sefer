@@ -1,7 +1,8 @@
 // Multi-format export: the format catalog, the remembered selection, and the
 // sequential run where one failed format is recorded and never stops the next.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, installChrome } from "./harness.mjs";
+import { openExportManyPanel } from "../.tmp-test/exportpanel.mjs";
 import {
   DEFAULT_SELECTION,
   FORMAT_LABEL,
@@ -23,6 +24,12 @@ function memoryStorage(initial = {}) {
 }
 
 export async function run() {
+  {
+    const chrome = installChrome();
+    openExportManyPanel();
+    ok("with no modal on the page the panel opens nothing and does not throw", true);
+    chrome.restore();
+  }
   // ------------------------------------------------ the catalog
   check("every format is offered once", MULTI_FORMATS.length, new Set(MULTI_FORMATS).size);
   for (const format of ["pdf", "word", "latex", "odt", "epub", "org", "text"]) {

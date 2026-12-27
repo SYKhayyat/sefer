@@ -48,7 +48,7 @@ if (app.skip) {
   process.exit(1);
 }
 const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"));
+await context.addInitScript(() => { localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"); });
 const errors = [];
 
 /**

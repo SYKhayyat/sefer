@@ -106,7 +106,7 @@ if (app.skip) {
   process.exit(1);
 }
 const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"));
+await context.addInitScript(() => { localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"); });
 // A large English document (photography2) is 276 KB; under a loaded machine
 // the default 20 s compile budget can expire before its pages land, which
 // would make this a timing check rather than a direction one.
