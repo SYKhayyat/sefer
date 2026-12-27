@@ -234,7 +234,8 @@ fn a_sefer_you_moved_is_listed_where_you_put_it_and_its_category_is_unchanged() 
     const LEFT: &str = "genesis";
 
     let fixture = girsa_fixture::shelf();
-    let scratch: PathBuf = std::env::temp_dir().join("girsa-shelf-list-moved");
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("girsa-shelf-list-moved-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let personal = scratch.join("personal");
     std::fs::create_dir_all(&personal).expect("a personal layer");
@@ -293,7 +294,8 @@ fn a_sefer_you_moved_is_listed_where_you_put_it_and_its_category_is_unchanged() 
 #[test]
 fn a_loop_in_a_hand_edited_shelf_does_not_take_a_row_off_the_list() {
     let fixture = girsa_fixture::shelf();
-    let scratch: PathBuf = std::env::temp_dir().join("girsa-shelf-list-loop");
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("girsa-shelf-list-loop-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let personal = scratch.join("personal");
     std::fs::create_dir_all(&personal).expect("a personal layer");
@@ -332,7 +334,8 @@ fn given_a_file_it_writes_the_same_list_there_marked_for_a_spreadsheet() {
         "down a pipe the first field of the first line is `id`, with no mark before it"
     );
 
-    let scratch: PathBuf = std::env::temp_dir().join("girsa-shelf-list-file");
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("girsa-shelf-list-file-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     // A directory that is not there yet, and a name with a space in it.
     let file = scratch.join("lists").join("my shelf.csv");
@@ -378,7 +381,8 @@ fn given_a_file_it_writes_the_same_list_there_marked_for_a_spreadsheet() {
 #[test]
 fn a_file_that_cannot_be_written_is_a_failure_that_names_it() {
     let fixture = girsa_fixture::shelf();
-    let scratch: PathBuf = std::env::temp_dir().join("girsa-shelf-list-refused");
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("girsa-shelf-list-refused-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     // A directory where the file should go: nothing can be renamed over it.
     let taken = scratch.join("shelf.csv");
@@ -407,7 +411,8 @@ fn a_file_that_cannot_be_written_is_a_failure_that_names_it() {
 #[test]
 fn a_sefer_of_your_own_is_on_the_list_like_any_other() {
     let fixture = girsa_fixture::shelf();
-    let scratch: PathBuf = std::env::temp_dir().join("girsa-shelf-list-mine");
+    let scratch: PathBuf =
+        std::env::temp_dir().join(format!("girsa-shelf-list-mine-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scratch);
     let personal = scratch.join("personal");
     std::fs::create_dir_all(&personal).expect("a personal layer");

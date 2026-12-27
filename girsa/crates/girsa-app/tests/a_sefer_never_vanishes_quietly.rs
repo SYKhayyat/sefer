@@ -50,7 +50,7 @@ use girsa_app::shelf::Shelf;
 use girsa_corpus::work::{Source, Work};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-vanish-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-vanish-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

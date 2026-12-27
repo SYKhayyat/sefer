@@ -31,7 +31,7 @@ use girsa_scan::words::{Job, Words};
 use lopdf::dictionary;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-gap-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-gap-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

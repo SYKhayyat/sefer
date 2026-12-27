@@ -46,7 +46,7 @@ const THIRD: &str = "it is better to say a few supplications with intention than
 const FOURTH: &str = "the place of prayer should be fixed and the hour of it as well";
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-quoted-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-quoted-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

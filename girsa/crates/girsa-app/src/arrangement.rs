@@ -287,7 +287,8 @@ mod tests {
 
     #[test]
     fn an_arrangement_that_will_not_parse_is_moved_aside_rather_than_overwritten() {
-        let dir = std::env::temp_dir().join("girsa-arrangement-broken");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-arrangement-broken-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shelf.json");
         let aside = path.with_extension("json.unreadable");
@@ -309,7 +310,8 @@ mod tests {
         // Hebrew shelf name. Reading it as *no file yet* showed the shipped
         // shelf, and the next drag wrote that empty arrangement over every
         // shelf the reader had made.
-        let dir = std::env::temp_dir().join("girsa-arrangement-torn");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-arrangement-torn-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shelf.json");
@@ -325,7 +327,10 @@ mod tests {
 
     #[test]
     fn the_whole_arrangement_survives_being_written_and_read() {
-        let dir = std::env::temp_dir().join("girsa-arrangement-roundtrip");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-arrangement-roundtrip-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shelf.json");
 

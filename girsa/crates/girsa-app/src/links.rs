@@ -1039,7 +1039,8 @@ mod tests {
         // shard already holds it. The panel read the shard for edges *from*
         // this line and the cache for edges *to* it, so standing on the far
         // end of an internal link showed nothing at all.
-        let root = std::env::temp_dir().join("girsa-links-internal");
+        let root =
+            std::env::temp_dir().join(format!("girsa-links-internal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("works")).expect("scratch");
         let work = crate::shelf::tests::work("mishnah/berakhot");

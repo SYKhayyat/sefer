@@ -270,7 +270,8 @@ fn bereshis_is_offered_beside_onkelos_and_is_not_called_a_peirush_on_it() {
     // is what the window prints `פירוש` from.
     use girsa_app::shelf::{Related, Shelf};
     let root = corpus();
-    let personal = std::env::temp_dir().join("girsa-order-test-personal");
+    let personal =
+        std::env::temp_dir().join(format!("girsa-order-test-personal-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&personal);
     let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
 

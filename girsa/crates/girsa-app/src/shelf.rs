@@ -2025,7 +2025,7 @@ pub(crate) mod tests {
 
     /// A scratch personal layer, emptied first.
     pub(crate) fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(name);
+        let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -2231,7 +2231,7 @@ pub(crate) mod tests {
         // `works` have to drop them — `by_slug` is maintained at exactly those
         // four and the two must move together, or the box ranks one sefer by
         // another's name.
-        let dir = std::env::temp_dir().join("girsa-shelf-titles");
+        let dir = std::env::temp_dir().join(format!("girsa-shelf-titles-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a personal root");
         let mut shelf = shelf_of(Vec::new(), &dir);
@@ -2264,7 +2264,10 @@ pub(crate) mod tests {
         // A torn multi-byte character or a permission error used to read as
         // `Err` and be dropped, so the window showed a shelf without any of
         // their own seforim and said nothing about why.
-        let personal = std::env::temp_dir().join("girsa-shelf-mine-unreadable");
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-shelf-mine-unreadable-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&personal);
         std::fs::create_dir_all(personal.join("works")).expect("a personal root");
         std::fs::write(

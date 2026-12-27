@@ -176,7 +176,8 @@ const MEASURABLE: Duration = Duration::from_millis(100);
 const A_LIFETIME: usize = 16_000;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-three-seconds-{name}"));
+    let dir =
+        std::env::temp_dir().join(format!("girsa-three-seconds-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

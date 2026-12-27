@@ -114,7 +114,7 @@ fn a_word_the_reader_has_already_corrected_is_gone() {
     // opens on a word no longer there. The reading is asked for with the
     // reader's own fixes applied, so the candidate reports itself as gone —
     // which is the true answer, and the one that leaves the row dismissible.
-    let dir = std::env::temp_dir().join("girsa-suspect-on-a-page");
+    let dir = std::env::temp_dir().join(format!("girsa-suspect-on-a-page-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch personal root");
 
