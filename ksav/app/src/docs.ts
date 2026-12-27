@@ -731,7 +731,7 @@ export async function deleteDoc(id: string): Promise<void> {
   deletedDocs.add(id);
   index = index.filter((e) => e.id !== id);
   writeIndex();
-  if (currentId() === id) localStorage.removeItem(CURRENT_KEY);
+  if (currentId() === id) forgetCurrentId();
   await Promise.all([store.del(DOCS, id), store.del(HISTORY, id), store.del(HISTORY, id + LATEST_SUFFIX)]);
   // After the document is gone, never before: a sweep that ran first would see
   // this document's blobs as still referenced.
@@ -741,7 +741,22 @@ export async function deleteDoc(id: string): Promise<void> {
 }
 
 function currentId(): string | null {
-  return localStorage.getItem(CURRENT_KEY);
+  try {
+    return localStorage.getItem(CURRENT_KEY);
+  } catch {
+    // silent: a browser with storage blocked has no remembered current document;
+    // boot then opens the first one in the library or creates one in memory.
+    return null;
+  }
+}
+
+/** Forget which document was open, where that is possible at all. */
+function forgetCurrentId(): void {
+  try {
+    localStorage.removeItem(CURRENT_KEY);
+  } catch {
+    // silent: same as `currentId` — no storage to forget from.
+  }
 }
 
 export function setCurrentId(id: string): void {

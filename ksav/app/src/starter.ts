@@ -188,8 +188,34 @@ export const starterWiring = W.get;
 // welcome document before the click and 323 after. The template buttons two lines
 // up had always done `loadTemplate(tpl); dismissOnboard()`; this one was missing
 // its half of that pair.
+/**
+ * Whether this browser has already shown the welcome overlay.
+ *
+ * Guarded because `localStorage` is not merely absent in a private window or a
+ * browser with storage blocked: reading it can throw `SecurityError`. This was a
+ * bare read in `boot` and in `maybeOnboard`, which meant a browser that refused
+ * storage never reached the fallback path built for exactly that case.
+ */
+export function isOnboarded(): boolean {
+  try {
+    return !!localStorage.getItem("ksav.onboarded");
+  } catch {
+    // silent: no storage means no remembered answer; show the first screen again.
+    return false;
+  }
+}
+
+/** Remember that the welcome overlay has been dismissed. */
+export function markOnboarded(): void {
+  try {
+    localStorage.setItem("ksav.onboarded", "1");
+  } catch {
+    // silent: the flag is a courtesy, not the writer's text.
+  }
+}
+
 export function maybeOnboard() {
-  if (localStorage.getItem("ksav.onboarded")) return;
+  if (isOnboarded()) return;
   const lang = getLang();
   const all = templatesForMenu();
   const groups = [lang, lang === "he" ? "en" : "he"]

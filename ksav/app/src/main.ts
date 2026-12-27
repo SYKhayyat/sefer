@@ -100,7 +100,7 @@ import { settlePendingModals, ask, askText } from "./formmodal";
 import { isReviewOpen, renderReviewPanel } from "./reviewpanel";
 import { applyNotePick, bodyHome, renderNotesChooser } from "./noteschooser";
 import { addFont, removeAsset } from "./assets";
-import { searchPhrases, swapUntouchedStarter, wireStarter, maybeOnboard } from "./starter";
+import { searchPhrases, swapUntouchedStarter, wireStarter, maybeOnboard, markOnboarded } from "./starter";
 import { wireTemplates } from "./templates";
 import { boot, openMinimapIfSaved, scheduleAutoSnapshots, wireBoot } from "./boot";
 import { actions, actionById, runAction, toggleMinimap, isRunningAction } from "./actionsurface";
@@ -1057,7 +1057,7 @@ function wirePanels() {
     // every way of closing runs through, so it calls out rather than deletes.
     close: () => resetHydra(),
   });
-  wirePanel("welcome", { close: () => localStorage.setItem("ksav.onboarded", "1") });
+  wirePanel("welcome", { close: markOnboarded });
 }
 /**
  * Make the open document's page setup the default for new documents.
