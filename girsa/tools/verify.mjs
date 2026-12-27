@@ -38,7 +38,7 @@
 // (docs/PLAN-2026-12-17.md, item 9), and until then this says so out loud
 // rather than implying a pin it never read.
 //
-// `--from <n>` picks up at step n, which is for the one honest use: the fourth
+// `--from <n>` picks up at step n, which is for the one honest use: the fifth
 // step failed, you fixed it, and rebuilding the world to get back there is three
 // minutes you do not have to spend. There is deliberately no `--skip`.
 //
@@ -48,9 +48,16 @@
 //
 // # Two lanes
 //
-// Steps 1–6 all invoke `cargo` against one workspace, one lockfile and one
-// `target/`. They share the cargo lock and they **must** stay in the order
-// below.
+// The first seven steps all invoke `cargo` against one workspace, one lockfile
+// and one `target/`. They share the cargo lock and they **must** stay in the
+// order below.
+//
+// The test step runs `cargo nextest run` when cargo-nextest is installed and
+// falls back to `cargo test` when it is not. Nextest runs the test binaries in
+// parallel and every test in its own process; on the girsa-app crate that was
+// 88s against 204s for `cargo test` on this desk (docs/crew/CYCLE.md). It does
+// not run doctests, so when nextest runs, `cargo test --doc` follows it as its
+// own step — the doc tests are kept, not dropped for the sake of the speed.
 //
 // Every step after the cargo lane shares nothing with them: `tsc`, `node test/run.mjs`,
 // `node tools/check-coverage.mjs` and `node tools/eyes.mjs` are TypeScript and
@@ -69,7 +76,7 @@
 // watch. The window lane is captured and printed when the run joins, because
 // two live streams into one terminal is a transcript nobody can read.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,9 +103,18 @@ const ROOT = path.resolve(HERE, "..");
  * what `default-members` hides and running them first would report the
  * interop's problems before the library's.
  */
+const NEXTEST = spawnSync("cargo", ["nextest", "--version"], { stdio: "ignore" }).status === 0;
+
 const GATE = [
   { lane: "cargo", at: ".", say: "build", run: ["cargo", "build", "--all-targets"] },
-  { lane: "cargo", at: ".", say: "test", run: ["cargo", "test"] },
+  NEXTEST
+    ? { lane: "cargo", at: ".", say: "test", run: ["cargo", "nextest", "run"] }
+    : { lane: "cargo", at: ".", say: "test", run: ["cargo", "test"] },
+  // Nextest never runs doc tests, so they are the step after it and not a
+  // casualty of it.
+  ...(NEXTEST
+    ? [{ lane: "cargo", at: ".", say: "doc tests", run: ["cargo", "test", "--doc"] }]
+    : []),
   {
     lane: "cargo",
     at: ".",
@@ -329,9 +345,9 @@ function resumeAt(argv) {
 /**
  * What a resume does not re-run, said out loud.
  *
- * The honest use of `--from` is *step 4 failed, you fixed it, and rebuilding
+ * The honest use of `--from` is *step 5 failed, you fixed it, and rebuilding
  * the world to get back there is three minutes you do not have.* The trap is
- * that the commonest fix for step 4 is `cargo fmt`, which **rewrites source
+ * that the commonest fix for step 5 is `cargo fmt`, which **rewrites source
  * files** — and the line counts of two of them are numbers `README.md` states
  * and step 2 re-measures. So the sequence that feels most like diligence
  * (`fmt` red → `cargo fmt` → `--from 4`) is exactly the one that skips the

@@ -32,6 +32,13 @@
 // minutes: the selected checks only, no unrelated crate's tests, no shell build
 // unless the shell itself changed.
 //
+// The tests run under `cargo nextest run` when cargo-nextest is installed, and
+// fall back to `cargo test` when it is not. Nextest starts a process per test
+// and runs the binaries beside each other: measured on the girsa-app crate,
+// 88s against 204s for `cargo test`, while a single small crate was a couple of
+// seconds slower (docs/crew/CYCLE.md). Nextest does not run doctests, so
+// `cargo test --doc` follows it as its own step.
+//
 // A change to the root `Cargo.toml` or `Cargo.lock` can affect every package,
 // so that is what it selects. A change to files outside the workspace and the
 // window selects nothing and says so rather than pretending to have checked
@@ -214,6 +221,8 @@ function withPackages(flag) {
   return crates.flatMap((one) => [flag, one]);
 }
 
+const nextest = run("cargo", ["nextest", "--version"], { capture: true }).status === 0;
+
 const steps = [];
 if (crates.length > 0) {
   const fmt = cargoInvocation(["fmt", ...withPackages("-p"), "--", "--check"]);
@@ -228,8 +237,14 @@ if (crates.length > 0) {
     "warnings",
   ]);
   steps.push({ say: "clippy", ...clippy });
-  const test = cargoInvocation(["test", ...withPackages("-p")]);
+  const test = nextest
+    ? cargoInvocation(["nextest", "run", ...withPackages("-p")])
+    : cargoInvocation(["test", ...withPackages("-p")]);
   steps.push({ say: "test", ...test });
+  if (nextest) {
+    const doc = cargoInvocation(["test", ...withPackages("-p"), "--doc"]);
+    steps.push({ say: "doc tests", ...doc });
+  }
 }
 if (shellChecks) {
   const shellDir = path.join(ROOT, "app", "src-tauri");

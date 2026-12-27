@@ -304,12 +304,9 @@ for entry in "${dependents[@]}"; do
     continue
   fi
 
-  echo "== $name: cargo build --all-targets"
-  if ! in_root "${roots[$name]}" cargo build --manifest-path "$manifest" --all-targets; then
-    failed+=("$name (build)")
-    continue
-  fi
-
+  # One command, not `cargo build --all-targets` then `cargo test`: the test
+  # run compiles every target it needs, and the build before it was a second
+  # cold compile of the same tree.
   echo "== $name: cargo test"
   if ! in_root "${roots[$name]}" cargo test --manifest-path "$manifest"; then
     failed+=("$name (test)")
