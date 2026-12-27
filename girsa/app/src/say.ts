@@ -1322,6 +1322,11 @@ const WORDS = {
   compareHand: ["נמשך ביד", "drawn by hand"] as Both,
   compareError: ["לא נפתחה השוואה", "the comparison did not open"] as Both,
   compareRefsFirst: ["צריך שני מקומות להשוואה", "a comparison needs two places"] as Both,
+  compareCopy: ["העתק את ההשוואה", "Copy the comparison"] as Both,
+  compareCopyWhy: [
+    "שני הצדדים יחד כמקור אחד: האחד מצוטט והשני נלווה אליו",
+    "both sides as one source: the first quoted and the second carried with it",
+  ] as Both,
   linksCompare: ["השווה", "Compare"] as Both,
   linksCompareWhy: [
     "הצג את השורה הזאת ואת המקום הזה זה מול זה",

@@ -2802,6 +2802,10 @@ export const api = {
   /** Two refs side by side, or the refusal in its own sentence (#47). */
   compare: (left: string, right: string) =>
     call<ComparedRow>("compare", { left, right }),
+  /** Copy a comparison as one Source Packet: the left side quoted, the
+   * right side in `related` (#47). */
+  compareCopy: (left: string, right: string) =>
+    call<Copied>("compare_copy", { left, right }),
   linkPin: (edge: string, at: string, fromChar: number, toChar: number) =>
     call<void>("link_pin", { edge, at, fromChar, toChar }),
   linkRepair: (edge: string, does: string, value?: string) =>
@@ -3646,6 +3650,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     // cannot register `application/x-girsa-source+json` as a format a native
     // Ksav would find. Saying so beats a copy that looks like it worked.
     case "copy":
+    case "compare_copy":
       return {
         display: "",
         reference: "",
