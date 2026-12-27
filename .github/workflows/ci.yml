@@ -312,7 +312,7 @@ jobs:
         working-directory: ./ksav/engine
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
-        run: cargo build --release
+        run: cargo build --locked --release
       - name: Every declared mutation still turns its fence red
         working-directory: ./ksav
         env:
@@ -831,7 +831,7 @@ jobs:
         working-directory: ./ksav/engine
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
-        run: cargo build --release
+        run: cargo build --locked --release
       - name: Drive the offline bundle in a browser
         working-directory: ./ksav
         env:
@@ -933,7 +933,7 @@ jobs:
 
       - name: Build the server with the app inside it
         working-directory: ./ksav/engine
-        run: cargo build --release --features embed-ui
+        run: cargo build --locked --release --features embed-ui
 
       - name: Use it
         working-directory: ./ksav/app
@@ -984,7 +984,7 @@ jobs:
       # rather than the offline half being considered enough.
       - name: Build the engine
         working-directory: ./ksav/engine
-        run: cargo build --release
+        run: cargo build --locked --release
 
       # A byte-compile warning in an elisp package is what a `tsc` error is in the
       # editor: it compiles either way, and the warning is the only thing that
@@ -1286,13 +1286,13 @@ jobs:
           if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
             cargo install cargo-nextest --version 0.9.154 --locked
           fi
-      - run: cargo nextest run
+      - run: cargo nextest run --locked
         working-directory: girsa
       # Nextest does not run doctests; they stay on cargo test.
       - name: Doc tests
-        run: cargo test --doc
+        run: cargo test --locked --doc
         working-directory: girsa
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
         working-directory: girsa
       - run: cargo fmt -- --check
         working-directory: girsa
@@ -1386,11 +1386,11 @@ jobs:
           workspaces: "./girsa -> target"
       # No `cargo check` before clippy: clippy compiles every target it lints,
       # so the check was a second full pass over the same crate.
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
         working-directory: girsa/app/src-tauri
       - run: cargo fmt -- --check
         working-directory: girsa/app/src-tauri
-      - run: cargo test --lib
+      - run: cargo test --locked --lib
         working-directory: girsa/app/src-tauri
 
   nixos:
@@ -1463,10 +1463,10 @@ jobs:
           if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
             cargo install cargo-nextest --version 0.9.154 --locked
           fi
-      - run: cargo nextest run
+      - run: cargo nextest run --locked
         working-directory: girsa
       - name: Doc tests
-        run: cargo test --doc
+        run: cargo test --locked --doc
         working-directory: girsa
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -1477,7 +1477,7 @@ jobs:
         working-directory: girsa/app
       - run: npm run build
         working-directory: girsa/app
-      - run: cargo check --all-targets
+      - run: cargo check --locked --all-targets
         working-directory: girsa/app/src-tauri
 
   bundle:
@@ -1531,11 +1531,11 @@ jobs:
         shell: bash
         working-directory: girsa
         run: |
-          cargo build --release -p girsa-corpus --bin girsa-fetch --bin girsa-import
-          cargo build --release -p girsa-link --bin girsa-link-import --bin girsa-link-types
-          cargo build --release -p girsa-search --bin girsa-index
-          cargo build --release -p girsa-app --bin girsa-companions
-          cargo build --release -p girsa-app --bin girsa-update
+          cargo build --locked --release -p girsa-corpus --bin girsa-fetch --bin girsa-import
+          cargo build --locked --release -p girsa-link --bin girsa-link-import --bin girsa-link-types
+          cargo build --locked --release -p girsa-search --bin girsa-index
+          cargo build --locked --release -p girsa-app --bin girsa-companions
+          cargo build --locked --release -p girsa-app --bin girsa-update
           mkdir -p tools-out
           cp target/release/girsa-fetch${{ matrix.ext }} \
              target/release/girsa-import${{ matrix.ext }} \
@@ -1626,13 +1626,13 @@ jobs:
           if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
             cargo install cargo-nextest --version 0.9.154 --locked
           fi
-      - run: cargo nextest run
+      - run: cargo nextest run --locked
         working-directory: sefer-crates
       # Nextest does not run doctests; they stay on cargo test.
       - name: Doc tests
-        run: cargo test --doc
+        run: cargo test --locked --doc
         working-directory: sefer-crates
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
         working-directory: sefer-crates
       - run: cargo fmt -- --check
         working-directory: sefer-crates
@@ -1700,4 +1700,4 @@ jobs:
           node tools/builds.mjs --self-test
           node tools/builds.mjs
       - name: The combined build runs with no corpus and says so
-        run: cargo test --manifest-path both/Cargo.toml --test no_corpus
+        run: cargo test --locked --manifest-path both/Cargo.toml --test no_corpus
