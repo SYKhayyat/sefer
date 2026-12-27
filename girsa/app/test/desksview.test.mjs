@@ -11,7 +11,9 @@
 // with a fresh list — and the reader typing at the time is the reader who just
 // pressed one of them.
 
-import { check } from "./harness.mjs";
+import { readFileSync } from "node:fs";
+
+import { check, ok } from "./harness.mjs";
 import { nameForBox } from "../.tmp-test/desksview.mjs";
 
 /** A row, with only the two fields this decision reads. */
@@ -56,4 +58,18 @@ export function run() {
     nameForBox([desk("א", true), desk("ב", true)], ""),
     "א",
   );
+
+  // --- closing while the desk list is still loading leaves focus alone ------
+  //
+  // A second Ctrl+Shift+D closes the panel while `api.desks()` is in flight.
+  // `open` focused the name box after the await without asking whether the
+  // panel was still open, so the caret landed in a zero-width closed drawer.
+  const source = readFileSync(new URL("../src/desksview.ts", import.meta.url), "utf8");
+  ok(
+    "the open path focuses the box only while the panel is still open",
+    /await this\.draw\(\);[\s\S]*?if \(this\.isOpen\) this\.box\.focus\(\);/.test(source),
+  );
+  const closeAt = source.indexOf("  close(): void {");
+  const closeBody = closeAt >= 0 ? source.slice(closeAt, source.indexOf("  async toggle", closeAt)) : "";
+  ok("closing burns the ticket of a desk list still loading", closeBody.includes("this.draws.take();"));
 }

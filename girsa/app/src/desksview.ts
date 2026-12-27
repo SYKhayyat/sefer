@@ -109,12 +109,17 @@ export class DesksView {
     // you do and finish, not a column you read alongside a daf.
     undock("desks");
     await this.draw();
-    this.box.focus();
+    // A second Ctrl+Shift+D closes the panel while the list is still being
+    // read; focusing the box of a closed drawer would pull the caret out of
+    // the reading into a zero-width panel.
+    if (this.isOpen) this.box.focus();
   }
 
   close(): void {
     this.element.classList.remove("is-open");
     undock("desks");
+    // A list answer still on its way is for a panel that is no longer open.
+    this.draws.take();
   }
 
   async toggle(): Promise<void> {
