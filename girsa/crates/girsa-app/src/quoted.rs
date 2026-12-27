@@ -307,8 +307,10 @@ fn places_for(shelf: &Shelf, links: &[Link], reference: &Ref) -> Vec<Place> {
 
     let mut places: Vec<Place> = Vec::new();
     for link in links {
-        // A link the reader rejected is not a statement any more.
-        if link.repaired.rejected {
+        // A link the reader rejected is not a statement any more, and the
+        // unit's own anchor (or a claimed parallel) is not a citation: the
+        // words may name the place the unit sits on without citing it.
+        if link.repaired.rejected || !cites(link.repaired.edge.edge_type) {
             continue;
         }
         let stored = stored_far_end(link);
