@@ -333,7 +333,7 @@ jobs:
       # anybody the page is a strange thing to hand someone as "Ksav".
       - name: Build the engine with the editor inside it
         working-directory: ./ksav/engine
-        run: cargo build --release --features embed-ui --bin ksav --target ${{ matrix.target.triple }}
+        run: cargo build --locked --release --features embed-ui --bin ksav --target ${{ matrix.target.triple }}
 
       # It has to *run*, not merely link. A cross-compiled binary that starts and
       # dies is the failure this catches, and `--version` is the cheapest thing
