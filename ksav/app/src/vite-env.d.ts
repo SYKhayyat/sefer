@@ -14,13 +14,11 @@ declare const __APP_VERSION__: string;
  */
 declare const __BUILD_ID__: string;
 /**
- * The absolute URL this build is published at, or `""` when nothing hosts it.
+ * The absolute URL a share link should name.
  *
- * Set by `deploy.yml` through `VITE_PUBLIC_BASE`. Empty is the ordinary case —
- * a desk build, a `ksav serve` on loopback — and the code that reads it has to
- * mean it: there is no fallback host to guess at, and guessing at one is
- * precisely what put `https://ksav.app/` into share links for a domain that
- * does not exist.
+ * `deploy.yml` supplies the Pages URL through `VITE_PUBLIC_BASE`; a build with
+ * neither that nor an explicit value names the hosted copy under `sefer`. The
+ * *asset* base is separate, because a desktop bundle must still load from `/`.
  */
 declare const __PUBLIC_BASE__: string;
 
