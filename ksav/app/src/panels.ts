@@ -788,6 +788,10 @@ export function closeOnEscape(): string[] {
   // application answers to. They are not named in the return value because
   // they have no ids to name.
   closeMenus();
+  // The bar ☰ unfolded is a menu surface too: Escape closes it like every
+  // dropdown it holds, so a writer is never left with a menu row that only a
+  // mouse click on ☰ can put away.
+  foldShellMenubar();
   return closed;
 }
 
@@ -812,6 +816,10 @@ export function closeOnOutsideClick(target: Element | null): void {
     if (target && OPENERS.get(p.id)?.contains(target)) continue;
     closePanel(p.id);
   }
+  // A click anywhere outside the unfolded menu bar folds it again. The row is
+  // drawn in the header flow, so leaving it open pushed the ribbon down for the
+  // rest of the session with no visible way back except finding ☰.
+  if (!target?.closest?.("#shell-menubar") && !target?.closest?.(".shell-menu-btn")) foldShellMenubar();
 }
 
 /**
