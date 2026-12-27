@@ -200,6 +200,7 @@ export function isLocalOrigin(pageUrl: string): boolean {
     if (url.protocol === "file:") return true;
     return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(url.hostname.toLowerCase());
   } catch {
+    // silent: text that is not a URL names no local machine, which is the answer
     return false;
   }
 }

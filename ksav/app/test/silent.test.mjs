@@ -169,7 +169,8 @@ function silentCatches() {
 //
 // 65: the settings save answer and the count-only word request (`words.ts`),
 // each marked where it is.
-const TOTAL = 65;
+// 70: blocked browser storage at boot, and the share link's origin check.
+const TOTAL = 70;
 
 export async function run() {
   const silent = silentCatches();
