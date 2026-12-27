@@ -53,8 +53,10 @@ import {
   needLabel,
   providedByBuild,
   select,
+  shardOf,
   summarise,
   verdict,
+  SHARD_ENV,
 } from "../../tools/gate.mjs";
 import { ROOT, livingPages, says } from "./docfacts.mjs";
 
@@ -304,7 +306,10 @@ const KSAV_CI_JOBS = new Set([
   "fmt",
   "macos",
   "windows",
-  "wasm",
+  "wasm-build",
+  "browser",
+  "browser-slow",
+  "nightly",
   "acceptance",
   "emacs",
   "emacs-current",
@@ -452,6 +457,33 @@ export async function run() {
       ok(`every check in ${cwd} names the same tree`, trees.size === 1);
     }
     ok("every name selects something", NAMES.every((n) => select([n]).length > 0));
+
+    // Sharding a group across a CI matrix (#5): every shard is a slice of the
+    // group in order, the shards together are the whole group exactly once, and
+    // a spec that is not N/M is an error rather than an empty run.
+    for (const group of ["browser", "browser-slow"]) {
+      const all = select([group]);
+      const of = 4;
+      const shards = Array.from({ length: of }, (_, i) => shardOf(all, `${i + 1}/${of}`));
+      const union = shards.flat();
+      ok(
+        `the shards of ${group} are the whole group exactly once`,
+        union.length === all.length && new Set(union).size === all.length,
+      );
+      ok(`every ${group} shard has something to run`, shards.every((s) => s.length > 0));
+    }
+    ok(
+      "a shard spec that is not N/M is an error",
+      ["", "1", "0/4", "5/4", "four"].every((bad) => {
+        try {
+          shardOf(select(["browser"]), bad);
+          return false;
+        } catch {
+          return true;
+        }
+      }),
+    );
+    ok("the shard variable has a name the workflow can set", SHARD_ENV === "KSAV_GATE_SHARD", SHARD_ENV);
   }
 
   // ------------------------------------ a partial run says what it did not run
