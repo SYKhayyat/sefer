@@ -210,9 +210,32 @@ const LEGACY_HISTORY_KEY = "ksav.history";
  * history code reads those values directly; there is no second bound here.
  */
 
+/**
+ * How many UTF-8 bytes a body takes, which is what the MB ceiling means.
+ *
+ * `body.length` counts UTF-16 code units: one per Hebrew letter (two bytes in
+ * the store), two per astral character. A 300 KB Hebrew sefer therefore looked
+ * like 150 KB to the ceiling, and the history could grow to twice the size the
+ * writer had allowed before anything was trimmed — the quota belongs to the
+ * whole store, so the extra room came out of the documents kept beside it.
+ */
+export function bodyBytes(body: string): number {
+  let bytes = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    const code = body.charCodeAt(i);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && i + 1 < body.length) {
+      bytes += 4;
+      i += 1;
+    } else bytes += 3;
+  }
+  return bytes;
+}
+
 /** What one document's history costs, for a surface that says so. */
 export function historyCost(list: readonly Snapshot[]): { count: number; bytes: number } {
-  return { count: list.length, bytes: list.reduce((n, s) => n + s.body.length, 0) };
+  return { count: list.length, bytes: list.reduce((n, s) => n + bodyBytes(s.body), 0) };
 }
 
 
@@ -821,11 +844,11 @@ function trim(list: Snapshot[]): Snapshot[] {
     bytes: Math.round(settings.maxHistoryMB * 1024 * 1024),
   };
   let kept = list.slice(-limit.count);
-  let bytes = kept.reduce((n, s) => n + s.body.length, 0);
+  let bytes = kept.reduce((n, s) => n + bodyBytes(s.body), 0);
   // Always keep the newest snapshot, even if it alone is over the ceiling:
   // a history of nothing is worse than a history that is slightly too big.
   while (kept.length > 1 && bytes > limit.bytes) {
-    bytes -= kept[0].body.length;
+    bytes -= bodyBytes(kept[0].body);
     kept = kept.slice(1);
   }
   return kept;
