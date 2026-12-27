@@ -139,6 +139,7 @@ pub(crate) const SERVICES: &[Service] = &[
     crate::commands::queue::suspects_service::SERVICE,
     crate::commands::queue::suspect_at_service::SERVICE,
     crate::commands::queue::suspect_decide_service::SERVICE,
+    crate::commands::queue::page_suspects_service::SERVICE,
     crate::commands::report::save_report_service::SERVICE,
     crate::commands::scans::scan_service::SERVICE,
     crate::commands::scans::scan_reading_service::SERVICE,

@@ -733,6 +733,13 @@ impl Queue {
         waiting
     }
 
+    /// Every candidate, decided or waiting, for a caller that filters the
+    /// queue by somewhere rather than asking for the top of it (I2: the
+    /// suspects on one page of a scan).
+    pub fn entries(&self) -> impl Iterator<Item = &Suspect> {
+        self.entries.iter()
+    }
+
     #[must_use]
     pub fn get(&self, id: &str) -> Option<&Suspect> {
         self.entries.iter().find(|s| s.id == id)

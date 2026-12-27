@@ -23,6 +23,7 @@ import {
   type Mefarshim,
   type PaneId,
   type Presence,
+  type ProofBook,
   type SaidPlace,
   type SuspectRow,
   type Tab,
@@ -92,6 +93,7 @@ import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
 import { reportText } from "./report.ts";
+import { proofRow } from "./proof.ts";
 
 const root = document.querySelector<HTMLElement>("#app");
 const backs = new Backs();
@@ -169,11 +171,17 @@ const pickers = new Map<PaneId, Latest>();
  * open sefer over IPC**, an 18,000-segment Mishnah Berurah included, to change
  * which of two strings a tab prints.
  */
-const named = new Map<string, Named>();
+const named = new Map<string, Named & { proof?: ProofBook | null }>();
 
 function titleOf(slug: string): string {
   const held = named.get(slug);
   return held ? sefer(held) : slug;
+}
+
+/** The proof badge a tab shows for its leading sefer (I1): the same card the
+ * shelf and the search row read, so the three cannot disagree. */
+function proofOf(slug: string): ProofBook | null {
+  return named.get(slug)?.proof ?? null;
 }
 
 /**
@@ -1210,9 +1218,20 @@ async function draw(): Promise<void> {
     redrawTabs();
 
     if (text.work.scan) {
-      const scan = new ScanView(pane.id, pane.slug, whenMoved, whenFocused, (text) => {
-        void find.showPhrase(openFound, text);
-      });
+      const scan = new ScanView(
+        pane.id,
+        pane.slug,
+        whenMoved,
+        whenFocused,
+        (text) => {
+          void find.showPhrase(openFound, text);
+        },
+        (book) => {
+          const held = named.get(pane.slug);
+          if (held) held.proof = book;
+          redrawTabs();
+        },
+      );
       scans.set(pane.id, scan);
       addScanControls(scan, pane.id);
       slot.replaceChildren(scan.element);
@@ -2060,6 +2079,16 @@ function tabBar(): HTMLElement {
       const go = document.createElement("button");
       go.className = "tab";
       go.textContent = named;
+      const led = open.panes.find((p) => open.panes.some((other) => other.follows === p.id));
+      const focused = open.panes.find((p) => p.id === open.focused) ?? open.panes[0];
+      const proof = proofRow(proofOf((led ?? focused)?.slug ?? ""));
+      if (proof) {
+        const badge = document.createElement("span");
+        badge.className = "tab-proof";
+        badge.textContent = proof.mark;
+        badge.title = proof.title;
+        go.append(badge);
+      }
       go.title = open.panes.map((p) => titleOf(p.slug)).join(" · ");
       go.addEventListener("click", () => {
         tap((async () => {

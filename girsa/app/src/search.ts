@@ -61,6 +61,7 @@ import {
   rungSaid,
   unpricedSaid,
 } from "./chips.ts";
+import { proofRow } from "./proof.ts";
 import { fill, say, type Word } from "./say.ts";
 import { ScopePanel } from "./scopeview.ts";
 import { sayTrouble } from "./trouble.ts";
@@ -1139,6 +1140,16 @@ export class SearchView {
           if (event.key === "Enter" || event.key === " ") go(event);
         });
         row.append(other);
+      }
+      // I1/I8: the second badge, and independent of the first: how far the
+      // reader has proofed the scan, not what kind of reading this is.
+      const proof = proofRow(hit.proof);
+      if (proof) {
+        const badge = document.createElement("span");
+        badge.className = "find-badge is-proof";
+        badge.textContent = proof.mark;
+        badge.title = proof.title;
+        row.append(badge);
       }
       row.append(text);
       // Three landings, and the keys are the picker's: plain is a tab, Ctrl is

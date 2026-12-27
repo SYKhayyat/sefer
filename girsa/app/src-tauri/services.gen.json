@@ -1358,6 +1358,22 @@
       ]
     },
     {
+      "name": "page_suspects",
+      "family": "queue",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "u32"
+        }
+      ]
+    },
+    {
       "name": "save_report",
       "family": "report",
       "params": [

@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "life_event" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "life_event" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "page_suspects" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -124,6 +124,7 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "suspects", family: "queue", params: [{ name: "limit", key: "limit", optional: false, rust: "usize" }] },
   { name: "suspect_at", family: "queue", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "at", key: "at", optional: false, rust: "String" }] },
   { name: "suspect_decide", family: "queue", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "decision", key: "decision", optional: false, rust: "String" }] },
+  { name: "page_suspects", family: "queue", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "u32" }] },
   { name: "save_report", family: "report", params: [{ name: "content", key: "content", optional: false, rust: "String" }] },
   { name: "scan", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
   { name: "scan_reading", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
@@ -495,6 +496,10 @@ export interface ServiceArgs {
     id: string;
     decision: string;
   };
+  "page_suspects": {
+    slug: string;
+    page: number;
+  };
   "save_report": {
     content: string;
   };
@@ -714,6 +719,7 @@ export const svc = {
   suspects: (args: ServiceArgs["suspects"]): ServiceRequest => ({ name: "suspects", args: args as unknown as Record<string, unknown> }),
   suspect_at: (args: ServiceArgs["suspect_at"]): ServiceRequest => ({ name: "suspect_at", args: args as unknown as Record<string, unknown> }),
   suspect_decide: (args: ServiceArgs["suspect_decide"]): ServiceRequest => ({ name: "suspect_decide", args: args as unknown as Record<string, unknown> }),
+  page_suspects: (args: ServiceArgs["page_suspects"]): ServiceRequest => ({ name: "page_suspects", args: args as unknown as Record<string, unknown> }),
   save_report: (args: ServiceArgs["save_report"]): ServiceRequest => ({ name: "save_report", args: args as unknown as Record<string, unknown> }),
   scan: (args: ServiceArgs["scan"]): ServiceRequest => ({ name: "scan", args: args as unknown as Record<string, unknown> }),
   scan_reading: (args: ServiceArgs["scan_reading"]): ServiceRequest => ({ name: "scan_reading", args: args as unknown as Record<string, unknown> }),
