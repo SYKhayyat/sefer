@@ -184,3 +184,44 @@ fn a_replaced_places_file_is_read_again_on_the_next_question() {
     std::fs::remove_file(root.join(places::FILE)).expect("the file goes");
     assert_eq!(places::answer(&root, "Test Person"), Answer::NoFile);
 }
+
+#[test]
+fn the_places_file_this_tree_ships_is_read_by_the_lookup_with_its_source() {
+    // The one real file in `open-data/`, read through the same loader a shelf
+    // reads. It is Wikidata's CC0 structured data (see open-data/README.md);
+    // the test is that it reads at all, carries its source and edition on every
+    // row, and joins by the register's key — not that anyone was anywhere.
+    let file = Places::read(include_str!("../../../open-data/places.json"))
+        .expect("the shipped places file reads");
+    assert_eq!(file.version(), "2026-12-27 wikidata");
+    assert_eq!(
+        file.len(),
+        20,
+        "twenty commentators; two left out as unplaceable"
+    );
+    // The label carries an ASCII quote and the register's spelling a gershayim:
+    // one man, two spellings, one entry.
+    for spelling in ["רש\u{05f4}י", "רש\"י"] {
+        let rashi = file
+            .of(spelling)
+            .expect("Rashi is in the shipped file by either spelling");
+        assert_eq!(rashi.place, "טרואה");
+        assert!(rashi.source.contains("Q26456"), "{}", rashi.source);
+        assert!(rashi.coordinates.is_some(), "Rashi was given coordinates");
+        assert_eq!(rashi.version, "2026-12-27 wikidata");
+    }
+    // The two people Wikidata could not place are silent, not given a
+    // neighbouring place: Chizkuni has no place at all there, and the Alshich
+    // has two.
+    assert!(file.of("חזקיה בן מנוח").is_none());
+    assert!(file.of("משה אלשיך").is_none());
+    // Nothing is plotted without both coordinates.
+    for person in ["שמואל בן מאיר", "אברהם אבן עזרא", "רמב\"ן", "רד\"ק"]
+    {
+        assert!(
+            file.of(person)
+                .is_some_and(|place| place.coordinates.is_some()),
+            "{person} was in the table with a place and no map point"
+        );
+    }
+}

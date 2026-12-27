@@ -1,0 +1,24 @@
+# The default Mikraot Gedolot commentators' birthplaces, read from Wikidata
+# on 2026-12-27. Wikidata's structured data is CC0 1.0 (see open-data/README.md);
+# each line names the person item and the place item it came from.
+name	place	latitude	longitude	source
+רש"י	טרואה	48.298888888889	4.0780555555556	Wikidata item Q26456 (https://www.wikidata.org/wiki/Q26456); place item Q5489 (https://www.wikidata.org/wiki/Q5489)
+שמואל בן מאיר	רמרו	48.519166666667	4.2922222222222	Wikidata item Q722697 (https://www.wikidata.org/wiki/Q722697); place item Q633616 (https://www.wikidata.org/wiki/Q633616)
+אברהם אבן עזרא	טודלה	42.065277777778	-1.6066666666667	Wikidata item Q270670 (https://www.wikidata.org/wiki/Q270670); place item Q244747 (https://www.wikidata.org/wiki/Q244747)
+רמב"ן	ז'ירונה	41.983333333333	2.8166666666667	Wikidata item Q355455 (https://www.wikidata.org/wiki/Q355455); place item Q7038 (https://www.wikidata.org/wiki/Q7038)
+עובדיה ספורנו	צ'זנה	44.133333333333	12.233333333333	Wikidata item Q1195977 (https://www.wikidata.org/wiki/Q1195977); place item Q6662 (https://www.wikidata.org/wiki/Q6662)
+יעקב בן אשר	קלן	50.942222222222	6.9577777777778	Wikidata item Q1376849 (https://www.wikidata.org/wiki/Q1376849); place item Q365 (https://www.wikidata.org/wiki/Q365)
+רלב"ג	באניול-סור-סז	44.1625	4.62	Wikidata item Q353633 (https://www.wikidata.org/wiki/Q353633); place item Q274183 (https://www.wikidata.org/wiki/Q274183)
+יצחק אברבנאל	ליסבון	38.708042	-9.139016	Wikidata item Q319902 (https://www.wikidata.org/wiki/Q319902); place item Q597 (https://www.wikidata.org/wiki/Q597)
+חיים בן עטר	סלא	34.04555555555555	-6.817777777777778	Wikidata item Q982046 (https://www.wikidata.org/wiki/Q982046); place item Q466046 (https://www.wikidata.org/wiki/Q466046)
+מהר"ל מפראג	פוזנן	52.40833333333333	16.933611111111112	Wikidata item Q363513 (https://www.wikidata.org/wiki/Q363513); place item Q268 (https://www.wikidata.org/wiki/Q268)
+אליהו מזרחי	איסטנבול	41.01	28.960277777778	Wikidata item Q463374 (https://www.wikidata.org/wiki/Q463374); place item Q406 (https://www.wikidata.org/wiki/Q406)
+שד"ל	טריאסטה	45.65027777777778	13.770277777777778	Wikidata item Q1391533 (https://www.wikidata.org/wiki/Q1391533); place item Q546 (https://www.wikidata.org/wiki/Q546)
+רש"ר הירש	המבורג	53.55	10	Wikidata item Q76985 (https://www.wikidata.org/wiki/Q76985); place item Q1055 (https://www.wikidata.org/wiki/Q1055)
+נפתלי צבי יהודה ברלין	מיר	53.45472222222222	26.466666666666665	Wikidata item Q1861531 (https://www.wikidata.org/wiki/Q1861531); place item Q922668 (https://www.wikidata.org/wiki/Q922668)
+מלבי"ם	וולוצ'יסק	49.536083333333	26.212722222222	Wikidata item Q1391091 (https://www.wikidata.org/wiki/Q1391091); place item Q219762 (https://www.wikidata.org/wiki/Q219762)
+רד"ק	נרבון	43.184722222222	3.0036111111111	Wikidata item Q733619 (https://www.wikidata.org/wiki/Q733619); place item Q6555 (https://www.wikidata.org/wiki/Q6555)
+בחיי בן אשר	סרגוסה	41.65	-0.88333333333333	Wikidata item Q458707 (https://www.wikidata.org/wiki/Q458707); place item Q10305 (https://www.wikidata.org/wiki/Q10305)
+ברוך הלוי אפשטיין	בוברויסק	53.15	29.233333333333	Wikidata item Q4865853 (https://www.wikidata.org/wiki/Q4865853); place item Q207294 (https://www.wikidata.org/wiki/Q207294)
+שבתי בס	קאליש	51.757	18.083	Wikidata item Q911755 (https://www.wikidata.org/wiki/Q911755); place item Q52842 (https://www.wikidata.org/wiki/Q52842)
+שלמה אפרים מלונטשיץ	לנצ'יצה	52.05833333333333	19.2	Wikidata item Q2891483 (https://www.wikidata.org/wiki/Q2891483); place item Q325727 (https://www.wikidata.org/wiki/Q325727)
