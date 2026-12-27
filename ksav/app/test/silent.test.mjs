@@ -166,7 +166,10 @@ function silentCatches() {
 // with Ksav's newer code and each says why it answers nothing rather than
 // throwing. The count is the fence: a catch added without a `silent:` marker
 // fails the test above it.
-const TOTAL = 63;
+//
+// 65: the settings save answer and the count-only word request (`words.ts`),
+// each marked where it is.
+const TOTAL = 65;
 
 export async function run() {
   const silent = silentCatches();

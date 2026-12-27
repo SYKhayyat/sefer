@@ -317,6 +317,7 @@ export const PARAM_EN: Readonly<Record<string, string>> = {
   "רוחב": "width",
   "יחס": "ratio",
   "מידה": "amount",
+  "צדדים": "sides",
   "הזחה": "indent",
   "הזחת_גוף": "body_indent",
   "הזחה_מרבית": "max_indent",

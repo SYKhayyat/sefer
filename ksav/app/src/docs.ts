@@ -219,7 +219,7 @@ const LEGACY_HISTORY_KEY = "ksav.history";
  * writer had allowed before anything was trimmed — the quota belongs to the
  * whole store, so the extra room came out of the documents kept beside it.
  */
-export function bodyBytes(body: string): number {
+function bodyBytes(body: string): number {
   let bytes = 0;
   for (let i = 0; i < body.length; i += 1) {
     const code = body.charCodeAt(i);

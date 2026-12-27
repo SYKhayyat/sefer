@@ -56,7 +56,7 @@ export async function run() {
     // number on screen cannot disagree with the rows beside it.
     const cost = docs.historyCost([{ t: 1, body: "אבג" }, { t: 2, body: "דה" }]);
     check("the cost counts the restore points", cost.count, 2);
-    check("...and the room they take", cost.bytes, 5);
+    check("...and the room they take, in UTF-8 bytes", cost.bytes, 10);
     check("an empty history costs nothing", docs.historyCost([]).bytes, 0);
   }
 

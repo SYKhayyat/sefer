@@ -208,6 +208,7 @@ export async function wordCountOf(text: string): Promise<{ words: number; chars:
   try {
     return await backend.wordCount(text);
   } catch {
+    // silent: null makes the caller ask for the words instead, the older path.
     return null;
   }
 }
