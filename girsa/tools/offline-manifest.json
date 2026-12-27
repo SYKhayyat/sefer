@@ -34,6 +34,14 @@
       "kind": "rust"
     },
     {
+      "crate": "girsa-plugin",
+      "file": "crates/girsa-plugin/src/runner.rs",
+      "use": "a plugin command's declared network fetch",
+      "why": "The plugin runner's host `fetch` function, reached only while a plugin command is running through the `plugin_run` button. It accepts https only, refuses credentials in the url, allows only the hosts the plugin manifest's network permission names, follows no redirects and caps the body; it never runs on start and has no background timer. This is a fifth dialling site beyond the four spec.md §14 lists, so the owner should amend §14 or drop the permission.",
+      "button": "plugin_run",
+      "kind": "rust"
+    },
+    {
       "kind": "window",
       "crate": "girsa-app",
       "file": "app/src/api.ts",
