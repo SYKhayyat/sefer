@@ -1108,6 +1108,144 @@ const isDeferred = (n: Node) => DEFER_REF_NAMES.has(n.name) || DEFER_BODY_NAMES.
  * a marker's chip and its body's number are each worked out from the other,
  * wherever in the file the other is.
  */
+/**
+ * The prose range of a note command, closed or still being typed.
+ *
+ * The engine's note index reads an unclosed note as running to the end of
+ * the document.
+ * The drawing must agree with that reading: an unclosed note is still a note
+ * whose marker stands in the body, not raw prose that happens to say `#הערה[`.
+ */
+function noteBodyOf(doc: Scan, text: string, n: Node): { body: Group; closed: boolean; to: number } | null {
+  if (!attached(n)) return null;
+  const last = n.bodies[n.bodies.length - 1];
+  if (last) return { body: last, closed: true, to: n.to };
+  // `unclosedBody` reads a bracket only when one stands where a body of this
+  // call would begin; `#הערה [טקסט` is not a call with a body.
+  if (text[bodyAt(n)] !== "[") return null;
+  const u = unclosedBody(doc, n);
+  return u ? { body: u, closed: false, to: u.to } : null;
+}
+
+/**
+ * The notes of a document, numbered: for each family, the sorted positions of
+ * its notes; the k-th position is numbered k + 1 in the family's scheme.
+ *
+ * Kept as positions and not as a label per node because that is what an edit
+ * leaves true: a splice that changes the stretch `[head, tail)` shifts every
+ * note after it by the same amount and renumbers only the families it added
+ * or removed. The drawing used to walk every node of the sefer for this on
+ * every keystroke (at 634 KB, 15,390 nodes to number the one paragraph it was
+ * drawing).
+ */
+interface Numbering {
+  starts: Map<string, number[]>;
+  scheme: Map<string, NoteScheme>;
+}
+const NUMBERING = new WeakMap<Scan, Numbering>();
+let LAST_NUMBERED: { scan: Scan; numbering: Numbering } | null = null;
+
+/** The note kind of a node, or null where the node is not a numbered note. */
+function noteKindOf(doc: Scan, text: string, s: Node): NoteKind | null {
+  let kind: NoteKind | null = NOTE_KINDS[s.name] ?? null;
+  if (!kind && DEFER_REF_NAMES.has(s.name) && attached(s) && (s.args || s.bodies.length)) {
+    const layout = s.args ? markerFields(text.slice(s.args.from, s.args.to)).kind : null;
+    kind = (layout != null ? NOTE_KINDS[layout] : null) ?? NOTE_KINDS["הערה"];
+  }
+  if (!kind) return null;
+  if (!DEFER_REF_NAMES.has(s.name) && !noteBodyOf(doc, text, s)) return null;
+  return kind;
+}
+
+/** Number a document's notes from nothing: one walk of its nodes. */
+function buildNumbering(doc: Scan, text: string): Numbering {
+  const starts = new Map<string, number[]>();
+  const scheme = new Map<string, NoteScheme>();
+  for (const s of doc.nodes) {
+    const kind = noteKindOf(doc, text, s);
+    if (!kind) continue;
+    let list = starts.get(kind.family);
+    if (!list) {
+      list = [];
+      starts.set(kind.family, list);
+      scheme.set(kind.family, kind.scheme);
+    }
+    list.push(s.from);
+  }
+  return { starts, scheme };
+}
+
+/** The same numbering after an edit to the scan it was made from. */
+function carriedNumbering(doc: Scan, text: string, was: Numbering, edit: { head: number; tail: number; delta: number }): Numbering {
+  const { head, delta } = edit;
+  const oldTail = edit.tail;
+  const tail = oldTail + delta;
+  const starts = new Map<string, number[]>();
+  const keptTail = new Map<string, number[]>();
+  const scheme = new Map(was.scheme);
+  for (const [family, old] of was.starts) {
+    const lo = firstAtLeast(old, head, itself);
+    const hi = firstAtLeast(old, oldTail, itself);
+    starts.set(family, old.slice(0, lo));
+    // Appended below, after the stretch's own notes.
+    keptTail.set(family, old.slice(hi));
+  }
+  for (const s of doc.nodes) {
+    if (s.from < head) continue;
+    if (s.from >= tail) break;
+    const kind = noteKindOf(doc, text, s);
+    if (!kind) continue;
+    let list = starts.get(kind.family);
+    if (!list) {
+      list = [];
+      starts.set(kind.family, list);
+      scheme.set(kind.family, kind.scheme);
+    }
+    list.push(s.from);
+  }
+  for (const [family, kept] of keptTail) {
+    const list = starts.get(family)!;
+    for (const at of kept) list.push(at + delta);
+  }
+  return { starts, scheme };
+}
+
+/** The numbering of a scan's notes, derived from the last one where it can be. */
+function numberingOf(doc: Scan, text: string): Numbering {
+  const hit = NUMBERING.get(doc);
+  if (hit) return hit;
+  let made: Numbering | null = null;
+  const last = LAST_NUMBERED;
+  if (last) {
+    const edit = editBetween(last.scan, doc);
+    if (edit) made = carriedNumbering(doc, text, last.numbering, edit);
+  }
+  if (!made) made = buildNumbering(doc, text);
+  NUMBERING.set(doc, made);
+  LAST_NUMBERED = { scan: doc, numbering: made };
+  return made;
+}
+
+/** The family of the note that starts at `from`, or undefined. */
+function noteFamilyAt(numbering: Numbering, from: number): string | undefined {
+  for (const [family, starts] of numbering.starts) {
+    const i = firstAtLeast(starts, from, itself);
+    if (i < starts.length && starts[i] === from) return family;
+  }
+  return undefined;
+}
+
+/** The label a note at `from` prints, or undefined where no note starts there. */
+function noteLabelAt(numbering: Numbering, from: number): string | undefined {
+  for (const [family, starts] of numbering.starts) {
+    const i = firstAtLeast(starts, from, itself);
+    if (i < starts.length && starts[i] === from) {
+      return noteLabel(numbering.scheme.get(family) ?? "1", i + 1);
+    }
+  }
+  return undefined;
+}
+
 function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surroundings): Drawn | null {
   const { opened } = around;
   const text = doc.text;
@@ -1158,24 +1296,8 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     deferDefs.push({ s, name, body, closed, to: closed ? s.to : body.to });
   }
 
-  /**
-   * The prose range of a note command, closed or still being typed.
-   *
-   * The engine's note index reads an unclosed note as running to the end of
-   * the document.
-   * The drawing must agree with that reading: an unclosed note is still a note
-   * whose marker stands in the body, not raw prose that happens to say `#הערה[`.
-   */
-  const noteBody = (n: Node): { body: Group; closed: boolean; to: number } | null => {
-    if (!attached(n)) return null;
-    const last = n.bodies[n.bodies.length - 1];
-    if (last) return { body: last, closed: true, to: n.to };
-    // `unclosedBody` reads a bracket only when one stands where a body of this
-    // call would begin; `#הערה [טקסט` is not a call with a body.
-    if (text[bodyAt(n)] !== "[") return null;
-    const u = unclosedBody(doc, n);
-    return u ? { body: u, closed: false, to: u.to } : null;
-  };
+  /** The prose range of a note command, closed or still being typed. */
+  const noteBody = (n: Node): { body: Group; closed: boolean; to: number } | null => noteBodyOf(doc, text, n);
 
   // ---- footnote coverage ----
   // A footnote collapses to ONE numbered chip: a full-span `replace` over the
@@ -1255,23 +1377,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
   // of their own. The engine's index numbers all of them, so a body chip and a
   // notes box head must count the same list; before this the skipped ones left
   // every later chip one or two behind the notes box's own numbers.
-  const noteLabels = new Map<number, string>();
-  const noteFamily = new Map<number, string>();
-  {
-    const seq: Record<string, number> = {};
-    for (const s of doc.nodes) {
-      let kind: NoteKind | null = NOTE_KINDS[s.name] ?? null;
-      if (!kind && DEFER_REF_NAMES.has(s.name) && attached(s) && (s.args || s.bodies.length)) {
-        const layout = s.args ? markerFields(text.slice(s.args.from, s.args.to)).kind : null;
-        kind = (layout != null ? NOTE_KINDS[layout] : null) ?? NOTE_KINDS["הערה"];
-      }
-      if (!kind) continue;
-      if (!DEFER_REF_NAMES.has(s.name) && !noteBody(s)) continue;
-      const n = (seq[kind.family] = (seq[kind.family] ?? 0) + 1);
-      noteLabels.set(s.from, noteLabel(kind.scheme, n));
-      noteFamily.set(s.from, kind.family);
-    }
-  }
+  const numbering = numberingOf(doc, text);
 
   // ---- list coverage (outermost lists), used to keep a nested table raw ----
   const listSpans: { from: number; to: number }[] = [];
@@ -1316,7 +1422,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     const block = clean;
     const from = block ? startLine.from : cmdStart;
     const to = block ? endLine.to : n.to;
-    const model = parseTable(doc, n, noteOpenHere, (note) => noteLabels.get(note.from));
+    const model = parseTable(doc, n, noteOpenHere, (note) => noteLabelAt(numbering, note.from));
     const html = tableHtml(model);
     const cells = model.cells;
     // A table with the caret in it is being edited, not read: show its source
@@ -1406,12 +1512,12 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
   const deferLabels = new Map<string, string>();
 
   // Where each numbered note in this stretch begins, by series. The number on
-  // a chip comes from `noteLabels` above; this list is what an edit inside the
+  // a chip comes from the numbering above; this list is what an edit inside the
   // stretch is compared against, so a note added or removed anywhere is seen
   // as a renumbering.
   const counted: Record<string, number[]> = {};
   for (const s of allCmds) {
-    const family = noteFamily.get(s.from);
+    const family = noteFamilyAt(numbering, s.from);
     if (family) (counted[family] ??= []).push(s.from);
   }
   for (const s of allCmds) {
@@ -1441,7 +1547,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
         // `סוג` defaults to a plain footnote, so an unrecognised layout counts in
         // the native series rather than starting a sequence of its own.
         const k = (layout != null ? NOTE_KINDS[layout] : null) ?? NOTE_KINDS["הערה"];
-        const label = noteLabels.get(s.from) ?? noteLabel(k.scheme, 1);
+        const label = noteLabelAt(numbering, s.from) ?? noteLabel(k.scheme, 1);
         deferLabels.set(name, label);
         const body = deferBodies.get(name);
         ranges.push({
@@ -1461,7 +1567,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     const kind = NOTE_KINDS[s.name];
     const nb = kind ? noteBody(s) : null;
     if (kind && nb) {
-      const label = noteLabels.get(s.from) ?? "*";
+      const label = noteLabelAt(numbering, s.from) ?? "*";
       const own = noteOwn(s.from, nb.to);
       const nested = noteNested(s.from, nb.body.from, own);
       if (nested) {
