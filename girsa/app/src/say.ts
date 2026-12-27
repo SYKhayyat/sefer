@@ -447,6 +447,18 @@ const WORDS = {
     "כתוב את הספר לקובץ, עם התיקונים שלך — ובחר לאן",
     "write this sefer to a file with your corrections — and choose where",
   ] as Both,
+  exportTitle: ["ייצוא הספר", "Export the sefer"] as Both,
+  exportTickedWhy: [
+    "סמן מה לייצא — הכול ייכתב לאותה תיקייה שבחרת",
+    "tick what to write out — they all go into the one folder you choose",
+  ] as Both,
+  exportFormats: ["סוגי קובץ", "File types"] as Both,
+  exportFormatDocx: ["Word (docx)", "Word (docx)"] as Both,
+  exportFormatTxt: ["טקסט (txt)", "Text (txt)"] as Both,
+  exportProgress: ["התקדמות הייצוא", "export progress"] as Both,
+  exporting: ["מייצא…", "exporting…"] as Both,
+  exportNothingTicked: ["לא סומן שום סוג קובץ", "no file type is ticked"] as Both,
+  exportSummary: ["נכתבו {done} מתוך {all}", "{done} of {all} written"] as Both,
   closePane: ["סגור", "Close"] as Both,
   closePaneWhy: ["סגור את הטור (Ctrl+W)", "close this column (Ctrl+W)"] as Both,
   /**
