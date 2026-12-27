@@ -288,6 +288,23 @@ fn main() -> std::process::ExitCode {
         indexed.0, indexed.1
     );
     println!(
+        "  link coverage      {} of {} lines have links ({:.1}%), {} without",
+        masks.coverage.with_links,
+        masks.coverage.lines,
+        if masks.coverage.lines == 0 {
+            0.0
+        } else {
+            (masks.coverage.with_links as f64) * 100.0 / (masks.coverage.lines as f64)
+        },
+        masks.coverage.without_links
+    );
+    for class in &masks.coverage.classes {
+        println!(
+            "    {:<14} {:>9} lines  {:>9} with  {:>9} without",
+            class.class, class.lines, class.with_links, class.without_links
+        );
+    }
+    println!(
         "  took               {:.0}s",
         started.elapsed().as_secs_f64()
     );
@@ -316,6 +333,41 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
+/// One work's share of the link coverage report (E1).
+#[derive(Debug, Clone, serde::Serialize)]
+struct WorkCoverage {
+    work: String,
+    class: &'static str,
+    lines: usize,
+    with_links: usize,
+    without_links: usize,
+}
+
+/// One corpus class's share of the link coverage report (E1).
+#[derive(Debug, Clone, Default, serde::Serialize)]
+struct ClassCoverage {
+    class: &'static str,
+    lines: usize,
+    with_links: usize,
+    without_links: usize,
+}
+
+/// What the link graph covers, line by line (E1).
+///
+/// Written beside the graph as `links/coverage.json`: every segment on the
+/// shelf counted once, with the lines any edge touches against the lines none
+/// does, and the same sum by corpus class. `without_links` is the complement,
+/// so the two always add back to `lines`.
+#[derive(Debug, Default, serde::Serialize)]
+struct Coverage {
+    works: usize,
+    lines: usize,
+    with_links: usize,
+    without_links: usize,
+    classes: Vec<ClassCoverage>,
+    by_work: Vec<WorkCoverage>,
+}
+
 /// What the mask pass did.
 #[derive(Debug, Default)]
 struct Masks {
@@ -328,6 +380,7 @@ struct Masks {
     unreadable: usize,
     /// `touching.jsonl` files removed. The format this replaced.
     superseded: usize,
+    coverage: Coverage,
 }
 
 /// One 16-bit mask per segment of every work, in reading order.
@@ -348,11 +401,23 @@ fn write_masks(
 ) -> Result<Masks, std::io::Error> {
     let catalogue = root.join("works/index.jsonl");
     let body = std::fs::read_to_string(&catalogue)?;
-    let slugs: Vec<String> = body
+    let works: Vec<(String, &'static str)> = body
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Slug>(l).ok())
-        .map(|w| w.slug)
+        .filter_map(|line| {
+            if let Ok(work) = serde_json::from_str::<girsa_corpus::work::Work>(line) {
+                let class = girsa_corpus::taxonomy::class_of(&work);
+                return Some((work.slug, class));
+            }
+            serde_json::from_str::<Slug>(line)
+                .ok()
+                .map(|w| (w.slug, "other"))
+        })
+        .collect();
+    let slugs: Vec<String> = works.iter().map(|(slug, _)| slug.clone()).collect();
+    let classes_of: std::collections::HashMap<&str, &'static str> = works
+        .iter()
+        .map(|(slug, class)| (slug.as_str(), *class))
         .collect();
 
     let mut out = Masks::default();
@@ -387,6 +452,36 @@ fn write_masks(
             }
         }
         let masks = girsa_link::touching::masks_for(ends, &ordered);
+        let with_links = masks.iter().filter(|mask| !mask.is_empty()).count();
+        let lines = masks.len();
+        let class = classes_of.get(slug.as_str()).copied().unwrap_or("other");
+        out.coverage.works += 1;
+        out.coverage.lines += lines;
+        out.coverage.with_links += with_links;
+        out.coverage.by_work.push(WorkCoverage {
+            work: slug.clone(),
+            class,
+            lines,
+            with_links,
+            without_links: lines - with_links,
+        });
+        let at = match out
+            .coverage
+            .classes
+            .iter()
+            .position(|one| one.class == class)
+        {
+            Some(at) => at,
+            None => {
+                out.coverage.classes.push(ClassCoverage {
+                    class,
+                    ..ClassCoverage::default()
+                });
+                out.coverage.classes.len() - 1
+            }
+        };
+        out.coverage.classes[at].lines += lines;
+        out.coverage.classes[at].with_links += with_links;
         girsa_link::touching::write(root, slug, &ordered, &masks)?;
         out.works += 1;
         out.segments += masks.len();
@@ -401,6 +496,16 @@ fn write_masks(
         }
     }
     eprintln!("\r  masks: {}/{} works          ", slugs.len(), slugs.len());
+    out.coverage.without_links = out.coverage.lines.saturating_sub(out.coverage.with_links);
+    for class in &mut out.coverage.classes {
+        class.without_links = class.lines.saturating_sub(class.with_links);
+    }
+    out.coverage
+        .classes
+        .sort_by(|a, b| b.lines.cmp(&a.lines).then(a.class.cmp(b.class)));
+    let body = serde_json::to_string_pretty(&out.coverage)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    girsa_corpus::beside::write(&root.join("links").join("coverage.json"), body)?;
     Ok(out)
 }
 
@@ -639,6 +744,33 @@ mod tests {
         let onto = inbound::read_back(&root, "shulchan-arukh/orach-chayim").expect("reads");
         assert_eq!(onto.len(), 1);
         assert_eq!(onto[0].from.from.work(), "mishnah-berurah");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_coverage_report_counts_lines_with_and_without_links_by_corpus() {
+        // E1. A build report the reader can act on: which seforim and which
+        // kinds of sefer are covered by the graph, and how many lines of each
+        // no edge reaches at all. `without` is the complement, never a second
+        // count.
+        let root = std::env::temp_dir().join("girsa-link-types-coverage");
+        let _ = std::fs::remove_dir_all(&root);
+        a_little_shelf(&root);
+        let done = write_masks(&root, None).expect("the masks are written");
+        assert_eq!(done.coverage.lines, 5);
+        assert_eq!(done.coverage.with_links, 2);
+        assert_eq!(done.coverage.without_links, 3);
+        let report: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("links").join("coverage.json")).expect("report"),
+        )
+        .expect("json");
+        assert_eq!(report["lines"], 5);
+        assert_eq!(report["with_links"], 2);
+        let works = report["by_work"].as_array().expect("by_work");
+        assert_eq!(works.len(), 2);
+        assert_eq!(works[0]["work"], "bavli/berakhot");
+        assert_eq!(works[0]["with_links"], 1);
+        assert_eq!(works[0]["lines"], 3);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

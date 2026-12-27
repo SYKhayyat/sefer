@@ -2279,6 +2279,23 @@ body {
   gap: 10px;
 }
 
+/* The far end is a sefer this shelf does not hold (E6, E4). Present, badged,
+ * and not dressed up as something that opens. */
+.link-outside {
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  color: var(--ink-quiet);
+  white-space: nowrap;
+}
+
+.link-where.is-outside {
+  cursor: default;
+  color: var(--ink-quiet);
+}
+
 .link-preview {
   margin: 0;
   font-family: var(--hebrew);

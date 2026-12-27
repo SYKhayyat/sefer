@@ -70,6 +70,8 @@ pub mod link_columns {
     pub const CONECTION_TYPE: usize = 2;
     pub const TEXT_1: usize = 3;
     pub const TEXT_2: usize = 4;
+    pub const CATEGORY_1: usize = 5;
+    pub const CATEGORY_2: usize = 6;
     /// The header exactly as it appears, so a changed format is noticed rather
     /// than read into the wrong columns.
     pub const HEADER: &str =

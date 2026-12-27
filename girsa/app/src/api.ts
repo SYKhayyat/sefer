@@ -253,6 +253,9 @@ export interface LinkRow {
   /** What kind of book speaks at the other end, from the work's taxonomy:
    * `mefarshim`, `targum`, `tanakh`, … `other` (D2, E3). */
   class: string;
+  /** The far work is not on this shelf (E6, E4): shown with a badge, never
+   * filtered out, and opening it would open nothing. */
+  outside: boolean;
   /** The sefer at the other end, in the window's language (W41). */
   title: string;
   /** The first words at the other end (W37). Absent unless that sefer is already

@@ -1258,6 +1258,9 @@ pub struct LinkRow {
     /// What kind of book speaks at the other end, from the work's taxonomy
     /// (D2, E3): `mefarshim`, `targum`, `tanakh`, … `other`.
     pub class: &'static str,
+    /// The far work is not on this shelf (E6, E4): the row is shown with a
+    /// badge rather than filtered out, and the window opens no sefer for it.
+    pub outside: bool,
     /// The sefer at the other end, in the window's language (W41).
     pub title: String,
     /// The first words at the other end (W37), so the row reads as a row of
@@ -1324,6 +1327,7 @@ impl LinkRow {
             at: link.other.from.to_string(),
             work: link.work.clone(),
             class,
+            outside: link.outside,
             title: language
                 .title_of(&link.he_title, &link.en_title)
                 .to_string(),
