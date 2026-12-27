@@ -622,10 +622,26 @@ impl Notes {
             by_slug: BTreeMap::new(),
         };
         let mut trouble = Vec::new();
-        let Ok(entries) = std::fs::read_dir(dir_in(personal)) else {
-            return (notes, trouble);
+        let dir = dir_in(personal);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // A layer nobody has written in yet is an empty list; a notes
+            // folder that is there and cannot be read is not, and answering
+            // *no notes* would let a new note overwrite a name already on disk.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (notes, trouble),
+            Err(e) => {
+                trouble.push(format!("{}: {e}", dir.display()));
+                return (notes, trouble);
+            }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    trouble.push(format!("{}: {e}", dir.display()));
+                    continue;
+                }
+            };
             let path = entry.path();
             if path.extension().is_none_or(|e| e != "md") {
                 continue;
@@ -1205,6 +1221,20 @@ pub(crate) mod tests {
         assert!(edges[0].to.covers(&sugya()));
         // Certain, because you are the authority on your own layer.
         assert!((edges[0].confidence() - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_notes_folder_that_will_not_open_is_not_an_empty_layer() {
+        let dir = std::env::temp_dir().join("girsa-note-unreadable-dir");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes"), "not a folder").unwrap();
+        let (notes, trouble) = Notes::open(&dir);
+        assert!(notes.is_empty());
+        assert!(
+            trouble.iter().any(|line| line.contains("notes")),
+            "an unreadable notes folder is reported, not read as empty: {trouble:?}"
+        );
     }
 
     #[test]
