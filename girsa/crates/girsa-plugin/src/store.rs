@@ -21,6 +21,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// The largest release file the store will download.
 pub const MAX_RELEASE_BYTES: u64 = 32 * 1024 * 1024;
+/// The largest catalogue the store will read.
+pub const MAX_CATALOGUE_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Where the catalogue lives: a file in the Girsa repository, so the store is
 /// a press rather than a service.
@@ -217,15 +219,25 @@ pub fn validate(index: &StoreIndex) -> Result<(), StoreError> {
 
 /// Ask the store for its catalogue. Only ever called from the button.
 pub fn fetch() -> Result<StoreIndex, StoreError> {
-    let body = ureq::get(STORE_URL)
+    let mut response = ureq::get(STORE_URL)
         .header("User-Agent", "girsa-plugin-store")
         .header("Accept", "application/json")
         .config()
+        .max_redirects(0)
         .timeout_global(Some(PATIENCE))
         .build()
         .call()
-        .map_err(|e| StoreError::Unreachable(e.to_string()))?
+        .map_err(|e| StoreError::Unreachable(e.to_string()))?;
+    if !response.status().is_success() {
+        return Err(StoreError::Unreachable(format!(
+            "the server answered {}",
+            response.status()
+        )));
+    }
+    let body = response
         .body_mut()
+        .with_config()
+        .limit(MAX_CATALOGUE_BYTES)
         .read_to_string()
         .map_err(|e| StoreError::Unreachable(e.to_string()))?;
     parse(&body)
