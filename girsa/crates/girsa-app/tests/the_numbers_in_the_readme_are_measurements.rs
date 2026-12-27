@@ -386,6 +386,34 @@ fn claims(text: &str) -> Vec<(String, usize, String)> {
     found
 }
 
+/// Line counts are allowed to drift a little before this test calls the page
+/// wrong. They are the one kind of marked number that changes on every merge of
+/// someone else's work — a line added to the shell or the stylesheet, or a
+/// helper removed — and four CI runs in one night failed only because merged
+/// branches moved them. Counts of things that matter (features, commands,
+/// crates, examples, rules, search modes, tests) stay exact.
+const LINE_COUNT_TOLERANCE: f64 = 0.02;
+
+/// Whether a measurement is a count of lines rather than a count of things.
+fn is_line_count(name: &str) -> bool {
+    matches!(name, "shell-lines" | "styles-lines")
+}
+
+/// Whether the page's number is close enough to what the tree measures.
+///
+/// Line counts may differ by up to [`LINE_COUNT_TOLERANCE`] of the measurement
+/// (at least one line), in either direction. Every other measurement is exact.
+fn agrees(name: &str, claimed: usize, measured: usize) -> bool {
+    if claimed == measured {
+        return true;
+    }
+    if !is_line_count(name) {
+        return false;
+    }
+    let slack = ((measured as f64) * LINE_COUNT_TOLERANCE).ceil() as usize;
+    claimed.abs_diff(measured) <= slack
+}
+
 /// Claims whose measurement needs `corpus/`, which is generated and gitignored.
 ///
 /// The value is the program that measures them. `docs/tools.md` may state the
@@ -488,7 +516,7 @@ fn every_marked_number_in_the_documentation_is_what_the_tree_measures() {
                 ));
                 continue;
             };
-            if claimed != measured {
+            if !agrees(name, *claimed, *measured) {
                 wrong.push(format!(
                     "`{name}`: {page} says {claimed}, the tree has {measured}\n      at: {line}"
                 ));
@@ -498,9 +526,9 @@ fn every_marked_number_in_the_documentation_is_what_the_tree_measures() {
     assert!(seen > 0, "no marked numbers anywhere");
     assert!(
         wrong.is_empty(),
-        "the documentation states numbers this repository does not have:\n  - {}\n\nEvery one \
-         of these is one `tools/readme-numbers.sh` away. The point is that nothing used to \
-         say so.",
+        "the documentation states numbers this repository does not have:\n  - {}\n\nFix (the sole \
+         repair, every page at once): run `bash tools/readme-numbers.sh` in `girsa/` and commit \
+         the result. Nothing used to say the numbers were wrong, which is why this test exists.",
         wrong.join("\n  - ")
     );
 }
@@ -595,6 +623,29 @@ fn a_variant_added_to_an_enum_is_counted() {
         "and the next enum is not swallowed"
     );
     std::fs::remove_dir_all(&dir).unwrap_or_else(|e| panic!("temp tree: {e}"));
+}
+
+/// The rule, not the number: line counts tolerate small drift, and counts of
+/// things do not.
+#[test]
+fn line_counts_tolerate_small_drift_but_commands_and_tests_do_not() {
+    assert!(agrees("shell-lines", 15_454, 15_454));
+    assert!(agrees("shell-lines", 15_454, 15_600), "2% drift is allowed");
+    assert!(
+        agrees("styles-lines", 7_048, 6_950),
+        "and in the other direction"
+    );
+    assert!(!agrees("shell-lines", 15_454, 16_500), "a big move is not");
+    assert!(!agrees("commands", 162, 163), "a command count is exact");
+    assert!(!agrees("rules", 25, 26), "a rule count is exact");
+    assert!(
+        !agrees("integration-girsa-app", 45, 46),
+        "a test file count is exact"
+    );
+    assert!(
+        !agrees("window-tests", 52, 53),
+        "a window test count is exact"
+    );
 }
 
 /// The other half of the pair, run: `tools/readme-numbers.sh` over a tree

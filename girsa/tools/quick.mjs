@@ -37,6 +37,15 @@
 // window selects nothing and says so rather than pretending to have checked
 // them.
 //
+// # The numbers in the documentation
+//
+// `the_numbers_in_the_readme_are_measurements` recounts every marked number in
+// `README.md`, `docs/tools.md`, `spec.md` and `docs/coverage.md` against the
+// tree. Merged work moves line and file counts without touching those pages, so
+// any change under `girsa/` runs that test here — even when the change selects
+// no crate — and its failure names the one command that repairs it:
+// `tools/readme-numbers.sh`.
+//
 // `--list` prints the plan and exits without running it. There is no `--skip`.
 
 import { spawnSync } from "node:child_process";
@@ -153,6 +162,7 @@ for (const pkg of graph.packages) {
 }
 
 const affected = new Set();
+let girsaChanged = false;
 let appChecks = false;
 let shellChecks = false;
 let everything = false;
@@ -160,6 +170,12 @@ let everything = false;
 for (const file of changedFiles) {
   const rel = relative(file);
   const lower = key(file);
+
+  // Any change inside girsa/ can move a number the documentation marks, so it
+  // runs the measurement test below even when no crate or app check is selected.
+  if (rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+    girsaChanged = true;
+  }
 
   // The root manifest or its lock can change what every package compiles.
   if (rel === "Cargo.toml" || rel === "Cargo.lock") {
@@ -215,6 +231,24 @@ function withPackages(flag) {
 }
 
 const steps = [];
+if (girsaChanged && !affected.has("girsa-app")) {
+  // The full girsa-app test step below already includes this test; running it
+  // on its own is what covers a docs-only change or a change to another crate.
+  steps.push({
+    say: "readme numbers",
+    ...cargoInvocation([
+      "test",
+      "-p",
+      "girsa-app",
+      "--test",
+      "the_numbers_in_the_readme_are_measurements",
+    ]),
+    hint:
+      "the documentation's marked numbers are stale: run " +
+      "`bash tools/readme-numbers.sh` in girsa/ and commit the result " +
+      "(it is the one fix; the test's own failure message names it too)",
+  });
+}
 if (crates.length > 0) {
   const fmt = cargoInvocation(["fmt", ...withPackages("-p"), "--", "--check"]);
   steps.push({ say: "fmt", ...fmt });
@@ -294,6 +328,9 @@ for (const step of steps) {
       `quick: ${step.say} failed (${((Date.now() - began) / 1000).toFixed(1)}s); ` +
         "the full gate is still `node tools/verify.mjs`",
     );
+    if (step.hint) {
+      console.error(`quick: fix: ${step.hint}`);
+    }
     process.exit(result.status ?? 1);
   }
 }
