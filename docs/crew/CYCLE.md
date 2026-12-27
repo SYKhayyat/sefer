@@ -145,3 +145,28 @@ whole gate.
 
 The rest of the repository has its own gates, in `girsa/` and `sefer-crates/`;
 the CI jobs named above are the commands they run.
+
+## Marked numbers in the documentation
+
+The counts in `girsa/README.md`, `girsa/docs/tools.md`, `girsa/spec.md` and
+`girsa/docs/coverage.md` are marked with HTML comments such as
+`**15,454**<!--=shell-lines-->`. The test
+`the_numbers_in_the_readme_are_measurements` in `girsa-app` recounts every one
+of them, and fails when a page states a number the tree does not have.
+
+`girsa/tools/quick.mjs` runs that test whenever anything under `girsa/` changed,
+so merged work that moves a count is caught in the fast loop rather than on a CI
+runner. The single fix for a stale number is named in the failure message (and
+repeated by `quick.mjs`): from `girsa/`, run
+
+```
+bash tools/readme-numbers.sh
+```
+
+and commit the pages it rewrote. Do not hand-edit a marker.
+
+Counts of things that matter — commands, crates, bins, examples, rules, search
+modes and test files — are asserted exactly. The two line counts
+(`shell-lines`, `styles-lines`) are allowed to drift by up to 2% before the test
+complains, because unrelated merged work moves them; the script still writes
+the exact count.
