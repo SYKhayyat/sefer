@@ -982,8 +982,10 @@ pub fn read_keybindings(raw: &Raw) -> BTreeMap<String, String> {
 fn page_view(raw: &Raw) -> bool {
     match raw.get("pageView") {
         Some(serde_json::Value::Bool(on)) => *on,
-        None => text(raw, "layout") == Some("page"),
-        Some(_) => false,
+        // `loadSettings` dropped a wrong-typed `pageView` before the migration
+        // looked at it, so it counts as absent here as well: a blob with
+        // `pageView: "yes"` and `layout: "page"` still migrates to on.
+        _ => text(raw, "layout") == Some("page"),
     }
 }
 
@@ -1870,6 +1872,12 @@ mod tests {
         assert!(!read(r#"{"layout": "one"}"#).page_view);
         assert!(!read(r#"{"layout": "page", "pageView": false}"#).page_view);
         assert!(!read(r#"{"previewSide": "right", "previewFrac": 0.3}"#).page_view);
+
+        // A wrong-typed pageView was deleted by the type check before the
+        // migration read it, so the migration still ran.
+        assert!(read(r#"{"layout": "page", "pageView": "yes"}"#).page_view);
+        assert!(read(r#"{"layout": "page", "pageView": null}"#).page_view);
+        assert!(!read(r#"{"pageView": "yes"}"#).page_view);
 
         // The retired keys are not fields of this schema at all, so a round trip
         // cannot carry them.
