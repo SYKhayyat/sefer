@@ -175,11 +175,7 @@ fn shelf(name: &str) -> PathBuf {
             slug: slug.to_string(),
             he_title: named.he.to_string(),
             en_title: named.en.to_string(),
-            categories: named
-                .categories
-                .iter()
-                .map(|c| (*c).to_string())
-                .collect(),
+            categories: named.categories.iter().map(|c| (*c).to_string()).collect(),
             order: Vec::new(),
             source: Source::Sefaria,
             origin: PathBuf::new(),

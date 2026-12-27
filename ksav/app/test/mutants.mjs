@@ -612,14 +612,14 @@ export const MUTANTS = [
       {
         replace: "../engine/src/docx.rs",
         from: [
-          "            if !text.trim().is_empty() {",
-          "                parts.push(text);",
-          "            }",
+          "                flush_list(&mut list, &mut parts);",
+          "                let text = paragraph_text(n, out, styles);",
+          "                if !text.trim().is_empty() {",
         ].join("\n"),
         to: [
-          "            if !text.trim().is_empty() && parts.is_empty() {",
-          "                parts.push(text);",
-          "            }",
+          "                flush_list(&mut list, &mut parts);",
+          "                let text = paragraph_text(n, out, styles);",
+          "                if !text.trim().is_empty() && parts.is_empty() {",
         ].join("\n"),
       },
     ],

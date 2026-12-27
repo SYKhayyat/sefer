@@ -614,10 +614,7 @@ fn parse_address(
     let tokens = split_tokens(rest);
     let tokens = join_known_names(tokens, known);
     let mut skipped = 0usize;
-    if level_words
-        .first()
-        .is_some_and(|name| is_daf_level(name))
-    {
+    if level_words.first().is_some_and(|name| is_daf_level(name)) {
         if let Some((daf, took)) = leading_daf(&tokens) {
             levels.push(Level::canonical(daf));
             skipped = took;
@@ -879,20 +876,14 @@ fn daf_prefix(rest: &str) -> Option<(String, &str)> {
         // `3:1` is level 3, level 1; the colon is a separator, not the amud
         // mark of daf 3b. A daf prefix in the printed notation has Hebrew
         // letters (or Sefaria's `a`/`b` suffix), never a bare ASCII number.
-        if stem_of(prefix)
-            .chars()
-            .all(|ch| ch.is_ascii_digit())
-        {
+        if stem_of(prefix).chars().all(|ch| ch.is_ascii_digit()) {
             continue;
         }
         let Some(daf) = crate::daf::parse(prefix) else {
             continue;
         };
         let after = &rest[at..];
-        if after.is_empty()
-            || after.starts_with(':')
-            || after.starts_with(char::is_whitespace)
-        {
+        if after.is_empty() || after.starts_with(':') || after.starts_with(char::is_whitespace) {
             return Some((daf, after));
         }
     }
@@ -997,16 +988,14 @@ fn label_or_number(
     match (split_label_and_number(token), numerals::parse(token)) {
         (Some(label), Some(number)) => {
             if next.is_some_and(is_label_only) {
-                if let (Some(word), Some(next_word)) = (
-                    level_words.get(level),
-                    level_words.get(level + 1),
-                ) {
+                if let (Some(word), Some(next_word)) =
+                    (level_words.get(level), level_words.get(level + 1))
+                {
                     let label_letter = split_label_letter(token);
                     let next_letter = next.and_then(split_label_letter);
                     let both_fit = label_letter
                         .is_some_and(|letter| label_fits_level(letter, word))
-                        && next_letter
-                            .is_some_and(|letter| label_fits_level(letter, next_word));
+                        && next_letter.is_some_and(|letter| label_fits_level(letter, next_word));
                     if both_fit {
                         Some(label)
                     } else {
@@ -1400,27 +1389,12 @@ mod tests {
     fn a_daf_followed_by_another_level_keeps_its_amud() {
         // #72: the comma daf was read as a daf only when it was the whole
         // address; `ב, א:1` was split into three numbers and landed on 2:1:1.
-        assert_eq!(
-            resolved("ברכות ב, א:1"),
-            "girsa:bavli/berakhot/2a:1"
-        );
-        assert_eq!(
-            resolved("ברכות ב, ב:3"),
-            "girsa:bavli/berakhot/2b:3"
-        );
-        assert_eq!(
-            resolved("ברכות ב, א:1-3"),
-            "girsa:bavli/berakhot/2a:1-3"
-        );
+        assert_eq!(resolved("ברכות ב, א:1"), "girsa:bavli/berakhot/2a:1");
+        assert_eq!(resolved("ברכות ב, ב:3"), "girsa:bavli/berakhot/2b:3");
+        assert_eq!(resolved("ברכות ב, א:1-3"), "girsa:bavli/berakhot/2a:1-3");
         // Other notations followed by a level keep the amud too.
-        assert_eq!(
-            resolved("ברכות ב.:א"),
-            "girsa:bavli/berakhot/2a:1"
-        );
-        assert_eq!(
-            resolved("ברכות 2a:1"),
-            "girsa:bavli/berakhot/2a:1"
-        );
+        assert_eq!(resolved("ברכות ב.:א"), "girsa:bavli/berakhot/2a:1");
+        assert_eq!(resolved("ברכות 2a:1"), "girsa:bavli/berakhot/2a:1");
     }
 
     #[test]
@@ -1441,10 +1415,22 @@ mod tests {
             }
         };
         for (written, want) in [
-            ("שו\"ע או\"ח פ\"ט ה\"א", "girsa:shulchan-arukh/orach-chayim/89:1"),
-            ("שו\"ע או\"ח מ\"ב ה\"א", "girsa:shulchan-arukh/orach-chayim/42:1"),
-            ("שו\"ע או\"ח ס\"א ה\"א", "girsa:shulchan-arukh/orach-chayim/61:1"),
-            ("שו\"ע או\"ח פ\"ד ה\"א", "girsa:shulchan-arukh/orach-chayim/84:1"),
+            (
+                "שו\"ע או\"ח פ\"ט ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/89:1",
+            ),
+            (
+                "שו\"ע או\"ח מ\"ב ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/42:1",
+            ),
+            (
+                "שו\"ע או\"ח ס\"א ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/61:1",
+            ),
+            (
+                "שו\"ע או\"ח פ\"ד ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/84:1",
+            ),
         ] {
             assert_eq!(sefer(written), want, "{written}");
         }

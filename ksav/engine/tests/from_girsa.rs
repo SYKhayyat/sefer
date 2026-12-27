@@ -772,7 +772,10 @@ fn a_packet_carrying_related_refs_and_kept_companions_is_accepted() {
     let _env = crate::env_lock();
     let amended = format!(
         "{},\"related\":[\"girsa:tanakh/shemot/20:1\"],\"companions\":[\"rashi\"]}}",
-        PACKET.trim_end().strip_suffix('}').expect("the fixture is one object")
+        PACKET
+            .trim_end()
+            .strip_suffix('}')
+            .expect("the fixture is one object")
     );
     let packet = SourcePacket::from_json(&amended).expect("Ksav accepts the new fields");
     assert_eq!(packet.related, vec!["girsa:tanakh/shemot/20:1".to_string()]);

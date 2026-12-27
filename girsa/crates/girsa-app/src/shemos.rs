@@ -593,10 +593,10 @@ mod tests {
         // The ambiguous drawn forms are left as typed: קל is also *light*,
         // שקי is also *my field*, אמני is also *my craftsman*.
         for word in ["קל", "שקי", "אמני", "קֵל", "שַׁקַּי"] {
-            assert!(matches!(
-                unwritten(word, Shemos::Changed),
-                Cow::Borrowed(_)
-            ), "{word} was changed");
+            assert!(
+                matches!(unwritten(word, Shemos::Changed), Cow::Borrowed(_)),
+                "{word} was changed"
+            );
         }
         // Nothing is changed when the setting is off.
         assert!(matches!(
@@ -607,7 +607,8 @@ mod tests {
 
     #[test]
     fn the_drawn_spelling_round_trips_through_the_written_one() {
-        for original in ["אלהים", "אלהי", "אלהיך", "אלהינו", "אלוה", "יהוה"] {
+        for original in ["אלהים", "אלהי", "אלהיך", "אלהינו", "אלוה", "יהוה"]
+        {
             let drawn = changed(original);
             assert_ne!(drawn, original, "{original}");
             let back = unwritten(&drawn, Shemos::Changed).into_owned();

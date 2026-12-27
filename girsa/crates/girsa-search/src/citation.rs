@@ -1153,10 +1153,22 @@ mod tests {
         let root = shelf("girsa-citation-levels");
         let bar = Citations::open(&root, None).expect("a lexicon");
         for (typed, want) in [
-            ("שוע אוח פ\"ט ה\"א", "girsa:shulchan-arukh/orach-chayim/89:1#265"),
-            ("שוע אוח מ\"ב ה\"א", "girsa:shulchan-arukh/orach-chayim/42:1#124"),
-            ("שוע אוח ס\"א ה\"א", "girsa:shulchan-arukh/orach-chayim/61:1#181"),
-            ("שוע אוח פ\"ד ה\"א", "girsa:shulchan-arukh/orach-chayim/84:1#250"),
+            (
+                "שוע אוח פ\"ט ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/89:1#265",
+            ),
+            (
+                "שוע אוח מ\"ב ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/42:1#124",
+            ),
+            (
+                "שוע אוח ס\"א ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/61:1#181",
+            ),
+            (
+                "שוע אוח פ\"ד ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/84:1#250",
+            ),
         ] {
             let found = bar.look_up(typed, &Context::default());
             assert_eq!(
