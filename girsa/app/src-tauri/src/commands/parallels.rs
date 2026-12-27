@@ -14,7 +14,7 @@ use girsa_app::parallels::{self, Refused};
 use girsa_app::view::{ComparedRow, ComparedSide, LinkRow, Parallels};
 use girsa_corpus::segment::SegmentId;
 
-use crate::{hold, Shared, State};
+use crate::{clipboard, hold, Copied, Shared, State};
 
 /// The parallels offered on one place (#47).
 ///
@@ -84,7 +84,7 @@ pub(crate) fn compare(
     hold(&shared, right.work())?;
     let state = shared.lock().map_err(|_| State::poisoned())?;
     let shelf = state.shelf()?;
-    let compared = parallels::compare(&shelf, &left, &right).map_err(refusal)?;
+    let compared = girsa_app::parallels::compare(&shelf, &left, &right).map_err(refusal)?;
     let names = state.names(&shelf);
     let side = |side: &parallels::Side| {
         let named = names.of(&side.at);
@@ -112,6 +112,42 @@ pub(crate) fn compare(
         curated: compared.claim.is_curated(),
         mine: compared.claim.mine,
         label: compared.claim.edge.source_label.clone(),
+    })
+}
+
+/// Copy a comparison as one Source Packet (#47).
+///
+/// The left place is quoted and the right one rides in `related`, the same
+/// packet `Compared::packet` builds. The kept mefarshim and the quoted
+/// sources travel too, as on every other packet the shell produces, so a
+/// document receiving the pair opens the right companions beside it.
+#[tauri::command(async)]
+pub(crate) fn compare_copy(
+    shared: tauri::State<'_, Shared>,
+    left: String,
+    right: String,
+) -> Result<Copied, String> {
+    let left: SegmentId = left.parse().map_err(|e| format!("{e}"))?;
+    let right: SegmentId = right.parse().map_err(|e| format!("{e}"))?;
+    hold(&shared, left.work())?;
+    hold(&shared, right.work())?;
+    let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let pointing = state.session.pointing;
+    let shemos = state.session.shemos;
+    let style = state.session.cite;
+    let mut sent = {
+        let shelf = state.shelf()?;
+        let compared = girsa_app::parallels::compare(&shelf, &left, &right).map_err(refusal)?;
+        compared
+            .packet(&shelf, style, pointing, shemos)
+            .map_err(refusal)?
+    };
+    crate::state::carry_quoted_sources(&mut state, &mut sent.packet, pointing, shemos);
+    Ok(Copied {
+        display: sent.display().to_string(),
+        reference: sent.packet.reference.clone(),
+        lines: sent.packet.text.lines().count(),
+        put: clipboard::put(&sent),
     })
 }
 

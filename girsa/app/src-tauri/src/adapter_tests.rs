@@ -1645,6 +1645,57 @@ fn mefarshim_kept_for_a_shelf_open_with_the_tab_and_can_be_forgotten() {
 }
 
 #[test]
+fn a_packet_from_a_shelf_that_keeps_mefarshim_carries_them() {
+    use tauri::Manager;
+
+    let (app, _) = fixture_app("packet-companions", false);
+    let shared = app.state::<Shared>().clone();
+
+    let reference: girsa_ref::Ref = "girsa:bavli/berakhot/2a:1"
+        .parse()
+        .expect("a ref in the fixture sefer");
+    let before = girsa_source::SourcePacket::new(&reference, "ברכות ב.", "…");
+    {
+        let state = shared.lock().expect("unpoisoned");
+        let mut packet = before.clone();
+        crate::state::carry_kept_companions(&state, &mut packet);
+        assert!(
+            packet.companions.is_empty(),
+            "a shelf that keeps no mefarshim carries none"
+        );
+    }
+
+    let pane = crate::commands::panes::open_tab(shared.clone(), "bavli/berakhot".to_string(), None)
+        .expect("opening a tab");
+    crate::commands::panes::split(
+        shared.clone(),
+        pane,
+        "vertical".to_string(),
+        "bavli/rashi-on-berakhot".to_string(),
+        true,
+    )
+    .expect("opening Rashi beside the daf");
+    crate::commands::panes::keep_mefarshim(shared.clone(), "תלמוד/בבלי".to_string())
+        .expect("keeping the open mefarshim for the shelf");
+
+    let state = shared.lock().expect("unpoisoned");
+    let mut packet = before;
+    crate::state::carry_kept_companions(&state, &mut packet);
+    assert!(
+        !packet.companions.is_empty(),
+        "the kept mefarshim ride on a packet from that shelf"
+    );
+    assert!(
+        packet.companions.iter().any(|class| class.contains("רש")),
+        "Rashi was open and kept: {:?}",
+        packet.companions
+    );
+    let json = packet.to_json().expect("the packet serializes");
+    let back = girsa_source::SourcePacket::from_json(&json).expect("and reads back");
+    assert_eq!(back.companions, packet.companions);
+}
+
+#[test]
 fn commentary_classes_are_chosen_from_the_shelfs_list_and_kept_profiles_are_listed() {
     use tauri::Manager;
 
@@ -3287,6 +3338,47 @@ fn a_parallel_drawn_by_hand_is_offered_on_the_lane_and_opens_the_compare_desk() 
         said.contains("rejected in your own layer"),
         "the refusal names the rejection: {said}"
     );
+}
+
+#[test]
+fn a_comparison_can_be_copied_as_one_packet() {
+    use tauri::Manager;
+
+    // #47: the compare desk is not display-only. A compared pair can be put
+    // on the clipboard as one Source Packet, the left side quoted and the
+    // right side beside it in `related`.
+    let (app, _) = fixture_app("parallels-copy", false);
+    let shared = app.state::<Shared>().clone();
+    let left = "girsa:bavli/berakhot/2a:1#1".to_string();
+    let right = "girsa:bavli/berakhot/2a:2#2".to_string();
+    crate::commands::links::link_draw(
+        shared.clone(),
+        left.clone(),
+        right.clone(),
+        "parallel-to".to_string(),
+    )
+    .expect("drawing a parallel by hand writes it into the reader's layer");
+
+    // Unjoined places are refused with the same sentence as the desk.
+    let said = match crate::commands::parallels::compare_copy(
+        shared.clone(),
+        left.clone(),
+        "girsa:bavli/berakhot/2a:3#3".to_string(),
+    ) {
+        Err(said) => said,
+        Ok(_) => panic!("nothing joins those two places"),
+    };
+    assert!(said.contains("nothing in the graph joins"), "{said}");
+
+    let copied = crate::commands::parallels::compare_copy(shared, left, right)
+        .expect("the comparison is put down as one packet");
+    assert!(
+        copied.reference.starts_with("girsa:bavli/berakhot/2a:1"),
+        "the left side is the one quoted: {}",
+        copied.reference
+    );
+    assert!(!copied.display.is_empty(), "the citation travels too");
+    assert!(copied.lines >= 1, "the quoted side has its words");
 }
 
 // The three lanes beside a daf (#50), driven through the shell's commands.

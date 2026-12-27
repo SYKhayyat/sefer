@@ -903,10 +903,13 @@ pub(crate) fn scan_copy(
     let scan = girsa_app::scan_of(&shelf, sefer)
         .ok_or_else(|| refuse(Code::NoSuch, format!("{slug} is not a scan")))?;
     let naming = girsa_app::scanning::naming(&shelf, &scan).map_err(|e| e.to_string())?;
-    let sent =
+    let mut sent =
         girsa_app::mareh_makom(&scan, page, &naming, &sefer.work, style).ok_or_else(|| {
             format!("there is nothing printed on page {page} that a mekor could name")
         })?;
+    // The kept mefarshim ride with every packet this window produces (#44),
+    // including a mareh makom copied off a scan.
+    crate::state::carry_kept_companions(&state, &mut sent.packet);
     Ok(Copied {
         display: sent.display().to_string(),
         reference: sent.packet.reference.clone(),

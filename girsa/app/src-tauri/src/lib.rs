@@ -490,6 +490,7 @@ pub fn run() {
             commands::links::links,
             commands::parallels::parallels,
             commands::parallels::compare,
+            commands::parallels::compare_copy,
             commands::links::link_repair,
             commands::links::link_reanchor,
             commands::links::link_draw,

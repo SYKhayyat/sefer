@@ -54,6 +54,7 @@ export class CompareView {
   private readonly left: HTMLInputElement;
   private readonly right: HTMLInputElement;
   private readonly note: HTMLElement;
+  private readonly actions: HTMLElement;
   private readonly lane: HTMLElement;
   private readonly columns: HTMLElement;
   private opened: Opened | null = null;
@@ -103,6 +104,9 @@ export class CompareView {
     this.note = document.createElement("p");
     this.note.className = "compare-note";
 
+    this.actions = document.createElement("div");
+    this.actions.className = "compare-actions";
+
     const lane = document.createElement("section");
     lane.className = "compare-lane";
     const laneHead = document.createElement("h3");
@@ -120,6 +124,7 @@ export class CompareView {
       about(say("compareAbout")),
       form,
       this.note,
+      this.actions,
       lane,
       this.columns,
     );
@@ -138,6 +143,7 @@ export class CompareView {
     this.element.classList.add("is-open");
     dock("compare", wideAs("--compare-wide"));
     this.note.textContent = "";
+    this.actions.replaceChildren();
     this.columns.replaceChildren();
     this.lane.replaceChildren();
     if (left) this.left.value = left;
@@ -235,6 +241,7 @@ export class CompareView {
     } catch (e) {
       if (!ticket.current()) return;
       this.columns.replaceChildren();
+      this.actions.replaceChildren();
       this.note.textContent = say("compareError");
       const detail = trouble(e, "general");
       this.note.title = detail.detail ?? detail.said;
@@ -247,10 +254,32 @@ export class CompareView {
 
   private draw(row: ComparedRow): void {
     this.note.textContent = claimSaid(row);
+    const copy = button(say("compareCopy"), say("compareCopyWhy"), () => {
+      void this.copy(row);
+    });
+    this.actions.replaceChildren(copy);
     this.columns.replaceChildren(
       this.side(row.left, "left"),
       this.side(row.right, "right"),
     );
+  }
+
+  private async copy(row: ComparedRow): Promise<void> {
+    clearTrouble(this.note);
+    try {
+      const copied = await api.compareCopy(row.left.at, row.right.at);
+      if (copied.put.trouble) {
+        const detail = trouble(copied.put.trouble, "copy_scan");
+        this.note.textContent = detail.said;
+        this.note.title = detail.detail ?? detail.said;
+        return;
+      }
+      this.note.textContent = `${say("copied")} — ${copied.display}`;
+    } catch (e) {
+      const detail = trouble(e, "copy_scan");
+      this.note.textContent = detail.said;
+      this.note.title = detail.detail ?? detail.said;
+    }
   }
 
   private side(
