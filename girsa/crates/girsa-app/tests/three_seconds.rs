@@ -55,6 +55,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use girsa_app::session::Pointing;
@@ -175,8 +176,19 @@ const MEASURABLE: Duration = Duration::from_millis(100);
 /// sefer.
 const A_LIFETIME: usize = 16_000;
 
+/// A fresh directory for one test in this run.
+///
+/// The name carries the process and a per-process counter, so two suites on
+/// one machine never share a directory (issue #116) and two tests in this one
+/// process never share one either. The name is still readable in a temp
+/// directory listing, and it says which test it belongs to.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-three-seconds-{name}"));
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let run = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "girsa-three-seconds-{name}-{}-{run}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -315,6 +327,15 @@ fn correct_it(corpus: &Path, personal: &Path, at: &SegmentId) -> (Duration, Stri
 }
 
 #[test]
+fn two_runs_never_share_a_scratch_directory() {
+    // A fixed name under the temp directory made two suites on one machine
+    // collide, and on Windows the second one stalled (issue #116).
+    let one = scratch("collision-check");
+    let two = scratch("collision-check");
+    assert_ne!(one, two, "two runs shared a scratch directory");
+}
+
+#[test]
 fn correcting_a_typo_from_where_you_are_reading_fits_in_the_budget() {
     let _turn = alone();
     let root = scratch("fresh");
@@ -339,16 +360,28 @@ fn correcting_a_typo_from_where_you_are_reading_fits_in_the_budget() {
 
 /// Fill the layer with a correction on each of the first `how_many` lines that
 /// have a word to fix. Returns how many were made.
+///
+/// # Why one append and not one per correction
+///
+/// The measured operation is [`correct_it`], which writes one correction
+/// through [`Shelf::fix`], the path a reader takes when they fix a typo. The
+/// corrections already on the layer are setup, and they used to go through
+/// that same path one at a time: sixteen thousand opens, each one an append
+/// and a metadata read, which was nearly the whole twenty-five minutes this
+/// file took on Windows (issue #117). They are written in one append now, in
+/// the same format and through the same [`girsa_personal::Log`] the layer
+/// uses; the layer is then replayed back to prove the file is exactly what
+/// the single-correction path would have left.
 fn corrections_already(
     root: &Path,
     personal: &Path,
     skipping: &[SegmentId],
     how_many: usize,
 ) -> usize {
-    let mut layer = girsa_fix::Layer::open(personal).0;
     let read = import::read_back(root, SLUG).expect("reads");
+    let mut patches: Vec<Patch> = Vec::with_capacity(how_many);
     for (n, segment) in read.segments.iter().enumerate() {
-        if layer.count() >= how_many {
+        if patches.len() >= how_many {
             break;
         }
         // `<b>סעיף 1</b> יתגבר …` — the ninth letter onwards is `יתגבר`, on
@@ -367,18 +400,28 @@ fn corrections_already(
         if was != "יתגבר" {
             continue;
         }
-        layer
-            .add(Patch::new(
-                segment.id.clone(),
-                start..start + 5,
-                was,
-                "יתחזק",
-                Kind::Ocr,
-                "me",
-            ))
-            .expect("takes it");
+        patches.push(Patch::new(
+            segment.id.clone(),
+            start..start + 5,
+            was,
+            "יתחזק",
+            Kind::Ocr,
+            "me",
+        ));
     }
-    layer.count()
+    let log = girsa_personal::Log::at(girsa_fix::path_in(personal));
+    log.append_all(patches.iter()).expect("takes them");
+    // Replay what was written: the test is about the layer the shelf will open,
+    // and a batch that left a line the layer did not read back as a correction
+    // would be a quieter way to weaken the measurement than writing nothing.
+    let (layer, trouble) = girsa_fix::Layer::open(personal);
+    assert!(
+        trouble.is_empty(),
+        "the layer written in one append did not replay cleanly: {trouble:?}"
+    );
+    let made = layer.count();
+    assert_eq!(made, patches.len(), "every correction was written once");
+    made
 }
 
 #[test]

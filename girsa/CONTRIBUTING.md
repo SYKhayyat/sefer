@@ -225,6 +225,20 @@ the rule that listed them — was found failing on eleven files, some of them
 unformatted for weeks. Nobody skipped it on purpose. It is the one that never
 fails when you are in a hurry, so it is the one that stopped being run.
 
+### The fast loop: `node tools/quick.mjs <base>`
+
+The full gate is still the last word before a branch is handed over. While
+iterating, `node tools/quick.mjs <base>` runs only what
+`git diff --name-only <base>` can affect: the workspace crates that own the
+changed files and the crates that depend on them, with fmt, clippy and
+`cargo test -p` for those packages only. A change under `app/` selects the
+TypeScript check and the window tests; a change under `app/src-tauri` selects
+the shell's clippy and fmt. A change to the root manifest or lockfile selects
+every workspace crate. `--list` prints the selection without running it. The
+target is a warm result in under five minutes, and a change to a public
+surface or the manifest still earns a full `node tools/verify.mjs` before it
+is done.
+
 **5 · Commit per unit of work**, with a message saying what changed and what it
 does *not* yet do. Format is [below](#6--commits-and-pull-requests).
 
