@@ -26,9 +26,10 @@
 //! rather than being quietly short: a link sidebar missing half its links is
 //! indistinguishable, from the reader's chair, from a sefer nobody comments on.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+use girsa_corpus::segment::Ordinal;
 use girsa_corpus::standing::{Moved, Moves, Standing};
 use girsa_link::repair::{Repaired, Repairs};
 use girsa_link::{inbound, store, Anchor, EdgeType};
@@ -202,23 +203,71 @@ pub fn touching_each(shelf: &Shelf, repairs: &Repairs, ats: &[Standing]) -> Vec<
         wanted.also_moved(moved);
     }
     let mine: Vec<Repaired> = repairs.apply(read_shard(root, first.at().work(), &wanted));
+    // Which lines each name belongs to, worked out once. Every edge in `mine`
+    // is then placed on the lines it names instead of being tested against
+    // every line in the window: the other order is k × m anchor tests, which
+    // is quadratic in the window for a shard whose rows grow with it.
+    let mut by_name: BTreeMap<(String, Ordinal), Vec<usize>> = BTreeMap::new();
+    for (i, at) in ats.iter().enumerate() {
+        for name in at.names() {
+            by_name
+                .entry((name.work().to_string(), name.ordinal().clone()))
+                .or_default()
+                .push(i);
+        }
+    }
+    let mut per_at: Vec<Vec<Link>> = (0..ats.len()).map(|_| Vec::new()).collect();
     let mut far = FarEnds::default();
-    let mut out = Vec::with_capacity(ats.len());
-    for at in ats {
-        let mut links = Vec::new();
-        for repaired in &mine {
-            if repaired.edge.from.names(at) {
-                links.push(link(shelf, &mut far, repaired.clone(), true));
-            } else if repaired.edge.to.names(at) {
-                // The same rule `touching` keeps: an edge whose two ends are in
-                // one work is only in this shard. A window that asked for the
-                // outgoing half alone lost it from the end it points at.
-                links.push(link(shelf, &mut far, repaired.clone(), false));
+    for repaired in &mine {
+        let mut outgoing: Vec<usize> = Vec::new();
+        matching_ats(&repaired.edge.from, &by_name, &mut outgoing);
+        for &i in &outgoing {
+            per_at[i].push(link(shelf, &mut far, repaired.clone(), true));
+        }
+        // The same rule `touching` keeps: an edge whose two ends are in one
+        // work is only in this shard. A window that asked for the outgoing
+        // half alone lost it from the end it points at. An edge that already
+        // went out from this line is not added again from its far end.
+        let mut incoming: Vec<usize> = Vec::new();
+        matching_ats(&repaired.edge.to, &by_name, &mut incoming);
+        for i in incoming {
+            if !outgoing.contains(&i) {
+                per_at[i].push(link(shelf, &mut far, repaired.clone(), false));
             }
         }
+    }
+    let mut out = Vec::with_capacity(ats.len());
+    for (i, at) in ats.iter().enumerate() {
+        let links = std::mem::take(&mut per_at[i]);
         out.push(finish(shelf, repairs, at, links, &mut far));
     }
     out
+}
+
+/// The lines an anchor names, by the same rule as [`Anchor::names`].
+///
+/// A point is one set lookup on the name it was written under. A run covers
+/// the names between its ends in reading order, which is the ordinal range of
+/// its work.
+fn matching_ats(
+    anchor: &Anchor,
+    by_name: &BTreeMap<(String, Ordinal), Vec<usize>>,
+    out: &mut Vec<usize>,
+) {
+    let work = anchor.from.work().to_string();
+    let Some(to) = &anchor.to else {
+        if let Some(ats) = by_name.get(&(work, anchor.from.ordinal().clone())) {
+            out.extend_from_slice(ats);
+        }
+        return;
+    };
+    for (_, ats) in
+        by_name.range((work.clone(), anchor.from.ordinal().clone())..=(work, to.ordinal().clone()))
+    {
+        out.extend_from_slice(ats);
+    }
+    out.sort_unstable();
+    out.dedup();
 }
 
 /// The links touching one place, with the outgoing half already read.
@@ -1125,6 +1174,89 @@ mod tests {
         assert!(rows[0].outgoing);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_window_of_links_does_not_cost_lines_times_shard() {
+        // A window of k lines asks the links of every line at once, reading the
+        // shard once. The first version read the shard once and then, for each
+        // line, tested every admitted edge against that line: k × m anchor
+        // tests, which is quadratic in the window when m grows with k. A window
+        // of a commentary on a large shard felt it. The edges are now placed on
+        // their lines once by ordinal.
+        //
+        // Four times the lines is about 4× when each edge is placed once and
+        // about 16× when every line walks every edge. The allowance is 8×.
+        const ALLOWED: f64 = 8.0;
+        const LINES: u32 = 600;
+        const PER_LINE: u32 = 4;
+        let root =
+            std::env::temp_dir().join(format!("girsa-links-window-cost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("works")).expect("scratch");
+        let work = crate::shelf::tests::work("mishnah/berakhot");
+        std::fs::write(
+            root.join("works/index.jsonl"),
+            format!("{}\n", serde_json::to_string(&work).expect("a work")),
+        )
+        .expect("the work index");
+        let shelf = Shelf::open(&root, &root.join("personal")).expect("the shelf opens");
+        let mut writer = girsa_link::store::Writer::default();
+        for n in 1..=LINES {
+            for k in 0..PER_LINE {
+                writer.push(&Edge {
+                    from: Anchor::point(id("mishnah/berakhot", n)),
+                    to: Anchor::point(id("commentary/other", LINES * PER_LINE + n * PER_LINE + k)),
+                    edge_type: EdgeType::CommentsOn,
+                    method: Method::SefariaSeed,
+                    direction: girsa_link::Direction::NotRecorded,
+                    source_label: "commentary".into(),
+                });
+            }
+        }
+        writer.flush(&root).expect("writes the shard");
+        let window = |k: u32| -> Vec<Standing> {
+            (1..=k)
+                .map(|n| Standing::just(id("mishnah/berakhot", n)))
+                .collect()
+        };
+        let small = window(150);
+        let large = window(LINES);
+        let timed = |ats: &[Standing]| {
+            let began = std::time::Instant::now();
+            let found = touching_each(&shelf, shelf.repairs(), ats);
+            let took = began.elapsed();
+            assert_eq!(found.len(), ats.len());
+            assert!(
+                found.iter().all(|one| one.links.len() == PER_LINE as usize),
+                "every line of the window has its own links"
+            );
+            took
+        };
+        let mut best_small: Option<std::time::Duration> = None;
+        let mut best_large: Option<std::time::Duration> = None;
+        for _ in 0..5 {
+            let one = timed(&small);
+            let four = timed(&large);
+            if best_small.is_none_or(|had| one < had) {
+                best_small = Some(one);
+            }
+            if best_large.is_none_or(|had| four < had) {
+                best_large = Some(four);
+            }
+        }
+        let small = best_small.expect("five runs happened");
+        let large = best_large.expect("five runs happened");
+        let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
+        println!(
+            "links over 600 lines ({PER_LINE} edges each): 150 lines took {small:?}, 600 took {large:?} — {ratio:.1}×"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            ratio < ALLOWED,
+            "four times the window cost {ratio:.1}× the links ({small:?} → {large:?}); \
+             placing each edge once is about 4× and walking every edge per line is about 16×"
+        );
     }
 
     #[test]
