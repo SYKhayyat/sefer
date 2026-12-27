@@ -369,6 +369,7 @@ pub(crate) fn add_mine(
     app: tauri::AppHandle,
     shared: tauri::State<'_, Shared>,
     paths: Vec<String>,
+    title: Option<String>,
 ) -> Result<Dropped, String> {
     use tauri::Emitter;
     // Where your layer is, and nothing else out of the state.
@@ -382,6 +383,13 @@ pub(crate) fn add_mine(
     let mut refused = Vec::new();
     let mut duplicates = Vec::new();
     let of = paths.len() as u64;
+    // A title names **one** file. Applying one title to a multi-file drop would
+    // put five seforim under one name and lose the other four.
+    let named = if paths.len() == 1 {
+        title.as_deref()
+    } else {
+        None
+    };
     for (n, path) in paths.into_iter().enumerate() {
         let file = PathBuf::from(&path);
         let _ = app.emit(
@@ -398,7 +406,7 @@ pub(crate) fn add_mine(
             },
         );
         // No lock held. This is the copy and the parse.
-        let read = match girsa_app::shelf::read_mine(&personal, &file, None) {
+        let read = match girsa_app::shelf::read_mine(&personal, &file, named) {
             Ok(read) => read,
             Err(e) => {
                 refused.push(Refusal {

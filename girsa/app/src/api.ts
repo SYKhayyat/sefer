@@ -1661,6 +1661,24 @@ export interface Reading {
   stranded: number;
 }
 
+/** One scan in the OCR queue (G9). */
+export interface OcrScanRow {
+  slug: string;
+  title: string;
+  pages: number;
+  read: number;
+  /** The next page to read, or null when the scan is finished. */
+  next: number | null;
+}
+
+/** The OCR panel's answer (G9): the reader's steering, the engine, and every
+ * scan with how far it has got. */
+export interface OcrQueueView {
+  paused: boolean;
+  engine: string | null;
+  rows: OcrScanRow[];
+}
+
 /** One generated credit line on a sefer's own page (A5). `of` is the label
  * key — `source`, `edition`, `provenance`, `license` — and `value` is the
  * catalogue record's own words. */
@@ -2485,7 +2503,8 @@ export const api = {
   shelfPin: (parent: string, key: string) => call<void>("shelf_pin", { parent, key }),
   shelfMake: (parent: string, title: string) => call<string>("shelf_make", { parent, title }),
   shelfReset: () => call<void>("shelf_reset"),
-  addMine: (paths: string[]) => call<Dropped>("add_mine", { paths }),
+  addMine: (paths: string[], title?: string) =>
+    call<Dropped>("add_mine", { paths, title: title?.trim() || null }),
 
   // --- scans (W25) --------------------------------------------------------
   //
@@ -2507,6 +2526,15 @@ export const api = {
   // --- reading a scan (W26) -----------------------------------------------
   /** How far this scan has been read, and what with. */
   scanReading: (slug: string) => call<Reading>(svc.scan_reading({ slug })),
+  /** G9: every scan, how far it has been read, the reader's priority order,
+   * and whether the OCR job was paused. */
+  scanQueue: () => call<OcrQueueView>(svc.scan_queue()),
+  /** Put one scan at the front of the OCR queue. */
+  scanQueuePrioritise: (slug: string) =>
+    call<OcrQueueView>(svc.scan_queue_prioritise({ slug })),
+  /** Stop or resume the OCR job; the choice survives a restart. */
+  scanQueuePause: (paused: boolean) =>
+    call<OcrQueueView>(svc.scan_queue_pause({ paused })),
   /** Hand over the glyphs of one page; the words are worked out in Rust. */
   scanReadPage: (
     slug: string,
@@ -3164,6 +3192,17 @@ export async function pickFolder(title: string): Promise<string | null> {
   return typeof picked === "string" ? picked : null;
 }
 
+/** *Choose a file to add to the shelf.* Empty outside the shell, where there is
+ * no dialog to open — the caller says so rather than looking like a cancel. */
+export async function pickFiles(title: string): Promise<string[]> {
+  if (!invoke) return [];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ directory: false, multiple: true, title });
+  if (typeof picked === "string") return [picked];
+  if (Array.isArray(picked)) return picked.filter((path): path is string => typeof path === "string");
+  return [];
+}
+
 /**
  * Which of the dropped files is being read, as it is read.
  *
@@ -3555,6 +3594,13 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       throw new Error(say("browserScans"));
     case "scan_at":
       return { page: Number(args?.page ?? 1), display: null, reference: null, id: null } as T;
+    // The OCR queue is the shell's: a browser has no shelf of added scans to
+    // read, and no words log to count progress from. An empty queue is true
+    // there, and the panel draws its own empty state rather than a promise.
+    case "scan_queue":
+    case "scan_queue_prioritise":
+    case "scan_queue_pause":
+      return { paused: false, engine: null, rows: [] } as T;
     case "scan_page_of":
       return { page: null, nearest: null } as T;
     // Corrections are the shell's: they are written into your own layer, and

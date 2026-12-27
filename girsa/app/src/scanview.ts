@@ -33,7 +33,7 @@ import type {
   ScanOpen,
   Scheme,
 } from "./api.ts";
-import { glyphsOf } from "./glyphs.ts";
+import { ocrRunner } from "./ocrqueue.ts";
 import { sayTrouble } from "./trouble.ts";
 import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
 import { fill, say } from "./say.ts";
@@ -68,10 +68,6 @@ const aspects = new Map<string, number>();
  * `girsa-scan` reports Tesseract's per-word confidence as a fraction; 0.8 is
  * where its own documentation stops calling a word reliable. */
 const DOUBTFUL = 0.8;
-
-/** 300 dpi against a 72-dpi PDF page: what an OCR engine is trained near, and
- * what `girsa-scan/src/engine.rs` measured tesseract at. */
-const OCR_SCALE = 300 / 72;
 
 export class ScanView {
   readonly id: PaneId;
@@ -127,8 +123,6 @@ export class ScanView {
   private regionFixing = false;
   private selecting = false;
   private spread = false;
-  /** Set while the read-the-scan job is running; cleared to stop it. */
-  private job = false;
   /** The render in flight, so a reader holding the arrow key down does not
    * queue thirty of them onto one canvas. */
   private drawing: Promise<void> = Promise.resolve();
@@ -272,6 +266,24 @@ export class ScanView {
       }
       const by = pageTurn(event.key);
       if (by !== 0) void this.turn(by);
+    });
+
+    // The queue's progress is the pane's too (G9): the scan on the screen and
+    // the scan in the job are often the same one, and a header that showed a
+    // count from before the job started is a second answer to *how far has it
+    // got*. The runner is the one loop; this only listens.
+    ocrRunner.subscribe((state) => {
+      const row = state.rows.find((it) => it.slug === this.slug);
+      if (!row) return;
+      if (row.next === null) {
+        void api
+          .scanReading(this.slug)
+          .then((where) => this.sayReading(where))
+          .catch(() => undefined);
+        return;
+      }
+      this.reading.textContent = fill("scanPagesRead", { read: row.read, pages: row.pages });
+      this.reading.classList.add("is-empty");
     });
   }
 
@@ -864,93 +876,12 @@ export class ScanView {
    */
   private readButton(): HTMLElement {
     return button(say("scanRead"), say("scanReadWhy"), () => {
-      if (this.job) {
-        this.job = false;
+      if (ocrRunner.isRunning && ocrRunner.activeSlug === this.slug) {
+        void ocrRunner.pause();
         return;
       }
-      void this.read();
+      void ocrRunner.start(this.slug);
     });
-  }
-
-  private async read(): Promise<void> {
-    if (!this.doc) return;
-    this.job = true;
-    try {
-      for (;;) {
-        if (!this.job) break;
-        const where = await api.scanReading(this.slug);
-        this.sayReading(where);
-        if (where.next === null) break;
-        const done = await this.readOne(where.next, where.engine !== null);
-        if (!done) break;
-        // Back to the window between pages. Without this the loop holds the
-        // one thread the webview has and the reader cannot turn a page.
-        await new Promise((wake) => setTimeout(wake, 0));
-      }
-      this.sayReading(await api.scanReading(this.slug));
-    } catch (e) {
-      sayTrouble(this.reading, e, "read_page");
-    } finally {
-      this.job = false;
-    }
-  }
-
-  /** One page: what the file says, or failing that what the picture shows. */
-  private async readOne(page: number, hasEngine: boolean): Promise<boolean> {
-    if (!this.doc) return false;
-    const glyphs = await glyphsOf(this.doc, page);
-    if (glyphs) {
-      await api.scanReadPage(this.slug, page, glyphs.width, glyphs.height, glyphs.glyphs);
-      return true;
-    }
-    // No text of its own. That is a page for an engine — and if there is none
-    // installed the job stops here and says so, rather than marking the page
-    // read and leaving a hole nothing will ever come back to.
-    if (!hasEngine) {
-      this.reading.textContent = fill("scanNoTextNoEngine", { page });
-      return false;
-    }
-    const png = await this.rasterize(page);
-    if (!png) return false;
-    await api.scanOcrPage(this.slug, page, png.width, png.height, png.base64);
-    return true;
-  }
-
-  /** A picture of a page, for an engine to look at.
-   *
-   * The bytes leave as **base64**, not as an array of numbers: spreading a
-   * multi-megabyte PNG into JS numbers serialized millions of boxed values
-   * over the IPC inside the job that promises never to block reading. */
-  private async rasterize(
-    page: number,
-  ): Promise<{ base64: string; width: number; height: number } | null> {
-    if (!this.doc) return null;
-    const it = await this.doc.getPage(page);
-    // 300 dpi against a 72-dpi page, which is what the evaluation in
-    // `girsa-scan/src/engine.rs` measured at and what every OCR engine is
-    // trained near. Rendering at what the screen happens to be would make the
-    // reading depend on the window size.
-    const viewport = it.getViewport({ scale: OCR_SCALE });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) return null;
-    await it.render({ canvas, canvasContext: context, viewport }).promise;
-    const blob = await new Promise<Blob | null>((give) => canvas.toBlob(give, "image/png"));
-    if (!blob) return null;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = "";
-    // In chunks: `String.fromCharCode(...bytes)` has an argument-count ceiling
-    // and this is exactly where a whole archive-sized page hits it.
-    for (let at = 0; at < bytes.length; at += 0x8000) {
-      binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
-    }
-    return {
-      base64: btoa(binary),
-      width: canvas.width,
-      height: canvas.height,
-    };
   }
 
   private sayReading(where: Reading): void {

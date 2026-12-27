@@ -1693,6 +1693,56 @@ const WORDS = {
     "{slug} — the vectors were made with a different model and are not read",
   ] as Both,
 
+  /** Adding a sefer yourself (G10). */
+  addSefer: ["הוסף ספר…", "Add a sefer…"] as Both,
+  addSeferWhy: [
+    "בחר קובץ להוסיף למדף, כמו בגרירה",
+    "choose a file to add to the shelf, as a drop would",
+  ] as Both,
+  addSeferTitle: ["שם הספר (אפשר להשאיר ריק)", "Name for the sefer (leave blank to use the file name)"] as Both,
+  addSeferTitleHint: [
+    "ריק = השם שהקובץ נותן",
+    "blank uses the name the file gives itself",
+  ] as Both,
+  /** The OCR queue (G9): progress, rate and the two controls. */
+  ocrTitle: ["תור הסריקה", "OCR queue"] as Both,
+  ocrWhy: [
+    "מה נקרא מכל סריקה, כמה דפים בדקה, ומי קורא עכשיו",
+    "how far every scan has been read, the pages a minute, and what is being read now",
+  ] as Both,
+  ocrProgress: ["{read} מתוך {pages} דפים", "{read} of {pages} pages"] as Both,
+  ocrEmpty: ["אין סריקות על המדף", "no scans on the shelf"] as Both,
+  ocrAllDone: ["כל הסריקות נקראו", "every scan has been read"] as Both,
+  ocrReading: ["קורא: {title}, עמוד {page}", "reading: {title}, page {page}"] as Both,
+  ocrPaused: ["העבודה עצורה", "the job is paused"] as Both,
+  ocrRate: ["{rate} דפים בדקה", "{rate} pages a minute"] as Both,
+  ocrEngine: ["מנוע: {engine}", "engine: {engine}"] as Both,
+  ocrNoEngine: [
+    "אין מנוע OCR מותקן — עמוד שהוא תמונה לא ייקרא",
+    "no OCR engine is installed — a page that is a picture cannot be read",
+  ] as Both,
+  ocrPause: ["עצור", "Pause"] as Both,
+  ocrResume: ["המשך", "Resume"] as Both,
+  ocrReadScans: ["קרא את הסריקות", "Read the scans"] as Both,
+  ocrReadScansWhy: [
+    "קרא את הדפים שטרם נקראו, אחד אחד",
+    "read the pages that have not been read yet, one page at a time",
+  ] as Both,
+  ocrReadNow: ["קרא עכשיו", "Read now"] as Both,
+  ocrReadNowWhy: [
+    "העבר את הסריקה הזאת לראש התור והתחל לקרוא",
+    "put this scan at the front of the queue and start reading it",
+  ] as Both,
+  ocrFront: ["העבר לראש", "Put at the front"] as Both,
+  ocrFrontWhy: [
+    "הסריקה הזאת תיקרא לפני האחרות",
+    "this scan will be read before the others",
+  ] as Both,
+  ocrPageNext: ["הבא: עמוד {page}", "next: page {page}"] as Both,
+  ocrRowDone: ["נקרא", "read"] as Both,
+  ocrStoppedOn: ["העבודה נעצרה: {why}", "the job stopped: {why}"] as Both,
+  ocrView: ["פתח את הפאנל", "open the panel"] as Both,
+  ocrViewWhy: ["מה הסריקות קוראות, והעצירה", "what the scans are reading, and pause it"] as Both,
   /** The scanning-error queue, and the corrections overlay. */
   suspectsInQueue: ["בתור: {count}", "In the queue: {count}"] as Both,
   yoursNoteAbout: [

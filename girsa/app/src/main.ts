@@ -13,6 +13,7 @@ import {
   whenAskedToOpen,
   whenAskedToSearch,
   pickFolder,
+  pickFiles,
   whenFilesDropped,
   whenFilesRead,
   type AppState,
@@ -59,6 +60,7 @@ import { SettingsView, applyLook } from "./settingsview.ts";
 import { PluginsView } from "./pluginsview.ts";
 import { applyRuler } from "./ruler.ts";
 import { SuspectsView } from "./suspects.ts";
+import { OcrView } from "./ocrview.ts";
 import { WritingView } from "./writing.ts";
 import { YoursView } from "./yoursview.ts";
 import { GIRSA, type Named, sefer, speak } from "./names.ts";
@@ -103,6 +105,7 @@ const find = new SearchView();
 const writing = new WritingView();
 const fixbox = new FixBox();
 const suspects = new SuspectsView();
+const ocrview = new OcrView();
 const linksview = new LinksView();
 const compareview = new CompareView();
 const chainview = new ChainView();
@@ -950,12 +953,12 @@ async function lookForKsav(): Promise<void> {
 }
 
 /** Files dropped on the window become seforim (spec.md §5). */
-async function whenDropped(paths: string[]): Promise<void> {
+async function whenDropped(paths: string[], title?: string): Promise<void> {
   if (paths.length === 0) return;
   if (!shelf.isOpen) await shelf.show(openSeferAt);
   shelf.say(`${say("readingFiles")} ${paths.length} ${say("files")}…`, false);
   try {
-    const dropped = await api.addMine(paths);
+    const dropped = await api.addMine(paths, title);
     await shelf.refresh();
 
     const added = dropped.added.map(sefer).join(", ");
@@ -979,6 +982,27 @@ async function whenDropped(paths: string[]): Promise<void> {
     // ever, a promise nothing ever kept.
     shelf.say(trouble(e).said, true);
   }
+}
+
+/**
+ * G10: add a sefer through the same import path a drop takes, with a title
+ * when the reader wants to name it themselves. The native dialog is the shell's;
+ * a browser has none and says so rather than opening nothing.
+ */
+async function addSeferDialog(): Promise<void> {
+  if (!isShell()) {
+    announce(say("browserScans"), true);
+    return;
+  }
+  const paths = await pickFiles(say("addSefer"));
+  if (paths.length === 0) return;
+  // One title names one file. A multi-file pick skips the box rather than
+  // putting five seforim under one name.
+  const title =
+    paths.length === 1
+      ? await ask(say("addSeferTitle"), { hint: say("addSeferTitleHint") })
+      : null;
+  await whenDropped(paths, title ?? undefined);
 }
 
 /**
@@ -2425,6 +2449,9 @@ function toolBar(): HTMLElement {
   const setup = button(say("settings"), say("settingsWhy"), () => void settingsview.toggle());
   const pluginsButton = button(say("plugins"), say("pluginsWhy"), () => void pluginsview.toggle());
   const dates = button(say("dateConvert"), say("dateConvertWhy"), () => openDatePanel());
+  const ocr = button(say("ocrTitle"), say("ocrViewWhy"), () => void ocrview.toggle());
+  const addSefer = button(say("addSefer"), say("addSeferWhy"), () => void addSeferDialog());
+  addSefer.classList.add("tools-advanced");
   dates.classList.add("tools-advanced");
   const lexicon = button(say("dictionary"), say("dictionaryWhy"), () => openLexiconPanel());
   lexicon.classList.add("tools-advanced", "tools-dictionary");
@@ -2453,7 +2480,23 @@ function toolBar(): HTMLElement {
     back.dataset.back = returnTo.slug;
     bar.append(back);
   }
-  bar.append(daf, theme, ruler, nikud, showing, smaller, bigger, setup, pluginsButton, dates, lexicon, moreTools, where);
+  bar.append(
+    daf,
+    theme,
+    ruler,
+    nikud,
+    showing,
+    smaller,
+    bigger,
+    setup,
+    pluginsButton,
+    dates,
+    lexicon,
+    ocr,
+    addSefer,
+    moreTools,
+    where,
+  );
 
   // Presence (spec.md §10.6): the affordance is never offered when it would
   // fail. Live, it is a button; not live, it is a word saying which of the two
@@ -3465,6 +3508,7 @@ const PANELS: readonly Held[] = Object.freeze([
     // daf.
     { panel: yoursview, keyboard: "typing", escape: "anywhere" },
     { panel: suspects, keyboard: "reading", escape: "anywhere" },
+    { panel: ocrview, keyboard: "reading", escape: "anywhere" },
     // A column beside the reading, and the reading is half of its answer: the
     // word is lit on the page while the list stands next to it, so the
     // shortcuts that turn the page stay the reader's.

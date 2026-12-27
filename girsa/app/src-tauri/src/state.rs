@@ -166,6 +166,10 @@ pub(crate) struct State {
     /// Reader settings, not properties of a book: the corpus is replaced by an
     /// import and these choices are not.
     pub(crate) languages: girsa_app::lanes::Languages,
+    /// The reader's steering of the OCR job (G9) — `personal/ocr-queue.json`,
+    /// read once when the window opens. The pages read are already in
+    /// `words`; this is the order and the pause.
+    pub(crate) ocr_queue: girsa_app::ocrqueue::OcrQueue,
     /// The loopback desk (W16). Held because dropping it withdraws the endpoint
     /// file — which is exactly how presence stops being reported the moment
     /// this application stops.
@@ -336,13 +340,15 @@ impl State {
         let (book_looks, looks_noted) = girsa_app::book_looks::BookLooks::load(&personal);
         let (proof_levels, proof_noted) = girsa_app::proof::ProofLevels::load(&personal);
         let (languages, languages_noted) = girsa_app::lanes::Languages::load(&personal);
+        let (ocr_queue, ocr_noted) = girsa_app::ocrqueue::OcrQueue::load(&personal);
         let trouble = trouble
             .or(starts_noted)
             .or(pinned_noted)
             .or(fonts_noted)
             .or(looks_noted)
             .or(proof_noted)
-            .or(languages_noted);
+            .or(languages_noted)
+            .or(ocr_noted);
         Self {
             shelf: shelf.map(|shelf| Arc::new(std::sync::RwLock::new(shelf))),
             documents: None,
@@ -363,6 +369,7 @@ impl State {
             book_looks,
             proof_levels,
             languages,
+            ocr_queue,
             desk: None,
             no_post: None,
             lexicon,

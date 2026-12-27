@@ -58,6 +58,8 @@ pub mod measure;
 pub mod mefarshim;
 pub mod nav;
 pub mod notes;
+// The OCR queue's steering: the reader's order and whether it was paused (G9).
+pub mod ocrqueue;
 pub mod parallels;
 // The weekly sidra and where it opens (H4). A schedule over the same luach
 // arithmetic, with no corpus and no second calendar.

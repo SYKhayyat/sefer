@@ -1469,6 +1469,33 @@
       ]
     },
     {
+      "name": "scan_queue",
+      "family": "scans",
+      "params": []
+    },
+    {
+      "name": "scan_queue_prioritise",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_queue_pause",
+      "family": "scans",
+      "params": [
+        {
+          "name": "paused",
+          "optional": false,
+          "rust": "bool"
+        }
+      ]
+    },
+    {
       "name": "scan_words",
       "family": "scans",
       "params": [
