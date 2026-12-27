@@ -353,6 +353,30 @@ impl SourcePacket {
             .collect()
     }
 
+    /// Carry the sources the quoted unit itself cites (#45/#53).
+    ///
+    /// These are canonical refs distinct from the packet's own anchor: the
+    /// anchor says where the unit sits, and these say what its words cite.
+    /// A plain citation carries none and omits the field.
+    #[must_use]
+    pub fn with_quoted(mut self, refs: &[Ref]) -> Self {
+        self.quoted = refs.iter().map(ToString::to_string).collect();
+        self
+    }
+
+    /// The quoted sources, parsed, with the same refusal as
+    /// [`Self::reference`].
+    ///
+    /// # Errors
+    ///
+    /// If any string is not a girsa ref.
+    pub fn quoted_refs(&self) -> Result<Vec<Ref>, PacketError> {
+        self.quoted
+            .iter()
+            .map(|text| text.parse().map_err(|_| PacketError::BadRef(text.clone())))
+            .collect()
+    }
+
     /// Carry the commentators kept for the shelf with this packet (#44).
     ///
     /// Callers that send from a shelf that keeps mefarshim add the class keys
@@ -537,6 +561,32 @@ mod tests {
         let mut p = packet();
         p.related = vec!["not a ref".into()];
         assert!(matches!(p.related_refs(), Err(PacketError::BadRef(_))));
+    }
+
+    #[test]
+    fn the_quoted_sources_travel_beside_the_anchor_and_parse_back() {
+        // #53 clause 5: the anchor says where the unit sits; quoted says what
+        // its words cite, and both are canonical refs on the same packet.
+        let anchor: Ref = "girsa:tanakh/bereshit/1:1".parse().expect("a ref");
+        let midrash: Ref = "girsa:bereshit-rabbah/1:1".parse().expect("a ref");
+        let sent = SourcePacket::new(&anchor, "בראשית א:א", "בראשית ברא")
+            .with_quoted(std::slice::from_ref(&midrash));
+        let json = sent.to_json().expect("serializes");
+        assert!(
+            json.contains(r#""quoted":["girsa:bereshit-rabbah/1:1"]"#),
+            "{json}"
+        );
+        let back = SourcePacket::from_json(&json).expect("deserializes");
+        assert_eq!(back.quoted_refs().expect("quoted parses"), vec![midrash]);
+        assert_eq!(back.reference().expect("primary parses"), anchor);
+        assert!(!packet().to_json().expect("serializes").contains("quoted"));
+    }
+
+    #[test]
+    fn a_quoted_ref_that_does_not_parse_is_reported_rather_than_kept_as_text() {
+        let mut p = packet();
+        p.quoted = vec!["not a ref".into()];
+        assert!(matches!(p.quoted_refs(), Err(PacketError::BadRef(_))));
     }
 
     #[test]
