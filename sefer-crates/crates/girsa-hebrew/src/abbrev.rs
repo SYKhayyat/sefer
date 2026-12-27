@@ -26,7 +26,15 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use crate::marks::{is_geresh, is_gershayim};
 use crate::normalize::normalize;
+
+/// The spelling with its geresh and gershayim taken out.
+fn bare(form: &str) -> String {
+    form.chars()
+        .filter(|c| !is_geresh(*c) && !is_gershayim(*c))
+        .collect()
+}
 
 /// A table of abbreviations, usable in both directions.
 pub struct AbbreviationTable {
@@ -54,13 +62,25 @@ impl AbbreviationTable {
     }
 
     /// Normalized term → every other way of writing it, in both directions.
+    ///
+    /// Each spelling is also filed **without** its geresh and gershayim: people
+    /// write `שוע` for `שו"ע`, and a lookup keyed only on the punctuated form
+    /// left that spelling unable to find the abbreviation at all — it reached
+    /// the short form on the page through the gershayim rung and never reached
+    /// the written-out name the table gives for it.
     fn index(&self) -> &HashMap<String, Vec<&'static str>> {
         self.index.get_or_init(|| {
             let mut index: HashMap<String, Vec<&'static str>> = HashMap::new();
             for (short, longs) in self.entries {
                 for long in *longs {
-                    index.entry(normalize(short)).or_default().push(long);
-                    index.entry(normalize(long)).or_default().push(short);
+                    for (key, other) in [(normalize(short), long), (normalize(long), short)] {
+                        for spelling in [key.clone(), bare(&key)] {
+                            let others = index.entry(spelling).or_default();
+                            if !others.contains(&other) {
+                                others.push(other);
+                            }
+                        }
+                    }
                 }
             }
             index
