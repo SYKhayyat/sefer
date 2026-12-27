@@ -479,6 +479,12 @@ fn is_numbered(token: &str) -> bool {
 
 /// Whether one token is a level word, in the form a token is compared in.
 fn is_label_word(token: &str) -> bool {
+    // A token that reads as a daf is a daf, not a level word. `רמז.` is daf
+    // 247a printed the way a sefer prints it, and the letters also spell the
+    // section word `רמז`; treating it as a label dropped the daf entirely.
+    if crate::daf::parse(token).is_some() {
+        return false;
+    }
     let normalized = normalize(token);
     let had_geresh = normalized.ends_with('\'') || normalized.ends_with('"');
     let bare = normalized.trim_end_matches(['\'', '"']);
@@ -590,8 +596,12 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
         // name. Every citation in `the_words_the_corpus_uses_for_a_level_are_read_as_labels`
         // is the first shape, which is what makes this safe: a label with a
         // number after it is still a label.
-        let is_label = SECTION_WORD_SET.contains(bare)
-            || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare));
+        // A token the daf reader accepts is a daf and nothing else: `רמז.`
+        // (daf 247a) normalizes to `רמז`, which is also a section word, and
+        // the label branch used to eat it before the daf branch ever saw it.
+        let is_label = crate::daf::parse(token).is_none()
+            && (SECTION_WORD_SET.contains(bare)
+                || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare)));
         if is_label {
             // Under `Reading::Named` a level word is never a label — that is
             // the whole of the second reading, and it is one line because the
@@ -1455,6 +1465,20 @@ mod tests {
             resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
             "girsa:mishneh-torah/tefilah/4:1"
         );
+    }
+
+    #[test]
+    fn a_daf_whose_letters_spell_a_section_word_is_a_daf() {
+        // 247 is רמ"ז, and a daf prints it bare with its amud mark: `רמז.`.
+        // The letters also happen to be the section word `רמז` (remez), and
+        // the label branch dropped it as a label, leaving only the se'if.
+        assert_eq!(resolved("ברכות רמז."), "girsa:bavli/berakhot/247a");
+        assert_eq!(resolved("ברכות רמז. א'"), "girsa:bavli/berakhot/247a:1");
+        assert_eq!(
+            resolved("ברכות דף רמז. שורה א'"),
+            "girsa:bavli/berakhot/247a:1"
+        );
+        assert_eq!(resolved("ברכות רמז:"), "girsa:bavli/berakhot/247b");
     }
 
     #[test]
