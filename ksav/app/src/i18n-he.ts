@@ -1228,6 +1228,18 @@ export const HE: Dict = {
   exportWarnings:
     "‏{0} נשמר — לפורמט הזה אין מקבילה ל‑{1} דברים; הטקסט שלהם נשמר.",
   exportFailed: "הייצוא נכשל ולא נוצר קובץ.",
+  exportMany: "ייצוא כמה פורמטים…",
+  exportManyTitle: "ייצוא כמה פורמטים",
+  exportManyLede: "סמנו את הפורמטים לייצוא. הם ייצאו יחד; כישלון של אחד אינו עוצר את האחרים.",
+  exportManyLegend: "פורמטים",
+  exportManyGo: "ייצוא הפורמטים המסומנים",
+  exportManyNone: "סמנו תחילה לפחות פורמט אחד.",
+  exportManyRunning: "מייצא…",
+  exportManyWaiting: "ממתין…",
+  exportManyWorking: "מייצא…",
+  exportManyFailed: "נכשל — {0}",
+  exportManyAllDone: "יוצאו {0} פורמטים.",
+  exportManySomeFailed: "יוצאו {0}; {1} נכשלו.",
   // bracket healing
   lintUnclosedCmd: "‏#{0} נפתח כאן ואינו נסגר.",
   lintOrphanChild: "‏#{0} היא חלק מפקודה אחרת ואינה עומדת בפני עצמה — אין כאן רשימה או טבלה שאליה תישויך.",
@@ -1440,6 +1452,12 @@ export const HE: Dict = {
     "כבוי כברירת מחדל. רצועת ההקשר מראה את פעולות הרשימה או הטבלה שהסמן עומד בתוכה; " +
     "בטקסט רגיל אין מבנה לפעול עליו, והרצועה הופיעה רק כדי להציע \"עשה מכאן רשימה\" — " +
     "שנמצא גם בתפריט ההוספה ועל מקש משלו.",
+  contextStripLabel: "רצועת ההקשר מעל העמוד",
+  "contextStrip.reserved": "לשמור לה רצועה (ברירת מחדל)",
+  "contextStrip.floating": "בלי רצועה — סרגל הצף מעל העמוד",
+  contextStripNote:
+    "רצועה שמורה משאירה פס קבוע מעל העמוד כדי שהטקסט לא יזוז כשהרצועה נפתחת ונסגרת. " +
+    "הצפה מסירה את הפס ומניחה את הסרגל הפתוח מעל ראש העמוד; הטקסט נשאר במקומו בשני המצבים.",
   autoPairQuotesNote: "כבוי כברירת מחדל: בעברית הגרש והגרשיים עומדים בתוך מילים (רש״י, ר' חיים), ולא כזוג.",
   spellcheckLabel: "בדיקת איות",
   spellcheckCommentsLabel: "בדיקת איות גם בהערות ובקיפולים",
@@ -1914,6 +1932,9 @@ export const HE: Dict = {
   "btn.macroRecord": "הקלט מאקרו",
   "btn.ribbonCustomize": "התאמה אישית",
   "btn.ribbonCollapse": "כיווץ",
+  "btn.writerView": "כתיבה",
+  writerToolbar: "סרגל כתיבה",
+  writerBarTitle: "הצגת הסרגל המלא (Ctrl+Shift+F1)",
   "btn.table.splitCell": "פיצול",
   "pasteDenied": "הדפדפן לא התיר לקרוא את הלוח. הדבק בקיצור Ctrl+V.",
   "sc.stylesPanel": "לוח הסגנונות",
@@ -2013,6 +2034,7 @@ export const HE: Dict = {
   "btn.h3": "כותרת 3",
   "sc.ribbonCustomize": "התאמת הסרגל…",
   "sc.ribbonCollapse": "כיווץ הסרגל",
+  "sc.writerView": "תצוגת כתיבה נקייה",
   "ribbonOverflow": "עוד פקודות",
   "ribbonExpand": "הצגת הסרגל",
   "rcTitle": "התאמת הסרגל",

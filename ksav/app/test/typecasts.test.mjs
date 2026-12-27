@@ -55,8 +55,8 @@ const EXEMPT = [
   {
     file: "files.ts",
     at: "as unknown as BlobPart",
-    count: 1,
-    why: "The same `Uint8Array` one line later, into `Blob`'s part list — same lib mismatch.",
+    count: 2,
+    why: "The same `Uint8Array` one line later, into `Blob`'s part list — same lib mismatch; the multiple export writes a prepared file through the same browser download path.",
   },
   {
     file: "counters.ts",
@@ -125,8 +125,12 @@ const EXEMPT = [
   },
 ];
 
-/** How many `as unknown as` the tree has, as a claim rather than a tally. */
-const TOTAL_CASTS = 13;
+/**
+ * How many `as unknown as` the tree has, as a claim rather than a tally.
+ * 14 after the multiple export returned: its browser download path casts the
+ * same `Uint8Array` into `Blob`'s part list a second time.
+ */
+const TOTAL_CASTS = 14;
 
 /** Source with `//` and `/* … *\/` comments removed. */
 function stripped(text) {

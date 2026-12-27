@@ -62,6 +62,8 @@ export async function run() {
 
   // ------------------------------------------------- 2. the tab
   installChrome();
+  // The tab strip belongs to the full ribbon; the default is the writer view.
+  localStorage.setItem("ksav.writerView", "0");
   const wasView = runtime.view;
   runtime.setView(fakeView("שלום"));
   runtime.setRegistries(commands(), []);
@@ -122,6 +124,7 @@ export async function run() {
     strip.children.find((b) => b["data-tab"] === "home").click();
   } finally {
     settings.shell = before;
+    localStorage.removeItem("ksav.writerView");
     setContext(null);
     // The view is module state like the open tab: put the one we found back so
     // the files after this one do not read a document this test installed.

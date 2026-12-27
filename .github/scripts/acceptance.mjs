@@ -584,6 +584,13 @@ async function main() {
   // run arrives with two saved already — written into settings before the first
   // load, the way a writer's earlier session would have left them — and picks
   // them from the layout picker by name, which is the path a writer takes.
+  // The assembled run drives the full ribbon (the tab row, its groups and the
+  // ☰ menu row); the product default is the clean writer view, so the one
+  // preference that chooses the ribbon is seeded here, before the first load.
+  await page.addInitScript(() => {
+    localStorage.setItem("ksav.writerView", "0");
+  });
+
   await page.addInitScript(() => {
     const raw = JSON.parse(localStorage.getItem("ksav.settings") ?? "{}");
     if (!Array.isArray(raw.namedLayouts)) {

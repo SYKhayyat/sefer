@@ -479,6 +479,59 @@ async fn ksav_save_export(
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
+/// Show a folder dialog for a multi-format export, and return the chosen folder.
+///
+/// One dialog for the whole set: the writer picks where the files go once.
+/// `None` means the dialog was dismissed, and nothing is written. The chosen
+/// folder is admitted to the session allow-list so each file write below can
+/// be checked against it rather than against an arbitrary path from the page.
+#[tauri::command]
+async fn ksav_pick_export_folder(
+    app: tauri::AppHandle,
+    allowed: tauri::State<'_, AllowedPaths>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog().file().pick_folder(move |f| {
+        let _ = tx.send(f);
+    });
+    let Some(path) = tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?
+    else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|e| e.to_string())?;
+    allowed.allow(&path);
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+/// Write one prepared export file into a folder chosen by `ksav_pick_export_folder`.
+///
+/// The name is cleaned in the shell (no separators, no traversal) and the folder
+/// must be one the writer chose in a dialog this session. Each file is written
+/// with the same atomic neighbour-and-rename as a document save.
+#[tauri::command]
+fn ksav_write_export_in_folder(
+    allowed: tauri::State<'_, AllowedPaths>,
+    folder: String,
+    name: String,
+    base64: String,
+) -> Result<String, String> {
+    let dir = PathBuf::from(&folder);
+    if !allowed.permits(&dir) {
+        return Err(format!(
+            "{REFUSED}: refusing to write into a folder that was not chosen in a dialog: {folder}"
+        ));
+    }
+    let clean = suggested_file_name(&name);
+    let path = dir.join(clean);
+    let bytes = decode_base64(&base64)?;
+    write_beside(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
 /// The decoder for the one place bytes cross the IPC boundary.
 ///
 /// `base64` 0.22 is already in this build through the engine, which encodes
@@ -1211,7 +1264,7 @@ mod render_probe {
     }
     return found;
   }
-  var groups = rects("header .tb-group");
+  var groups = rects("header .tb-group, header .writer-tools > *");
   var preview = document.querySelector(".preview-host");
   var headerBox = header ? header.getBoundingClientRect() : null;
   // Content drawn outside the header's own box: a row that overflows the bar
@@ -1312,6 +1365,8 @@ macro_rules! ksav_commands {
             ksav_open_file,
             ksav_save_file,
             ksav_save_export,
+            ksav_pick_export_folder,
+            ksav_write_export_in_folder,
             ksav_write_file,
             ksav_layout_read,
             ksav_layout_write,
@@ -2036,7 +2091,13 @@ mod tests {
             dperms.set_mode(0o755);
         }
         #[cfg(not(unix))]
-        dperms.set_readonly(false);
+        {
+            // Restoring the directory's own permissions after the read-only
+            // case: on Windows that is clearing the read-only attribute, which
+            // is not the world-writable hazard this lint is about.
+            #[allow(clippy::permissions_set_readonly_false)]
+            dperms.set_readonly(false);
+        }
         std::fs::set_permissions(&rod, dperms).unwrap();
         let _ = std::fs::remove_dir_all(&rod);
 

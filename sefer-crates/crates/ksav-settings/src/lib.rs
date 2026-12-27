@@ -126,6 +126,18 @@ spelled!(TabStrip {
     Never => "never",
 });
 
+/// Whether the context strip reserves its band above the page or floats over it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContextStrip {
+    #[default]
+    Reserved,
+    Floating,
+}
+spelled!(ContextStrip {
+    Reserved => "reserved",
+    Floating => "floating",
+});
+
 /// Where a revealed spot lands in the pane it is revealed in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClickTarget {
@@ -620,6 +632,8 @@ pub struct Writer {
     pub shell: ShellSettings,
     /// Let the context strip appear in plain prose.
     pub prose_strip: bool,
+    /// Whether the context strip reserves its band above the page or floats over it.
+    pub context_strip: ContextStrip,
     /// The spell-checker.
     pub spellcheck: bool,
     /// Check the words inside comments and folds as well.
@@ -765,6 +779,7 @@ impl Default for Writer {
             keep_menu_position: false,
             shell: ShellSettings::default(),
             prose_strip: false,
+            context_strip: ContextStrip::Reserved,
             spellcheck: true,
             spellcheck_comments: false,
             spell_modern_hebrew: true,
@@ -1315,6 +1330,9 @@ impl Writer {
             keep_menu_position: boolean(raw, "keepMenuPosition").unwrap_or(d.keep_menu_position),
             shell: read_shell(raw.get("shell")),
             prose_strip: boolean(raw, "proseStrip").unwrap_or(d.prose_strip),
+            context_strip: text(raw, "contextStrip")
+                .and_then(ContextStrip::named)
+                .unwrap_or(d.context_strip),
             spellcheck: boolean(raw, "spellcheck").unwrap_or(d.spellcheck),
             spellcheck_comments: boolean(raw, "spellcheckComments")
                 .unwrap_or(d.spellcheck_comments),
@@ -1447,6 +1465,7 @@ pub const WRITER_FIELDS: &[&str] = &[
     "keepMenuPosition",
     "shell",
     "proseStrip",
+    "contextStrip",
     "spellcheck",
     "spellcheckComments",
     "spellModernHebrew",
@@ -2153,6 +2172,7 @@ mod tests {
         assert_eq!(w.tab_strip, TabStrip::Always);
         assert_eq!(w.open_in, OpenIn::Current);
         assert_eq!(w.source_motions, SourceMotions::Raw);
+        assert_eq!(w.context_strip, ContextStrip::Reserved);
         assert_eq!(w.outline_jump, OutlineJump::Source);
         assert_eq!(w.sync_match, SyncMatch::Direction);
         assert_eq!(w.editing_mode, EditingMode::Default);

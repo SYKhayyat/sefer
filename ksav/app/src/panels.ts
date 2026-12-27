@@ -787,7 +787,12 @@ export function closeOnEscape(): string[] {
   // keyboard stayed open, on the one key every other surface in the
   // application answers to. They are not named in the return value because
   // they have no ids to name.
+  // Then the bar ☰ itself, but only once its dropdowns are not what Escape
+  // just closed: a menu down inside the bar takes the first Escape (#459), and
+  // the unfolded row takes the next one.
+  const menuWasOpen = document.querySelectorAll(".menu-list.open").length > 0;
   closeMenus();
+  if (!menuWasOpen) foldShellMenubar();
   return closed;
 }
 
@@ -812,6 +817,10 @@ export function closeOnOutsideClick(target: Element | null): void {
     if (target && OPENERS.get(p.id)?.contains(target)) continue;
     closePanel(p.id);
   }
+  // A click anywhere outside the unfolded menu bar folds it again. The row is
+  // drawn in the header flow, so leaving it open pushed the ribbon down for the
+  // rest of the session with no visible way back except finding ☰.
+  if (!target?.closest?.("#shell-menubar") && !target?.closest?.(".shell-menu-btn")) foldShellMenubar();
 }
 
 /**

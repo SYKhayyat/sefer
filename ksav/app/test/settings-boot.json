@@ -27,6 +27,7 @@
     "keepMenuPosition": false,
     "shell": { "collapsed": false, "quick": [] },
     "proseStrip": false,
+    "contextStrip": "reserved",
     "spellcheck": true,
     "spellcheckComments": false,
     "spellModernHebrew": true,

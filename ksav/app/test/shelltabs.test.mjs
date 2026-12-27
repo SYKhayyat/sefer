@@ -80,6 +80,8 @@ export async function run() {
 
   // ------------------------------------------------ the drawing
   installChrome();
+  // The full ribbon is what these fences measure; the default is the clean writer view.
+  localStorage.setItem("ksav.writerView", "0");
   // The highlighter asks the document its language, so the editor must be well formed.
   setView(fakeView("שלום"));
   setRegistries(reg, []);

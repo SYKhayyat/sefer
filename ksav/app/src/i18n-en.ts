@@ -1205,6 +1205,18 @@ export const EN: Dict = {
   exportWarnings:
     "Wrote {0} — this format has no equivalent for {1} things; their text is kept.",
   exportFailed: "The export failed and no file was produced.",
+  exportMany: "Export several formats…",
+  exportManyTitle: "Export several formats",
+  exportManyLede: "Tick the formats to write. They go out together; one failing does not stop the others.",
+  exportManyLegend: "Formats",
+  exportManyGo: "Export ticked formats",
+  exportManyNone: "Tick at least one format first.",
+  exportManyRunning: "Exporting…",
+  exportManyWaiting: "waiting…",
+  exportManyWorking: "exporting…",
+  exportManyFailed: "failed — {0}",
+  exportManyAllDone: "Exported {0} formats.",
+  exportManySomeFailed: "Exported {0}; {1} failed.",
   lintUnclosedCmd: "#{0} is opened here and never closed.",
   lintOrphanChild:
     "#{0} is part of another command and does not stand on its own — there is no list or table here for it to belong to.",
@@ -1417,6 +1429,12 @@ export const EN: Dict = {
     "Off by default. The context strip carries the operations for the list or table the caret is " +
     "standing in; in plain prose there is no structure to act on, and the strip appeared only to " +
     "offer \"Make a list\" — which is in the Insert menu and on a key of its own.",
+  contextStripLabel: "Context strip above the page",
+  "contextStrip.reserved": "Reserve a strip for it (default)",
+  "contextStrip.floating": "No strip — float the toolbar over the page",
+  contextStripNote:
+    "The reserved strip keeps a band above the page so the text never moves when the strip opens or closes. " +
+    "Floating removes that band and lets the open toolbar sit over the top of the page; the text stays put in both modes.",
   autoPairQuotesNote: "Off by default: in Hebrew the geresh and gershayim stand inside words (רש״י, ר' חיים), not as a pair.",
   spellcheckLabel: "Spell check",
   spellcheckCommentsLabel: "Also check comments and folds",
@@ -1852,6 +1870,9 @@ export const EN: Dict = {
   "btn.macroRecord": "Record macro",
   "btn.ribbonCustomize": "Customize",
   "btn.ribbonCollapse": "Collapse",
+  "btn.writerView": "Writing",
+  writerToolbar: "Writing toolbar",
+  writerBarTitle: "Show the full ribbon (Ctrl+Shift+F1)",
   "btn.table.splitCell": "Split",
   "pasteDenied": "The browser would not let the page read the clipboard. Paste with Ctrl+V.",
   "sc.stylesPanel": "Styles panel",
@@ -1951,6 +1972,7 @@ export const EN: Dict = {
   "btn.h3": "Heading 3",
   "sc.ribbonCustomize": "Customize the ribbon…",
   "sc.ribbonCollapse": "Collapse the ribbon",
+  "sc.writerView": "Clean writer view",
   "ribbonOverflow": "More commands",
   "ribbonExpand": "Show the ribbon",
   "rcTitle": "Customize the ribbon",

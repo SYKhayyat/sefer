@@ -53,6 +53,8 @@ export async function run() {
 
   // ------------------------------------------------- the list
   installChrome();
+  // The full ribbon is what these fences measure; the default is the clean writer view.
+  localStorage.setItem("ksav.writerView", "0");
   runtime.setView(fakeView("שלום"));
   const reg = commands();
   runtime.setRegistries(reg, []);
