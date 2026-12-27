@@ -1389,9 +1389,12 @@ export type DictionaryAnswer =
   | { state: "silent"; version: string; entries: number; headwords: number }
   | { state: "told"; version: string; entries: DictionaryEntry[] };
 
+/** The two dictionaries the shelf answers from (#22 items 1–2, G8). */
+export type DictionaryKind = "aramaic" | "acronyms";
+
 /** A dictionary lookup as the window receives it. */
 export interface DictionaryLookup {
-  kind: "aramaic" | "acronyms";
+  kind: DictionaryKind;
   word: string;
   /** The normalized key the lookup was joined by. */
   key: string;
@@ -2425,7 +2428,7 @@ export const api = {
   /** What this shelf's Aramaic–Hebrew or rashei-tevot dictionary says of one
    * word (#22 items 1–2). The loader owns the four answers; nothing is decided
    * here. */
-  dictionaryLookup: (kind: "aramaic" | "acronyms", word: string) =>
+  dictionaryLookup: (kind: DictionaryKind, word: string) =>
     call<DictionaryLookup>(svc.dictionary_lookup({ kind, word })),
   /** Every measure the shiurim converter knows (G7). */
   measureUnits: () => call<MeasureUnit[]>(svc.measure_units()),

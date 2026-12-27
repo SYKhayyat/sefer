@@ -94,6 +94,7 @@ import { closeOthersOrder, draggedFrom, livePaneIds, overflowing } from "./tabs.
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
+import { lookupRequest, type LookupRequest } from "./lookup.ts";
 import { measureSaid } from "./measure.ts";
 import { reportText } from "./report.ts";
 import { proofRow } from "./proof.ts";
@@ -640,10 +641,12 @@ function closeLexiconPanel(): void {
   lexiconPanel = null;
 }
 
-/** #22 items 1–2: what this shelf's dictionary says of one word. */
-function openLexiconPanel(): void {
+/** #22 items 1–2: what this shelf's dictionary says of one word. G8: the
+ * selection menu opens it on the words that were highlighted. */
+function openLexiconPanel(preset?: LookupRequest): void {
   closeLexiconPanel();
   closeDatePanel();
+  closeMeasurePanel();
   closePrintPanel();
   const panel = document.createElement("div");
   panel.className = "print-panel";
@@ -723,9 +726,17 @@ function openLexiconPanel(): void {
       closeLexiconPanel();
     }
   });
+  if (preset) {
+    kind.value = preset.kind;
+    word.value = preset.word;
+  }
   document.body.append(panel);
   lexiconPanel = panel;
   word.focus();
+  // A lookup asked from a selection is an answer, not a form: the word is
+  // already in the box, so the panel asks rather than waiting for a second
+  // press.
+  if (preset) run();
 }
 
 /** What a lifecycle line is called, and what a moved date says about itself. */
@@ -4259,6 +4270,22 @@ function openPageMenu(x: number, y: number, paneId: PaneId): void {
     item(say("menuBookmark"), say("menuBookmarkWhy"), () => tap(markHere(true)));
     item(say("bookStart"), say("bookStartWhy"), () => tap(toggleStartPage(paneId)));
     item(say("menuCorrect"), say("menuCorrectWhy"), () => correct());
+    // G8: the selected words looked up in the shelf's two dictionaries. The
+    // offer is drawn only when there is something selected, so a right-click
+    // on empty page does not promise a lookup it cannot do.
+    const selected = view.fixSelection()?.words ?? "";
+    const aramaic = lookupRequest("aramaic", selected);
+    if (aramaic) {
+      item(say("menuLookupAramaic"), say("menuLookupAramaicWhy"), () =>
+        openLexiconPanel(aramaic),
+      );
+    }
+    const acronym = lookupRequest("acronyms", selected);
+    if (acronym) {
+      item(say("menuLookupAcronym"), say("menuLookupAcronymWhy"), () =>
+        openLexiconPanel(acronym),
+      );
+    }
     item(say("links"), say("linksWhy"), () => tap(showLinks()));
     item(say("menuParallel"), say("menuParallelWhy"), () => tap(jumpToParallel()));
     item(say("menuCompare"), say("menuCompareWhy"), () => tap(showCompare()));
