@@ -7104,7 +7104,8 @@ body {
   }
 }
 
-.print-panel {
+.print-panel,
+.export-panel {
   position: fixed;
   z-index: 80;
   inset-inline-start: 50%;

@@ -153,7 +153,7 @@ export class ExportPanel {
     private readonly whenClosed: () => void = () => {},
   ) {
     this.element = document.createElement("div");
-    this.element.className = "print-panel export-panel";
+    this.element.className = "export-panel";
     this.element.setAttribute("role", "dialog");
     this.element.setAttribute("aria-label", say("exportTitle"));
     this.element.append(about(say("exportTickedWhy")));

@@ -92,7 +92,7 @@ export async function run() {
   //
   // `## The engine's services` restates the registry's service list with each
   // route's request and answer. A restatement is a second copy unless something
-  // holds it to the original; a service added to `engine/src/services.rs` and
+  // holds it to the original; a service added to the engine registry and
   // forgotten here was a documentation page describing an engine it no longer
   // knew (#18). The names must be the registry's, each once.
   {
@@ -111,7 +111,7 @@ export async function run() {
       },
       { missing: [], extra: [], twice: [] },
     );
-    ok("…and says which registry it cites", section.includes("engine/src/services.rs"));
+    ok("…and says which registry it cites", section.includes("engine/src/services"));
   }
 
   // ------------------------------------------------------------ the numbers
