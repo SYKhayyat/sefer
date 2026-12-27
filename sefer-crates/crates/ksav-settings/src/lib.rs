@@ -916,18 +916,6 @@ fn string_list(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Whether a JSON value is *truthy* in JavaScript's sense — what Ksav's
-/// `if (!s.newDocument)` asked before rescuing the old page fields.
-fn truthy(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Null => false,
-        serde_json::Value::Bool(on) => *on,
-        serde_json::Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        serde_json::Value::String(s) => !s.is_empty(),
-        serde_json::Value::Array(_) | serde_json::Value::Object(_) => true,
-    }
-}
-
 /// A point in the shape Ksav stores `minimapAt` in.
 fn point(raw: &Raw, key: &str) -> Option<Point> {
     let p = object(raw.get(key))?;
@@ -1008,8 +996,12 @@ fn page_view(raw: &Raw) -> bool {
 /// struct has no such fields).
 fn new_document(raw: &Raw) -> Option<PageSetup> {
     match raw.get("newDocument") {
-        Some(value) if truthy(value) => object(Some(value)).and_then(read_page_setup),
-        _ => read_page_setup(raw),
+        // Ksav rescued the old top-level page fields only when `newDocument`
+        // was absent or `null`. Any other falsy value (`false`, `""`, `0`)
+        // was still something the writer had stored, and it suppressed the
+        // rescue, so it must not fall through to the top-level fields here.
+        None | Some(serde_json::Value::Null) => read_page_setup(raw),
+        Some(value) => object(Some(value)).and_then(read_page_setup),
     }
 }
 
@@ -1904,6 +1896,24 @@ mod tests {
             "a page field is off the app settings"
         );
         assert!(body.get("size_pt").is_none());
+    }
+
+    #[test]
+    fn only_an_absent_or_null_new_document_lets_the_old_page_fields_be_rescued() {
+        for stored in ["false", "\"\"", "0", "[]", "{}"] {
+            let blob = format!(r#"{{"dir":"ltr","newDocument":{stored}}}"#);
+            assert_eq!(
+                read(&blob).new_document,
+                None,
+                "newDocument {stored} suppresses the rescue, as loadSettings did"
+            );
+        }
+        for absent in [r#"{"dir":"ltr"}"#, r#"{"dir":"ltr","newDocument":null}"#] {
+            let page = read(absent)
+                .new_document
+                .expect("the top-level page fields are rescued");
+            assert_eq!(page.dir, Some(Direction::Ltr));
+        }
     }
 
     #[test]
