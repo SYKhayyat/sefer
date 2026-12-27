@@ -137,6 +137,10 @@ export class ScanView {
    * second entry — or a page turn — while the first is in flight owns the
    * screen; the older answer must not turn the page back to its daf. */
   private readonly places = new Latest();
+  /** Which word correction is newest. Pressing Enter in the correction box
+   * leaves the box open until the write answers, so a second Enter sends a
+   * second `scan_fix`; the older answer must not put the old words back. */
+  private readonly corrections = new Latest();
   /** Set while this pane is being turned by the pane it follows, so its own
    * report does not go back and start the two chasing each other — the same
    * guard `PaneView` has for the same reason. */
@@ -386,8 +390,10 @@ export class ScanView {
 
   private async goTo(page: number): Promise<void> {
     if (!this.open) return;
-    // Any move of this pane supersedes a *go to daf* lookup still in flight.
+    // Any move of this pane supersedes a *go to daf* lookup still in flight,
+    // and a correction answer arriving back on this page later.
     this.places.take();
+    this.corrections.take();
     const wanted = clamp(page, 1, this.open.pages);
     if (wanted === this.page && this.said) {
       this.paint();
@@ -713,6 +719,8 @@ export class ScanView {
     box: HTMLElement,
     after?: () => Promise<void>,
   ): void {
+    // Opening another correction is newer than any write still in flight.
+    this.corrections.take();
     if (this.fixing) this.fixing.remove();
     // In the overlay, over the word, and not in a `window.prompt` — a browser
     // dialog is a different application's furniture and it cannot show the ink
@@ -737,6 +745,7 @@ export class ScanView {
         this.stopCorrecting();
         return;
       }
+      const ticket = this.corrections.take();
       tap((async () => {
         const onPage = this.page;
         try {
@@ -744,7 +753,9 @@ export class ScanView {
           // A reader who turned the page while the correction was being
           // written keeps the page they turned to: these are the old page's
           // words, and putting them on this page would put every rectangle on
-          // the wrong ink.
+          // the wrong ink. A second Enter in the same box is the same race on
+          // the same page: only the newest write may draw.
+          if (!ticket.current()) return;
           if (onPage !== this.page) return;
           this.words = words;
           this.stopCorrecting();
@@ -753,7 +764,7 @@ export class ScanView {
           this.paintRegion();
           await after?.();
         } catch (e) {
-          if (onPage === this.page) sayTrouble(this.note, e, "fix");
+          if (ticket.current() && onPage === this.page) sayTrouble(this.note, e, "fix");
         }
       })());
     });

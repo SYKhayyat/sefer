@@ -114,4 +114,18 @@ export function run() {
   ok("a daf lookup takes a ticket before asking", /const ticket = this\.places\.take\(\);[\s\S]*?await api\.scanPageOf/.test(place));
   ok("and a stale answer does not turn the page", /const ticket = this\.places\.take\(\);[\s\S]*?await api\.scanPageOf[\s\S]*?if \(!ticket\.current\(\)\) return;/.test(place));
   ok("turning the page supersedes a lookup still in flight", /private async goTo\(page: number\)[\s\S]*?this\.places\.take\(\);/.test(goTo));
+
+  // --- a second Enter in the correction box cannot restore the old words ----
+  //
+  // The correction box stays open until `scanFix` answers, so pressing Enter
+  // twice sends two writes. The older answer arriving last replaced the page's
+  // words with the older correction and repainted every rectangle from it.
+  ok(
+    "a correction write takes a ticket and only the newest draws",
+    /const ticket = this\.corrections\.take\(\);[\s\S]*?const words = await api\.scanFix\([^\n]*\);[\s\S]*?if \(!ticket\.current\(\)\) return;[\s\S]*?if \(onPage !== this\.page\) return;/.test(
+      scan,
+    ),
+  );
+  ok("opening another correction supersedes a write still in flight", /private correct\([\s\S]*?this\.corrections\.take\(\);/.test(scan));
+  ok("turning the page supersedes a correction write too", /private async goTo\(page: number\)[\s\S]*?this\.corrections\.take\(\);/.test(goTo));
 }
