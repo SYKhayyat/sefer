@@ -10,6 +10,8 @@
 //! window keeps the rows in that order and draws `hits[index]`, so an
 //! arrangement never copies a hit or moves its text.
 
+use std::collections::{HashMap, HashSet};
+
 use serde::Serialize;
 
 use crate::view::HitRow;
@@ -176,11 +178,15 @@ fn groups_of(hits: &[HitRow], order: &[usize], totals: &[SeferTotal]) -> Vec<Gro
             });
         }
     }
+    let by_work: HashMap<&str, usize> = totals
+        .iter()
+        .map(|one| (one.work.as_str(), one.hits))
+        .collect();
     for group in &mut groups {
-        group.count = totals
-            .iter()
-            .find(|one| one.work == group.work)
-            .map_or(group.hits.len(), |one| one.hits);
+        group.count = by_work
+            .get(group.work.as_str())
+            .copied()
+            .unwrap_or(group.hits.len());
     }
     groups
 }
@@ -193,9 +199,14 @@ fn groups_of(hits: &[HitRow], order: &[usize], totals: &[SeferTotal]) -> Vec<Gro
 /// no totals.
 fn works_of(hits: &[HitRow], totals: &[SeferTotal]) -> Vec<WorkRef> {
     let mut works: Vec<WorkRef> = Vec::new();
+    // The totals are one row per sefer, but `Arranged::over` is also handed
+    // arbitrary totals by a test and the first row of a sefer is the one kept.
+    // A set rather than asking the list built so far: that was the square of
+    // the shelf on every broad search.
+    let mut seen: HashSet<&str> = HashSet::new();
     if !totals.is_empty() {
         for one in totals {
-            if !works.iter().any(|work| work.work == one.work) {
+            if seen.insert(one.work.as_str()) {
                 works.push(WorkRef {
                     work: one.work.clone(),
                     title: one.title.clone(),
@@ -205,7 +216,7 @@ fn works_of(hits: &[HitRow], totals: &[SeferTotal]) -> Vec<WorkRef> {
         return works;
     }
     for hit in hits {
-        if !works.iter().any(|work| work.work == hit.at.work) {
+        if seen.insert(hit.at.work.as_str()) {
             works.push(WorkRef {
                 work: hit.at.work.clone(),
                 title: hit.at.title.clone(),
@@ -551,6 +562,65 @@ mod tests {
         assert!(
             ratio < ALLOWED_QUADRUPLE,
             "four times the page cost {ratio:.1}× the arrangement ({small:?} → {large:?}); \
+             linear is about 4× and quadratic is 16×"
+        );
+    }
+
+    #[test]
+    fn a_wide_result_sets_totals_do_not_cost_the_square_of_the_shelf() {
+        // `works_of` kept the first row of each sefer by asking the list it had
+        // built so far whether this sefer was already in it. The totals are
+        // the whole result set's per-sefer counts — a broad word matches
+        // thousands of seforim — and each is already one row per sefer, so
+        // every broad search paid the square of that number of string compares.
+        //
+        // Four times the shelf is linear at about 4× and quadratic at 16×. The
+        // allowance is 8×, and each side is the fastest of five interleaved
+        // runs.
+        const ALLOWED_QUADRUPLE: f64 = 8.0;
+        fn totals(n: usize) -> Vec<SeferTotal> {
+            (0..n)
+                .map(|n| SeferTotal {
+                    work: format!("sefer-{n}"),
+                    title: format!("ספר {n}"),
+                    hits: 1,
+                })
+                .collect()
+        }
+        let hits = vec![
+            hit("sefer-0", "ספר 0", None, None, false),
+            hit("sefer-1", "ספר 1", None, None, false),
+        ];
+        let small = totals(1_000);
+        let large = totals(4_000);
+        let timed = |totals: &[SeferTotal]| {
+            let began = std::time::Instant::now();
+            let arranged = Arranged::over(&hits, totals);
+            let took = began.elapsed();
+            assert_eq!(arranged.works.len(), totals.len());
+            took
+        };
+        let mut best_small: Option<std::time::Duration> = None;
+        let mut best_large: Option<std::time::Duration> = None;
+        for _ in 0..5 {
+            let one = timed(&small);
+            let four = timed(&large);
+            if best_small.is_none_or(|had| one < had) {
+                best_small = Some(one);
+            }
+            if best_large.is_none_or(|had| four < had) {
+                best_large = Some(four);
+            }
+        }
+        let small = best_small.expect("five runs happened");
+        let large = best_large.expect("five runs happened");
+        let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
+        println!(
+            "arranging 20 hits beside 1,000 totals took {small:?}, 4,000 took {large:?} — {ratio:.1}×"
+        );
+        assert!(
+            ratio < ALLOWED_QUADRUPLE,
+            "four times the shelf cost {ratio:.1}× the arrangement ({small:?} → {large:?}); \
              linear is about 4× and quadratic is 16×"
         );
     }
