@@ -1714,15 +1714,28 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
    `position: fixed; bottom: 34px` — present, functional, and reported by the
    first person to use it as "no UI at all". Being *there* is not the same as
    being *seen*. */
+.context-host { display: contents; }
 .context-bar {
   /* Always laid out, only shown when open (#345): display:none made the whole
      workspace jump about 40px every time the caret entered or left a structure. */
-  display: flex; align-items: center; gap: 3px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 3px; flex-wrap: nowrap;
   /* The open bar is 39px (padding + a button row); the closed one keeps that
-     height so the text below does not move by 9px when the bar opens (#345). */
-  min-height: 39px; visibility: hidden;
+     exact height so the text below does not move when the bar opens (#345). */
+  height: 39px; visibility: hidden;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
   padding: 4px 10px; background: var(--accent-soft);
   border-bottom: 1px solid var(--line);
+}
+.context-bar::-webkit-scrollbar { display: none; }
+/* Floating context strip: the host takes no space and the open bar sits over
+   the top of the page. Out of flow, so the text cannot move when it opens. */
+:root[data-context-strip="floating"] .context-host {
+  display: block; height: 0; position: relative; z-index: 44;
+}
+:root[data-context-strip="floating"] .context-bar {
+  position: absolute; top: 0; inset-inline: 0;
+  height: auto; min-height: 0; max-height: 40vh; overflow-y: auto;
+  box-shadow: 0 6px 16px rgb(0 0 0 / .18);
 }
 .context-bar.open { visibility: visible; }
 .context-bar-label {

@@ -58,6 +58,10 @@ export function applyTheme() {
   document.documentElement.dataset.theme = settings.theme;
 }
 
+export function applyContextStrip() {
+  document.documentElement.dataset.contextStrip = settings.contextStrip ?? "reserved";
+}
+
 export function applySourceZoom() {
   document.documentElement.style.setProperty(
     "--source-zoom",
@@ -101,7 +105,7 @@ export function render() {
     // Directly under the toolbar, where Word and LibreOffice put their
     // contextual tabs. It used to be a four-button strip pinned to the bottom
     // of the window, which the writer reasonably reported as "no UI at all".
-    contextBar(),
+    el("div", { id: "context-host", class: "context-host" }, [contextBar()]),
     buildNikudBar(scheduleCompile),
     // Arrangements, when there is more than one. Above the panes because that
     // is what it selects between, and invisible at one because a strip of one
@@ -421,6 +425,7 @@ export function render() {
   });
   save.onFileWritten(() => tellGirsaWhereItIs());
   applyTheme();
+  applyContextStrip();
   applySourceZoom();
   applyPageView();
   applyUiDir();

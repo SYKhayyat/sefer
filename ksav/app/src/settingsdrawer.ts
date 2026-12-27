@@ -872,6 +872,11 @@ export function buildSettingsDrawer(): HTMLElement {
     // and the one who turned it off wants to know what they turned off.
     checkRow("proseStripLabel", "proseStrip"),
     el("div", { class: "set-note" }, [t("proseStripNote")]),
+    selectRow("contextStripLabel", "contextStrip", [
+      ["reserved", t("contextStrip.reserved")],
+      ["floating", t("contextStrip.floating")],
+    ]),
+    el("div", { class: "set-note" }, [t("contextStripNote")]),
     checkRow("spellcheckLabel", "spellcheck"),
     // The two halves of the dictionary, because a writer's Hebrew is not one
     // language: the Torah half knows the Gemara's words and the citation

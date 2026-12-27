@@ -1429,6 +1429,12 @@ export const EN: Dict = {
     "Off by default. The context strip carries the operations for the list or table the caret is " +
     "standing in; in plain prose there is no structure to act on, and the strip appeared only to " +
     "offer \"Make a list\" — which is in the Insert menu and on a key of its own.",
+  contextStripLabel: "Context strip above the page",
+  "contextStrip.reserved": "Reserve a strip for it (default)",
+  "contextStrip.floating": "No strip — float the toolbar over the page",
+  contextStripNote:
+    "The reserved strip keeps a band above the page so the text never moves when the strip opens or closes. " +
+    "Floating removes that band and lets the open toolbar sit over the top of the page; the text stays put in both modes.",
   autoPairQuotesNote: "Off by default: in Hebrew the geresh and gershayim stand inside words (רש״י, ר' חיים), not as a pair.",
   spellcheckLabel: "Spell check",
   spellcheckCommentsLabel: "Also check comments and folds",

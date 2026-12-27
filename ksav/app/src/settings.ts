@@ -244,6 +244,15 @@ export interface Settings {
    * worth nothing to the writer who is typing a paragraph.
    */
   proseStrip?: boolean;
+  /**
+   * Whether the context strip reserves a band above the page or floats over it.
+   *
+   * `"reserved"` (the default) keeps the strip's 39px band in the layout even
+   * while closed, so the text does not move when the caret enters a structure
+   * (#345). `"floating"` removes that band and lets the open strip sit over the
+   * top of the page; because it is out of flow the text still does not move.
+   */
+  contextStrip?: "reserved" | "floating";
   spellcheck?: boolean;
   /**
    * Check the words inside comments and folds as well.
