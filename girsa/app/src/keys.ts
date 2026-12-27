@@ -70,3 +70,16 @@ export function pressOf(event: Pressed): Pressed {
   if (event.key !== "+") return event;
   return { ...event, key: "=", shiftKey: false };
 }
+
+/**
+ * What a pressed combination is stored as when the settings panel captures it.
+ *
+ * The capture path used to spell the raw event — `Ctrl+Shift++` for the plus
+ * key — while the keydown handler normalised that same press to `Ctrl+=`
+ * before asking the table. A shortcut bound by pressing Ctrl++ was therefore
+ * stored under a spelling no press could ever match, and immediately stopped
+ * working. Capturing goes through the same normalisation as the handler.
+ */
+export function bindingOf(event: Pressed): string {
+  return said(pressOf(event));
+}
