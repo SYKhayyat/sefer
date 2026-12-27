@@ -203,6 +203,18 @@ export function run() {
   const clears = /if \(changed\) \{[\s\S]*?this\.entries = \[\];[\s\S]*?this\.drawDaf\(\);[\s\S]*?\}/.test(
     show,
   );
+  // --- clearing the filter is newer than a filtered ask still in flight ------
+  //
+  // `drawList`'s empty branch applied the whole list synchronously without
+  // taking a ticket. The filtered request already in flight was still the
+  // newest to `Latest`, so its answer arrived later and replaced the unfiltered
+  // list under an empty box.
+  const listAt = source.indexOf("private async drawList(): Promise<void> {");
+  const listBody = listAt >= 0 ? source.slice(listAt, source.indexOf("private applyShown(", listAt)) : "";
+  const emptyAt = listBody.indexOf("if (!typed.trim()) {");
+  const emptyBody = emptyAt >= 0 ? listBody.slice(emptyAt, listBody.indexOf("}", emptyAt) + 1) : "";
+  ok("the empty-filter branch is where this guard looks", emptyBody.length > 0);
+  ok("clearing the filter burns the ticket of the filtered ask", emptyBody.includes("this.draws.take();"));
   ok("a changed sefer clears the previous entries and its daf grid", clears);
   check(
     "and it clears them before the contents are asked for",

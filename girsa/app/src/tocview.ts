@@ -433,6 +433,10 @@ export class TocView {
   private async drawList(): Promise<void> {
     const typed = this.filter.value;
     if (!typed.trim()) {
+      // Clearing the box is a newer answer than the filtered ask still in
+      // flight: without burning its ticket that ask landed after the whole
+      // list was put back and replaced it with the old filter's rows.
+      this.draws.take();
       this.applyShown(this.entries);
       return;
     }
