@@ -280,6 +280,9 @@ struct Entry {
     name: String,
     body: &'static str,
     sound: bool,
+    /// The Unix mode in the external attributes, when the entry is not a plain
+    /// file: a link or a special file the name check alone would let through.
+    mode: Option<u32>,
 }
 
 fn entry(name: &str, body: &'static str) -> Entry {
@@ -287,6 +290,7 @@ fn entry(name: &str, body: &'static str) -> Entry {
         name: format!("{SEFORIM}/{name}"),
         body,
         sound: true,
+        mode: None,
     }
 }
 
@@ -334,7 +338,7 @@ fn zip(entries: &[Entry]) -> Vec<u8> {
         // nobody can open. (The extra length and comment length are the first
         // two of these ten bytes; the external attributes are the last four.)
         directory.extend_from_slice(&[0; 8]);
-        directory.extend_from_slice(&(0o100_644_u32 << 16).to_le_bytes());
+        directory.extend_from_slice(&(entry.mode.unwrap_or(0o100_644) << 16).to_le_bytes());
         long(&mut directory, at);
         directory.extend_from_slice(name);
     }
@@ -1736,6 +1740,7 @@ fn a_zip_entry_that_leaves_the_tree_is_refused_before_any_extractor_gets_it() {
                 name: "../escaped.txt".to_string(),
                 body: "written outside the tree",
                 sound: true,
+                mode: None,
             },
         ]),
     )
@@ -1771,5 +1776,56 @@ try {
     assert!(
         !place.dir.join("escaped.txt").exists(),
         "the entry was written outside the tree:\n{said}"
+    );
+}
+
+/// A zip entry that is a symbolic link is refused before any extractor is
+/// handed the archive. The name check alone lets `seforim/sub` and
+/// `seforim/sub/escaped.txt` through, and an extractor that makes the link
+/// writes the second entry wherever the link points.
+#[test]
+fn a_zip_entry_that_is_a_link_is_refused_before_any_extractor_gets_it() {
+    let place = Place::new("symlink");
+    let archive = place.dir.join("a-linking-archive.zip");
+    fs::write(
+        &archive,
+        zip(&[
+            Entry {
+                name: format!("{SEFORIM}/sub"),
+                body: "/tmp",
+                sound: true,
+                mode: Some(0o120_777),
+            },
+            entry("sub/escaped.txt", "written through a link"),
+        ]),
+    )
+    .unwrap();
+
+    let script = r#"
+import { pathToFileURL } from "node:url";
+const { verifyZip } = await import(pathToFileURL(process.env.GIRSA_SHELF_TOOL).href);
+try {
+  await verifyZip(process.env.GIRSA_ARCHIVE);
+  process.stdout.write("ACCEPTED\n");
+} catch (error) {
+  process.stdout.write(`REFUSED: ${error.message}\n`);
+}
+"#;
+    let out = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .env("GIRSA_SHELF_TOOL", repo().join("tools/build-a-shelf.mjs"))
+        .env("GIRSA_ARCHIVE", &archive)
+        .output()
+        .expect("node runs the check");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains("REFUSED:") && said.contains("a link"),
+        "an archive holding a link was handed to the extractor:\n{said}"
     );
 }
