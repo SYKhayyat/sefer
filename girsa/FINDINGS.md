@@ -5,9 +5,8 @@ Things found in this tree on the way to something else. They are here because
 opened as an issue, and a finding that lives only in a session's report is lost
 when the session ends.
 
-Each one follows the issue contract in [`AI_ISSUE_ROUTING.md`](AI_ISSUE_ROUTING.md)
-§4: the claim, where the evidence is, how it was established, and the test that
-would settle it. **How it was established matters** — *run* and *read off the
+Each one follows the issue contract: the claim, where the evidence is, how it
+was established, and the test that would settle it. **How it was established matters** — *run* and *read off the
 code* are different strengths of claim, and each entry says which.
 
 When one is filed, put the issue number on its heading and its line in

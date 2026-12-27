@@ -1414,5 +1414,4 @@ not as work to pick up.
 Any AI opening an issue here MUST insert it into `docs/PLAN-2026-12-17.md`
 under the cluster it belongs in (A questions, B startable, C half-built, D
 shelf-blocked), and give it an entry here. A ruling or boundary item goes in A
-even if filed later; never append a feature above a correctness fix. See
-AI_ISSUE_ROUTING.md.
+even if filed later; never append a feature above a correctness fix.
