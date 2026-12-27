@@ -215,6 +215,21 @@ export function run() {
   const emptyBody = emptyAt >= 0 ? listBody.slice(emptyAt, listBody.indexOf("}", emptyAt) + 1) : "";
   ok("the empty-filter branch is where this guard looks", emptyBody.length > 0);
   ok("clearing the filter burns the ticket of the filtered ask", emptyBody.includes("this.draws.take();"));
+
+  // --- scrolling the list keeps the current entry marked ----------------------
+  //
+  // Windowing rebuilds the rows whenever the viewport moves, and the is-here /
+  // aria-current mark was applied only in `mark()` after the redraw that a line
+  // change asks for. Scrolling the contents list itself redrew rows with no
+  // mark at all, so the reader lost sight of the siman they were in.
+  const renderAt = source.indexOf("private render(): void {");
+  const renderBody = renderAt >= 0 ? source.slice(renderAt, source.indexOf("private mark(", renderAt)) : "";
+  ok("the window render is where this guard looks", renderBody.length > 0);
+  ok("rendering a window puts the current-entry mark on its rows", renderBody.includes("this.paintHere();"));
+  ok(
+    "the scroll listener goes through that same marked render",
+    /this\.list\.addEventListener\("scroll", \(\) => this\.render\(\)\)/.test(source),
+  );
   ok("a changed sefer clears the previous entries and its daf grid", clears);
   check(
     "and it clears them before the contents are asked for",

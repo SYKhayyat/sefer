@@ -484,26 +484,47 @@ export class TocView {
    */
   private render(): void {
     const want = windowed(this.shown.length, this.list.clientHeight, firstRow(this.list.scrollTop));
-    if (!repaints(this.renderedAt, want, this.listVersion)) return;
-    this.renderedAt = { ...want, list: this.listVersion };
-    this.fill.style.height = `${TOP_PAD + this.shown.length * ROW + BOTTOM_PAD}px`;
-    const pick = (at: string): void => {
-      const slug = this.slug;
-      if (slug) void this.goTo?.(slug, at);
-    };
-    const rows: HTMLButtonElement[] = [];
-    for (let i = want.first; i < want.first + want.count; i += 1) {
-      const row = buildRow(this.shown[i]!, pick);
-      row.style.top = `${rowTop(i)}px`;
-      rows.push(row);
+    if (repaints(this.renderedAt, want, this.listVersion)) {
+      this.renderedAt = { ...want, list: this.listVersion };
+      this.fill.style.height = `${TOP_PAD + this.shown.length * ROW + BOTTOM_PAD}px`;
+      const pick = (at: string): void => {
+        const slug = this.slug;
+        if (slug) void this.goTo?.(slug, at);
+      };
+      const rows: HTMLButtonElement[] = [];
+      for (let i = want.first; i < want.first + want.count; i += 1) {
+        const row = buildRow(this.shown[i]!, pick);
+        row.style.top = `${rowTop(i)}px`;
+        rows.push(row);
+      }
+      this.fill.replaceChildren(...rows);
     }
-    this.fill.replaceChildren(...rows);
+    // The rows in the document may just have been rebuilt by a scroll, so the
+    // mark is put back every time — not only when the line under the reader
+    // changed. It used to live in `mark()` alone, and scrolling the list made
+    // the highlight vanish from rows that were drawn again.
+    this.paintHere();
+  }
+
+  /** The entry the reader is inside, from the contents in hand. */
+  private hereEntry(): TocEntry | null {
+    const at = inside(this.entries, this.line);
+    return at < 0 ? null : (this.entries[at] ?? null);
+  }
+
+  /** Put the current-entry mark on whichever rows are in the document now. */
+  private paintHere(): void {
+    const here = this.hereEntry();
+    for (const row of this.fill.querySelectorAll<HTMLElement>(".toc-row")) {
+      const on = here !== null && row.dataset.at === here.at;
+      row.classList.toggle("is-here", on);
+      row.setAttribute("aria-current", on ? "true" : "false");
+    }
   }
 
   /** Mark where the reader is, and bring it into view. */
   private mark(): void {
-    const at = inside(this.entries, this.line);
-    const here = at < 0 ? null : this.entries[at];
+    const here = this.hereEntry();
     const i = here === null ? null : this.shownIndex.get(here.at);
     // The row may not be in the document — it is a window of them now — so
     // `scrollIntoView` is answered by arithmetic: scroll the list so the row's
@@ -515,10 +536,5 @@ export class TocView {
       if (move !== null) this.list.scrollTop = move;
     }
     this.render();
-    for (const row of this.fill.querySelectorAll<HTMLElement>(".toc-row")) {
-      const on = here !== null && row.dataset.at === here.at;
-      row.classList.toggle("is-here", on);
-      row.setAttribute("aria-current", on ? "true" : "false");
-    }
   }
 }
