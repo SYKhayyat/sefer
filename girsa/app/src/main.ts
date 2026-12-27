@@ -1025,11 +1025,11 @@ function saidUnread(unread: Unread[]): string {
     .map((one) => {
       switch (one.kind) {
         case "whichSefer":
-          return `${one.typed} is a place, but not inside which sefer — say the sefer`;
+          return fill("unreadWhichSefer", { typed: one.typed });
         case "nothing":
-          return `no sefer here answers to ${one.typed}`;
+          return fill("unreadNothing", { typed: one.typed });
         case "choice":
-          return `${one.typed} could be ${one.refs.length} places`;
+          return fill("unreadChoice", { typed: one.typed, count: one.refs.length });
       }
     })
     .join("; ");
@@ -1037,7 +1037,7 @@ function saidUnread(unread: Unread[]): string {
 
 /** The same, appended to a line about the parts that did resolve. */
 function besideUnread(unread: Unread[]): string {
-  return unread.length === 0 ? "" : ` — and ${saidUnread(unread)}`;
+  return unread.length === 0 ? "" : fill("besideUnread", { said: saidUnread(unread) });
 }
 
 /** Whether Ksav is there. Polled while the window is open, because the answer

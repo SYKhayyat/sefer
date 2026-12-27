@@ -1091,6 +1091,22 @@ const WORDS = {
     "{typed} — אפשר שהכוונה לאחד מ־{count} מקומות",
     "{typed} could be {count} places",
   ] as Both,
+  // What one part of a comma-separated citation asked for and could not be
+  // answered (`saidUnread` in `main.ts`). These were three English sentences
+  // built inline in the window, announced in a Hebrew window.
+  unreadWhichSefer: [
+    "{typed} הוא מקום, אבל לא ידוע באיזה ספר — אמור את שם הספר",
+    "{typed} is a place, but not inside which sefer — say the sefer",
+  ] as Both,
+  unreadNothing: [
+    "אין ספר כאן שעונה ל־{typed}",
+    "no sefer here answers to {typed}",
+  ] as Both,
+  unreadChoice: [
+    "{typed} יכול להתאים ל־{count} מקומות",
+    "{typed} could be {count} places",
+  ] as Both,
+  besideUnread: [" — וגם: {said}", " — and {said}"] as Both,
   nearAddressNotThere: ["{work} נמצא כאן, ואין בו {address}", "{work} is here, and has no {address}"] as Both,
   nearNotOnTheShelf: [
     "{work} היה עונה על זה, ואינו על המדף",
