@@ -1112,12 +1112,12 @@ const WORDS = {
     "group the hits by sefer with a count in each",
   ] as Both,
   searchOperators: [
-    "בתיבה: \"/\" חלופות · \"-\" החרגה · \"*\" סוף מילה · \"?\" אות אחת · \"...\" צירוף מדויק",
-    "In the box: \"/\" alternatives · \"-\" exclude · \"*\" suffix · \"?\" one letter · \"...\" exact phrase",
+    "בתיבה: \"...\" צירוף מדויק · *...* מכיל את האותיות · ~ אותיות בסדר הזה · ~3 במרחק 3 מילים · /תבנית/ רגקס · @מראה מקום · =613 גימטריה",
+    "In the box: \"...\" exact phrase · *...* contains these letters · ~ letters in this order · ~3 within 3 words · /pattern/ regex · @place citation · =613 gematria",
   ] as Both,
   searchOperatorsWhy: [
-    "הסימנים האלה נקראים בתוך השאילתה עצמה; צ'יפים מראים איך היא נקראה",
-    "these sigils are read inside the query itself; the chips show how it was read",
+    "הסימנים האלה נקראים בתוך השאילתה עצמה וקובעים את הצ'יפים; הצ'יפים מראים איך היא נקראה",
+    "these sigils are read inside the query itself and set the chips; the chips show how it was read",
   ] as Both,
   searchNothingAsked: [
     "הקש מה לחפש — או מראה מקום, כדי ללכת לשם",
