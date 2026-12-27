@@ -491,26 +491,67 @@ mod tests {
     #[test]
     fn arranging_a_large_page_stays_inside_its_budget() {
         // J2: counts and arrangements must stay proportional to the page the
-        // engine answered. The budget is deliberately generous for a loaded
-        // machine; it catches an accidental quadratic grouping, not a fast CPU.
-        let hits: Vec<HitRow> = (0..4_000)
-            .map(|n| {
-                let work = format!("work-{}", n % 200);
-                let mut hit = hit(&work, &work, Some(1), Some("embedded"), false);
-                hit.marked = vec![format!("צורה{}", n % 40)];
-                hit
-            })
-            .collect();
-        let began = std::time::Instant::now();
-        let arranged = Arranged::of(&hits);
-        let took = began.elapsed();
-        assert_eq!(arranged.works.len(), 200);
-        assert_eq!(arranged.forms.len(), FORMS_NAMED);
-        assert!(
-            took < std::time::Duration::from_millis(500),
-            "arranging 4,000 hits took {took:?}"
+        // engine answered. The failure this catches is an accidental
+        // quadratic grouping, and the honest measurement of that is a ratio at
+        // two sizes rather than a wall clock: the 500 ms budget this used to
+        // assert failed at 716 ms during a workspace test run beside other
+        // builds and took 10–11 ms by itself (issue #122).
+        //
+        // The page is four times as large, so linear grouping costs about 4×
+        // and quadratic grouping costs about 16×. The allowance is 8×: room
+        // for a loaded machine to stretch one side and not the other, and far
+        // below what a quadratic grouping would need. Each side is the fastest
+        // of seven interleaved runs, so a single interruption does not become
+        // the measurement.
+        const ALLOWED_QUADRUPLE: f64 = 8.0;
+
+        fn page(n: usize) -> Vec<HitRow> {
+            (0..n)
+                .map(|n| {
+                    let work = format!("work-{}", n % 200);
+                    let mut hit = hit(&work, &work, Some(1), Some("embedded"), false);
+                    hit.marked = vec![format!("צורה{}", n % 40)];
+                    hit
+                })
+                .collect()
+        }
+
+        fn timed(hits: &[HitRow]) -> std::time::Duration {
+            let began = std::time::Instant::now();
+            let arranged = Arranged::of(hits);
+            let took = began.elapsed();
+            assert_eq!(arranged.works.len(), 200);
+            assert_eq!(arranged.forms.len(), FORMS_NAMED);
+            took
+        }
+
+        let small = page(2_000);
+        let large = page(8_000);
+        let mut best_small: Option<std::time::Duration> = None;
+        let mut best_large: Option<std::time::Duration> = None;
+        for _ in 0..7 {
+            let one = timed(&small);
+            let four = timed(&large);
+            if best_small.is_none_or(|had| one < had) {
+                best_small = Some(one);
+            }
+            if best_large.is_none_or(|had| four < had) {
+                best_large = Some(four);
+            }
+        }
+        let small = best_small.expect("seven small runs happened");
+        let large = best_large.expect("seven large runs happened");
+        let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
+        println!(
+            "arranging 2,000 hits took {} ms, 8,000 took {} ms — {ratio:.1}× for four times the page",
+            small.as_millis(),
+            large.as_millis()
         );
-        println!("arranging 4,000 hits took {} ms", took.as_millis());
+        assert!(
+            ratio < ALLOWED_QUADRUPLE,
+            "four times the page cost {ratio:.1}× the arrangement ({small:?} → {large:?}); \
+             linear is about 4× and quadratic is 16×"
+        );
     }
 
     #[test]
