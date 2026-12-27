@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 
 use girsa_personal::{fingerprint, now_seconds, Log};
 
-use girsa_corpus::segment::SegmentId;
+use girsa_corpus::segment::{Ordinal, SegmentId};
 use girsa_corpus::standing::Standing;
 use serde::{Deserialize, Serialize};
 
@@ -439,7 +439,15 @@ impl Layer {
     /// nothing has been re-segmented under these corrections and a place
     /// answers to exactly its own name.
     pub fn names_in<'a>(&'a self, slug: &'a str) -> impl Iterator<Item = &'a SegmentId> {
-        self.by_segment.keys().filter(move |id| id.work() == slug)
+        // The keys are ordered by work and then ordinal, so one work's names
+        // are one range: start at the lowest ordinal of this work and stop at
+        // the first key of the next work. Filtering the whole map was a walk of
+        // every corrected seforim per question.
+        let low = SegmentId::new(slug, Vec::new(), Ordinal::root(0));
+        self.by_segment
+            .range(low..)
+            .take_while(move |(id, _)| id.work() == slug)
+            .map(|(id, _)| id)
     }
 
     /// Every correction, oldest segment first.
@@ -449,7 +457,11 @@ impl Layer {
 
     /// The corrections in one sefer.
     pub fn in_work<'a>(&'a self, slug: &'a str) -> impl Iterator<Item = &'a Patch> {
-        self.all().filter(move |p| p.segment.work() == slug)
+        let low = SegmentId::new(slug, Vec::new(), Ordinal::root(0));
+        self.by_segment
+            .range(low..)
+            .take_while(move |(id, _)| id.work() == slug)
+            .flat_map(|(_, patches)| patches.iter())
     }
 
     /// Whether a sefer has any corrections at all — the cheap question the
@@ -848,6 +860,66 @@ mod tests {
 
     fn patch(span: Range<usize>, was: &str, now: &str) -> Patch {
         Patch::new(id(), span, was, now, Kind::Ocr, "me")
+    }
+
+    #[test]
+    fn asking_whether_a_sefer_has_corrections_does_not_walk_every_correction() {
+        // `Layer::touches` walked every patch in the layer to answer a question
+        // about one sefer, and `names_in` walked every corrected segment. Both
+        // are asked per work: by an index build over the whole shelf, by a
+        // shelf list's status column, and by every sefer a pane opens. A few
+        // thousand corrections in other seforim made each of those a scan of
+        // the layer. The keys are ordered by work, so a work's corrections are
+        // one range.
+        //
+        // Four times the corrections is linear at about 4× and a range seek is
+        // about 1×. The allowance is 2.5×, fastest of five interleaved runs.
+        const ALLOWED: f64 = 2.5;
+        fn layer_of(works: u32) -> Layer {
+            let mut layer = Layer::nowhere();
+            for n in 0..works {
+                let id: SegmentId = format!("girsa:sefer-{n}/1:1#1").parse().expect("an id");
+                layer.hold_patch(Patch::new(id, 0..1, "א", "ב", Kind::Ocr, "me"));
+            }
+            layer
+        }
+        let small = layer_of(2_000);
+        let large = layer_of(8_000);
+        assert!(small.touches("sefer-0"));
+        assert!(!small.touches("not-a-sefer"));
+        assert_eq!(small.names_in("sefer-7").count(), 1);
+        let timed = |layer: &Layer| {
+            let began = std::time::Instant::now();
+            let touched = layer.touches("not-a-sefer");
+            let named = layer.names_in("not-a-sefer").count();
+            let took = began.elapsed();
+            assert!(!touched);
+            assert_eq!(named, 0);
+            took
+        };
+        let mut best_small: Option<std::time::Duration> = None;
+        let mut best_large: Option<std::time::Duration> = None;
+        for _ in 0..5 {
+            let one = timed(&small);
+            let four = timed(&large);
+            if best_small.is_none_or(|had| one < had) {
+                best_small = Some(one);
+            }
+            if best_large.is_none_or(|had| four < had) {
+                best_large = Some(four);
+            }
+        }
+        let small = best_small.expect("five runs happened");
+        let large = best_large.expect("five runs happened");
+        let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
+        println!(
+            "touches/names_in over 2,000 corrections took {small:?}, over 8,000 took {large:?} — {ratio:.1}×"
+        );
+        assert!(
+            ratio < ALLOWED,
+            "four times the corrections cost {ratio:.1}× the question ({small:?} → {large:?}); \
+             a range seek is about 1× and walking every patch is about 4×"
+        );
     }
 
     #[test]
