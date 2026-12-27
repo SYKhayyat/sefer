@@ -1552,15 +1552,37 @@ impl<'a> Walk<'a> {
                 if !nested {
                     self.active_marks.push(kind);
                 }
+                // A space at the edge of a mark's body belongs to the
+                // sentence, not to the mark. `inner` trimmed it away, so
+                // `#הדגשה[מילה ]הבאה` came out as one word in every text
+                // export, and a mark whose whole body was a space — the run
+                // a Word round trip leaves between two bold words — vanished
+                // and glued `א` to `ב`.
+                let mut before = String::new();
+                let mut after = String::new();
+                let single_line = node
+                    .bodies
+                    .first()
+                    .is_some_and(|&(a, b)| !self.text[a..b].contains('\n'));
                 let text = if node.bodies.is_empty() && matches!(canon, "גמרא" | "דיבור_המתחיל")
                 {
                     self.mark_text(&node, canon)
+                } else if node.bodies.len() == 1 && single_line {
+                    let (a, b) = node.bodies[0];
+                    let raw = self.walk(a, b, None, false);
+                    let lead = raw.len() - raw.trim_start().len();
+                    let rest = raw.trim_start();
+                    let core = rest.trim_end();
+                    before = raw[..lead].to_string();
+                    after = rest[core.len()..].to_string();
+                    core.to_string()
                 } else {
                     self.inner(&node, false)
                 };
                 if !nested {
                     self.active_marks.pop();
                 }
+                out.push_str(&before);
                 if nested || text.trim().is_empty() {
                     out.push_str(&text);
                 } else {
@@ -1576,6 +1598,7 @@ impl<'a> Walk<'a> {
                     }
                     out.push_str(&self.dialect.emphasis(kind, &text));
                 }
+                out.push_str(&after);
             } else if canon == "מקביל" {
                 // Parallel texts: no plain-text format has facing columns or
                 // pages. Both sides are kept, one after the other, and the
@@ -4359,6 +4382,32 @@ mod tests {
             assert!(!body.contains("\\#+begin"), "{org:?} -> {body:?}");
             assert!(!body.contains("\\*"), "{org:?} -> {body:?}");
             assert!(!body.contains("-----"), "{org:?} -> {body:?}");
+        }
+    }
+
+    /// A space at the edge of a mark's body is the sentence's, not the
+    /// mark's. The walk trimmed it on `inner`, so the two words on either side
+    /// of `#הדגשה[מילה ]הבאה` were glued into one in every text export, and a
+    /// mark whose whole body was a space — the run a Word round trip leaves
+    /// between two bold words — disappeared entirely.
+    #[test]
+    fn a_space_inside_a_mark_is_kept_in_the_text_exports() {
+        let cases: &[(&str, &str)] = &[
+            ("markdown", "**מילה** הבאה"),
+            ("org", "*מילה* הבאה"),
+            ("plaintext", "מילה הבאה"),
+        ];
+        for (to, want) in cases {
+            let out = convert("ksav", to, "#הדגשה[מילה ]הבאה\n")["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(out.contains(want), "{to}: {out}");
+            let out = convert("ksav", to, "א#הדגשה[ ]ב\n")["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(out.contains("א ב"), "{to}: {out}");
         }
     }
 
