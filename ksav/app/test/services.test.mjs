@@ -93,6 +93,7 @@ const CALLS = [
   ["scan", (b) => b.scan("abc#f[x]"), serviceOf(scanFromScratch("abc#f[x]"))],
   ["scan", (b) => b.scanDoc({ doc: "a", text: "abc#f[x]" }), serviceOf(scanFromScratch("abc#f[x]"))],
   ["words", (b) => b.words("abc"), { words: "abc" }],
+  ["words", (b) => b.wordCount("abc"), { ok: true, count: { words: 1, chars: 3 } }],
   ["words", (b) => b.wordsMany("abc#f[x]", [[0, 3], [4, 5]]), { words: ["abc", "x"] }],
   ["direction", (b) => b.direction("abc"), { dir: "ltr" }],
   ["outline", (b) => b.outline("#כותרת1[א]"), { rows: [] }],
