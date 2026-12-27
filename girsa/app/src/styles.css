@@ -7135,6 +7135,33 @@ body {
   gap: 8px;
   justify-content: flex-end;
 }
+
+/* Multiple export: the tick boxes, one line each, and what became of them. */
+.export-formats {
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  margin: 10px 0;
+  padding: 8px 12px;
+}
+.export-format {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.export-progress {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  min-height: 1.2em;
+}
+.export-line {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.export-summary {
+  margin: 6px 0;
+}
 .print-marks {
   margin-top: 16px;
   border-top: 1px solid var(--rule);

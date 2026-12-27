@@ -47,6 +47,7 @@ import { TimelineView } from "./timelineview.ts";
 import { NavBox, intentOf } from "./navbox.ts";
 import { SheetView } from "./sheetview.ts";
 import { printSection } from "./printview.ts";
+import { ExportPanel } from "./exportview.ts";
 import { DesksView } from "./desksview.ts";
 import { LinksView } from "./linksview.ts";
 import { CompareView } from "./compareview.ts";
@@ -1744,7 +1745,7 @@ function addControls(view: PaneView, id: PaneId): void {
   // asks **where**, which it did not.
   const save = button(say("exportSefer"), say("exportWhy"), () => {
     const pane = tab()?.panes.find((p) => p.id === id);
-    if (pane) void exportSefer(pane.slug);
+    if (pane) openExportPanel(pane.slug);
   });
   const close = button(say("closePane"), say("closePaneWhy"), async () => {
     try {
@@ -3013,47 +3014,30 @@ function whatIsHighlighted(): [number, number] | null {
 }
 
 /**
- * Write the sefer out with your corrections in it (spec.md §7.4) — **into a
- * folder the reader chose**.
+ * Open the export panel for a sefer (W22, multiple export).
  *
- * > *"send to ksav and export dont let you pick a folder."*
- *
- * It did not ask: it wrote into `personal/exports/` and then said the path,
- * which is a fine way to produce a file and a poor way to hand somebody a sefer.
- * The dialog is the shell's own, and a reader who cancels it gets nothing
- * written rather than a file somewhere they did not choose.
- *
- * Outside the shell there is no dialog, so `null` comes straight back and Rust
- * falls through to where the last one went — which is also what happens on the
- * second export, so the question is asked once.
+ * The panel is one at a time, like the print and date panels beside it. It
+ * asks for the folder once, writes every ticked format, and reports each one's
+ * outcome on its own line — the single-format `.docx` export is still what a
+ * reader gets by leaving the default tick alone.
  */
-async function exportSefer(slug: string): Promise<void> {
-  try {
-    const into = await pickFolder(say("chooseFolder"));
-    if (isShell() && into === null) return;
-    const written = await api.exportSefer(slug, "docx", into ?? undefined);
-    // The path, because the file is the point and a reader has to be able to
-    // find it — and what did *not* land, because exporting is the moment
-    // somebody would otherwise never hear about a stale correction.
-    const trouble = written.stale > 0 ? ` · ${written.stale} ${say("staleFixes")}` : "";
-    // Composed here, from a file name, a name for which text went out, and a
-    // number. The shell used to hand over the whole line — including a
-    // hand-rolled Hebrew agreement for the count, three weeks after `93f4979`
-    // settled that a count is said as *label: number* because agreement belongs
-    // to `girsa_plain::said` and to nothing else.
-    const showing = say(
-      written.showing === "as-printed"
-        ? "showingAsPrinted"
-        : written.showing === "fixed"
-          ? "showingFixed"
-          : "showingVariants",
-    );
-    const said = `${written.file} · ${showing} · ${say("wroteFixes")}: ${written.corrections}`;
-    announce(`${say("wrote")} — ${said}${trouble} · ${written.path}`, written.stale > 0);
-  } catch (e) {
-    const t = trouble(e, "export");
-    announce(t.said, true, t.detail);
-  }
+let exportPanel: ExportPanel | null = null;
+
+function openExportPanel(slug: string): void {
+  exportPanel?.close();
+  exportPanel = new ExportPanel(
+    slug,
+    {
+      write: (sefer, format, into) => api.exportSefer(sefer, format, into),
+      pickFolder,
+      shell: isShell(),
+      announce,
+    },
+    () => {
+      exportPanel = null;
+    },
+  );
+  exportPanel.open();
 }
 
 async function resize(by: number): Promise<void> {
