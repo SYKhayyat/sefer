@@ -40,8 +40,11 @@ export const SURFACES: readonly Surface[] = ["source", "preview"];
  * carries; `Writer::sane` is the one clamp on a stored zoom. This module only
  * does the view arithmetic — a step is `now + by * step`, rounded to the
  * hundredth the stylesheet and the spinner can read.
+ *
+ * `clamp` is the bounds applied where a page is drawn (#273), not a second copy
+ * of them: it reads the same `Rules` the snapshot carries.
  */
-function within(z: number): number {
+export function clamp(z: number): number {
   if (!Number.isFinite(z)) return rules.zoomDefault;
   return round(Math.min(rules.zoomMax, Math.max(rules.zoomMin, z)));
 }
@@ -55,12 +58,12 @@ function within(z: number): number {
  * writer cannot get back to a round figure with.
  */
 export function step(z: number, by: number): number {
-  return within(round(z) + by * rules.zoomStep);
+  return clamp(round(z) + by * rules.zoomStep);
 }
 
 /** How a zoom reads to a person: `120%`. */
 export function percent(z: number): string {
-  return `${Math.round(within(z) * 100)}%`;
+  return `${Math.round(clamp(z) * 100)}%`;
 }
 
 function round(z: number): number {

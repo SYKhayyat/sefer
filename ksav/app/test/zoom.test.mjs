@@ -42,11 +42,13 @@ export async function run() {
 
 {
   // The bounds, the step and the default are `ksav-settings`'s `Rules`, carried
-  // by the boot snapshot; `Writer::sane` is the one clamp on a stored zoom.
-  // `zoom.ts` no longer carries a `clamp`, `MIN`, `MAX`, `STEP` or `DEFAULT`.
+  // by the boot snapshot; `Writer::sane` is the one clamp on a stored zoom, and
+  // `zoom.clamp` applies those same bounds where a page is drawn (#273). The
+  // module carries no `MIN`, `MAX`, `STEP` or `DEFAULT` of its own.
   ok("the rules carry the floor and ceiling", rules.zoomMin === 0.5 && rules.zoomMax === 2);
   ok("and 100% between them", rules.zoomMin <= rules.zoomDefault && rules.zoomDefault <= rules.zoomMax);
-  ok("the module has no clamp of its own", !("clamp" in zoom) && !("MIN" in zoom) && !("MAX" in zoom));
+  ok("the module's clamp reads the rules' bounds", zoom.clamp(0.1) === rules.zoomMin && zoom.clamp(9) === rules.zoomMax);
+  ok("the module has no bounds of its own", !("MIN" in zoom) && !("MAX" in zoom) && !("STEP" in zoom) && !("DEFAULT" in zoom));
 }
 
 {
