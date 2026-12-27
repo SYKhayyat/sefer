@@ -109,11 +109,17 @@ pub fn snippet(text: &str, marks: &[(usize, usize)], width: usize) -> Snippet {
     for (at, (byte, _)) in text.char_indices().enumerate() {
         if !started {
             if byte < first_mark_byte {
-                // Keep only what the window could still need.
-                if ring.len() == lead {
-                    ring.pop_front();
+                // Keep only what the window could still need. A width below
+                // four has `lead == 0` and keeps nothing: the old test was
+                // true for an empty ring against zero, so every byte before
+                // the mark was kept and the window began at the start of the
+                // text (and, for a mark past the width, never closed at all).
+                if lead > 0 {
+                    if ring.len() == lead {
+                        ring.pop_front();
+                    }
+                    ring.push_back(byte);
                 }
-                ring.push_back(byte);
                 continue;
             }
             started = true;
@@ -127,7 +133,7 @@ pub fn snippet(text: &str, marks: &[(usize, usize)], width: usize) -> Snippet {
         // that used to set them was the second walk's whole reason for
         // restarting from zero.
         {
-            if chars_taken == width {
+            if chars_taken >= width {
                 to_byte = byte;
                 break;
             }
@@ -300,6 +306,27 @@ mod tests {
             assert_eq!(shown.text, shown.text.clone(), "width {width}");
             assert!(shown.text.chars().count() <= width + 2, "width {width}");
         }
+    }
+
+    #[test]
+    fn a_window_narrower_than_four_characters_starts_at_the_mark() {
+        let text = "אב גד אב הו";
+        let mark = text.match_indices("אב").nth(1).expect("a second אב").0;
+        let marks = [(mark, mark + "אב".len())];
+        for width in [1, 2, 3] {
+            let shown = snippet(text, &marks, width);
+            assert!(
+                shown.text.chars().count() <= width + 4,
+                "width {width}: {}",
+                shown.text
+            );
+            assert!(shown.before, "width {width}: the window starts at the mark");
+        }
+        let three = snippet(text, &marks, 3).text;
+        assert!(
+            three.starts_with("…[אב]") && three.ends_with('…'),
+            "the window begins at the mark, not before the text: {three}"
+        );
     }
 
     #[test]
