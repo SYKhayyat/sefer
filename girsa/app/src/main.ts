@@ -3426,6 +3426,7 @@ function caretIn(panel: Panel, target: EventTarget | null): Caret {
 function asPressed(event: KeyboardEvent): Pressed {
   return {
     key: event.key,
+    code: event.code,
     ctrlKey: event.ctrlKey,
     metaKey: event.metaKey,
     shiftKey: event.shiftKey,

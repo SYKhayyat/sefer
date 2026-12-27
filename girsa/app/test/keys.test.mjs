@@ -144,6 +144,43 @@ export function run() {
   const settingsSource = readFileSync(new URL("../src/settingsview.ts", import.meta.url), "utf8");
   ok("the settings capture spells a press the same way the handler does", settingsSource.includes("bindingOf(pressed)"));
 
+  // A Hebrew keyboard layout reports the letter printed on the key, not the
+  // Latin one the table is spelled with. Ctrl+B arrives as `ב` with `code`
+  // `KeyB`, so every shortcut in the window was dead for a reader on the layout
+  // the application is for. The physical position is the same key on every
+  // layout, and the spelling follows it.
+  const hebrew = (key, code, mods) => pressOf({ key, code, ...mods });
+  check(
+    "Ctrl+B on a Hebrew layout is the shelf, not an unbound Hebrew letter",
+    whatKey({ "Ctrl+B": "shelf" }, hebrew("ב", "KeyB", { ctrlKey: true })),
+    "shelf",
+  );
+  check(
+    "Ctrl+Shift+C on a Hebrew layout is still the send",
+    whatKey({ "Ctrl+Shift+C": "send" }, hebrew("ג", "KeyC", { ctrlKey: true, shiftKey: true })),
+    "send",
+  );
+  check(
+    "Alt+N on a Hebrew layout is still nikud",
+    whatKey({ "Alt+N": "nikud" }, hebrew("נ", "KeyN", { altKey: true })),
+    "nikud",
+  );
+  check(
+    "and a captured Hebrew-layout press is stored in the table's spelling",
+    bindingOf(hebrew("ב", "KeyB", { ctrlKey: true })),
+    "Ctrl+B",
+  );
+  check(
+    "a bare Hebrew letter is still a letter being typed",
+    whatKey({ "Ctrl+B": "shelf" }, hebrew("ב", "KeyB", {})),
+    null,
+  );
+  const mainSource = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  ok(
+    "the window passes the physical key to the shortcut spelling",
+    /function asPressed\(event: KeyboardEvent\)[\s\S]*?code: event\.code/.test(mainSource),
+  );
+
   // Ctrl+Shift+L is the lane, and it is a fix: the lane button's tooltip said
   // Ctrl+L, which the links panel already had — so the tooltip named a key that
   // did nothing. Building the table is what found it.
