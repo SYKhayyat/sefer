@@ -894,6 +894,14 @@ mod tests {
         );
         lex.add(
             Work {
+                slug: "shulchan-arukh/yoreh-deah".into(),
+                he_title: "שולחן ערוך, יורה דעה".into(),
+                en_title: "Shulchan Arukh, Yoreh De'ah".into(),
+            },
+            &["שולחן ערוך יורה דעה", "שו\"ע יו\"ד"],
+        );
+        lex.add(
+            Work {
                 slug: "bavli/berakhot".into(),
                 he_title: "ברכות".into(),
                 en_title: "Berakhot".into(),
@@ -1537,6 +1545,40 @@ mod tests {
         // While the amud after a daf is still the amud.
         assert_eq!(resolved("ברכות ב ע\"א"), "girsa:bavli/berakhot/2a");
         assert_eq!(resolved("ברכות ב ע\"ב"), "girsa:bavli/berakhot/2b");
+    }
+
+    #[test]
+    fn a_siman_in_the_eighties_is_a_siman_and_not_a_perek_label() {
+        // #67: `פ"ט` is how siman 89 is written. Reading the head as a label
+        // turned it into perek 9 — a place that exists and looks right.
+        assert_eq!(
+            resolved("שו\"ע יו\"ד פ\"ט:א"),
+            "girsa:shulchan-arukh/yoreh-deah/89:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע יו\"ד פ\"ח:ב"),
+            "girsa:shulchan-arukh/yoreh-deah/88:2"
+        );
+        let letters = ["א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט"];
+        for (offset, tail) in letters.iter().enumerate() {
+            let n = 81 + offset as u32;
+            let citation = format!("שו\"ע יו\"ד פ\"{tail}:א");
+            assert_eq!(
+                resolved(&citation),
+                format!("girsa:shulchan-arukh/yoreh-deah/{n}:1"),
+                "{citation}"
+            );
+            assert!(
+                !resolved(&citation).ends_with("/9:1"),
+                "{citation} was read as perek 9"
+            );
+        }
+        // The label reading itself is not removed: on a perakim work `פ"ד ה"א`
+        // is still perek 4, halacha 1.
+        assert_eq!(
+            resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
+            "girsa:mishneh-torah/tefilah/4:1"
+        );
     }
 
     #[test]
