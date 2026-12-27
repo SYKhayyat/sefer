@@ -18,6 +18,7 @@
 //! this se'if" is the reverse direction and is answered from an index built
 //! over the shards, not from a second copy that could disagree with the first.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -313,8 +314,16 @@ pub(crate) fn edge_of(line: &str) -> Option<Edge> {
 /// merits.
 #[derive(Debug, Clone)]
 pub struct Landing {
-    /// `#7"` and `#7-`, for every name the place answers to.
-    needles: Vec<String>,
+    /// The ordinal of every name the place answers to, without its `#` and
+    /// terminator.
+    ///
+    /// A set and not a list of `#7"` / `#7-` needles: a window of lines asks
+    /// this gate about every raw row of a shard, and testing every needle of a
+    /// six-hundred-line window against every row of a 159,273-row shard was
+    /// 1200 × 159,273 substring searches on every open. Scanning each row once
+    /// for `#` and its ordinal costs what the row holds, whatever the window
+    /// holds.
+    ordinals: HashSet<String>,
     /// Read everything, because something has moved and the gate cannot know
     /// where without looking. See [`Landing::also_moved`].
     everything: bool,
@@ -324,14 +333,12 @@ impl Landing {
     /// The rows that might name this place.
     #[must_use]
     pub fn naming(standing: &Standing) -> Self {
-        let mut needles = Vec::with_capacity(standing.len() * 2);
+        let mut ordinals = HashSet::with_capacity(standing.len());
         for name in standing.names() {
-            let ordinal = name.ordinal().to_string();
-            needles.push(format!("#{ordinal}\""));
-            needles.push(format!("#{ordinal}-"));
+            ordinals.insert(name.ordinal().to_string());
         }
         Self {
-            needles,
+            ordinals,
             everything: false,
         }
     }
@@ -340,7 +347,7 @@ impl Landing {
     #[must_use]
     pub fn everything() -> Self {
         Self {
-            needles: Vec::new(),
+            ordinals: HashSet::new(),
             everything: true,
         }
     }
@@ -354,7 +361,7 @@ impl Landing {
             self.everything = true;
         }
         if !self.everything {
-            self.needles.extend(other.needles.iter().cloned());
+            self.ordinals.extend(other.ordinals.iter().cloned());
         }
     }
 
@@ -378,8 +385,7 @@ impl Landing {
             if ordinal.is_empty() {
                 continue;
             }
-            self.needles.push(format!("#{ordinal}\""));
-            self.needles.push(format!("#{ordinal}-"));
+            self.ordinals.insert(ordinal);
         }
     }
 
@@ -393,7 +399,30 @@ impl Landing {
         if line.contains("-girsa:") {
             return true;
         }
-        self.needles.iter().any(|needle| line.contains(needle))
+        // Every id in the row ends its ordinal at a `"` (a point) or a `-` (the
+        // near end of a run), so a `#` followed by digits and dots followed by
+        // one of those two is the ordinal this row would be gated on. Two or
+        // four of them a row, and a set lookup each.
+        let mut rest = line;
+        while let Some(at) = rest.find('#') {
+            let after = &rest[at + 1..];
+            let mut end = 0usize;
+            for (i, c) in after.char_indices() {
+                if c.is_ascii_digit() || c == '.' {
+                    end = i + c.len_utf8();
+                } else {
+                    break;
+                }
+            }
+            if end > 0
+                && matches!(after.as_bytes().get(end), Some(b'"' | b'-'))
+                && self.ordinals.contains(&after[..end])
+            {
+                return true;
+            }
+            rest = after;
+        }
+        false
     }
 }
 
@@ -830,6 +859,74 @@ mod tests {
         assert_eq!(back[0].source_label, "");
         assert_eq!(back[0].edge_type, EdgeType::References);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_gate_over_a_window_of_lines_does_not_grow_with_the_window_squared() {
+        // A window of six hundred lines asks `admits` against one gate built
+        // from every place's names: `touching_each` in girsa-app does exactly
+        // this when a sefer is opened. The gate used to hold one needle per
+        // name and test every one of them against every raw line, so a window
+        // of k lines over an m-row shard cost k×m substring searches and a
+        // whole sefer's shard was read once per window at that price. The
+        // ordinals are now a set: a row costs as many lookups as it has '#'
+        // signs, whatever the window holds.
+        //
+        // Four times the window is linear at about 4× and quadratic at 16×;
+        // here the fixed cost is the rows and the work per row, so a fixed-out
+        // gate is about 1×. The allowance is 2.5×.
+        const ALLOWED: f64 = 2.5;
+        let work = "shulchan-arukh/orach-chayim";
+        let lines: Vec<String> = (0..20_000u32)
+            .map(|n| {
+                let other = SegmentId::new(
+                    work,
+                    vec!["9".into(), n.to_string()],
+                    Ordinal::root(100_000 + n),
+                );
+                row_landing_on(&other)
+            })
+            .collect();
+        let gate = |names: u32| {
+            let at = SegmentId::new(work, vec!["1".into(), "1".into()], Ordinal::root(1));
+            let inherited: Vec<SegmentId> = (2..=names)
+                .map(|n| SegmentId::new(work, vec!["1".into(), n.to_string()], Ordinal::root(n)))
+                .collect();
+            Landing::naming(&girsa_corpus::standing::Standing::of(at, inherited))
+        };
+        let small = gate(300);
+        let large = gate(1_200);
+        assert!(!small.admits(&lines[0]));
+        let timed = |gate: &Landing| {
+            let began = std::time::Instant::now();
+            let admitted = lines.iter().filter(|line| gate.admits(line)).count();
+            let took = began.elapsed();
+            assert_eq!(admitted, 0);
+            took
+        };
+        let mut best_small: Option<std::time::Duration> = None;
+        let mut best_large: Option<std::time::Duration> = None;
+        for _ in 0..7 {
+            let one = timed(&small);
+            let four = timed(&large);
+            if best_small.is_none_or(|had| one < had) {
+                best_small = Some(one);
+            }
+            if best_large.is_none_or(|had| four < had) {
+                best_large = Some(four);
+            }
+        }
+        let small = best_small.expect("seven runs happened");
+        let large = best_large.expect("seven runs happened");
+        let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
+        println!(
+            "admits over 20,000 rows: 300 places took {small:?}, 1,200 took {large:?} — {ratio:.1}×"
+        );
+        assert!(
+            ratio < ALLOWED,
+            "four times the window cost {ratio:.1}× the gate ({small:?} → {large:?}); \
+             a gate that tests every needle on every row is about 4×, a set lookup is about 1×"
+        );
     }
 
     #[test]
