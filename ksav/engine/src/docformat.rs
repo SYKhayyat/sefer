@@ -275,7 +275,12 @@ impl Dialect {
                 // paragraph break is a numbered reference and a definition
                 // like any other; writing it as `[fn::…]` as well duplicated
                 // its text, once inline and once in the definitions.
-                if at_line_start && !text.contains('\n') {
+                //
+                // A note that starts a line with a block — a list item, a
+                // heading, a table row — is a definition too: the inline form
+                // holds prose, and the block was read back as the literal
+                // words it was written with (`- אחד` as a sentence).
+                if at_line_start && !text.contains('\n') && !org_block_start(text) {
                     format!("[fn::{text}]")
                 } else {
                     format!("[fn:{number}]")
@@ -1514,7 +1519,10 @@ impl<'a> Walk<'a> {
                 // Org's inline form is one line only: a note whose body is
                 // several lines is a definition, like any other note.
                 let inline = self.dialect == Dialect::Plain
-                    || (self.dialect == Dialect::Org && at_line_start && !text.contains('\n'));
+                    || (self.dialect == Dialect::Org
+                        && at_line_start
+                        && !text.contains('\n')
+                        && !org_block_start(&text));
                 if let Some(number) = reserved {
                     self.collected[number - 1] = text.clone();
                     out.push_str(&self.dialect.note(&text, number, at_line_start));
@@ -3013,6 +3021,7 @@ fn org_block_start(body: &str) -> bool {
     begin_block(first).is_some()
         || heading_line(first).is_some()
         || table_row(first).is_some()
+        || list_item_of(first).is_some()
         || is_rule(first)
 }
 
@@ -4351,6 +4360,37 @@ mod tests {
             assert!(!body.contains("\\*"), "{org:?} -> {body:?}");
             assert!(!body.contains("-----"), "{org:?} -> {body:?}");
         }
+    }
+
+    /// A note that starts a line with a block is a definition, not Org's
+    /// inline `[fn::…]` form. The inline form holds prose: a list, a table or
+    /// a heading at the head of a note was written inline and came back as
+    /// the literal words it was spelled with (`#הערה[- אחד]`).
+    #[test]
+    fn a_block_note_at_line_start_is_a_definition_and_round_trips() {
+        let cases: &[(&str, &str)] = &[
+            ("#הערה[#רשימה(פריט[אחד],)]\n", "#רשימה("),
+            ("#הערה[#טבלה(עמודות: 2, [א], [ב],)]\n", "#טבלה(עמודות: 2,"),
+            ("#הערה[#כותרת2[פנים]]\n", "#כותרת2[פנים]"),
+        ];
+        for (text, want) in cases {
+            let org = convert("ksav", "org", text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(!org.contains("[fn::"), "{text:?} wrote {org:?}");
+            let body = convert("org", "ksav", &org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains(want), "{text:?} -> {org:?} -> {body:?}");
+        }
+        // A plain one-line note at the start of a line keeps the inline form.
+        let org = convert("ksav", "org", "#הערה[הערה אחת]\n")["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(org.contains("[fn::הערה אחת]"), "{org}");
     }
 
     /// Org's `[[target][description]]` closes with **two** brackets, and the
