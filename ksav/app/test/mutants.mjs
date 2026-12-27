@@ -535,8 +535,8 @@ export const MUTANTS = [
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
     steps: [
-      { replace: "src/styles.css", from: ".chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }", to: ".chip.active { }" },
-      { replace: "src/styles.css", from: '.tb-btn[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }', to: '.tb-btn[aria-pressed="true"] { }' },
+      { replace: "src/styles.css", from: ".chip.active { background: var(--accent-fill); color: var(--on-accent); border-color: var(--accent-fill); }", to: ".chip.active { }" },
+      { replace: "src/styles.css", from: '.tb-btn[aria-pressed="true"] { background: var(--accent-fill); color: var(--on-accent); border-color: var(--accent-fill); }', to: '.tb-btn[aria-pressed="true"] { }' },
     ],
   },
   {
@@ -799,7 +799,7 @@ export const MUTANTS = [
     red: /✗ covered:/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/styles.css", from: "height: 100vh; width: 300px; z-index: var(--z-drawer);", to: "height: 100vh; width: 300px; z-index: -1;" }],
+    steps: [{ replace: "src/styles.css", from: "height: 100vh; width: 420px; max-width: 100vw; z-index: var(--z-drawer);", to: "height: 100vh; width: 300px; z-index: -1;" }],
   },
   {
     id: "previewpages-pdf-page-dropped",
@@ -959,7 +959,7 @@ export const MUTANTS = [
     red: /✗ legible · synth-tiny · dark · every drawn word has its contrast/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/styles.css", from: "  --ink: #e2e8f0;", to: "  --ink: #334155;" }],
+    steps: [{ replace: "src/styles.css", from: "  --ink: #e8edf5;", to: "  --ink: #334155;" }],
   },
   {
     id: "showing-narrow-throws-in-heading",
@@ -1038,7 +1038,7 @@ export const MUTANTS = [
     red: /✗ covered:/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/styles.css", from: "height: 100vh; width: 300px; z-index", to: "height: 100vh; width: 1700px; z-index" }],
+    steps: [{ replace: "src/styles.css", from: "height: 100vh; width: 420px; max-width: 100vw; z-index", to: "height: 100vh; width: 1700px; z-index" }],
   },
   {
     id: "scroll-bottom-not-clamped",

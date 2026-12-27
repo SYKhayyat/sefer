@@ -139,6 +139,8 @@ function defaultStorage(): StorageLike | null {
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
   } catch {
+    // silent: storage unavailable (private mode, a bare test global) — the
+    // panel still exports, it just cannot remember the last ticked set.
     return null;
   }
 }
@@ -176,6 +178,7 @@ export function loadSelection(storage: StorageLike | null = defaultStorage()): M
     if (raw === null) return [...DEFAULT_SELECTION];
     return parseSelection(JSON.parse(raw));
   } catch {
+    // silent: an unreadable or blocked preference answers PDF, the default.
     return [...DEFAULT_SELECTION];
   }
 }

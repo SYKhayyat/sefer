@@ -169,7 +169,12 @@ function silentCatches() {
 //
 // 65: the settings save answer and the count-only word request (`words.ts`),
 // each marked where it is.
-const TOTAL = 65;
+//
+// 70 after the clean writer view and multiple export returned (work/look): the
+// writer view's two storage reads and the multiple-export panel's three — the
+// storage probe, the preference read and the preference write — each now carry
+// its `silent:` marker.
+const TOTAL = 70;
 
 export async function run() {
   const silent = silentCatches();
