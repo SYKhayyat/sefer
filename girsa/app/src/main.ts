@@ -94,6 +94,7 @@ import { closeOthersOrder, draggedFrom, livePaneIds, overflowing } from "./tabs.
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
+import { measureSaid } from "./measure.ts";
 import { reportText } from "./report.ts";
 import { proofRow } from "./proof.ts";
 
@@ -508,6 +509,128 @@ let datePanel: HTMLElement | null = null;
 function closeDatePanel(): void {
   datePanel?.remove();
   datePanel = null;
+}
+
+let measurePanel: HTMLElement | null = null;
+
+function closeMeasurePanel(): void {
+  measurePanel?.remove();
+  measurePanel = null;
+}
+
+/** G7: the measures of the Mishnah and Shulchan Arukh, converted under both
+ * published readings — each naming itself and its source, never choosing a posek. */
+function openMeasurePanel(): void {
+  closeMeasurePanel();
+  closeDatePanel();
+  closeLexiconPanel();
+  closePrintPanel();
+  const panel = document.createElement("div");
+  panel.className = "print-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", say("measure"));
+  panel.append(about(say("measureWhy")));
+  const from = choice(say("measureFrom"), "measure-from");
+  const to = choice(say("measureTo"), "measure-to");
+  const amount = field(say("measureValue"), {
+    className: "measure-value",
+    inputMode: "decimal",
+    value: "1",
+  });
+  const out = document.createElement("div");
+  out.className = "date-out measure-out";
+  out.setAttribute("role", "status");
+  const run = (): void => {
+    tap((async () => {
+      const value = Number.parseFloat(amount.value.trim());
+      if (!Number.isFinite(value) || value < 0 || !from.value) {
+        out.textContent = say("measureInvalid");
+        return;
+      }
+      try {
+        const answer = await api.measureConvert(value, from.value, to.value || undefined);
+        const said = measureSaid(answer);
+        out.replaceChildren();
+        for (const line of said.lines) {
+          const reading = document.createElement("p");
+          reading.className = "measure-reading";
+          const who = document.createElement("strong");
+          who.textContent = line.called;
+          const what = document.createElement("span");
+          what.textContent = ` — ${line.text}`;
+          const source = document.createElement("div");
+          source.className = "measure-source";
+          source.textContent = line.source;
+          reading.append(who, what, source);
+          out.append(reading);
+        }
+        const caveat = document.createElement("p");
+        caveat.className = "measure-caveat";
+        caveat.textContent = say("measureCaveat");
+        caveat.title = said.caveat;
+        out.append(caveat);
+      } catch (e) {
+        out.textContent = trouble(e).said;
+      }
+    })());
+  };
+  // The table is Rust's. Every unit is offered, and the first conversion runs
+  // as soon as the list is here, so the panel opens on an answer rather than on
+  // an empty form.
+  const populate = (): void => {
+    tap((async () => {
+      try {
+        const units = await api.measureUnits();
+        for (const unit of units) {
+          const option = document.createElement("option");
+          option.value = unit.key;
+          option.textContent = `${unit.hebrew} (${unit.key})`;
+          from.append(option);
+        }
+        const any = document.createElement("option");
+        any.value = "";
+        any.textContent = say("measureAny");
+        to.append(any);
+        for (const unit of units) {
+          const option = document.createElement("option");
+          option.value = unit.key;
+          option.textContent = `${unit.hebrew} (${unit.key})`;
+          to.append(option);
+        }
+        if (units.some((unit) => unit.key === "amah")) from.value = "amah";
+        run();
+      } catch (e) {
+        out.textContent = trouble(e).said;
+      }
+    })());
+  };
+  const row = document.createElement("div");
+  row.className = "print-panel-row";
+  row.append(from, amount, to);
+  const actions = document.createElement("div");
+  actions.className = "print-panel-actions";
+  actions.append(
+    button(say("measureGo"), say("measureGoWhy"), run),
+    shut(() => closeMeasurePanel()),
+  );
+  panel.append(row, out, actions);
+  panel.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      if (event.target instanceof HTMLButtonElement) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMeasurePanel();
+    }
+  });
+  document.body.append(panel);
+  measurePanel = panel;
+  populate();
+  amount.focus();
 }
 
 let lexiconPanel: HTMLElement | null = null;
@@ -2460,6 +2583,8 @@ function toolBar(): HTMLElement {
   const setup = button(say("settings"), say("settingsWhy"), () => void settingsview.toggle());
   const pluginsButton = button(say("plugins"), say("pluginsWhy"), () => void pluginsview.toggle());
   const dates = button(say("dateConvert"), say("dateConvertWhy"), () => openDatePanel());
+  const measures = button(say("measure"), say("measureWhy"), () => openMeasurePanel());
+  measures.classList.add("tools-advanced");
   const ocr = button(say("ocrTitle"), say("ocrViewWhy"), () => void ocrview.toggle());
   const addSefer = button(say("addSefer"), say("addSeferWhy"), () => void addSeferDialog());
   addSefer.classList.add("tools-advanced");
@@ -2502,6 +2627,7 @@ function toolBar(): HTMLElement {
     setup,
     pluginsButton,
     dates,
+    measures,
     lexicon,
     ocr,
     addSefer,
