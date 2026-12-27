@@ -126,6 +126,11 @@ jobs:
         working-directory: ./ksav/app
         env:
           VITE_PUBLIC_BASE: ${{ steps.pages.outputs.base_url }}
+          # The same profile as the Check step below, as in `ci.yml`: Check runs
+          # `build:lex` again, and different wasm makes the source tree look newer
+          # than `dist/`, so every browser check refuses to measure it.
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_BENCH_LTO: "false"
         run: |
           mkdir -p src/wasmpkg
           cp ../wasm/pkg/ksav_wasm.js ../wasm/pkg/ksav_wasm.d.ts src/wasmpkg/

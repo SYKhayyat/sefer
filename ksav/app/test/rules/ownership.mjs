@@ -56,6 +56,9 @@ export const CLASSIFIED = {
   editoracts: { kind: "transport", issue: null, why: "the client half of the engine's commandedit: claim the command, ask, dispatch the answer" },
 
   // ---- the wiring, which reads the text and decides nothing ----
+  // The opt-in motion that skips markup (#27). A caret key cannot wait on the
+  // engine, so it reads the scan the editor already holds.
+  sourcemotion: { kind: "plumbing", issue: null, why: "moves the caret between stops read off the scan already held" },
   // ---- renderers that draw through decorations, not DOM ----
   paneview: { kind: "render", issue: null, why: "the lines of a source box, as CodeMirror decorations" },
   wordcount: { kind: "render", issue: null, why: "the engine's words, counted into the status bar" },

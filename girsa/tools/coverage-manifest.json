@@ -1224,8 +1224,8 @@
     {
       "name": "A link the reader rejected is not put back on the words",
       "source": "crates/girsa-app/src/quoted.rs",
-      "find": "        // A link the reader rejected is not a statement any more.\n        if link.repaired.rejected {\n            continue;\n        }\n        let stored",
-      "replace": "        // A link the reader rejected is not a statement any more.\n        if false {\n            continue;\n        }\n        let stored",
+      "find": "        if link.repaired.rejected || !cites(link.repaired.edge.edge_type) {\n            continue;\n        }\n        let stored",
+      "replace": "        if !cites(link.repaired.edge.edge_type) {\n            continue;\n        }\n        let stored",
       "test": {
         "file": "crates/girsa-app/tests/a_quoted_source_in_the_words_is_a_live_reference.rs",
         "fn": "a_link_the_reader_rejected_holds_nothing",
