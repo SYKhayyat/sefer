@@ -3517,3 +3517,89 @@ fn the_ocr_queue_answers_empty_pauses_and_refuses_a_sefer_that_is_not_a_scan() {
     let resumed = crate::commands::scans::scan_queue_pause(shared, false).expect("a resume saves");
     assert!(!resumed.paused);
 }
+
+#[test]
+fn the_plugin_runner_runs_a_wasm_handler_and_the_store_install_is_on_the_surface() {
+    use std::io::{Cursor, Write};
+    use tauri::Manager;
+
+    #[allow(clippy::type_complexity)]
+    let _install: fn(
+        tauri::State<'_, Shared>,
+        String,
+        String,
+    ) -> Result<Vec<girsa_plugin::Installed>, String> =
+        crate::commands::plugins::plugin_store_install;
+
+    // A one-function module: `(memory (export "memory") 1)`
+    // `(func (export "run") (result i32) i32.const 0)`.
+    let wasm: &[u8] = &[
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 16, 2,
+        6, 109, 101, 109, 111, 114, 121, 2, 0, 3, 114, 117, 110, 0, 0, 10, 6, 1, 4, 0, 65, 0, 11,
+    ];
+    let personal =
+        std::env::temp_dir().join(format!("girsa-shell-plugin-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&personal);
+    std::fs::create_dir_all(&personal).expect("temp personal");
+    let manifest = r#"{
+        "schemaVersion": 1,
+        "id": "org.example.runner",
+        "name": "Runner",
+        "version": "1.0.0",
+        "minAppVersion": "0.1.0",
+        "contributes": {
+            "commands": [
+                { "name": "noop", "title": "No-op", "handler": "run", "module": "run.wasm" }
+            ]
+        }
+    }"#;
+    let mut bytes = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut bytes);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer
+            .start_file("manifest.json", options)
+            .expect("manifest");
+        writer
+            .write_all(manifest.as_bytes())
+            .expect("manifest write");
+        writer.start_file("run.wasm", options).expect("wasm");
+        writer.write_all(wasm).expect("wasm write");
+        writer.finish().expect("zip");
+    }
+    let package = personal.join("runner.girsa-plugin");
+    std::fs::write(&package, bytes.into_inner()).expect("package file");
+
+    let mut state = no_shelf(None);
+    state.personal = personal.clone();
+    let app = app(state);
+    let shared = app.state::<Shared>();
+
+    crate::commands::plugins::plugin_install(shared.clone(), package.display().to_string())
+        .expect("installs");
+    let outcome = crate::commands::plugins::plugin_run(
+        shared.clone(),
+        "org.example.runner".to_string(),
+        "noop".to_string(),
+        None,
+    )
+    .expect("runs");
+    assert_eq!(outcome.status, 0);
+    assert!(outcome.output.is_empty());
+
+    crate::commands::plugins::plugin_set_enabled(
+        shared.clone(),
+        "org.example.runner".to_string(),
+        false,
+    )
+    .expect("disables");
+    assert!(crate::commands::plugins::plugin_run(
+        shared.clone(),
+        "org.example.runner".to_string(),
+        "noop".to_string(),
+        None,
+    )
+    .is_err());
+    let _ = std::fs::remove_dir_all(&personal);
+}

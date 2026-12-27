@@ -170,6 +170,48 @@ export class PluginsView {
     }
   }
 
+  private async run(plugin: InstalledPlugin, command: string): Promise<void> {
+    if (!isShell()) {
+      this.status.textContent = say("pluginsShellOnly");
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    this.status.textContent = say("pluginsRunning");
+    try {
+      const outcome = await api.pluginRun(plugin.manifest.id, command);
+      this.status.classList.toggle("is-trouble", outcome.status !== 0);
+      this.status.textContent =
+        outcome.status === 0
+          ? outcome.output || say("pluginsRunOk")
+          : fill("pluginsRunFailed", { status: String(outcome.status), output: outcome.output });
+    } catch (e) {
+      sayTrouble(this.status, e, "general");
+    } finally {
+      this.busy = false;
+      this.draw();
+    }
+  }
+
+  private async storeInstall(plugin: StorePlugin, release: StoreRelease): Promise<void> {
+    if (!isShell()) {
+      this.status.textContent = say("pluginsShellOnly");
+      return;
+    }
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      this.installed = await api.pluginStoreInstall(plugin.id, release.version);
+      this.status.textContent = fill("pluginsInstalledToast", { name: plugin.name });
+      this.status.classList.remove("is-trouble");
+    } catch (e) {
+      sayTrouble(this.status, e, "general");
+    } finally {
+      this.busy = false;
+      this.draw();
+    }
+  }
+
   private async openStore(): Promise<void> {
     if (!isShell()) {
       this.status.textContent = say("pluginsShellOnly");
@@ -246,6 +288,23 @@ export class PluginsView {
     permLine.className = "plugins-note";
     permLine.textContent = perms.length ? perms.join(" · ") : say("pluginsNoPermissions");
     main.append(permLine);
+    const commands = plugin.manifest.contributes.commands;
+    if (commands.length) {
+      const list = document.createElement("div");
+      list.className = "plugins-commands";
+      for (const command of commands) {
+        const runnable = Boolean(command.module && command.handler);
+        const run = button(
+          `${say("pluginsRun")} · ${command.title}`,
+          command.description || (runnable ? command.name : say("pluginsNoModule")),
+          () => void this.run(plugin, command.name),
+        );
+        run.disabled = !plugin.enabled || !runnable;
+        run.title = command.description || command.name;
+        list.append(run);
+      }
+      main.append(list);
+    }
 
     const controls = document.createElement("div");
     controls.className = "plugins-row-actions";
@@ -307,7 +366,21 @@ export class PluginsView {
       facts.classList.add("is-trouble");
     }
     main.append(facts);
-    row.append(main);
+    if (release) {
+      const install = button(
+        say("pluginsStoreInstall"),
+        release.sha256 ? say("pluginsStoreInstallWhy") : say("pluginsNoChecksum"),
+        () => void this.storeInstall(plugin, release),
+      );
+      install.disabled = !release.sha256;
+      install.title = release.sha256 ? release.version : say("pluginsNoChecksum");
+      const controls = document.createElement("div");
+      controls.className = "plugins-row-actions";
+      controls.append(install);
+      row.append(main, controls);
+    } else {
+      row.append(main);
+    }
     return row;
   }
 }

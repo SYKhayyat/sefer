@@ -89,9 +89,13 @@ pub struct PluginCommand {
     pub title: String,
     #[serde(default)]
     pub description: String,
-    /// The exported handler name in the plugin's module.
+    /// The exported handler name in the plugin's WebAssembly module.
     #[serde(default)]
     pub handler: Option<String>,
+    /// A relative path to the WebAssembly module that exports `handler`.
+    /// Absent means the command is declared but cannot be run.
+    #[serde(default)]
+    pub module: Option<String>,
 }
 
 /// What validation refused. One sentence each, so the window can say exactly
@@ -155,11 +159,19 @@ impl Manifest {
         }
     }
 
-    /// Every path the package must carry: the entry a tools tab opens.
+    /// Every path the package must carry: the entry a tools tab opens and the
+    /// module each contributed command runs from.
     pub fn required_files(&self) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(tab) = &self.contributes.tool_tab {
             out.push(tab.entry.clone());
+        }
+        for command in &self.contributes.commands {
+            if let Some(module) = &command.module {
+                if !out.contains(module) {
+                    out.push(module.clone());
+                }
+            }
         }
         out
     }
@@ -323,10 +335,22 @@ fn validate_contributes(contributes: &Contributes) -> Result<(), Refusal> {
             ));
         }
         if let Some(handler) = &command.handler {
-            if handler.trim().is_empty() || handler.len() > 80 {
+            if handler.trim().is_empty()
+                || handler.len() > 80
+                || handler.chars().any(char::is_control)
+            {
                 return Err(Refusal::at(
                     "contributes.commands",
-                    format!("'{}' has an empty handler", command.name),
+                    format!("'{}' has an invalid handler", command.name),
+                ));
+            }
+        }
+        if let Some(module) = &command.module {
+            check_relative_path("contributes.commands.module", module)?;
+            if command.handler.is_none() {
+                return Err(Refusal::at(
+                    "contributes.commands",
+                    format!("'{}' names a module but no handler", command.name),
                 ));
             }
         }
@@ -348,19 +372,51 @@ pub fn check_relative_path(field: &str, path: &str) -> Result<(), Refusal> {
             "must use forward slashes and stay inside the package",
         ));
     }
-    if path
-        .split('/')
-        .any(|part| part.is_empty() || part == "." || part == "..")
-    {
-        return Err(Refusal::at(
-            field,
-            "must not contain empty, '.' or '..' segments",
-        ));
+    if path.chars().any(|c| c.is_control()) {
+        return Err(Refusal::at(field, "must not contain control characters"));
     }
     if path.contains(':') {
         return Err(Refusal::at(field, "must not contain a drive or scheme"));
     }
+    for part in path.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(Refusal::at(
+                field,
+                "must not contain empty, '.' or '..' segments",
+            ));
+        }
+        // Windows strips a trailing dot or space from a path component, so
+        // `index.js.` would land on top of `index.js`, and a reserved device
+        // name (`CON`, `NUL`, `COM1`, with or without an extension) reaches a
+        // device rather than a file. Refuse both on every platform so one
+        // package means the same thing wherever it is opened.
+        if part.ends_with('.') || part.ends_with(' ') {
+            return Err(Refusal::at(
+                field,
+                "a path segment must not end with a dot or a space",
+            ));
+        }
+        if is_reserved_windows_name(part) {
+            return Err(Refusal::at(field, "must not use a reserved device name"));
+        }
+    }
     Ok(())
+}
+
+/// Whether one path component is one of Windows' device names. The device is
+/// named by the stem before the first dot, in either case.
+fn is_reserved_windows_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
+    match stem.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => {
+            let bytes = stem.as_bytes();
+            bytes.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && bytes[3].is_ascii_digit()
+                && bytes[3] != b'0'
+        }
+    }
 }
 
 #[cfg(test)]
@@ -467,6 +523,12 @@ mod tests {
             "a\\b.js",
             "a//b.js",
             "C:index.js",
+            "index.js.",
+            "index.js ",
+            "CON",
+            "aux.txt",
+            "a/COM1.js",
+            "a/line\nbreak.js",
         ] {
             let mut json = sample();
             json["contributes"]["toolTab"]["entry"] = serde_json::json!(entry);
@@ -475,6 +537,28 @@ mod tests {
                 "{entry} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn a_command_module_is_checked_and_required() {
+        let mut json = sample();
+        json["contributes"]["commands"] = serde_json::json!([
+            { "name": "words.count", "title": "Count", "handler": "count", "module": "count.wasm" }
+        ]);
+        let m = parse(&json.to_string()).unwrap();
+        assert!(m.required_files().contains(&"count.wasm".to_string()));
+        assert!(m.required_files().contains(&"index.js".to_string()));
+
+        let mut no_handler = json.clone();
+        no_handler["contributes"]["commands"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("handler");
+        assert!(parse(&no_handler.to_string()).is_err());
+
+        let mut bad_path = json.clone();
+        bad_path["contributes"]["commands"][0]["module"] = serde_json::json!("../escape.wasm");
+        assert!(parse(&bad_path.to_string()).is_err());
     }
 
     #[test]

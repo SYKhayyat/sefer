@@ -18,6 +18,8 @@ pub const MAX_ENTRIES: usize = 128;
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// The most the whole package may unpack to.
 pub const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024;
+/// The largest compressed package file this reader will load at all.
+pub const MAX_PACKAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PackageError {
@@ -47,6 +49,14 @@ pub struct Package {
 impl Package {
     /// Open a package from a file on disk.
     pub fn open(path: &std::path::Path) -> Result<Self, PackageError> {
+        let size = std::fs::metadata(path)
+            .map_err(|e| PackageError::Io(format!("{}: {e}", path.display())))?
+            .len();
+        if size > MAX_PACKAGE_BYTES {
+            return Err(PackageError::Refused(format!(
+                "the package file is larger than {MAX_PACKAGE_BYTES} bytes"
+            )));
+        }
         let bytes = std::fs::read(path)
             .map_err(|e| PackageError::Io(format!("{}: {e}", path.display())))?;
         Self::open_bytes(&bytes)
@@ -54,6 +64,11 @@ impl Package {
 
     /// Open a package from its bytes.
     pub fn open_bytes(bytes: &[u8]) -> Result<Self, PackageError> {
+        if bytes.len() as u64 > MAX_PACKAGE_BYTES {
+            return Err(PackageError::Refused(format!(
+                "the package file is larger than {MAX_PACKAGE_BYTES} bytes"
+            )));
+        }
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| PackageError::Zip(e.to_string()))?;
         if zip.len() > MAX_ENTRIES {
@@ -61,7 +76,11 @@ impl Package {
                 "more than {MAX_ENTRIES} files"
             )));
         }
+        // Filesystems differ in case and in whether a name can be both a file
+        // and a directory. Track both here, folded to lowercase, so a package
+        // that is accepted on Linux cannot overwrite a sibling on Windows.
         let mut names = std::collections::BTreeSet::new();
+        let mut dirs = std::collections::BTreeSet::new();
         let mut files = Vec::new();
         let mut total: u64 = 0;
         let mut manifest_text: Option<String> = None;
@@ -76,20 +95,57 @@ impl Package {
                 if !dir.is_empty() {
                     check_relative_path("package entry", dir)
                         .map_err(|e| PackageError::Refused(e.said))?;
+                    let folded = dir.to_lowercase();
+                    if names.contains(&folded) {
+                        return Err(PackageError::Refused(format!(
+                            "'{dir}' is both a file and a directory"
+                        )));
+                    }
+                    if has_file_parent(&folded, &names) {
+                        return Err(PackageError::Refused(format!("'{dir}' is inside a file")));
+                    }
+                    dirs.insert(folded);
                 }
                 continue;
             }
             check_relative_path("package entry", &raw_name)
                 .map_err(|e| PackageError::Refused(e.said))?;
             if let Some(mode) = entry.unix_mode() {
-                if mode & 0o170000 == 0o120000 {
+                let kind = mode & 0o170000;
+                if kind == 0o120000 {
                     return Err(PackageError::Refused(format!(
                         "'{raw_name}' is a symbolic link"
                     )));
                 }
+                if kind != 0 && kind != 0o100000 {
+                    return Err(PackageError::Refused(format!(
+                        "'{raw_name}' is not a regular file"
+                    )));
+                }
             }
-            if !names.insert(raw_name.clone()) {
-                return Err(PackageError::Refused(format!("'{raw_name}' appears twice")));
+            let folded = raw_name.to_lowercase();
+            if !names.insert(folded.clone()) {
+                return Err(PackageError::Refused(format!(
+                    "'{raw_name}' appears twice (names are compared without case)"
+                )));
+            }
+            if dirs.contains(&folded) {
+                return Err(PackageError::Refused(format!(
+                    "'{raw_name}' is both a file and a directory"
+                )));
+            }
+            // A file cannot also be the parent folder of another entry, in
+            // either order.
+            if has_file_parent(&folded, &names) {
+                return Err(PackageError::Refused(format!(
+                    "'{raw_name}' is inside a file"
+                )));
+            }
+            let inside = format!("{folded}/");
+            if names.iter().any(|name| name.starts_with(&inside)) {
+                return Err(PackageError::Refused(format!(
+                    "'{raw_name}' is a file and also a folder"
+                )));
             }
             let limit = if raw_name == MANIFEST_FILE {
                 MANIFEST_LIMIT
@@ -144,6 +200,17 @@ impl Package {
     pub fn files(&self) -> &[(String, Vec<u8>)] {
         &self.files
     }
+}
+
+fn has_file_parent(name: &str, names: &std::collections::BTreeSet<String>) -> bool {
+    let mut parent = name;
+    while let Some(cut) = parent.rfind('/') {
+        parent = &parent[..cut];
+        if names.contains(parent) {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -239,6 +306,56 @@ mod tests {
             Package::open_bytes(&bytes),
             Err(PackageError::Refused(_))
         ));
+    }
+
+    #[test]
+    fn names_that_collide_on_a_case_folding_filesystem_are_refused() {
+        let bytes = zip_of(&[
+            (MANIFEST_FILE, GOOD.as_bytes()),
+            ("index.js", b"1"),
+            ("INDEX.JS", b"2"),
+        ]);
+        assert!(matches!(
+            Package::open_bytes(&bytes),
+            Err(PackageError::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn a_file_cannot_also_be_a_folder() {
+        for entries in [
+            vec![
+                (MANIFEST_FILE, GOOD.as_bytes()),
+                ("index.js", b"1".as_slice()),
+                ("index.js/inner", b"2".as_slice()),
+            ],
+            vec![
+                (MANIFEST_FILE, GOOD.as_bytes()),
+                ("index.js/inner", b"2".as_slice()),
+                ("index.js", b"1".as_slice()),
+            ],
+        ] {
+            let bytes = zip_of(&entries);
+            assert!(matches!(
+                Package::open_bytes(&bytes),
+                Err(PackageError::Refused(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn windows_device_names_and_trailing_dots_are_refused() {
+        for name in ["CON", "aux.txt", "index.js.", "index.js ", "x/NUL"] {
+            let bytes = zip_of(&[
+                (MANIFEST_FILE, GOOD.as_bytes()),
+                ("index.js", b"1"),
+                (name, b"1"),
+            ]);
+            assert!(
+                matches!(Package::open_bytes(&bytes), Err(PackageError::Refused(_))),
+                "{name} should be refused"
+            );
+        }
     }
 
     #[test]

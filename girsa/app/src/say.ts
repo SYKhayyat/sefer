@@ -2660,6 +2660,23 @@ const WORDS = {
   apparatusTranslator: ["מתרגם: {who}", "translator: {who}"] as Both,
   apparatusWitnessKindManuscript: ["כתב יד", "manuscript"] as Both,
   apparatusWitnessKindPrinting: ["דפוס", "printing"] as Both,
+  pluginsRun: ["הרץ", "Run"] as Both,
+  pluginsRunning: ["התוסף רץ…", "Running the plugin…"] as Both,
+  pluginsRunOk: ["הפקודה הסתיימה", "The command finished"] as Both,
+  pluginsRunFailed: ["הפקודה נכשלה ({status}): {output}", "The command failed ({status}): {output}"] as Both,
+  pluginsNoModule: [
+    "לפקודה הזו אין מודול Wasm להרצה",
+    "This command has no Wasm module to run",
+  ] as Both,
+  pluginsStoreInstall: ["התקן", "Install"] as Both,
+  pluginsStoreInstallWhy: [
+    "מוריד, בודק את הטביעה והחבילה, ואז מתקין",
+    "download, check the checksum and package, then install",
+  ] as Both,
+  pluginsNoChecksum: [
+    "למהדורה הזו אין טביעת SHA-256 בקטלוג",
+    "This release has no SHA-256 checksum in the catalogue",
+  ] as Both,
 } as const;
 
 /** Every string the window can say. */
