@@ -318,6 +318,33 @@ function emptyItemAfter(doc: string, item: { to: number; name: string }): number
  * Enter on an empty last item ends the list: the item is removed and the caret
  * goes into a new paragraph after the list, in the note or body it sits in.
  */
+/**
+ * The source range one adjacency-preserving removal takes out for `item`: the
+ * whole line when the item stands alone on it, or the item and its neighbour
+ * comma when the list is written inline.
+ */
+function cutItemRange(
+  doc: string,
+  item: { from: number; to: number; children: readonly { role?: string }[] },
+  list: { from: number; to: number; children: readonly { role?: string }[] },
+): { from: number; to: number } {
+  const lineStart = doc.lastIndexOf("\n", item.from - 1) + 1;
+  const nl = doc.indexOf("\n", item.to);
+  const lineEnd = nl < 0 ? doc.length : nl;
+  const before = doc.slice(lineStart, item.from);
+  const after = doc.slice(item.to, lineEnd);
+  if (before.trim() === "" && /^\s*,?\s*$/u.test(after)) return { from: lineStart, to: nl < 0 ? lineEnd : nl + 1 };
+  // An item written inline in a one-line list: take the comma before it
+  // (or after it when it is first) with it.
+  let back = item.from - 1;
+  while (back >= list.from && /\s/u.test(doc[back])) back--;
+  if (back >= list.from && doc[back] === ",") return { from: back, to: item.to };
+  let fwd = item.to;
+  while (fwd < list.to && /\s/u.test(doc[fwd])) fwd++;
+  if (doc[fwd] === ",") fwd++;
+  return { from: item.from, to: fwd };
+}
+
 function localListExit(
   doc: string,
   item: { from: number; to: number; children: readonly { role?: string }[] },
@@ -327,37 +354,127 @@ function localListExit(
   if (items.length <= 1) {
     return { text: doc.slice(0, list.from) + doc.slice(list.to), caret: list.from };
   }
-  const lineStart = doc.lastIndexOf("\n", item.from - 1) + 1;
-  const nl = doc.indexOf("\n", item.to);
-  const lineEnd = nl < 0 ? doc.length : nl;
-  const before = doc.slice(lineStart, item.from);
-  const after = doc.slice(item.to, lineEnd);
-  let cutFrom = lineStart;
-  let cutTo = nl < 0 ? lineEnd : nl + 1;
-  if (before.trim() !== "" || !/^\s*,?\s*$/u.test(after)) {
-    // An item written inline in a one-line list: take the comma before it
-    // (or after it when it is first) with it.
-    let back = item.from - 1;
-    while (back >= list.from && /\s/u.test(doc[back])) back--;
-    if (back >= list.from && doc[back] === ",") {
-      cutFrom = back;
-      cutTo = item.to;
-    } else {
-      let fwd = item.to;
-      while (fwd < list.to && /\s/u.test(doc[fwd])) fwd++;
-      if (doc[fwd] === ",") fwd++;
-      cutFrom = item.from;
-      cutTo = fwd;
-    }
-  }
-  const removed = cutTo - cutFrom;
-  let text = doc.slice(0, cutFrom) + doc.slice(cutTo);
-  const listEnd = list.to - (cutTo <= list.to ? removed : 0);
+  const cut = cutItemRange(doc, item, list);
+  const removed = cut.to - cut.from;
+  let text = doc.slice(0, cut.from) + doc.slice(cut.to);
+  const listEnd = list.to - (cut.to <= list.to ? removed : 0);
   // The list usually already ends its line; consuming that newline keeps the
   // paragraph after it one blank line away instead of two.
   const tailAt = text[listEnd] === "\n" ? listEnd + 1 : listEnd;
   text = text.slice(0, listEnd) + "\n\n" + text.slice(tailAt);
   return { text, caret: listEnd + 2 };
+}
+
+/**
+ * Remove one item and leave the list around the hole. Used by Backspace in an
+ * empty item that is not the last: Enter on the last one leaves the list
+ * (`localListExit`), while removing a middle item keeps its neighbours.
+ */
+function localRemoveItem(
+  doc: string,
+  item: { from: number; to: number; children: readonly { role?: string }[] },
+  list: { from: number; to: number; children: readonly { role?: string }[] },
+): Edit | null {
+  const cut = cutItemRange(doc, item, list);
+  const text = doc.slice(0, cut.from) + doc.slice(cut.to);
+  const caret = Math.min(cut.from, text.length);
+  return { text, caret };
+}
+
+/**
+ * Turn one ordinary (non-empty, top-level) item back into a paragraph by
+ * taking it out of the list. A list before it and a list after it stay lists;
+ * the item's words become a plain paragraph between them, in reading order.
+ * Named arguments or anything other than items and separators in the argument
+ * list make this edit refuse rather than drop what it does not understand.
+ */
+function localUnlistItem(
+  doc: string,
+  item: {
+    from: number;
+    to: number;
+    bodies: readonly { from: number; to: number }[];
+    children: readonly { role?: string }[];
+  },
+  list: {
+    from: number;
+    to: number;
+    name: string;
+    args: { from: number; to: number } | null;
+    children: readonly { role?: string; from: number; to: number }[];
+  },
+  depth: number,
+): Edit | null {
+  if (!list.args) return null;
+  const bodyGroup = item.bodies[0];
+  if (!bodyGroup) return null;
+  const items = list.children.filter((c) => c.role === "item");
+  const index = items.indexOf(item);
+  if (index < 0) return null;
+  // Only a list whose arguments are items and separators can be rebuilt item
+  // by item without losing a named option the writer put there.
+  let rest = doc.slice(list.args.from, list.args.to);
+  for (const it of [...items].reverse()) {
+    const a = it.from - list.args.from;
+    const b = it.to - list.args.from;
+    if (a < 0 || b > rest.length) return null;
+    rest = rest.slice(0, a) + rest.slice(b);
+  }
+  if (rest.replace(/[,\s]/gu, "") !== "") return null;
+  const lineStart = doc.lastIndexOf("\n", list.from - 1) + 1;
+  const lead = doc.slice(lineStart, list.from);
+  if (lead.trim() !== "") return null;
+  const body = doc.slice(bodyGroup.from, bodyGroup.to).trim();
+  if (body === "") return null;
+  const multiline = doc.slice(list.args.from, list.args.to).includes("\n");
+  const indent = listIndentOf(doc, list, depth);
+  const raw = (it: { from: number; to: number }) => doc.slice(it.from, it.to).replace(/^#/u, "");
+  const listOf = (part: readonly { from: number; to: number }[]) => {
+    if (part.length === 0) return "";
+    if (multiline) return `#${list.name}(\n${part.map((it) => indent + raw(it) + ",").join("\n")}\n${lead})`;
+    return `#${list.name}(${part.map(raw).join(", ")},)`;
+  };
+  const before = listOf(items.slice(0, index));
+  const after = listOf(items.slice(index + 1));
+  const replacement = [before, body, after].filter(Boolean).join("\n\n");
+  const caret = before ? before.length + 2 : 0;
+  const text = doc.slice(0, list.from) + replacement + doc.slice(list.to);
+  return { text, caret: Math.min(caret, text.length) };
+}
+
+/**
+ * Backspace at the start of a list item: outdent a nested item, remove an empty
+ * one, or turn a top-level item's words into the paragraph they were before
+ * they were a list. Everywhere else Backspace is the editor's own.
+ */
+function localListBackspace(doc: string, pos: number): Edit | null {
+  if (structureNow(doc, pos) !== "list") return null;
+  const { nodes: stack } = atPos(doc, pos);
+  let itemIndex = -1;
+  let listIndex = -1;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (itemIndex < 0 && stack[i].role === "item") itemIndex = i;
+    else if (itemIndex >= 0 && stack[i].role === "list") {
+      listIndex = i;
+      break;
+    }
+  }
+  if (itemIndex < 0 || listIndex < 0) return null;
+  const item = stack[itemIndex];
+  const list = stack[listIndex];
+  const body = item.bodies[0];
+  if (!body || pos !== body.from) return null;
+  const outer = stack.slice(0, listIndex).some((n) => n.role === "list");
+  if (outer) return localListOutdent(doc, pos);
+  const items = list.children.filter((c) => c.role === "item");
+  const index = items.indexOf(item);
+  if (index < 0) return null;
+  const empty = doc.slice(body.from, body.to).trim() === "";
+  if (empty) {
+    if (index === items.length - 1) return localListExit(doc, item, list);
+    return localRemoveItem(doc, item, list);
+  }
+  return localUnlistItem(doc, item, list, stack.slice(0, listIndex + 1).filter((n) => n.role === "list").length);
 }
 
 /**
@@ -681,6 +798,24 @@ const LIST_ACTIONS: StructureAction[] = [
     glyph: "✕",
     label: "listDeleteItem",
     ...onList("delete", "deleteItem"),
+  },
+  {
+    id: "list.backspace",
+    why: "why.notAtItemStart",
+    structure: "list",
+    group: "items",
+    glyph: "⌫",
+    label: "listBackspace",
+    // The one key in a list that is not an edit of the markup's own shape:
+    // Backspace at the start of an item steps out (a nested item outdents, an
+    // empty item is removed, a top-level item becomes a paragraph again). Where
+    // it cannot step out, the key is the editor's own and deletes a character.
+    enabled(ctx) {
+      return localListBackspace(ctx.doc, ctx.pos) !== null;
+    },
+    run(doc, pos) {
+      return localListBackspace(doc, pos);
+    },
   },
   {
     id: "list.indent",

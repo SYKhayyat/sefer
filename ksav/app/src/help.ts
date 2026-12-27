@@ -142,7 +142,10 @@ function structures(input: HelpInput): HelpSection[] {
   for (const a of STRUCTURE_ACTIONS) if (!kinds.includes(a.structure)) kinds.push(a.structure);
   return kinds.map((kind) => ({
     title: "structure." + kind,
-    lede: "helpStructureLede",
+    // The list section says how the keys behave, not only what each button
+    // does: Enter, Tab, Shift+Tab and Backspace are the workflow a writer comes
+    // to Help to learn (#13).
+    lede: kind === "list" ? "helpStructureListLede" : "helpStructureLede",
     entries: STRUCTURE_ACTIONS.filter((a) => a.structure === kind).map((a) => {
       const key = input.keys[a.id];
       return {
