@@ -1653,6 +1653,15 @@ const WORDS = {
 
   /** The scan pane, which counts pages in two different orders. */
   scanNotInThis: ["{asked} אינו בסריקה הזאת", "{asked} is not in this scan"] as Both,
+  scanNotInThisNearest: [
+    "{asked} אינו בסריקה הזאת. הדף הממופה הקרוב ביותר: {place} (עמוד {page})",
+    "{asked} is not in this scan. The nearest mapped page is {place} (page {page})",
+  ] as Both,
+  scanGoNearest: ["לך לדף הקרוב", "Go to the nearest page"] as Both,
+  scanGoNearestWhy: [
+    "קפוץ לדף הממופה הקרוב ביותר: {place}",
+    "jump to the nearest mapped page: {place}",
+  ] as Both,
   scanPageOfFile: [
     "עמוד {page} מתוך {pages} בקובץ",
     "page {page} of {pages} in the file",
@@ -1767,6 +1776,30 @@ const WORDS = {
   ] as Both,
   dictionaryTold: ["{count} פירושים, גרסה {version}", "{count} senses, {version}"] as Both,
   dictionarySource: ["מקור: {source}", "source: {source}"] as Both,
+  lifeEvent: ["מה התאריך הזה?", "What is this date?"] as Both,
+  lifeEventNone: ["רק המרה", "Just convert"] as Both,
+  lifeEventYahrzeit: ["יום פטירה — יום השנה", "Date of passing — yahrzeit"] as Both,
+  lifeEventBar: ["תאריך לידה — בר מצוה", "Birth date — bar mitzvah"] as Both,
+  lifeEventBat: ["תאריך לידה — בת מצוה", "Birth date — bat mitzvah"] as Both,
+  lifeEventAveilut: ["יום פטירה — אבלות", "Date of passing — aveilut"] as Both,
+  lifeYahrzeitNext: ["יום השנה הבא", "Next yahrzeit"] as Both,
+  lifeBarMitzvah: ["בר מצוה", "Bar mitzvah"] as Both,
+  lifeBatMitzvah: ["בת מצוה", "Bat mitzvah"] as Both,
+  lifeShivaEnds: ["סוף השבעה", "Shiva ends"] as Both,
+  lifeShloshim: ["שלשים", "Shloshim"] as Both,
+  lifeNoteAdar: ["נקבע לאדר ב׳ בשנת עיבור", "kept in Adar II in a leap year"] as Both,
+  lifeNoteShortMonth: [
+    "החודש קצר השנה; נקבע ביום האחרון שלו",
+    "that month is shorter this year; kept on its last day",
+  ] as Both,
+  lifeAveilutWhy: [
+    "מחושב מיום הפטירה; יום טוב או קבורה מאוחרת מזיזים את התאריכים",
+    "counted from the day of passing; a Yom Tov or a later burial moves them",
+  ] as Both,
+  lifeEventWhy: [
+    "חשב יום השנה, בר או בת מצוה, או ימי אבלות",
+    "work out a yahrzeit, a bar or bat mitzvah, or the days of aveilut",
+  ] as Both,
   possibleDuplicate: ["אולי כפול של", "possible duplicate of"] as Both,
   bookLook: ["מראה לספר", "Look for this sefer"] as Both,
   bookLookPaper: ["נייר", "Paper"] as Both,
@@ -1813,6 +1846,13 @@ const WORDS = {
   homeStepRashi: ["פתחו ספר ולצדו מפרשים", "Open a sefer and its mefarshim beside it"] as Both,
   homeStepKsav: ["שלחו קטע לכתיבת לימוד", "Send a passage to your writing"] as Both,
   homeNotHere: ["הספר הזה לא על המדף", "that sefer is not on this shelf"] as Both,
+  homeParasha: ["פרשת השבוע", "This week's parasha"] as Both,
+  homeParashaNone: ["אין פרשה לשבוע הקרוב", "no parasha for the coming Shabbat"] as Both,
+  homeParashaWhy: [
+    "פתח את הפרשה בפסוק הראשון שלה",
+    "open the parasha at its first verse",
+  ] as Both,
+  homeParashaCard: ["פרשת {names} · {date}", "Parashat {names} · {date}"] as Both,
   emptyHint: [
     "Ctrl+O — פתח ספר · Ctrl+B — עיין במדף · Ctrl+F — חפש בספר · Ctrl+Shift+F — חפש בכל המדף · Ctrl+K — תקן",
     "Ctrl+O — open a sefer · Ctrl+B — browse · Ctrl+F — find in the sefer · Ctrl+Shift+F — search the shelf · Ctrl+K — correct",

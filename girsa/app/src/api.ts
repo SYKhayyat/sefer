@@ -1039,6 +1039,20 @@ export interface DateAnswer {
   weekday: string;
 }
 
+/** One lifecycle date — `girsa_app::dates::LifeLine`. */
+export interface LifeLine {
+  key: string;
+  answer: DateAnswer;
+  note: string | null;
+}
+
+/** A lifecycle question and its answers — `girsa_app::dates::LifeAnswer`. */
+export interface LifeAnswer {
+  kind: string;
+  input: DateAnswer;
+  lines: LifeLine[];
+}
+
 /** What an update check found — `girsa_app::newer::Newer`. */
 export interface Newer {
   /** What is running. */
@@ -1267,6 +1281,31 @@ export interface Limud {
   here: boolean;
 }
 
+/** One part of the coming Shabbat's reading — `girsa_app::parasha::WeeklyPart`. */
+export interface WeeklyPart {
+  /** `בראשית`, or the first of a joined pair. */
+  said: string;
+  en: string;
+  /** The Chumash: `בראשית`, and the slug the corpus names it by. */
+  sefer: string;
+  sefer_en: string;
+  sefer_slug: string;
+  chapter: number;
+  verse: number;
+  /** `girsa:genesis/1:1`, filled in by the shell when the Chumash is here. */
+  reference: string;
+  here: boolean;
+}
+
+/** The coming Shabbat and what is read on it — `girsa_app::parasha::Weekly`. */
+export interface Weekly {
+  civil: { year: number; month: number; day: number };
+  /** The Shabbat's Hebrew date, said — `כ״ז אב תשפ״ו`. */
+  hebrew: string;
+  weekday: string;
+  parts: WeeklyPart[];
+}
+
 /**
  * What day it is, and what is being learned on it — `girsa_app::luach::Luach`.
  *
@@ -1283,6 +1322,8 @@ export interface Luach {
   weekday: string;
   today: Limud[];
   tomorrow: Limud[];
+  /** The coming Shabbat's parasha, when this shelf can name one (H4). */
+  weekly: Weekly | null;
 }
 
 /** One entry in a shelf's dictionary — `girsa_corpus::dictionary::Entry`. */
@@ -1563,6 +1604,14 @@ export interface PageSaid {
   /** The permanent id of the page — what a note anchors to, and what no
    * mapping ever moves. */
   id: string | null;
+}
+
+/** What the *go to daf* box asked for and what the scan can answer (H7).
+ * `page` is exact or null; `nearest` names the closest mapped page so a miss
+ * can say so without opening a page under the wrong header. */
+export interface PageLookup {
+  page: number | null;
+  nearest: PageSaid | null;
 }
 
 /**
@@ -2256,6 +2305,27 @@ export const api = {
   /** Convert between the civil and Hebrew calendars (H3). */
   convertDate: (mode: "civil" | "hebrew", year: number, month: number, day: number) =>
     call<DateAnswer>(svc.convert_date({ mode, year, month, day })),
+  /** Yahrzeit, bar/bat mitzvah and the days of aveilut from one date (H3). */
+  lifeEvent: (
+    kind: "yahrzeit" | "bar" | "bat" | "aveilut",
+    mode: "civil" | "hebrew",
+    year: number,
+    month: number,
+    day: number,
+    today: { year: number; month: number; day: number },
+  ) =>
+    call<LifeAnswer>(
+      svc.life_event({
+        kind,
+        mode,
+        year,
+        month,
+        day,
+        todayYear: today.year,
+        todayMonth: today.month,
+        todayDay: today.day,
+      }),
+    ),
   /** The hour the daf turns over, 0–23. */
   setDayTurnsAt: (hour: number) => call<void>(svc.set_day_turns_at({ hour })),
   /** What this shelf's Aramaic–Hebrew or rashei-tevot dictionary says of one
@@ -2405,10 +2475,10 @@ export const api = {
   scanMap: (slug: string, scheme: Scheme, anchors: Anchor[], of: string | null) =>
     call<ScanOpen>(svc.scan_map({ slug, scheme, anchors, of })),
   scanForget: (slug: string) => call<ScanOpen>(svc.scan_forget({ slug })),
-  /** The *go to daf* box. `null` where the scan does not carry it — never the
-   * nearest page it does. */
+  /** The *go to daf* box. `page` is null where the scan does not carry it —
+   * never the nearest page it does — and `nearest` names that page (H7). */
   scanPageOf: (slug: string, written: string) =>
-    call<number | null>(svc.scan_page_of({ slug, written })),
+    call<PageLookup>(svc.scan_page_of({ slug, written })),
   /** Ctrl+C on a page: the mareh makom, with no quote behind it. */
   scanCopy: (slug: string, page: number) => call<Copied>(svc.scan_copy({ slug, page })),
 
@@ -3464,7 +3534,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "scan_at":
       return { page: Number(args?.page ?? 1), display: null, reference: null, id: null } as T;
     case "scan_page_of":
-      return null as T;
+      return { page: null, nearest: null } as T;
     // Corrections are the shell's: they are written into your own layer, and
     // a browser has none. Saying so beats a fix that looks like it landed.
     case "fix":
@@ -3720,6 +3790,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "luach":
       throw new Error("the luach is the shell's");
     case "convert_date":
+    case "life_event":
       throw new Error("the date converter is the shell's");
     // The dictionaries are files at the corpus root and there is no corpus out
     // here. *No file* is the honest answer and is exactly what a shelf without

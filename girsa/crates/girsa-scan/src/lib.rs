@@ -115,6 +115,13 @@ impl Scan {
         self.paging.page_of(address, self.pages)
     }
 
+    /// The mapped page nearest a place this scan does not carry — what a miss
+    /// may name, and never what it opens. See [`Paging::nearest_page`].
+    #[must_use]
+    pub fn nearest_page(&self, address: &Address) -> Option<usize> {
+        self.paging.nearest_page(address, self.pages)
+    }
+
     /// The page a ref lands on.
     ///
     /// The ref may be deeper than a page can be — `girsa:bavli/berakhot/2a:5`

@@ -64,6 +64,7 @@ import { GIRSA, type Named, sefer, speak } from "./names.ts";
 import { followOptions, followValue } from "./follow.ts";
 import {
   fill,
+  interfaceLanguage,
   ksavAs,
   reopenAfterReload,
   say,
@@ -88,7 +89,7 @@ import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
 import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
-import { HOME_LOOP, homeLearning, homeRecent } from "./home.ts";
+import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
 import { reportText } from "./report.ts";
 
@@ -593,7 +594,32 @@ function openLexiconPanel(): void {
   word.focus();
 }
 
-/** H3: convert one date between the civil and Hebrew calendars. */
+/** What a lifecycle line is called, and what a moved date says about itself. */
+function lifeLineSaid(key: string): string {
+  switch (key) {
+    case "yahrzeitNext":
+      return say("lifeYahrzeitNext");
+    case "barMitzvah":
+      return say("lifeBarMitzvah");
+    case "batMitzvah":
+      return say("lifeBatMitzvah");
+    case "shivaEnds":
+      return say("lifeShivaEnds");
+    case "shloshim":
+      return say("lifeShloshim");
+    default:
+      return key;
+  }
+}
+
+function lifeNoteSaid(note: string | null): string {
+  if (note === "adar") return ` (${say("lifeNoteAdar")})`;
+  if (note === "shortMonth") return ` (${say("lifeNoteShortMonth")})`;
+  return "";
+}
+
+/** H3: convert one date between the civil and Hebrew calendars, and work out a
+ * lifecycle date — a yahrzeit, a bar/bat mitzvah, or the days of aveilut. */
 function openDatePanel(): void {
   closeDatePanel();
   closePrintPanel();
@@ -611,6 +637,21 @@ function openDatePanel(): void {
     option.value = value;
     option.textContent = label;
     mode.append(option);
+  }
+  // H3: what the date is a date of. The same date converts either way; this
+  // picks the question asked of it.
+  const kind = choice(say("lifeEvent"), "date-kind");
+  for (const [value, label] of [
+    ["none", say("lifeEventNone")],
+    ["yahrzeit", say("lifeEventYahrzeit")],
+    ["bar", say("lifeEventBar")],
+    ["bat", say("lifeEventBat")],
+    ["aveilut", say("lifeEventAveilut")],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    kind.append(option);
   }
   const now = new Date();
   const year = field(say("dateYear"), {
@@ -642,7 +683,27 @@ function openDatePanel(): void {
           return;
         }
         const answer = await api.convertDate(mode.value as "civil" | "hebrew", y, m, d);
-        out.textContent = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
+        const said = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
+        if (kind.value === "none") {
+          out.textContent = said;
+          return;
+        }
+        const life = await api.lifeEvent(
+          kind.value as "yahrzeit" | "bar" | "bat" | "aveilut",
+          mode.value as "civil" | "hebrew",
+          y,
+          m,
+          d,
+          { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() },
+        );
+        const lines = [said];
+        for (const line of life.lines) {
+          lines.push(
+            `${lifeLineSaid(line.key)}: ${line.answer.civil.year}/${line.answer.civil.month}/${line.answer.civil.day} · ${line.answer.hebrew_said}${lifeNoteSaid(line.note)}`,
+          );
+        }
+        if (kind.value === "aveilut") lines.push(say("lifeAveilutWhy"));
+        out.textContent = lines.join("\n");
       } catch (e) {
         out.textContent = trouble(e, "date").said;
       }
@@ -650,7 +711,7 @@ function openDatePanel(): void {
   };
   const row = document.createElement("div");
   row.className = "print-panel-row";
-  row.append(mode, year, month, day);
+  row.append(mode, kind, year, month, day);
   const actions = document.createElement("div");
   actions.className = "print-panel-actions";
   actions.append(
@@ -3043,6 +3104,38 @@ function nothingOpen(): HTMLElement {
     }),
   );
 
+  // H4: the coming Shabbat's parasha, opened at its first verse. The card
+  // names the date it is for, and steps over a festival Shabbat rather than
+  // naming one that has no weekly sidra.
+  const [parashaPart, parashaBody] = section(say("homeParasha"));
+  parashaPart.classList.add("home-parasha");
+  tap(
+    todaysLuach().then((luach) => {
+      const card = parashaCard(luach?.weekly ?? null, interfaceLanguage());
+      if (!card) {
+        const none = document.createElement("p");
+        none.className = "home-none";
+        none.textContent = say("homeParashaNone");
+        parashaBody.append(none);
+        return;
+      }
+      const row = button(
+        fill("homeParashaCard", { names: card.names, date: card.date }),
+        say("homeParashaWhy"),
+        () => {
+          if (!card.first.here) {
+            announce(`${card.names} — ${say("homeNotHere")}`, true);
+            return;
+          }
+          void goToCitation(card.first.reference);
+        },
+      );
+      row.classList.add("home-card");
+      if (!card.first.here) row.classList.add("is-quiet");
+      parashaBody.append(row);
+    }),
+  );
+
   const [loopPart, loopBody] = section(say("homeLoop"));
   loopPart.classList.add("home-loop");
   const steps = document.createElement("ol");
@@ -3054,7 +3147,7 @@ function nothingOpen(): HTMLElement {
   }
   loopBody.append(steps);
 
-  home.append(lead, form, actions, recentPart, todayPart, loopPart);
+  home.append(lead, form, actions, recentPart, todayPart, parashaPart, loopPart);
   empty.append(home);
   return empty;
 }

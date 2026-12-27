@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { check } from "./harness.mjs";
-import { HOME_LOOP, homeLearning, homeRecent } from "../.tmp-test/home.mjs";
+import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "../.tmp-test/home.mjs";
 
 const card = (slug) => ({ slug, he_title: slug, en_title: slug });
 
@@ -36,4 +36,25 @@ export function run() {
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   const none = main.slice(main.indexOf("function noCorpus()"), main.indexOf("function noCorpus()") + 2600);
   check("the first-run screen teaches the loop, not only the command", none.includes("HOME_LOOP"), true);
+
+  // H4: the weekly parasha card says the sidra's names and the Shabbat it is
+  // read on, in the interface's language, and never invents a card.
+  const weekly = {
+    civil: { year: 2025, month: 4, day: 26 },
+    hebrew: "כ״ח ניסן תשפ״ה",
+    weekday: "שבת קודש",
+    parts: [
+      { said: "אחרי מות", en: "Achrei Mot", reference: "girsa:leviticus/16:1", here: true },
+      { said: "קדושים", en: "Kedoshim", reference: "girsa:leviticus/19:1", here: true },
+    ],
+  };
+  const he = parashaCard(weekly, "hebrew");
+  check("the parasha card names a joined reading in Hebrew", he.names, "אחרי מות · קדושים");
+  check("and dates it by the Hebrew date", he.date, "כ״ח ניסן תשפ״ה");
+  check("opens the first verse of the first of the pair", he.first.reference, "girsa:leviticus/16:1");
+  const en = parashaCard(weekly, "english");
+  check("the same card in English names the English names", en.names, "Achrei Mot · Kedoshim");
+  check("and dates it in the civil year", en.date, "2025/4/26");
+  check("no weekly is no card, not an invented parasha", parashaCard(null, "hebrew"), null);
+  check("a weekly with no parts is no card either", parashaCard({ ...weekly, parts: [] }, "hebrew"), null);
 }

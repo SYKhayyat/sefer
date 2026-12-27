@@ -3,7 +3,7 @@
 // The surface itself is DOM in `main.ts`; the two choices worth holding still
 // are which recent seforim to show and which daily learning rows exist.
 
-import type { Card, Limud, Luach } from "./api.ts";
+import type { Card, Limud, Luach, Weekly } from "./api.ts";
 
 /** Recent seforim, once each, newest first, capped for the home cards. */
 export function homeRecent(cards: readonly Card[], limit = 5): Card[] {
@@ -25,4 +25,22 @@ export const HOME_LOOP = ["homeStepSearch", "homeStepRashi", "homeStepKsav"] as 
 /** Today's tracks from the luach, without inventing any when it has none. */
 export function homeLearning(luach: Luach | null): Limud[] {
   return luach ? luach.today.slice(0, 3) : [];
+}
+
+/** How the weekly parasha card says its names and its date (H4). */
+export function parashaCard(
+  weekly: Weekly | null,
+  language: string,
+): { names: string; date: string; first: Weekly["parts"][number] } | null {
+  if (!weekly || weekly.parts.length === 0) return null;
+  const first = weekly.parts[0];
+  if (!first) return null;
+  const names = weekly.parts
+    .map((part) => (language === "hebrew" ? part.said : part.en))
+    .join(" · ");
+  const date =
+    language === "hebrew"
+      ? weekly.hebrew
+      : `${weekly.civil.year}/${weekly.civil.month}/${weekly.civil.day}`;
+  return { names, date, first };
 }
