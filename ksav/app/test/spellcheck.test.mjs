@@ -17,8 +17,9 @@
 // its behavior is what `spell.test.mjs` guards engine-side, and the notes
 // (`spellCoverageNote` & co.) are asserted here as *sentences*, not strings.
 
-import { check, notOk, ok, resetStorage } from "./harness.mjs";
+import { check, notOk, ok, resetStorage, fakeView } from "./harness.mjs";
 import * as spellcheck from "../.tmp-test/spellcheck.mjs";
+import * as runtime from "../.tmp-test/runtime.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
@@ -122,4 +123,66 @@ export async function run() {
     "spellcheck.ts installs no Compartment of its own — the extension assembly stays in main.ts",
     !/^const [\w$]+ = new Compartment\(/m.test(spellSrc),
   );
+
+  // 4. A wait between spell checks that fail (O7, item 11 of the plan).
+  //
+  // A failed check leaves the whole document owed one, so every pause used to
+  // ask again: a whole-document check at 17 ms while the engine was away. Two
+  // failures in a row must send no second request inside the wait; a check
+  // that answers clears it.
+  {
+    const wasView = runtime.view;
+    const wasBackend = runtime.backend;
+    const wasDocument = globalThis.document;
+    const realNow = Date.now;
+    let now = 1_000_000;
+    Date.now = () => now;
+    globalThis.document = { getElementById: () => null };
+    let calls = 0;
+    let fail = true;
+    runtime.setView(fakeView("שלום עולם", 0));
+    runtime.setBackend({
+      ...(wasBackend ?? {}),
+      spell: async () => {
+        calls++;
+        if (fail) throw new Error("engine away");
+        return { misspellings: [], lexicon_sizes: { he: 1, en: 1 } };
+      },
+    });
+    spellcheck.resetSpellFailureWait();
+    const savedWarn = console.warn;
+    console.warn = () => {};
+    try {
+      await spellcheck.runSpellCheck();
+      check("a failing check sends its request once", calls, 1);
+      await spellcheck.runSpellCheck();
+      check("a second check inside the wait sends no second request", calls, 1);
+      now += 4_999;
+      await spellcheck.runSpellCheck();
+      check("still inside the wait at 4,999 ms", calls, 1);
+      now += 2;
+      await spellcheck.runSpellCheck();
+      check("the next pause after the wait asks again", calls, 2);
+      await spellcheck.runSpellCheck();
+      check("the wait doubles after a second failure", calls, 2);
+      now += 20_000;
+      fail = false;
+      await spellcheck.runSpellCheck();
+      check("a check that answers is sent", calls, 3);
+      await spellcheck.runSpellCheck();
+      check("and clears the wait for the next pause", calls, 4);
+      check("the delays double and are capped", [
+        spellcheck.spellRetryDelay(1), spellcheck.spellRetryDelay(2),
+        spellcheck.spellRetryDelay(5), spellcheck.spellRetryDelay(20),
+      ], [5_000, 10_000, 60_000, 60_000]);
+    } finally {
+      console.warn = savedWarn;
+      Date.now = realNow;
+      globalThis.document = wasDocument;
+      runtime.setBackend(wasBackend);
+      runtime.setView(wasView);
+      spellcheck.resetSpellFailureWait();
+      resetStorage();
+    }
+  }
 }
