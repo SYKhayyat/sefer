@@ -562,12 +562,23 @@ fn squared_up(line: Vec<Mark>) -> Vec<Mark> {
 
 /// Whether a glyph belongs to a line already started: its ink overlaps that
 /// line's vertically by more than [`ONE_LINE`] of the shorter of the two.
+///
+/// The line's extent is the union of all its glyphs, not just the first one
+/// that happened to open it. Comparing only with the first glyph split a line
+/// whose tops drifted slightly — a sloped scan, or glyphs of different heights
+/// set on one baseline — into a second line as soon as a glyph no longer
+/// overlapped the first, which then reordered the words in the second line.
 fn shares_a_line(line: &[Mark], glyph: &Mark) -> bool {
     let Some(first) = line.first() else {
         return false;
     };
-    let overlap = (first.at.bottom.min(glyph.at.bottom) - first.at.top.max(glyph.at.top)).max(0.0);
-    let shorter = first.at.height().min(glyph.at.height());
+    let top = line.iter().map(|g| g.at.top).fold(first.at.top, f32::min);
+    let bottom = line
+        .iter()
+        .map(|g| g.at.bottom)
+        .fold(first.at.bottom, f32::max);
+    let overlap = (bottom.min(glyph.at.bottom) - top.max(glyph.at.top)).max(0.0);
+    let shorter = (bottom - top).min(glyph.at.height());
     shorter > f32::EPSILON && overlap / shorter > ONE_LINE
 }
 
@@ -670,6 +681,29 @@ mod tests {
         assert_eq!(
             words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
             ["876", "עד"]
+        );
+    }
+
+    #[test]
+    fn a_line_whose_glyphs_drift_vertically_is_still_one_line() {
+        // A slightly sloped line: each glyph overlaps its neighbour, but the
+        // last overlaps none of the first. Comparing only with the glyph that
+        // opened the line sent the last letter to a separate line, and sorting
+        // lines by top then put the word back to front and apart.
+        let mut glyphs = vec![
+            glyph("ג", 0.500, 0.008),
+            glyph("ב", 0.509, 0.008),
+            glyph("א", 0.518, 0.008),
+        ];
+        // Top of each by its left-to-right position (rightmost first is `ג`).
+        glyphs[0].at = Area::new(0.500, 0.100, 0.508, 0.120);
+        glyphs[1].at = Area::new(0.509, 0.112, 0.517, 0.132);
+        glyphs[2].at = Area::new(0.518, 0.124, 0.526, 0.144);
+        let words = group(&glyphs).words;
+        assert_eq!(
+            words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            ["אבג"],
+            "one sloped line was cut into two: {words:?}"
         );
     }
 
