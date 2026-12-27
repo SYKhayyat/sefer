@@ -502,6 +502,19 @@ function zipEntries(fd, size) {
       throw new Error(`central directory entry ${n + 1} is not all there`);
     }
     const name = directory.toString("utf8", nameStart, extraStart);
+    // Checked before an extractor is ever handed the archive: a name with a
+    // `..`, an absolute path or a drive is refused here, so an archive that
+    // describes a write outside the tree is never unpacked at all (the check
+    // in verifyUnpacked is a second look, after the fact).
+    const trimmedName = name.endsWith("/") ? name.slice(0, -1) : name;
+    const parts = trimmedName.replace(/\\/g, "/").split("/");
+    if (
+      trimmedName.length === 0 ||
+      parts.some((part) => part === ".." || part === "." || part === "") ||
+      /^[A-Za-z]:/.test(trimmedName)
+    ) {
+      throw new Error(`${name}: a path that leaves the tree is not unpacked to`);
+    }
     // The zip64 extended information field names only the values whose
     // central-directory slot is the sentinel, in this fixed order:
     // uncompressed size, compressed size, local-header offset, disk number.
