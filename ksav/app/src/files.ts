@@ -424,6 +424,50 @@ export async function saveExportAs(file: ExportFile): Promise<SaveOutcome> {
   return "downloaded";
 }
 
+/** Where a multi-format export writes, and how. */
+export type ExportDestination = { kind: "tauri"; path: string } | { kind: "downloads" };
+
+/** One file the multi-export panel produced. */
+export interface ExportFileBytes {
+  name: string;
+  bytes: Uint8Array;
+  mime: string;
+}
+
+/**
+ * Ask for the one folder a multi-format export writes into, where the platform
+ * has a folder dialog. `null` means the writer cancelled. A browser has no
+ * folder dialog: each file goes to Downloads, one after the other.
+ */
+export async function chooseExportDestination(): Promise<ExportDestination | null> {
+  if (isTauri()) {
+    const path = await tauriInvoke<string | null>("ksav_pick_export_folder");
+    return path ? { kind: "tauri", path } : null;
+  }
+  return { kind: "downloads" };
+}
+
+/** Write one prepared export file to the chosen destination. */
+export async function writeExportFile(
+  dest: ExportDestination,
+  file: ExportFileBytes,
+): Promise<string> {
+  if (dest.kind === "tauri") {
+    return await tauriInvoke<string>("ksav_write_export_in_folder", {
+      folder: dest.path,
+      name: file.name,
+      base64: toBase64(file.bytes),
+    });
+  }
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([file.bytes as unknown as BlobPart], { type: file.mime }));
+  a.href = url;
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+  return file.name;
+}
+
 /**
  * Bytes to base64, in chunks.
  *

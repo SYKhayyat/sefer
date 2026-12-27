@@ -385,6 +385,7 @@ export const ACTION_PLACE: Readonly<Record<string, Place>> = {
   revealPlaces: { menu: "view", group: "zoom" },
   ribbonCustomize: { menu: "view", group: "ribbon" },
   ribbonCollapse: { menu: "view", group: "ribbon" },
+  writerView: { menu: "view", group: "ribbon" },
   toggleTheme: { menu: "view", group: "interface" },
   toggleLang: { menu: "view", group: "interface" },
   nikud: { menu: "view", group: "interface" },
@@ -472,7 +473,7 @@ export const FACE: Readonly<Record<string, readonly string[]>> = {
   folding: ["foldAll", "unfoldAll"],
   zoom: ["zoomIn", "zoomOut"],
   commandsGroup: ["palette", "macroRecord"],
-  ribbon: ["ribbonCustomize", "ribbonCollapse"],
+  ribbon: ["ribbonCustomize", "ribbonCollapse", "writerView"],
   // Table (contextual)
   rowscols: ["table.rowAbove", "table.rowBelow", "table.colBefore", "table.colAfter", "table.rowDelete", "table.colDelete"],
   cells: ["מיזוג", "table.splitCell", "כותרת_תא"],
