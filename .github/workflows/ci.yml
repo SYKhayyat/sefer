@@ -1097,9 +1097,19 @@ jobs:
         with:
           workspaces: "./girsa -> target"
 
-      - run: cargo build --all-targets
+      # cargo-nextest starts a process per test and runs the test binaries
+      # beside one another: 88s against 204s for `cargo test` on the girsa-app
+      # crate on a desk (docs/crew/CYCLE.md). Pinned to the exact version and
+      # installed the way wasm-pack is above. There is no `cargo build
+      # --all-targets` step before it: nextest builds every test target it runs
+      # and clippy --all-targets below checks the rest.
+      - name: Install nextest
+        run: cargo install cargo-nextest --version 0.9.154 --locked
+      - run: cargo nextest run
         working-directory: girsa
-      - run: cargo test
+      # Nextest does not run doctests; they stay on cargo test.
+      - name: Doc tests
+        run: cargo test --doc
         working-directory: girsa
       - run: cargo clippy --all-targets --all-features -- -D warnings
         working-directory: girsa
@@ -1193,8 +1203,8 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./girsa -> target"
-      - run: cargo check --all-targets
-        working-directory: girsa/app/src-tauri
+      # No `cargo check` before clippy: clippy compiles every target it lints,
+      # so the check was a second full pass over the same crate.
       - run: cargo clippy --all-targets --all-features -- -D warnings
         working-directory: girsa/app/src-tauri
       - run: cargo fmt -- --check
@@ -1263,7 +1273,12 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./girsa -> target"
-      - run: cargo test
+      - name: Install nextest
+        run: cargo install cargo-nextest --version 0.9.154 --locked
+      - run: cargo nextest run
+        working-directory: girsa
+      - name: Doc tests
+        run: cargo test --doc
         working-directory: girsa
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
@@ -1411,8 +1426,11 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./sefer-crates -> target"
-      - run: cargo build --all-targets
-        working-directory: sefer-crates
+      # Still `cargo test`, not nextest: girsa-post's desk tests share one
+      # in-process lock (`alone`) and a scratch directory, and under nextest's
+      # process-per-test they ran beside each other and
+      # `a_desk_answers_its_sibling_and_says_who_it_is` failed. The crate is
+      # small enough that nextest was no faster on it anyway.
       - run: cargo test
         working-directory: sefer-crates
       - run: cargo clippy --all-targets --all-features -- -D warnings
@@ -1425,9 +1443,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ksav == 'true' || needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
-    # Three workspaces built from cold, twice each (build, then test). Debug info
-    # is what filled the runner's disk (the linker died with a bus error) and
-    # nothing here reads it.
+    # Three workspaces built from cold. Debug info is what filled the runner's
+    # disk (the linker died with a bus error) and nothing here reads it.
     timeout-minutes: 90
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"

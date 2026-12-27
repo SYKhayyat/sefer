@@ -170,3 +170,55 @@ modes and test files — are asserted exactly. The two line counts
 (`shell-lines`, `styles-lines`) are allowed to drift by up to 2% before the test
 complains, because unrelated merged work moves them; the script still writes
 the exact count.
+
+## The Rust test steps run under cargo-nextest
+
+`cargo test` runs one test binary after another. `cargo nextest run` (pinned to
+**0.9.154**, the version the local machine was measured with) starts a process
+per test and runs the binaries beside each other, so a workspace whose time is
+spread over many test binaries spends less of it waiting.
+
+Measured on a Windows 11 desk with the pinned 1.97.1 toolchain, warm `target/`,
+`CARGO_INCREMENTAL=0`, debug info off, `-j 6`; wall clock of the run itself,
+the build already done:
+
+| crate | `cargo test` | `cargo nextest run` |
+|---|---|---|
+| `girsa-app` (846 tests) | 204 s | 88 s |
+| `girsa-search` (368 tests) | 14.8 s | 17.0 s |
+| `girsa-corpus` (392 tests) | 8.2 s | 8.3 s |
+
+So it is adopted where it is clearly faster, and nowhere else:
+
+- `girsa` — the local gate (`girsa/tools/verify.mjs`) and the quick loop
+  (`girsa/tools/quick.mjs`) run `cargo nextest run`, and so do the `girsa rust`
+  and `girsa on macOS` CI jobs, which install the exact version with
+  `cargo install cargo-nextest --version 0.9.154 --locked`. Both scripts fall
+  back to `cargo test` when nextest is not installed.
+- **Doctests are kept.** Nextest never runs them, so every place that calls it
+  follows it with `cargo test --doc` (as its own step in the gate and in CI, as
+  its own line in `quick.mjs`). A doctest that went red still goes red.
+- `sefer-crates` stays on `cargo test`. `girsa-post`'s desk tests serialise on
+  an in-process lock (`alone`) and a shared scratch directory; under nextest
+  each test is its own process, `a_desk_answers_its_sibling_and_says_who_it_is`
+  failed, and the crate is small enough that nextest was no faster anyway.
+- `ksav`'s engine gate stays on `cargo test`: it was not measured here (the
+  Typst workspace was not built on this desk), so nothing was adopted on a
+  guess.
+
+To get nextest on a desk:
+
+```
+cargo install cargo-nextest --version 0.9.154 --locked
+```
+
+## No step builds the same thing twice
+
+- The `cargo build --all-targets` before `cargo test`/`cargo nextest run` is
+  gone from the `girsa rust` and `sefer-crates` CI jobs, and the `cargo build
+  --all-targets` that ran before each dependent's tests in
+  `sefer-crates/tools/check-dependents.sh` is gone: the test run compiles every
+  target it needs.
+- No `cargo check --all-targets` before `cargo clippy --all-targets` in the
+  `girsa shell` job: clippy compiles every target it lints, so the check was a
+  second full pass over the same crate.
