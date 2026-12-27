@@ -171,7 +171,14 @@ const codeLines = (body) =>
 // 77 → 79: the opt-in motion that skips markup (#27), `motion.ts` and
 // `sourcemotion.ts`. A caret key cannot wait on the engine, so it reads the scan
 // the editor already holds.
-const READERS = 79;
+// 79 → 81: the virtualized multi-note view (decisions/2026-11-23 §4).
+// `notelist.ts` is the view model that turns the engine's note index into rows
+// and carries a row's edits through the single-range rule; `noteslistview.ts`
+// draws it and, like every renderer, needs the one allowed flattening
+// (`docTextOf`) and the view's own narrowing helpers (`narrowedTo`,
+// `currentNote`, `alignPads`) to keep the rows aligned with the box. Neither
+// answers a document question the engine already answers.
+const READERS = 81;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;
