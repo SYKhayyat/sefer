@@ -1833,7 +1833,16 @@ async function whenFocused(pane: PaneId): Promise<void> {
   // beside it, and left it dim when they clicked back into it.
   for (const [id, scan] of scans) scan.setFocused(id === pane);
   const focused = open.panes.find((p) => p.id === pane);
-  if (focused) apparatus.follow(focused.slug, views.get(pane)?.here() ?? null);
+  if (focused) {
+    const view = views.get(pane);
+    const at = view?.here() ?? null;
+    apparatus.follow(focused.slug, at);
+    // Clicking into another column changed which sefer and line the reader is
+    // in; a links panel and a contents panel open beside the reading follow it
+    // now rather than waiting for that column to scroll.
+    void linksview.follow(at);
+    if (view) tocview.follow(focused.slug, view.lineIndex());
+  }
   await api.focus(pane);
 }
 

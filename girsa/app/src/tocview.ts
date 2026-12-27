@@ -315,6 +315,24 @@ export class TocView {
     await this.show(slug, line);
   }
 
+  /**
+   * The focused pane changed to another sefer or another place in this one.
+   *
+   * `moved` deliberately ignores a slug that is not the table in hand, so a
+   * scroll report from an unfocused pane cannot change the contents. Switching
+   * the focused pane is the other question: a contents panel titled with the
+   * sefer in front of the reader must show *that* sefer, not the one the reader
+   * was in when it was opened.
+   */
+  follow(slug: string | null, line: number): void {
+    if (!this.isOpen || !slug) return;
+    if (slug !== this.slug) {
+      void this.show(slug, line);
+      return;
+    }
+    this.moved(slug, line);
+  }
+
   async show(slug: string | null, line: number): Promise<void> {
     if (!slug) return;
     // A different sefer means a different table. The same one means the reader

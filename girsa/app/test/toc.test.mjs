@@ -241,6 +241,24 @@ export function run() {
   const sortedBody = sortedAt >= 0 ? source.slice(sortedAt, source.indexOf("private render(", sortedAt)) : "";
   ok("the shown count is set through sayNote with ltr", /this\.sayNote\([\s\S]*?true,\s*\)/.test(sortedBody));
   ok("the note helper sets and clears dir per text", /this\.note\.removeAttribute\("dir"\);\s*if \(ltr\) this\.note\.setAttribute\("dir", "ltr"\);/.test(source));
+
+  // --- clicking into another column brings the open contents with it --------
+  //
+  // `moved` deliberately ignores a report from another sefer, so switching the
+  // focused pane left the contents panel showing the sefer it was opened on.
+  // Focus is the window's news, and a different sefer's contents are read.
+  const followAt = source.indexOf("  follow(slug: string | null, line: number): void {");
+  const followBody = followAt >= 0 ? source.slice(followAt, source.indexOf("  async show(", followAt)) : "";
+  ok("the contents panel has a focus-follow entry point", followBody.length > 0);
+  ok(
+    "a different focused sefer brings its own contents",
+    /if \(slug !== this\.slug\) \{\s*void this\.show\(slug, line\);\s*return;\s*\}/.test(followBody),
+  );
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const focusAt = main.indexOf("async function whenFocused(");
+  const focusBody = focusAt >= 0 ? main.slice(focusAt, main.indexOf("function redrawTabs", focusAt)) : "";
+  ok("focusing another pane lets the links panel follow its line", focusBody.includes("linksview.follow(at)"));
+  ok("and the contents panel follow its sefer and line", focusBody.includes("tocview.follow(focused.slug, view.lineIndex())"));
   ok("a changed sefer clears the previous entries and its daf grid", clears);
   check(
     "and it clears them before the contents are asked for",
