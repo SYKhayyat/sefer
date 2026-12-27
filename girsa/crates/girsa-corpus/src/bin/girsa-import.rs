@@ -565,7 +565,14 @@ fn write_index(
     // Both of these go beside-and-renames. They are the corpus's work index
     // and its Otzaria lexicon — what tells the shelf what is on it — and a
     // truncating write would leave a torn index that reads as a short shelf.
-    beside::write(&root.join("works/index.jsonl"), body)?;
+    //
+    // Issue #97: the index is the shelf's whole catalogue, outside any single
+    // work's lock, so two importers that finish at the same moment race to
+    // replace it. Held across the index and both lexicons, so a writer that
+    // is already replacing the catalogue finishes before the next one starts.
+    let index_path = root.join("works/index.jsonl");
+    let _held = beside::hold(&index_path);
+    beside::write(&index_path, body)?;
 
     // Sefaria's half: every spelling of every work with a schema. `skipped` is
     // loud for the same reason the catalogue's is — a schema that would not
@@ -922,6 +929,50 @@ mod tests {
         let second = std::fs::read_to_string(&index).unwrap();
         assert!(!second.contains("Tanakh"), "{second}");
         assert_ne!(first, second);
+    }
+
+    /// Issue #97: the catalogue is written under a lock of its own, so two
+    /// importers that finish together do not interleave their writes.
+    #[test]
+    fn writing_the_work_index_waits_for_the_catalogue_lock() {
+        let dir = scratch("index-lock");
+        let sefaria = dir.join("sefaria");
+        std::fs::create_dir_all(sefaria.join("schemas")).unwrap();
+        std::fs::create_dir_all(sefaria.join("json/Tanakh/Hebrew")).unwrap();
+        std::fs::write(
+            sefaria.join("schemas/Tanakh.json"),
+            r#"{"title": "Tanakh", "heTitle": "תנ\"ך", "categories": ["Tanakh"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            sefaria.join("json/Tanakh/Hebrew/merged.json"),
+            "{\"text\":[]}",
+        )
+        .unwrap();
+        let (catalogue, _) = Catalogue::build(&sefaria, &[]).unwrap();
+
+        let corpus = dir.join("corpus");
+        let index = corpus.join("works/index.jsonl");
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        let lock = beside::lock_path(&index);
+        std::fs::write(&lock, "").expect("another writer holds the catalogue lock");
+        let released = lock.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = std::fs::remove_file(&released);
+        });
+        let started = std::time::Instant::now();
+        write_index(&corpus, &sefaria, catalogue.works(), &catalogue).unwrap();
+        let waited = started.elapsed();
+        releaser.join().expect("the releaser finishes");
+        assert!(
+            waited >= std::time::Duration::from_millis(100),
+            "the catalogue write did not wait for the lock: {waited:?}"
+        );
+        assert!(
+            !lock.exists(),
+            "the lock is released when the write finishes"
+        );
     }
 
     /// The index is in catalogue order however the threads finished.
