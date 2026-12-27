@@ -2224,7 +2224,7 @@ fn the_update_check_asks_the_release_endpoint_and_reports_what_it_found() {
     assert!(found.newer);
     assert_eq!(
         found.at.as_deref(),
-        Some("https://github.com/SYKhayyat/girsa/releases/tag/v9.9.9")
+        Some("https://github.com/SYKhayyat/sefer/releases/tag/girsa-v9.9.9")
     );
 
     {

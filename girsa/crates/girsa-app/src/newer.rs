@@ -33,7 +33,14 @@ use std::time::Duration;
 /// The repository this is built from, by name and not by a setting: an updater
 /// pointed at an address a reader can change is an updater that can be pointed
 /// somewhere else, which is a way of getting a person to install something.
-const RELEASES: &str = "https://api.github.com/repos/SYKhayyat/girsa/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/SYKhayyat/sefer/releases?per_page=100";
+
+/// The tag prefix that marks a release as Girsa's own.
+///
+/// Ksav and Girsa share this repository and therefore its releases. Both
+/// applications read the same release list, and this prefix is what keeps one
+/// application from reading the other's release as its own.
+pub const TAG_PREFIX: &str = "girsa-v";
 
 /// How long to wait before deciding the network is not there.
 ///
@@ -84,7 +91,7 @@ pub fn check(running: &str) -> Result<Newer, CheckError> {
         .body_mut()
         .read_to_string()
         .map_err(|e| CheckError::Unreachable(e.to_string()))?;
-    release_from(&body, running)
+    releases_from(&body, running)
 }
 
 /// Read a release answer, as GitHub's release endpoint writes one.
@@ -100,20 +107,67 @@ pub fn check(running: &str) -> Result<Newer, CheckError> {
 /// about, and a release without its page still names the version.
 pub fn release_from(body: &str, running: &str) -> Result<Newer, CheckError> {
     let json: serde_json::Value = serde_json::from_str(body).map_err(|_| CheckError::Unreadable)?;
-    let tag = json
+    let release = json.as_object().ok_or(CheckError::Unreadable)?;
+    let tag = release
         .get("tag_name")
         .and_then(|v| v.as_str())
         .ok_or(CheckError::Unreadable)?;
-    let at = json
+    let at = release
+        .get("html_url")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let shown = display_tag(tag);
+    Ok(Newer {
+        running: running.to_string(),
+        newer: is_newer(tag, running),
+        latest: Some(shown.to_string()),
+        at,
+    })
+}
+
+/// Read the release list GitHub's releases endpoint writes and take Girsa's
+/// first release from it.
+///
+/// Ksav and Girsa share this repository and its releases, so the first release
+/// in the list can belong to the other application. Only a tag carrying
+/// [`TAG_PREFIX`] is Girsa's; the rest are skipped.
+///
+/// # Errors
+///
+/// If the body is not a JSON list, or no release in it carries Girsa's prefix.
+pub fn releases_from(body: &str, running: &str) -> Result<Newer, CheckError> {
+    let json: serde_json::Value = serde_json::from_str(body).map_err(|_| CheckError::Unreadable)?;
+    let releases = json.as_array().ok_or(CheckError::Unreadable)?;
+    let ours = releases
+        .iter()
+        .find(|r| {
+            r.get("tag_name")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| t.starts_with(TAG_PREFIX))
+        })
+        .ok_or(CheckError::Unreadable)?;
+    let tag = ours
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .ok_or(CheckError::Unreadable)?;
+    let at = ours
         .get("html_url")
         .and_then(|v| v.as_str())
         .map(str::to_string);
     Ok(Newer {
         running: running.to_string(),
         newer: is_newer(tag, running),
-        latest: Some(tag.to_string()),
+        latest: Some(display_tag(tag).to_string()),
         at,
     })
+}
+
+/// The tag with Girsa's release prefix taken off, for showing to a reader.
+///
+/// The `v` stays: `girsa-v0.2.0` reads as `v0.2.0`, the same spelling the
+/// release page and the old `v*` tags used.
+fn display_tag(tag: &str) -> &str {
+    tag.strip_prefix("girsa-").unwrap_or(tag)
 }
 
 /// Whether `tag` names a later version than `running`.
@@ -139,7 +193,11 @@ pub fn is_newer(tag: &str, running: &str) -> bool {
 
 /// `v0.1.1` → `[0, 1, 1]`, and `None` for anything that is not three numbers.
 fn numbers(version: &str) -> Option<[u32; 3]> {
-    let bare = version.trim().trim_start_matches(['v', 'V']);
+    let without_prefix = version
+        .trim()
+        .strip_prefix(TAG_PREFIX)
+        .unwrap_or(version.trim());
+    let bare = without_prefix.trim_start_matches(['v', 'V']);
     let mut parts = bare.split('.');
     let mut out = [0u32; 3];
     for slot in &mut out {
@@ -173,7 +231,7 @@ fn numbers(version: &str) -> Option<[u32; 3]> {
 pub fn open_releases() -> Result<(), std::io::Error> {
     /// Where a person goes to get one, which is not the API address the check
     /// reads.
-    const PAGE: &str = "https://github.com/SYKhayyat/girsa/releases/latest";
+    const PAGE: &str = "https://github.com/SYKhayyat/sefer/releases";
     let mut how = if cfg!(target_os = "windows") {
         // `start` is a shell builtin, not a program, and its first argument is
         // the window title — hence the empty string, which is the standard
@@ -215,6 +273,33 @@ mod tests {
     fn a_tag_is_written_with_a_v_and_a_version_is_not() {
         assert!(is_newer("v0.2.0", "0.1.1"));
         assert!(!is_newer("v0.1.1", "0.1.1"));
+    }
+
+    #[test]
+    fn a_release_tag_carries_girsas_prefix() {
+        assert!(is_newer("girsa-v0.2.0", "0.1.1"));
+        assert!(!is_newer("girsa-v0.1.1", "0.1.1"));
+    }
+
+    #[test]
+    fn the_release_list_skips_the_other_applications_releases() {
+        let body = r#"[
+            {"tag_name":"ksav-v9.9.9","html_url":"https://example.invalid/ksav"},
+            {"tag_name":"girsa-v0.2.0","html_url":"https://example.invalid/girsa"}
+        ]"#;
+        let found = releases_from(body, "0.1.1").expect("the list reads");
+        assert_eq!(found.latest.as_deref(), Some("v0.2.0"));
+        assert_eq!(found.at.as_deref(), Some("https://example.invalid/girsa"));
+        assert!(found.newer);
+
+        assert!(matches!(
+            releases_from(r#"[{"tag_name":"ksav-v0.2.0"}]"#, "0.1.1"),
+            Err(CheckError::Unreadable)
+        ));
+        assert!(matches!(
+            releases_from(r#"{"tag_name":"girsa-v0.2.0"}"#, "0.1.1"),
+            Err(CheckError::Unreadable)
+        ));
     }
 
     #[test]
