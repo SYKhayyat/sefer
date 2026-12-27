@@ -25,6 +25,16 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+/// How long a lock may be held before another process assumes its holder died.
+const STALE_AFTER: Duration = Duration::from_secs(30);
+
+/// How long to keep trying before giving up and doing the write anyway.
+const WAIT_FOR: Duration = Duration::from_secs(5);
+
+/// One try's pause. Short, because the thing being waited for is milliseconds.
+const BETWEEN: Duration = Duration::from_millis(10);
 
 /// Where the half-written file lives while it is being written.
 ///
@@ -73,6 +83,77 @@ pub fn write(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Where the lock for a path lives: beside it, named after it.
+///
+/// The personal layer keeps its locks the same way; this crate is the leaf and
+/// cannot depend on that one, so the same small advisory lock lives here too.
+#[must_use]
+pub fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+/// A held lock. Releases when it drops, however the scope ends.
+#[derive(Debug)]
+pub struct Held {
+    path: PathBuf,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Best effort and deliberately silent. A lock file that outlives its
+        // holder is broken by the next writer after `STALE_AFTER`.
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Take the advisory lock on `path`, waiting for whoever has it.
+///
+/// Returns `None` if the wait ran out, which is the caller's cue to go ahead
+/// anyway — the caller is holding the reader's data and a racy write beats no
+/// write at all.
+#[must_use]
+pub fn hold(path: &Path) -> Option<Held> {
+    let lock = lock_path(path);
+    let until = SystemTime::now() + WAIT_FOR;
+    loop {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(_) => return Some(Held { path: lock }),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if is_stale(&lock) {
+                    // The holder is gone. Removing it does not take the lock —
+                    // the next turn of the loop does that.
+                    let _ = std::fs::remove_file(&lock);
+                    continue;
+                }
+                if SystemTime::now() >= until {
+                    return None;
+                }
+                std::thread::sleep(BETWEEN);
+            }
+            // The directory is not there, or the shelf is read-only. Neither
+            // is a thing waiting fixes, and the caller's own write is about to
+            // report it properly.
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Whether a lock file is old enough that its holder is presumed dead.
+fn is_stale(lock: &Path) -> bool {
+    let Ok(when) = std::fs::metadata(lock).and_then(|m| m.modified()) else {
+        return true;
+    };
+    SystemTime::now()
+        .duration_since(when)
+        .is_ok_and(|since| since > STALE_AFTER)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -110,5 +191,30 @@ mod tests {
             std::fs::read_to_string(&path).expect("reads"),
             "{\"id\":\"a\"}\n"
         );
+    }
+
+    #[test]
+    fn a_held_lock_makes_the_next_writer_wait_and_is_released_on_drop() {
+        let path = scratch("locked.jsonl");
+        let lock = lock_path(&path);
+        let _ = std::fs::remove_file(&lock);
+        let held = hold(&path).expect("takes the lock");
+        assert!(lock.exists(), "the lock file is there while it is held");
+        let released = lock.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = std::fs::remove_file(&released);
+        });
+        let started = SystemTime::now();
+        let second = hold(&path).expect("waits for the lock and then takes it");
+        let waited = started.elapsed().expect("a duration");
+        releaser.join().expect("the releaser finishes");
+        assert!(
+            waited >= Duration::from_millis(100),
+            "the second writer did not wait for the lock: {waited:?}"
+        );
+        drop(second);
+        drop(held);
+        assert!(!lock.exists(), "the lock is released on drop");
     }
 }
