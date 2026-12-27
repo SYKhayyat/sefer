@@ -89,4 +89,34 @@ export async function run() {
   ok("and says which page of how many is on screen", /found\.pages/.test(src));
   ok("the next-page button advances the page it asks for", /this\.page \+= 1;/.test(src));
   ok("only the page's own hits are drawn", /for \(const hit of found\.hits\) drawHit\(hit, false\);/.test(src));
+
+  // --- F3: the empty-state hint names the operators the engine reads --------
+  //
+  // The hint promised the site's grammar — "/" alternatives, "-" exclude, "*"
+  // suffix, "?" one letter — none of which `Chips::read` handles: a reader who
+  // typed them searched for the punctuation. What is drawn is the set the
+  // engine actually flips chips for.
+  const saySrc = await readFile(path.join(dirOf(import.meta.url), "..", "src", "say.ts"), "utf8");
+  const hintAt = saySrc.indexOf("searchOperators: [");
+  const hintBlock = hintAt >= 0 ? saySrc.slice(hintAt, saySrc.indexOf("] as Both", hintAt)) : "";
+  ok("the empty state has an operator hint", hintBlock.length > 0);
+  const chipsSrc = await readFile(
+    path.join(dirOf(import.meta.url), "..", "..", "crates", "girsa-search", "src", "chips.rs"),
+    "utf8",
+  );
+  const readAt = chipsSrc.indexOf("pub fn read(&self, typed: &str)");
+  const readEnd = readAt >= 0 ? chipsSrc.indexOf("\n    }\n}", readAt) : -1;
+  const readBody = readEnd > readAt ? chipsSrc.slice(readAt, readEnd) : "";
+  ok("the engine's sigil reader is where this test looks", readBody.includes("strip_prefix"));
+  for (const [sigil, read] of [
+    ['"', "wrapped(&text, '\"')"],
+    ["*", "starts_with('*')"],
+    ["~", "strip_prefix('~')"],
+    ["/", "wrapped(&text, '/')"],
+    ["@", "strip_prefix('@')"],
+    ["=", "strip_prefix('=')"],
+  ]) {
+    ok(`the engine reads the ${sigil} sigil`, readBody.includes(read));
+    ok(`the hint names the ${sigil} sigil the engine reads`, hintBlock.includes(sigil));
+  }
 }
