@@ -181,8 +181,34 @@ fn sources(quoted: &[String]) -> String {
     if quoted.is_empty() {
         String::new()
     } else {
-        format!(", מצטט: \"{}\"", in_a_string(&quoted.join(" ")))
+        // #82: the sources are separated by spaces, so a ref that itself holds
+        // a space escapes it (`\ `). Ref separators are never escaped, which
+        // is what lets the reader tell `girsa:foo bar/1:1` from two refs.
+        let refs: Vec<String> = quoted.iter().map(|r| in_a_ref(r)).collect();
+        format!(", מצטט: \"{}\"", refs.join(" "))
     }
+}
+
+/// Escaping for one ref inside the space-separated `מצטט:` list: like
+/// [`in_a_string`], and also escapes whitespace so the list separator stays
+/// unambiguous on read-back (#82).
+fn in_a_ref(r: &str) -> String {
+    let mut out = String::with_capacity(r.len() + 4);
+    for c in r.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_whitespace() => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// The named argument that carries the range, or nothing.
@@ -543,16 +569,47 @@ fn words_in(args: &str) -> Option<String> {
 }
 
 /// `מצטט: "…"` read back off the markup: the sources the unit cites.
+///
+/// #82: the list is split on unescaped whitespace over the raw string, so a
+/// ref with a space in it (`girsa:foo bar/1:1`, written `girsa:foo\ bar/1:1`)
+/// survives the round trip. Documents written before the escaping still split
+/// at every space, exactly as they did.
 fn quoted_in(args: &str) -> Vec<String> {
-    arg_string(args, "מצטט:")
-        .map(|value| {
-            value
-                .split_whitespace()
-                .filter(|reference| reference.starts_with("girsa:"))
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    let Some((start, end, _)) = value_of(args, "מצטט:") else {
+        return Vec::new();
+    };
+    let raw = &args[start..end];
+    let mut out: Vec<String> = Vec::new();
+    let mut token: String = Default::default();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(escaped) = chars.next() {
+                    token.push(match escaped {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        other => other,
+                    });
+                } else {
+                    token.push('\\');
+                }
+            }
+            c if c.is_whitespace() => {
+                if token.starts_with("girsa:") {
+                    out.push(std::mem::take(&mut token));
+                } else {
+                    token.clear();
+                }
+            }
+            c => token.push(c),
+        }
+    }
+    if token.starts_with("girsa:") {
+        out.push(token);
+    }
+    out
 }
 
 /// The string value of `key:` in a call's arguments, with Typst string escapes
@@ -1487,5 +1544,51 @@ mod retargeting {
         // A packet that cites nothing writes exactly what it wrote before.
         let plain = to_ksav(&plain, CitationPlacement::Mekor);
         assert!(!plain.contains("מצטט:"), "{plain}");
+    }
+
+    #[test]
+    fn a_quoted_ref_containing_a_space_survives_read_back() {
+        // #82: sources were joined with a space and split on whitespace, so a
+        // ref with a space in it came back as two non-refs and vanished.
+        let r: girsa_source::Ref = "girsa:shulchan-arukh/orach-chayim/1:1"
+            .parse()
+            .expect("the ref parses");
+        let mut packet = SourcePacket::new(&r, "שו\"ע או\"ח סימן א' סעיף א'", "יתגבר כארי");
+        packet.quoted = vec![
+            "girsa:foo bar/1:1".to_string(),
+            "girsa:bavli/berakhot/2a:1".to_string(),
+            "girsa:baz qux/2:3".to_string(),
+        ];
+        let document = to_ksav(&packet, CitationPlacement::Mekor);
+        let read = cited_in(&document);
+        assert_eq!(read.len(), 1, "{document}");
+        assert_eq!(read[0].quoted, packet.quoted, "{document}");
+    }
+
+    #[test]
+    fn the_old_space_separated_quoted_list_still_reads() {
+        // Documents written before #82 carry no escapes and must keep reading
+        // as the list of refs they always were.
+        let document = mekor_with_sources(
+            "סימן א",
+            Some("girsa:shulchan-arukh/orach-chayim/1:1"),
+            None,
+            None,
+            &[
+                "girsa:bavli/berakhot/2a:1".to_string(),
+                "girsa:shulchan-arukh/orach-chayim/1:3".to_string(),
+            ],
+        );
+        // The same bytes the old writer produced: no backslashes in the list.
+        let old = document.replace("\\ ", " ");
+        let read = cited_in(&old);
+        assert_eq!(read.len(), 1, "{old}");
+        assert_eq!(
+            read[0].quoted,
+            [
+                "girsa:bavli/berakhot/2a:1".to_string(),
+                "girsa:shulchan-arukh/orach-chayim/1:3".to_string()
+            ]
+        );
     }
 }
