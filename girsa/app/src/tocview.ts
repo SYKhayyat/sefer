@@ -315,6 +315,24 @@ export class TocView {
     await this.show(slug, line);
   }
 
+  /**
+   * The focused pane changed to another sefer or another place in this one.
+   *
+   * `moved` deliberately ignores a slug that is not the table in hand, so a
+   * scroll report from an unfocused pane cannot change the contents. Switching
+   * the focused pane is the other question: a contents panel titled with the
+   * sefer in front of the reader must show *that* sefer, not the one the reader
+   * was in when it was opened.
+   */
+  follow(slug: string | null, line: number): void {
+    if (!this.isOpen || !slug) return;
+    if (slug !== this.slug) {
+      void this.show(slug, line);
+      return;
+    }
+    this.moved(slug, line);
+  }
+
   async show(slug: string | null, line: number): Promise<void> {
     if (!slug) return;
     // A different sefer means a different table. The same one means the reader
@@ -337,7 +355,7 @@ export class TocView {
       this.entries = [];
       this.drawDaf();
     }
-    this.note.textContent = say("tocReading");
+    this.sayNote(say("tocReading"));
     this.fill.textContent = "";
     this.renderedAt = null;
     this.shown = [];
@@ -348,9 +366,22 @@ export class TocView {
         this.entries = entries;
         this.drawDaf();
       },
-      (e) => sayTrouble(this.note, e, "contents"),
+      (e) => this.troubleNote(e),
     );
     if (drew) await this.drawList();
+  }
+
+  /** Put a note in the header, with direction set only for the bare counts. */
+  private sayNote(text: string, ltr = false): void {
+    this.note.removeAttribute("dir");
+    if (ltr) this.note.setAttribute("dir", "ltr");
+    this.note.textContent = text;
+  }
+
+  /** A failure in the header, never inheriting the count's left-to-right. */
+  private troubleNote(e: unknown): void {
+    this.note.removeAttribute("dir");
+    sayTrouble(this.note, e, "contents");
   }
 
   /**
@@ -433,6 +464,10 @@ export class TocView {
   private async drawList(): Promise<void> {
     const typed = this.filter.value;
     if (!typed.trim()) {
+      // Clearing the box is a newer answer than the filtered ask still in
+      // flight: without burning its ticket that ask landed after the whole
+      // list was put back and replaced it with the old filter's rows.
+      this.draws.take();
       this.applyShown(this.entries);
       return;
     }
@@ -441,7 +476,7 @@ export class TocView {
     await this.draws.attempt(
       () => api.seferContents(slug, typed),
       (shown) => this.applyShown(shown),
-      (e) => sayTrouble(this.note, e, "contents"),
+      (e) => this.troubleNote(e),
     );
   }
 
@@ -450,10 +485,17 @@ export class TocView {
     this.listVersion += 1;
     this.shownIndex.clear();
     for (let i = 0; i < shown.length; i += 1) this.shownIndex.set(shown[i]!.at, i);
-    this.note.textContent =
-      this.entries.length === 0
-        ? say("tocNone")
-        : `${shown.length.toLocaleString("he-IL")} / ${this.entries.length.toLocaleString("he-IL")}`;
+    // `12 / 500` in a right-to-left paragraph is laid out `500 / 12`. The
+    // count is an LTR number pair; the sentences and failures around it are
+    // Hebrew and stay in the document's direction.
+    if (this.entries.length === 0) {
+      this.sayNote(say("tocNone"));
+    } else {
+      this.sayNote(
+        `${shown.length.toLocaleString("he-IL")} / ${this.entries.length.toLocaleString("he-IL")}`,
+        true,
+      );
+    }
     // A filter changes which rows exist, so the list starts at the top of the
     // answers — and the scrollbar, whose length was lying for the old list,
     // lies for the new one instead.
@@ -480,26 +522,47 @@ export class TocView {
    */
   private render(): void {
     const want = windowed(this.shown.length, this.list.clientHeight, firstRow(this.list.scrollTop));
-    if (!repaints(this.renderedAt, want, this.listVersion)) return;
-    this.renderedAt = { ...want, list: this.listVersion };
-    this.fill.style.height = `${TOP_PAD + this.shown.length * ROW + BOTTOM_PAD}px`;
-    const pick = (at: string): void => {
-      const slug = this.slug;
-      if (slug) void this.goTo?.(slug, at);
-    };
-    const rows: HTMLButtonElement[] = [];
-    for (let i = want.first; i < want.first + want.count; i += 1) {
-      const row = buildRow(this.shown[i]!, pick);
-      row.style.top = `${rowTop(i)}px`;
-      rows.push(row);
+    if (repaints(this.renderedAt, want, this.listVersion)) {
+      this.renderedAt = { ...want, list: this.listVersion };
+      this.fill.style.height = `${TOP_PAD + this.shown.length * ROW + BOTTOM_PAD}px`;
+      const pick = (at: string): void => {
+        const slug = this.slug;
+        if (slug) void this.goTo?.(slug, at);
+      };
+      const rows: HTMLButtonElement[] = [];
+      for (let i = want.first; i < want.first + want.count; i += 1) {
+        const row = buildRow(this.shown[i]!, pick);
+        row.style.top = `${rowTop(i)}px`;
+        rows.push(row);
+      }
+      this.fill.replaceChildren(...rows);
     }
-    this.fill.replaceChildren(...rows);
+    // The rows in the document may just have been rebuilt by a scroll, so the
+    // mark is put back every time — not only when the line under the reader
+    // changed. It used to live in `mark()` alone, and scrolling the list made
+    // the highlight vanish from rows that were drawn again.
+    this.paintHere();
+  }
+
+  /** The entry the reader is inside, from the contents in hand. */
+  private hereEntry(): TocEntry | null {
+    const at = inside(this.entries, this.line);
+    return at < 0 ? null : (this.entries[at] ?? null);
+  }
+
+  /** Put the current-entry mark on whichever rows are in the document now. */
+  private paintHere(): void {
+    const here = this.hereEntry();
+    for (const row of this.fill.querySelectorAll<HTMLElement>(".toc-row")) {
+      const on = here !== null && row.dataset.at === here.at;
+      row.classList.toggle("is-here", on);
+      row.setAttribute("aria-current", on ? "true" : "false");
+    }
   }
 
   /** Mark where the reader is, and bring it into view. */
   private mark(): void {
-    const at = inside(this.entries, this.line);
-    const here = at < 0 ? null : this.entries[at];
+    const here = this.hereEntry();
     const i = here === null ? null : this.shownIndex.get(here.at);
     // The row may not be in the document — it is a window of them now — so
     // `scrollIntoView` is answered by arithmetic: scroll the list so the row's
@@ -511,10 +574,5 @@ export class TocView {
       if (move !== null) this.list.scrollTop = move;
     }
     this.render();
-    for (const row of this.fill.querySelectorAll<HTMLElement>(".toc-row")) {
-      const on = here !== null && row.dataset.at === here.at;
-      row.classList.toggle("is-here", on);
-      row.setAttribute("aria-current", on ? "true" : "false");
-    }
   }
 }

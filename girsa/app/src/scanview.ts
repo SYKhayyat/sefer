@@ -24,6 +24,7 @@ import { api, assetUrl } from "./api.ts";
 import { alsoCalled, sefer } from "./names.ts";
 import type {
   Anchor,
+  PageLookup,
   PageSaid,
   PaneId,
   PageSuspect,
@@ -37,6 +38,7 @@ import type {
 import { ocrRunner } from "./ocrqueue.ts";
 import { sayTrouble } from "./trouble.ts";
 import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
+import { Latest } from "./latest.ts";
 import { fill, say } from "./say.ts";
 import { proofMarks } from "./proof.ts";
 import { pageText, regionText, wordsInRegion, type Region } from "./scantext.ts";
@@ -131,6 +133,14 @@ export class ScanView {
   /** The render in flight, so a reader holding the arrow key down does not
    * queue thirty of them onto one canvas. */
   private drawing: Promise<void> = Promise.resolve();
+  /** Which *go to daf* lookup is newest. A lookup is a round trip, and a
+   * second entry — or a page turn — while the first is in flight owns the
+   * screen; the older answer must not turn the page back to its daf. */
+  private readonly places = new Latest();
+  /** Which word correction is newest. Pressing Enter in the correction box
+   * leaves the box open until the write answers, so a second Enter sends a
+   * second `scan_fix`; the older answer must not put the old words back. */
+  private readonly corrections = new Latest();
   /** Set while this pane is being turned by the pane it follows, so its own
    * report does not go back and start the two chasing each other — the same
    * guard `PaneView` has for the same reason. */
@@ -400,6 +410,10 @@ export class ScanView {
 
   private async goTo(page: number): Promise<void> {
     if (!this.open) return;
+    // Any move of this pane supersedes a *go to daf* lookup still in flight,
+    // and a correction answer arriving back on this page later.
+    this.places.take();
+    this.corrections.take();
     const wanted = clamp(page, 1, this.open.pages);
     if (wanted === this.page && this.said) {
       this.paint();
@@ -418,7 +432,18 @@ export class ScanView {
   private async goToPlace(written: string): Promise<void> {
     const asked = written.trim();
     if (!asked) return;
-    const looked = await api.scanPageOf(this.slug, asked);
+    const ticket = this.places.take();
+    let looked: PageLookup;
+    try {
+      looked = await api.scanPageOf(this.slug, asked);
+    } catch (e) {
+      if (!ticket.current()) return;
+      sayTrouble(this.note, e, "read_page");
+      return;
+    }
+    // A second daf, or a page turn, while the lookup was in flight is newer
+    // than this answer; turning to the old daf here would undo it.
+    if (!ticket.current()) return;
     if (looked.page === null) {
       // Never the nearest page it does have silently — see `girsa_scan::Paging`.
       // H7: the miss names the nearest mapped page and offers to go there,
@@ -755,6 +780,8 @@ export class ScanView {
     box: HTMLElement,
     after?: () => Promise<void>,
   ): void {
+    // Opening another correction is newer than any write still in flight.
+    this.corrections.take();
     if (this.fixing) this.fixing.remove();
     // In the overlay, over the word, and not in a `window.prompt` — a browser
     // dialog is a different application's furniture and it cannot show the ink
@@ -779,6 +806,7 @@ export class ScanView {
         this.stopCorrecting();
         return;
       }
+      const ticket = this.corrections.take();
       tap((async () => {
         const onPage = this.page;
         try {
@@ -786,7 +814,9 @@ export class ScanView {
           // A reader who turned the page while the correction was being
           // written keeps the page they turned to: these are the old page's
           // words, and putting them on this page would put every rectangle on
-          // the wrong ink.
+          // the wrong ink. A second Enter in the same box is the same race on
+          // the same page: only the newest write may draw.
+          if (!ticket.current()) return;
           if (onPage !== this.page) return;
           this.words = words;
           this.stopCorrecting();
@@ -795,7 +825,7 @@ export class ScanView {
           this.paintRegion();
           await after?.();
         } catch (e) {
-          if (onPage === this.page) sayTrouble(this.note, e, "fix");
+          if (ticket.current() && onPage === this.page) sayTrouble(this.note, e, "fix");
         }
       })());
     });

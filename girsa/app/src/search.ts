@@ -226,6 +226,9 @@ export class SearchView {
   private answering: string | null = null;
   /** One answer at a time. See `latest.ts`. */
   private readonly draws = new Latest();
+  /** Bumped by every `run`, including the clear, so the work after a draw —
+   * the scope refresh and the adjacent lane ask — belongs to the newest search. */
+  private runCount = 0;
 
   constructor() {
     this.element = document.createElement("div");
@@ -341,6 +344,9 @@ export class SearchView {
     // old one.
     this.scope.onChanged(() => {
       this.page = 1;
+      // Narrowing or widening where the search looks is a different search:
+      // a rung applied to the old one must not silently carry over to it.
+      this.rung = null;
       void this.run();
     });
 
@@ -581,6 +587,7 @@ export class SearchView {
 
   /** Ask, and draw what came back. */
   private async run(): Promise<void> {
+    const mine = ++this.runCount;
     const typed = this.box.value.trim();
     if (typed === "") {
       // A cleared box is a new state, not the previous answer. Leaving the old
@@ -643,6 +650,10 @@ export class SearchView {
     );
     if (!drew || !answered) return;
     await this.scope.refresh();
+    // The scope read is a round trip, and a newer search can begin while it is
+    // in flight. Asking the lane now would take the newest `Latest` ticket in
+    // the lane column for the *older* question and draw it over the new one.
+    if (mine !== this.runCount) return;
     // A regular search still draws the adjacent column beside the literal
     // results, as it did before #19 — a separate call, a separate list and a
     // separate claim (spec.md §9.9). It is not awaited: the literal answer is
@@ -1320,6 +1331,7 @@ export class SearchView {
       tap((async () => {
         await api.findNarrow(dimension, row, false);
         this.page = 1;
+        this.rung = null;
         await this.run();
       })());
     });
@@ -1333,6 +1345,7 @@ export class SearchView {
       tap((async () => {
         await api.findNarrow(dimension, row, true);
         this.page = 1;
+        this.rung = null;
         await this.run();
       })());
     });

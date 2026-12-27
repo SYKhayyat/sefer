@@ -129,4 +129,31 @@ export function run() {
     check("a retina screen at the same 760px pane stays at 1152px", quantizedWidth(760, 1.5), 1152);
     check("and a 1x screen at the same pane renders 768px, not 1152", quantizedWidth(760, 1), 768);
   }
+  // --- a go-to-daf lookup cannot turn the page back ---------------------------
+  //
+  // The page number is a ticket for the draw, but `goToPlace` awaited
+  // `scanPageOf` before calling `goTo`. Two daf entries in quick succession —
+  // or one entry and an arrow key — let the older lookup answer last and move
+  // the reader to the daf they had already left.
+  const placeAt = scan.indexOf("private async goToPlace(");
+  const placeEnd = scan.indexOf("private async draw(", placeAt);
+  const place = placeAt >= 0 && placeEnd > placeAt ? scan.slice(placeAt, placeEnd) : "";
+  ok("the go-to-daf method is where this guard looks", place.length > 0);
+  ok("a daf lookup takes a ticket before asking", /const ticket = this\.places\.take\(\);[\s\S]*?await api\.scanPageOf/.test(place));
+  ok("and a stale answer does not turn the page", /const ticket = this\.places\.take\(\);[\s\S]*?await api\.scanPageOf[\s\S]*?if \(!ticket\.current\(\)\) return;/.test(place));
+  ok("turning the page supersedes a lookup still in flight", /private async goTo\(page: number\)[\s\S]*?this\.places\.take\(\);/.test(goTo));
+
+  // --- a second Enter in the correction box cannot restore the old words ----
+  //
+  // The correction box stays open until `scanFix` answers, so pressing Enter
+  // twice sends two writes. The older answer arriving last replaced the page's
+  // words with the older correction and repainted every rectangle from it.
+  ok(
+    "a correction write takes a ticket and only the newest draws",
+    /const ticket = this\.corrections\.take\(\);[\s\S]*?const words = await api\.scanFix\([^\n]*\);[\s\S]*?if \(!ticket\.current\(\)\) return;[\s\S]*?if \(onPage !== this\.page\) return;/.test(
+      scan,
+    ),
+  );
+  ok("opening another correction supersedes a write still in flight", /private correct\([\s\S]*?this\.corrections\.take\(\);/.test(scan));
+  ok("turning the page supersedes a correction write too", /private async goTo\(page: number\)[\s\S]*?this\.corrections\.take\(\);/.test(goTo));
 }

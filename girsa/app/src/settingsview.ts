@@ -38,7 +38,7 @@ import {
 } from "./api.ts";
 import { about, announces, button, choice as pick, field, glyph, region, tap } from "./controls.ts";
 import { OneKey } from "./capture.ts";
-import { said } from "./keys.ts";
+import { bindingOf, pressOf } from "./keys.ts";
 import type { Language } from "./names.ts";
 import { fill, interfaceLanguage, say } from "./say.ts";
 import { sayTrouble } from "./trouble.ts";
@@ -758,7 +758,10 @@ export class SettingsView {
           // them away from whichever action held them, and the reader is
           // told before it happens, not after. The marker lasts until the
           // rebind lands and redraws the row.
-          const held = await api.whatKey(pressed).catch(() => null);
+          // The same normalisation the keydown handler uses, so a binding
+          // captured as Ctrl++ is stored as Ctrl+= and answers both keys.
+          const bound = bindingOf(pressed);
+          const held = await api.whatKey(pressOf(pressed)).catch(() => null);
           const other =
             held && held !== row.id
               ? this.now?.shortcuts.find((s) => s.id === held)
@@ -766,9 +769,9 @@ export class SettingsView {
           if (other) {
             const named = interfaceLanguage() === "hebrew" ? other.he : other.en;
             key.title = `${say("keysWereBound")} ${named}`;
-            key.textContent = `${said(pressed)} ⇄`;
+            key.textContent = `${bound} ⇄`;
           }
-          await this.bind(row.id, said(pressed));
+          await this.bind(row.id, bound);
         })());
       });
     });
