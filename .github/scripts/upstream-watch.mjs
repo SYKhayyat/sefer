@@ -44,7 +44,7 @@ export const BASE_MANIFEST = "ksav/engine/vendor/typst-layout/Cargo.toml";
  */
 export const MARKER = "upstream-watch: typst-layout";
 
-const UA = "ksav-upstream-watch (https://github.com/SYKhayyat/ksav)";
+const UA = "ksav-upstream-watch (https://github.com/SYKhayyat/sefer)";
 
 /** The repository root, from this file two directories down. */
 export function repoRoot(from = import.meta.url) {

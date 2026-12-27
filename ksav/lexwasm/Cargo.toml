@@ -4,7 +4,7 @@ version = "0.1.1"
 edition = "2021"
 description = "The Ksav lexer compiled to a small WebAssembly module for the editor's main thread"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/SYKhayyat/ksav"
+repository = "https://github.com/SYKhayyat/sefer"
 
 [lib]
 name = "ksav_lex_wasm"

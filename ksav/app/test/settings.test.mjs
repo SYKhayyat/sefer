@@ -355,7 +355,7 @@ export async function run() {
     const block = at > 0 && end > at ? src.slice(at, end) : "";
     ok(
       "…naming the issue tracker",
-      block.includes("https://github.com/SYKhayyat/ksav/issues"),
+      block.includes("https://github.com/SYKhayyat/sefer/issues"),
       block.slice(0, 120),
     );
     ok(

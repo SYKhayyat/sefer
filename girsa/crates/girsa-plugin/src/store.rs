@@ -27,7 +27,7 @@ pub const MAX_CATALOGUE_BYTES: u64 = 2 * 1024 * 1024;
 /// Where the catalogue lives: a file in the Girsa repository, so the store is
 /// a press rather than a service.
 pub const STORE_URL: &str =
-    "https://raw.githubusercontent.com/SYKhayyat/girsa/main/plugins-store.json";
+    "https://raw.githubusercontent.com/SYKhayyat/sefer/main/girsa/plugins-store.json";
 
 /// How long the store press waits before saying the network is not there.
 const PATIENCE: Duration = Duration::from_secs(8);
