@@ -381,15 +381,20 @@ impl Chips {
                 chips.together = Together::Near { words: number };
                 continue;
             }
-            if let Some(rest) = word.strip_prefix('~') {
+            if let Some(rest) = word.strip_prefix('~').filter(|rest| !rest.is_empty()) {
                 chips.matching = Match::Letters;
                 words.push(rest.to_string());
                 continue;
             }
             if word.len() > 2 && word.starts_with('*') && word.ends_with('*') {
-                chips.matching = Match::Contains;
-                words.push(word.trim_matches('*').to_string());
-                continue;
+                let inner = word.trim_matches('*');
+                // `***` is punctuation, not an empty word with the match
+                // chip flipped: a sigil never asks for nothing.
+                if !inner.is_empty() {
+                    chips.matching = Match::Contains;
+                    words.push(inner.to_string());
+                    continue;
+                }
             }
             words.push(word.to_string());
         }
@@ -822,6 +827,14 @@ mod tests {
         // `*` alone, or a quote in the middle of a phrase, is text somebody
         // typed. Reading it as a control would change the search under them.
         assert_eq!(Chips::default().read("*").1, "*");
+        // A tilde with nothing behind it is not the letters-in-order sigil
+        // either, and `***` must not become an empty contains search.
+        let (chips, text) = Chips::default().read("~");
+        assert_eq!(chips.matching, Match::Word);
+        assert_eq!(text, "~");
+        let (chips, text) = Chips::default().read("***");
+        assert_eq!(chips.matching, Match::Word);
+        assert_eq!(text, "***");
         let (chips, text) = Chips::default().read("שו\"ע");
         assert_eq!(chips.together, Together::Anywhere);
         assert_eq!(text, "שו\"ע", "the gershayim is part of the word");
