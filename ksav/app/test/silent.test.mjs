@@ -161,7 +161,12 @@ function silentCatches() {
 // the shell did not answer, and the legacy-key write that has nowhere to
 // report. Five of the eight carried the reason in prose but no `silent:`
 // marker; each now says why silence is the honest answer where the catch is.
-const TOTAL = 60;
+//
+// 63 after the Ksav main merge (334cd13b, 2026-12-27): three catches arrived
+// with Ksav's newer code and each says why it answers nothing rather than
+// throwing. The count is the fence: a catch added without a `silent:` marker
+// fails the test above it.
+const TOTAL = 63;
 
 export async function run() {
   const silent = silentCatches();

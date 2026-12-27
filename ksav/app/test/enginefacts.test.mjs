@@ -64,13 +64,11 @@ import {
   englishArg,
   englishValue,
 } from "../.tmp-test/channels.mjs";
-import { settingsBoot } from "./harness.mjs";
 import { defaultPageSetup } from "../.tmp-test/settings.mjs";
 // `interchange.ts`, `markdown.ts` and `plaintext.ts` are deleted (#442, #373):
 // what each construct is, how a dialect spells it and the words of a range moved
 // to the engine's `format` and `words` services, with their own tests in
 // `engine/src/docformat.rs` and `engine/src/words.rs`.
-const DEFAULTS = settingsBoot.settings;
 import { commands } from "../tools/commands.mjs";
 import { dirOf } from "../tools/paths.mjs";
 
