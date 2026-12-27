@@ -670,7 +670,6 @@ impl Layer {
                 .collect();
             wrote += head.chars().count();
             out.push_str(&head);
-            at = span.start;
 
             let mark = Applied {
                 id: patch.id.clone(),
