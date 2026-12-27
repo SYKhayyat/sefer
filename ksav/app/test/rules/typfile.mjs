@@ -95,8 +95,11 @@ const HEADER = 1024;
  *
  * Raised on 2026-12-27 (543_100 -> 543_700) for the English names of the
  * two-sided note wrapper (`sides:`, `both`), measured at 543,610 bytes.
+ *
+ * Raised on 2026-12-27 (543_700 -> 544_200) for the balanced foot series option,
+ * which Typst names and degrades, measured at 544,090 bytes.
  */
-const PRELUDE = 543_700;
+const PRELUDE = 544_200;
 
 const results = [];
 const record = (id, ok, detail) => {
