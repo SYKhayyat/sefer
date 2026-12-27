@@ -502,6 +502,20 @@ function zipEntries(fd, size) {
       throw new Error(`central directory entry ${n + 1} is not all there`);
     }
     const name = directory.toString("utf8", nameStart, extraStart);
+    // A link or a special file is not something a library holds, and an
+    // extractor that makes one can be walked out of the tree through it: the
+    // entries after a symlink named `sub` are written through `sub` wherever
+    // it points, and every one of those names passes the name check below.
+    // Zero external attributes is a zip made on Windows, which carries no
+    // mode and makes plain files; a mode is refused unless it is a plain file
+    // or a directory.
+    const external = directory.readUInt32LE(at + 38);
+    const mode = external >>> 16;
+    const kind = mode & 0o170000;
+    if (mode !== 0 && kind !== 0o100000 && kind !== 0o040000) {
+      const what = kind === 0o120000 ? "a link" : "a special file";
+      throw new Error(`${name}: the archive holds ${what}, and a library's files are its own`);
+    }
     // Checked before an extractor is ever handed the archive: a name with a
     // `..`, an absolute path or a drive is refused here, so an archive that
     // describes a write outside the tree is never unpacked at all (the check
