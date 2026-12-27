@@ -91,7 +91,11 @@ self.addEventListener("fetch", (event) => {
         try {
           const fresh = await fetch(request);
           const cache = await caches.open(CACHE);
-          cache.put(at("index.html"), fresh.clone());
+          // Await the write: `respondWith` resolving lets the browser retire a
+          // worker it thinks is idle, and a fire-and-forget `put` of the shell
+          // can then lose the race on the first visit — leaving the app with a
+          // worker and no offline page.
+          await cache.put(at("index.html"), fresh.clone()).catch(() => {});
           return fresh;
         } catch {
           return (await caches.match(at("index.html"))) ?? Response.error();
@@ -119,7 +123,10 @@ self.addEventListener("fetch", (event) => {
       const fresh = await fetch(request);
       if (fresh.ok && fresh.type === "basic") {
         const cache = await caches.open(CACHE);
-        cache.put(request, fresh.clone());
+        // The 54 MB wasm chunk is the reason there is a worker; the write has
+        // to finish before the event does or a first visit can end with the
+        // module fetched and never kept.
+        await cache.put(request, fresh.clone()).catch(() => {});
       }
       return fresh;
     })(),
