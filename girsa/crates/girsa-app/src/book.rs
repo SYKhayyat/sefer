@@ -108,8 +108,28 @@ impl BookNotes {
     #[must_use]
     pub fn load(personal: &Path) -> (Self, Option<String>) {
         let path = path_in(personal);
-        let Ok(body) = std::fs::read(&path) else {
-            return (Self::default(), None);
+        let body = match std::fs::read(&path) {
+            Ok(body) => body,
+            // No file yet is a first run, and saying so would be noise.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            // A file that exists and will not be read is the same class as
+            // one that will not parse: reporting nothing would let the next
+            // save overwrite it with an empty set of notes.
+            Err(e) => {
+                let where_it_went = girsa_personal::beside::keep_aside(&path);
+                return (
+                    Self::default(),
+                    Some(refuse(
+                        Code::Unreadable,
+                        format!(
+                            "the notes you wrote about seforim would not read ({e}) — \
+                             {where_it_went}, and none of them are here"
+                        ),
+                    )),
+                );
+            }
         };
         match serde_json::from_slice::<Self>(&body) {
             Ok(notes) => (notes, None),
@@ -325,6 +345,25 @@ mod tests {
         let trouble = trouble.expect("the unreadable file is reported");
         assert_eq!(crate::trouble::named(&trouble), Some(Code::Unreadable));
         assert!(notes.join("book-notes.json.unreadable").exists());
+    }
+
+    #[test]
+    fn an_unreadable_book_notes_path_is_reported_not_treated_as_first_run() {
+        // A path that exists and will not read as a file is not "no notes yet".
+        // Reading every error as an empty layer is what lets the next save
+        // write over whatever was there.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-book-notes-{}-{}",
+            std::process::id(),
+            "unreadable-path"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        std::fs::create_dir_all(&personal).expect("dir");
+        std::fs::create_dir(path_in(&personal)).expect("a directory where the file should be");
+        let (loaded, trouble) = BookNotes::load(&personal);
+        assert!(loaded.of.is_empty());
+        let trouble = trouble.expect("an unreadable path is not a first run");
+        assert_eq!(crate::trouble::named(&trouble), Some(Code::Unreadable));
     }
 
     #[test]
