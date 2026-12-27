@@ -55,9 +55,25 @@ export function run() {
     const ok200 = (body) => async () => ({ ok: true, json: async () => body });
 
     {
-      const r = await latestRelease(ok200({ tag_name: "v0.2.0", html_url: "https://x", body: "notes" }));
+      const r = await latestRelease(
+        ok200([{ tag_name: "ksav-v0.2.0", html_url: "https://x", body: "notes" }]),
+      );
       check("the tag is the version", r.version, "0.2.0");
       check("…with the link", r.url, "https://x");
+    }
+
+    // Ksav and Girsa share a repository and its releases. The newest release
+    // overall can be the other application's and must not be read as Ksav's.
+    {
+      const r = await latestRelease(
+        ok200([
+          { tag_name: "girsa-v9.9.9", html_url: "https://other", body: "Girsa notes" },
+          { tag_name: "ksav-v0.3.0", html_url: "https://ksav", body: "Ksav notes" },
+        ]),
+      );
+      check("another application's newer release is ignored", r.version, "0.3.0");
+      check("…and its link is the Ksav release's", r.url, "https://ksav");
+      check("…and its notes are the Ksav release's", r.notes, "Ksav notes");
     }
 
     // Every way this can fail is the same answer, because every one of them is
@@ -65,7 +81,12 @@ export function run() {
     check("a rate-limited response is silence", await latestRelease(async () => ({ ok: false })), null);
     check(
       "a release with no tag is silence",
-      await latestRelease(ok200({ html_url: "https://x" })),
+      await latestRelease(ok200([{ html_url: "https://x" }])),
+      null,
+    );
+    check(
+      "a list with no Ksav-tagged release is silence",
+      await latestRelease(ok200([{ tag_name: "girsa-v9.9.9", html_url: "https://other" }])),
       null,
     );
     check(

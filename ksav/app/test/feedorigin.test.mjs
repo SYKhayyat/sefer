@@ -4,7 +4,7 @@
 //
 // The product's only outbound origin was written twice:
 //
-//   - `app/src/update.ts` — `https://api.github.com/repos/SYKhayyat/ksav/releases/latest`
+//   - `app/src/update.ts` — the repository's releases endpoint
 //   - `policy/csp.txt` — `connect-src … https://api.github.com`
 //
 // in different files, with different owners and different fences. The CSP is
@@ -52,9 +52,10 @@ export async function run() {
   check("the feed file is the only place the origin is written", feed.origin, FEED_ORIGIN);
   check(
     "the endpoint the client fetches is under that origin",
-    new URL(feed.latest).origin,
+    new URL(feed.releases_api).origin,
     feed.origin,
   );
+  ok("the feed names the Ksav tag prefix", feed.tagPrefix === "ksav-v", String(feed.tagPrefix));
   check(
     "and the page a newer-Ksav banner opens is too",
     new URL(feed.releases).origin.replace("www.", ""),
