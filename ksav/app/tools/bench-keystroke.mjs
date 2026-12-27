@@ -53,7 +53,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
-import { baseOf, browser } from "../test/pageserve.mjs";
+import { baseOf, browser, settingsBootFixture } from "../test/pageserve.mjs";
 import { sefer, withNotesInFarBodies, withTwoSeries } from "./seferfixture.mjs";
 
 const args = process.argv.slice(2);
@@ -226,6 +226,12 @@ async function run(b, dir, win, text) {
       },
       [text, win.panes ? win.panes(text, at) : null],
     );
+    // A static bundle with no engine behind it boots from the settings snapshot
+    // the shell injects (`settingsipc.ts::bootFromFixture`); without it the page
+    // draws no box at all. `pageserve.mjs::openApp` injects the same fixture.
+    await page.addInitScript((snapshot) => {
+      if (!window.__ksavSettings) window.__ksavSettings = snapshot;
+    }, await settingsBootFixture());
     await page.goto(origin, { waitUntil: "networkidle" });
     await page.waitForTimeout(2500);
     const opened = await page.evaluate(`(${boxes})().views.map((v) => v.state.doc.length)`);
