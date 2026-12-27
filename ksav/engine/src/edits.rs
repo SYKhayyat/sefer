@@ -3372,7 +3372,7 @@ fn inline_all_deferred(text: &str) -> (String, usize) {
         if buried(r) {
             continue;
         }
-        if !inlinable(&r.name) || inlined.iter().any(|n| n == &r.name) {
+        if !inlinable(&r.name) {
             continue;
         }
         let Some(def) = def_of.get(r.name.as_str()).copied() else {
