@@ -1426,12 +1426,16 @@ jobs:
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./sefer-crates -> target"
-      # Still `cargo test`, not nextest: girsa-post's desk tests share one
-      # in-process lock (`alone`) and a scratch directory, and under nextest's
-      # process-per-test they ran beside each other and
-      # `a_desk_answers_its_sibling_and_says_who_it_is` failed. The crate is
-      # small enough that nextest was no faster on it anyway.
-      - run: cargo test
+      # cargo-nextest, pinned the way the girsa jobs pin it. girsa-post's desk
+      # tests used to share one scratch directory across processes and failed
+      # under nextest's process-per-test; the directory is per process now.
+      - name: Install nextest
+        run: cargo install cargo-nextest --version 0.9.154 --locked
+      - run: cargo nextest run
+        working-directory: sefer-crates
+      # Nextest does not run doctests; they stay on cargo test.
+      - name: Doc tests
+        run: cargo test --doc
         working-directory: sefer-crates
       - run: cargo clippy --all-targets --all-features -- -D warnings
         working-directory: sefer-crates
@@ -1459,6 +1463,8 @@ jobs:
             ./sefer-crates -> target
             ./girsa -> target
             ./ksav/engine -> target
+      - name: Install nextest
+        run: cargo install cargo-nextest --version 0.9.154 --locked
       - name: Build and test every dependent against this tree
         working-directory: sefer-crates
         run: bash tools/check-dependents.sh
