@@ -257,8 +257,8 @@ fn a_write_against_a_read_only_server_is_refused_at_the_door() {
             .as_str()
             .unwrap_or_else(|| panic!("{write}: a reason"));
         assert!(
-            said.contains("--writable"),
-            "{write} names what would let it through: {said}"
+            said.contains("--writable") && said.contains("GIRSA_MCP_WRITABLE=1"),
+            "{write} names what would let it through, both ways: {said}"
         );
     }
     assert!(!personal.join("notes").exists(), "and nothing was written");
@@ -457,8 +457,96 @@ fn a_read_only_server_advertises_no_undo_either_and_refuses_one() {
     let said = answered["structuredContent"]["refused"]
         .as_str()
         .expect("a reason");
-    assert!(said.contains("--writable"), "{said}");
+    assert!(
+        said.contains("--writable") && said.contains("GIRSA_MCP_WRITABLE=1"),
+        "{said}"
+    );
     assert!(!personal.join("notes").exists());
+}
+
+/// One `tools/list` over the binary's stdin and stdout, with the environment
+/// of the child chosen by the test rather than inherited.
+fn binary_tools(arguments: &[&str], env: Option<&str>) -> Vec<String> {
+    use std::io::{BufRead, BufReader, Write};
+    let shelf = shelf();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_girsa-mcp"));
+    command
+        .arg(shelf.root())
+        .arg(shelf.personal())
+        .arg(shelf.index())
+        .args(arguments)
+        .env_remove("GIRSA_MCP_WRITABLE")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    if let Some(value) = env {
+        command.env("GIRSA_MCP_WRITABLE", value);
+    }
+    let mut child = command.spawn().expect("the fixture server starts");
+    {
+        let stdin = child.stdin.as_mut().expect("a pipe to write to");
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}}})
+        )
+        .expect("initialize is sent");
+        writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+        )
+        .expect("tools/list is sent");
+    }
+    // Close stdin so the server reaches end of input and exits; otherwise the
+    // read below waits for a process that is still waiting for another line.
+    drop(child.stdin.take());
+    let lines: Vec<String> = BufReader::new(child.stdout.take().expect("a pipe to read"))
+        .lines()
+        .map_while(Result::ok)
+        .collect();
+    let _ = child.wait();
+    let answer: Value = lines
+        .iter()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|answer| answer["id"] == json!(2))
+        .expect("the tools/list answer arrives");
+    answer["result"]["tools"]
+        .as_array()
+        .expect("a list of tools")
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn the_binary_is_read_only_unless_asked_in_words() {
+    // The state a user who has not thought about it gets, through the actual
+    // process rather than the library: the reads are listed and no write is.
+    let names = binary_tools(&[], None);
+    assert!(names.contains(&"search".to_string()), "the reads are on");
+    assert!(
+        !names.contains(&"write_note".to_string()),
+        "no write is listed without an explicit opt-in"
+    );
+}
+
+#[test]
+fn the_binary_turns_writes_on_with_the_flag_or_the_setting() {
+    for names in [
+        binary_tools(&["--writable"], None),
+        binary_tools(&[], Some("1")),
+        binary_tools(&[], Some("true")),
+    ] {
+        assert!(
+            names.contains(&"write_note".to_string()),
+            "an explicit opt-in lists the writes: {names:?}"
+        );
+    }
+    // A value that does not say yes leaves it read-only; the safe state is the
+    // default, not something a typo in a setting can turn off.
+    let names = binary_tools(&[], Some("0"));
+    assert!(!names.contains(&"write_note".to_string()));
 }
 
 #[test]

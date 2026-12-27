@@ -319,7 +319,8 @@ impl Server {
 
     /// Let a program write into your own layer.
     ///
-    /// The binary's `--writable`, and nothing else sets it. See the field.
+    /// The binary's `--writable` or `GIRSA_MCP_WRITABLE=1`, and nothing else
+    /// sets it. See the field.
     #[must_use]
     pub fn writable(mut self) -> Self {
         self.writable = true;
