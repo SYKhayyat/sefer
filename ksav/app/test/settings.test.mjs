@@ -487,6 +487,59 @@ export async function run() {
       globalThis.fetch = realFetch;
     }
   }
+
+  // ------------------------------ a readable blob is not quarantined on a failed write
+  //
+  // The desktop shell reports one failure channel for two different things: a
+  // blob that would not read, and a blob that read perfectly well but could not
+  // be written to the session file (a full disk). The old copy must only be
+  // moved to the unreadable key in the first case; quarantining a readable one
+  // left the reader's preferences under a key nothing reads.
+  {
+    const realFetch = globalThis.fetch;
+    const readable = JSON.stringify({ theme: "dark", zoom: 1.25 });
+    try {
+      localStorage.setItem(ipc.SETTINGS_KEY, readable);
+      localStorage.removeItem(ipc.UNREADABLE_KEY);
+      globalThis.fetch = async () => ({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            settings: { ...settings.settings },
+            rules: settings.rules,
+            failure: "your preferences were read but could not be saved (disk full)",
+          }),
+      });
+      await ipc.bootSettings();
+      check(
+        "a readable old blob survives a boot whose save failed",
+        localStorage.getItem(ipc.SETTINGS_KEY),
+        readable,
+      );
+      check(
+        "and is not moved to the unreadable key",
+        localStorage.getItem(ipc.UNREADABLE_KEY),
+        null,
+      );
+
+      localStorage.setItem(ipc.SETTINGS_KEY, "{not json at all");
+      globalThis.fetch = async () => ({
+        ok: true,
+        text: async () =>
+          JSON.stringify({ settings: { ...settings.settings }, rules: settings.rules, failure: "would not read" }),
+      });
+      await ipc.bootSettings();
+      check(
+        "an unreadable blob is still quarantined rather than overwritten",
+        localStorage.getItem(ipc.UNREADABLE_KEY),
+        "{not json at all",
+      );
+    } finally {
+      globalThis.fetch = realFetch;
+      localStorage.removeItem(ipc.SETTINGS_KEY);
+      localStorage.removeItem(ipc.UNREADABLE_KEY);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- reachable
