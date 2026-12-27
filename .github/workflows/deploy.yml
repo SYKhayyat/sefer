@@ -76,7 +76,9 @@ jobs:
   build:
     name: build the offline bundle
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    # The whole editor group runs below, mutation run included, which alone took
+    # 32 minutes. `ci.yml` gives that run a job of its own with 90.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -89,7 +91,9 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          workspaces: "./ksav/wasm -> target"
+          workspaces: |
+            ./ksav/wasm -> target
+            ./ksav/engine -> target
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
@@ -128,6 +132,18 @@ jobs:
           cp ../wasm/pkg/ksav_wasm_bg.wasm ../wasm/pkg/ksav_wasm_bg.wasm.d.ts src/wasmpkg/
           npm run build:wasm
 
+      # Some editor checks drive the native engine, and the Word import check
+      # makes its documents with pandoc. The pinned release, as in `ci.yml`.
+      - name: Build the native engine
+        working-directory: ./ksav/engine
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: cargo build --release --locked
+      - name: Install pandoc
+        run: |
+          curl -fsSL --retry 3 -o /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y /tmp/pandoc.deb unzip
       # Test what is about to be published, in this job, against these bytes.
       #
       # This file used to publish whatever was at the tag without running
@@ -138,7 +154,7 @@ jobs:
       # that was never assembled successfully. The site is what this job builds,
       # so the gate belongs here.
       #
-      # The whole editor group, not a subset: it takes a few seconds. It is a
+      # The whole editor group, not a subset. It is a
       # group of `ksav/tools/gate.mjs` rather than a command, which is why the
       # typechecker came along — this step used to run the suite alone, and the
       # reason it did is that whoever wrote it had to remember a second line.
@@ -160,6 +176,9 @@ jobs:
       # bundle assembled afterwards from the same tree.
       - name: Check the editor
         working-directory: ./ksav
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_BENCH_LTO: "false"
         run: node tools/gate.mjs editor --require
 
       # Pages has no rewrite rules, so a reload on any path that is not a real
