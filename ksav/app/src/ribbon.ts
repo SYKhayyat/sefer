@@ -231,7 +231,6 @@ export function paragraphStyleControl(): HTMLElement {
     min: 1,
     step: 1,
     id: "heading-level-number",
-    placeholder: "H",
     title: t("headingLevel"),
     "aria-label": t("headingLevel"),
   });
@@ -704,7 +703,6 @@ export function fontBoxes(): HTMLElement {
     max: 400,
     step: 0.5,
     list: "font-sizes",
-    placeholder: "12",
     title: t("fontSizeBox"),
     "aria-label": t("fontSizeBox"),
   });

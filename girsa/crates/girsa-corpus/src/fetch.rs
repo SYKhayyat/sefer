@@ -618,6 +618,7 @@ pub fn sections(plan: &Plan) -> BTreeSet<&str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 

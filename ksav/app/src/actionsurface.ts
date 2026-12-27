@@ -75,7 +75,6 @@ import * as runtime from "./runtime";
 import { commandFor } from "./boxlayers";
 import { setStatus } from "./runtime";
 import { settings, saveSettings, docConfig, setSetting, rules } from "./settings";
-import { setWriterView, writerViewOn } from "./writerview";
 import { balancePanes, swapPaneToward } from "./panedrag";
 import { openBoxBesideActive } from "./modeline";
 import { t, tf } from "./i18n";
@@ -194,16 +193,6 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   { id: "ribbonCustomize", run: () => (runtime.openCustomize(), true) },
   // Word's Ctrl+F1: the ribbon folds to its tab row, or comes back (§4). A
   // setting, so the shell redraws from it and the next launch opens the same way.
-  // The clean writer view (default) and the full ribbon, in both directions.
-  // A shell preference, not a document setting: see writerview.ts.
-  {
-    id: "writerView",
-    run: () => {
-      setWriterView(!writerViewOn());
-      runtime.rerenderChrome();
-      return true;
-    },
-  },
   {
     id: "ribbonCollapse",
     run: () => {

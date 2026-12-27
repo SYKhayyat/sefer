@@ -305,7 +305,6 @@ export const DEFAULT_KEYS: Record<string, string> = {
   help: "F1",
   // Word's: the ribbon folds to its tab row and back (§4).
   ribbonCollapse: "Mod-F1",
-  writerView: "Mod-Shift-F1",
   macroRecord: "F3",
   macroPlay: "F4",
   hydra: "Mod-Alt-k",

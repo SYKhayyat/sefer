@@ -137,10 +137,7 @@ export function withBoxFor(
     null,
     body ? { link: { leader: body.id, mode: "scroll" } } : {},
   );
-  // The derived window gives the body 0.7 of the row (layouts.BODY_SHARE); a
-  // note opened live must land on that same proportion, or the first footnote
-  // a writer types silently halves their page.
-  return { tree: panes.split(tree, at.id, "row", fresh, false, 0.7), box: fresh.id };
+  return { tree: panes.split(tree, at.id, "row", fresh), box: fresh.id };
 }
 
 /** Where the caret goes back to, while it is still in the note it was taken into. */

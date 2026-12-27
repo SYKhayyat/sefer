@@ -25,7 +25,6 @@ import { runAction } from "./actionsurface";
 import { closePanel, isPanelOpen, openPanel } from "./panels";
 import { buttonMenu, tabMenu } from "./ribboncustomize";
 import { shrinkInfo, shrinkSteps, spillOrder, type ShrinkLevel } from "./shrink";
-import { writerViewOn } from "./writerview";
 
 /**
  * The open tab. Session state, not a setting: the strip opens where the writer
@@ -293,47 +292,6 @@ export function stepTab(tabs: readonly string[], from: string, key: string, rtl:
  * shorter ribbon would present it as one. It is said in words instead, in the
  * surface the writer is looking at.
  */
-/**
- * The writer's small toolbar: the handful of controls a writer reaches for by
- * hand, with the same faces, labels, tooltips, keys and wiring as the full
- * ribbon — a conspectus of it, not a second copy of its rules. Everything it
- * leaves out is one keystroke (Mod-F1 / the expand button for the full
- * ribbon, ☰ for every menu, Ctrl+K for every command).
- */
-function buildWriterBar(end: readonly HTMLElement[], start: readonly HTMLElement[]): HTMLElement {
-  const placed = currentPlaced();
-  const byId = new Map(placed.map((a) => [a.id, a]));
-  const actions: string[] = ["bold", "italic", "underline", "left", "center", "right", "footnote"];
-  const faces = actions
-    .map((id) => byId.get(id))
-    .filter((a): a is PlacedAction => !!a)
-    .map((a) => faceButton(a, a.place.size === "large" ? "small" : "icon"));
-  const expand = el(
-    "button",
-    {
-      class: "menu-btn writer-expand",
-      type: "button",
-      "aria-label": t("writerBarTitle"),
-      title: t("writerBarTitle"),
-      onClick: () => runAction("writerView"),
-    },
-    [icon(UI_ICONS.expand, 16)],
-  );
-  return el("div", { class: "ribbon writer-ribbon", "data-ribbon": "writer" }, [
-    el("div", { class: "ribbon-head writer-head" }, [
-      el(
-        "div",
-        { class: "writer-tools", role: "toolbar", "aria-label": t("writerToolbar") },
-        [paragraphStyleControl(), fontBoxes(), ...faces],
-      ),
-      el("span", { class: "spacer" }),
-      ...start,
-      ...end,
-      expand,
-    ]),
-  ]);
-}
-
 export function buildRibbon(end: readonly HTMLElement[] = [], start: readonly HTMLElement[] = []): HTMLElement {
   if (runtime.commandsReg.length === 0) {
     // The menus are still a press away: `☰` is drawn whether or not there is a ribbon.
@@ -341,10 +299,6 @@ export function buildRibbon(end: readonly HTMLElement[] = [], start: readonly HT
       el("div", { class: "ribbon-head" }, [...start, el("span", { class: "ribbon-failed", role: "status" }, [t("registriesFailed")]), ...end]),
     ]);
   }
-  // The writer's clean default. The full ribbon is one press (the expand
-  // button, Mod-Shift-F1 or Command Palette ▸ Writer view) away and is exactly
-  // the same ribbon as before.
-  if (writerViewOn()) return buildWriterBar(end, start);
   const tree = shown().filter((n) => !n.hidden && n.groups.length);
   const ids = tree.map((n) => n.tab);
   if (!ids.includes(openTab)) openTab = ids[0] ?? "home";

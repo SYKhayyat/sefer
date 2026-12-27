@@ -1276,7 +1276,14 @@ fn collect_footnotes(
             }
         }
         flush_list(&mut list, &mut parts);
-        let text = parts.join(" ");
+        // One line per note: a list is written over several, and a note on a
+        // heading would otherwise split the heading's line.
+        let text = parts
+            .join(" ")
+            .lines()
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" ");
         stack.pop();
         if !text.is_empty() {
             out.insert(key.to_string(), text);
@@ -2351,6 +2358,11 @@ pub(crate) mod tests {
             .unwrap()
             .body;
         assert!(out.contains("#ממוספרת("), "{out}");
+        assert_eq!(
+            out.trim_end().lines().count(),
+            1,
+            "the note stays on its line: {out}"
+        );
         assert!(out.contains("פריט[אחד]"), "{out}");
         assert!(out.contains("פריט[שנים]"), "{out}");
     }

@@ -1472,11 +1472,11 @@ mod tests {
         // decompression bomb could exhaust memory before a single paragraph was
         // seen. The cap is checked against bytes actually read, and says so.
         let file = std::path::Path::new("bomb.docx");
-        let exactly = vec![b'a'; 100];
+        let exactly = [b'a'; 100];
         let text = read_capped(&exactly[..], 100, file).expect("at the limit is fine");
         assert_eq!(text.len(), 100);
 
-        let over = vec![b'a'; 101];
+        let over = [b'a'; 101];
         let refused = read_capped(&over[..], 100, file);
         assert!(
             matches!(refused, Err(MineError::DocxTooLarge(ref name, 100)) if name == "bomb.docx"),

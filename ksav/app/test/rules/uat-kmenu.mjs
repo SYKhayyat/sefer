@@ -92,7 +92,7 @@ const PICK_FILE = () => {
 
 async function openDoc(browser, origin, name, text, settings = { lang: "he" }) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-  await context.addInitScript(() => { localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"); });
+  await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
   await context.addInitScript((s) => localStorage.setItem("ksav.settings", JSON.stringify(s)), settings);
   await context.addInitScript(PICK_FILE);
   const errors = [];

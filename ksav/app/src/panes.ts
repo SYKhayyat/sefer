@@ -304,13 +304,12 @@ export function split(
   dir: "row" | "col",
   fresh: Leaf,
   before = false,
-  frac = 0.5,
 ): PaneNode {
   return replace(tree, id, (n) => ({
     kind: "split",
     id: paneId(),
     dir,
-    frac,
+    frac: 0.5,
     a: before ? fresh : n,
     b: before ? n : fresh,
   }));

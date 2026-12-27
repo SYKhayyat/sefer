@@ -67,7 +67,7 @@ if (app.skip) {
 const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
 await context.addInitScript(() => {
   if (!sessionStorage.getItem("seeded")) {
-    localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0");
+    localStorage.setItem("ksav.onboarded", "1");
     sessionStorage.setItem("seeded", "1");
   }
 });

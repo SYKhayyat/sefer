@@ -35,12 +35,7 @@ export const ANSWER_FILE_DIALOG = () => {
 export async function openWindow(app, { width = 1440, height = 900, lang = null, init = [] } = {}) {
   const context = await app.browser.newContext({ viewport: { width, height }, serviceWorkers: "block" });
   try {
-    // Rule files exercise the full ribbon; the clean writer view is the
-    // product default and is covered by `writerview` in the app suite.
-    await context.addInitScript(() => {
-      localStorage.setItem("ksav.onboarded", "1");
-      localStorage.setItem("ksav.writerView", "0");
-    });
+    await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
     if (lang) {
       await context.addInitScript((l) => {
         if (!localStorage.getItem("ksav.settings")) localStorage.setItem("ksav.settings", JSON.stringify({ lang: l }));

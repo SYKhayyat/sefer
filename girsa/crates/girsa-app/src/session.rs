@@ -1676,8 +1676,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
-        let mut base = Session::default();
-        base.text_size = 120;
+        let base = Session {
+            text_size: 120,
+            ..Session::default()
+        };
         let mut value = serde_json::to_value(&base).expect("a session serializes");
         value["writer"] = serde_json::json!({"zoom": "big", "editingMode": "vim"});
         let original = serde_json::to_string(&value).expect("valid JSON");
