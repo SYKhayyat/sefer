@@ -178,6 +178,18 @@ spelled!(NoteDelete {
     Immediate => "immediate",
 });
 
+/// What the caret steps over in the source (#126).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SourceMotions {
+    #[default]
+    Raw,
+    Semantic,
+}
+spelled!(SourceMotions {
+    Raw => "raw",
+    Semantic => "semantic",
+});
+
 /// Where two linked panes line up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SyncMatch {
@@ -637,6 +649,8 @@ pub struct Writer {
     pub open_in: OpenIn,
     /// What Backspace/Delete onto a note marker does.
     pub note_delete: NoteDelete,
+    /// What the caret steps over in the source: every character or just prose.
+    pub source_motions: SourceMotions,
     /// Where two linked panes line up.
     pub sync_match: SyncMatch,
     /// How far a pane must move before its partner follows, in pixels.
@@ -765,6 +779,7 @@ impl Default for Writer {
             outline_jump: OutlineJump::Source,
             open_in: OpenIn::Current,
             note_delete: NoteDelete::TwoStep,
+            source_motions: SourceMotions::Raw,
             sync_match: SyncMatch::Direction,
             sync_dead_zone: 6,
             sync_settle_ms: 150,
@@ -1326,6 +1341,9 @@ impl Writer {
             note_delete: text(raw, "noteDelete")
                 .and_then(NoteDelete::named)
                 .unwrap_or(d.note_delete),
+            source_motions: text(raw, "sourceMotions")
+                .and_then(SourceMotions::named)
+                .unwrap_or(d.source_motions),
             sync_match: text(raw, "syncMatch")
                 .and_then(SyncMatch::named)
                 .unwrap_or(d.sync_match),
@@ -1443,6 +1461,7 @@ pub const WRITER_FIELDS: &[&str] = &[
     "outlineJump",
     "openIn",
     "noteDelete",
+    "sourceMotions",
     "syncMatch",
     "syncDeadZone",
     "syncSettleMs",
@@ -2133,6 +2152,7 @@ mod tests {
         assert_eq!(w.max_history_mb, DEFAULT_HISTORY_MB);
         assert_eq!(w.tab_strip, TabStrip::Always);
         assert_eq!(w.open_in, OpenIn::Current);
+        assert_eq!(w.source_motions, SourceMotions::Raw);
         assert_eq!(w.outline_jump, OutlineJump::Source);
         assert_eq!(w.sync_match, SyncMatch::Direction);
         assert_eq!(w.editing_mode, EditingMode::Default);
