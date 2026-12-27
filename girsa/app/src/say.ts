@@ -90,6 +90,16 @@ const WORDS = {
   ] as Both,
   noParallel: ["לא נמצא מקביל למקום הזה", "no parallel is offered on this place"] as Both,
   menuCopyWhy: ["העתק את הקטע עם מראה המקום", "copy the passage with its citation"] as Both,
+  menuLookupAramaic: ["פירוש במלון הארמי", "Look up in the Aramaic dictionary"] as Both,
+  menuLookupAramaicWhy: [
+    "חפש את המילה שסימנת במלון הארמי–עברי של המדף",
+    "look the word you highlighted up in the shelf's Aramaic–Hebrew dictionary",
+  ] as Both,
+  menuLookupAcronym: ["פתור ראשי תיבות", "Decode as an acronym"] as Both,
+  menuLookupAcronymWhy: [
+    "חפש את מה שסימנת ברשימת ראשי התיבות של המדף",
+    "look what you highlighted up in the shelf's list of rashei tevot",
+  ] as Both,
   menuNote: ["הוסף הערה", "Add a note"] as Both,
   menuNoteWhy: ["כתוב הערה על המקום שאתה עומד בו", "write a note on the place you are standing on"] as Both,
   clip: ["גזור", "Clip"] as Both,
