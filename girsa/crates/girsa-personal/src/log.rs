@@ -576,15 +576,17 @@ impl Log {
             // is where the caller's own replay stopped; everything from there
             // to EOF is the tail, and reading a whole layer to reach its last
             // kilobytes was O(file) memory for O(tail) work.
-            let mut raw = Vec::new();
-            let _ = std::fs::File::open(&self.path).and_then(|mut file| {
-                use std::io::{Read, Seek, SeekFrom};
-                // A shrunk file — another process compacted first — seeks
-                // past its end and reads nothing, which is exactly what the
-                // slice this replaces said for the same case.
-                file.seek(SeekFrom::Start(from))?;
-                file.read_to_end(&mut raw)
-            });
+            //
+            // A failure to read the tail is not treated as an empty tail: the
+            // rename that follows would silently drop every append that landed
+            // after the caller stopped reading, with no error on either side.
+            // A missing file is the one exception — there is no tail to carry
+            // and nothing left for the rename to overwrite.
+            let raw = match tail_from(&self.path, from) {
+                Ok(raw) => raw,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+                Err(e) => return Err(self.io(e)),
+            };
             let since = String::from_utf8_lossy(&raw);
             if !since.trim().is_empty() {
                 if !body.is_empty() && !body.ends_with('\n') {
@@ -666,6 +668,26 @@ impl Log {
             e.to_string(),
         ))
     }
+}
+
+/// Everything in `path` from `from` to the end, with every read error kept.
+///
+/// A shrunk file — another process compacted first — seeks past its end and
+/// reads nothing, which is exactly what the slice this replaces said for the
+/// same case. Anything that actually fails to open, seek or read is returned
+/// to the caller instead of being taken for an empty tail.
+fn tail_from(path: &std::path::Path, from: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        // No file, no tail to carry; everything else is a real failure.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    file.seek(SeekFrom::Start(from))?;
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw)?;
+    Ok(raw)
 }
 
 #[cfg(test)]
@@ -1138,6 +1160,44 @@ mod tests {
     ///
     /// The batch-rebuild caller depends on it, and the difference between the
     /// two is the whole reason there are two.
+    #[test]
+    fn a_tail_that_cannot_be_read_is_an_error_and_not_an_empty_tail() {
+        // Issue #87: `rewrite_after` discarded the open/seek/read error from
+        // the tail read, so a failure there looked like "nothing was appended"
+        // and the rename dropped concurrent appends silently.
+        let dir = std::env::temp_dir().join("girsa-log-tail-error");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A missing file is the one case with no tail to carry.
+        assert!(tail_from(&dir.join("absent.jsonl"), 0).unwrap().is_empty());
+
+        // A path that exists but cannot be read as a file must be an error.
+        let not_a_file = dir.join("unreadable.jsonl");
+        std::fs::create_dir_all(&not_a_file).unwrap();
+        assert!(
+            tail_from(&not_a_file, 0).is_err(),
+            "a tail read failure was taken for an empty tail"
+        );
+
+        // And the real read gives back exactly the tail from the offset.
+        let real = dir.join("real.jsonl");
+        std::fs::write(
+            &real,
+            "one
+two
+three
+",
+        )
+        .unwrap();
+        assert_eq!(
+            tail_from(&real, 4).unwrap(),
+            b"two
+three
+"
+        );
+    }
+
     #[test]
     fn rewrite_with_no_offset_carries_nothing_forward() {
         let dir = std::env::temp_dir().join("girsa-log-rewrite-plain");
