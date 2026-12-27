@@ -15,6 +15,8 @@ import { api, type SuspectRow } from "./api.ts";
 import { fill, say } from "./say.ts";
 import { dock, undock, wideAs } from "./dock.ts";
 import { shut } from "./controls.ts";
+import { Latest } from "./latest.ts";
+import { sayTrouble } from "./trouble.ts";
 
 /** How many to ask for. More than fits on a screen, few enough to draw. */
 const PAGE = 60;
@@ -25,6 +27,8 @@ export class SuspectsView {
   private readonly note: HTMLElement;
   private rows: SuspectRow[] = [];
   private goTo: ((row: SuspectRow) => Promise<void>) | null = null;
+  /** Only the newest queue answer draws. */
+  private readonly draws = new Latest();
 
   get isOpen(): boolean {
     return this.element.classList.contains("is-open");
@@ -71,11 +75,24 @@ export class SuspectsView {
     this.element.classList.add("is-open");
     dock("suspects", wideAs("--suspects-wide"));
     this.note.textContent = say("linksReading");
-    this.rows = await api.suspects(PAGE);
-    this.draw();
+    await this.draws.attempt(
+      () => api.suspects(PAGE),
+      (rows) => {
+        this.rows = rows;
+        this.draw();
+      },
+      (e) => {
+        this.rows = [];
+        this.list.replaceChildren();
+        sayTrouble(this.note, e, "read_suspects");
+      },
+    );
   }
 
   close(): void {
+    // An answer still on its way is for a drawer that is no longer open, and
+    // could otherwise draw over the queue a newer open just asked for.
+    this.draws.take();
     this.element.classList.remove("is-open");
     undock("suspects");
   }
