@@ -24,6 +24,7 @@ import {
 } from "./note-commands";
 import { wordsCached, wordsOf } from "./words";
 import { markerFields } from "./deferred";
+import { destinationForChannel, seriesOf } from "./channels";
 import { indexGeneration, unclosedBody } from "./notes";
 import {
   scan,
@@ -1147,6 +1148,27 @@ interface Numbering {
 const NUMBERING = new WeakMap<Scan, Numbering>();
 let LAST_NUMBERED: { scan: Scan; numbering: Numbering } | null = null;
 
+/**
+ * The numbering family a note's channel puts it in.
+ *
+ * A note command names its default family, but a named channel or a stream
+ * overrides it: `#הערה(ערוץ: "סוף")[ב]` numbers with the endnotes, and
+ * `#הערה_זרם("ביאור")[…]` numbers apart from `#הערה_זרם("מקורות")[…]`. The
+ * page counts each stream separately; before this the writer view put every
+ * stream of a command in one sequence and every channeled `#הערה` in the
+ * footnotes, so the chips drifted from the printed numbers on the first
+ * document with two apparatuses.
+ */
+function channelKind(series: string): NoteKind {
+  const dest = destinationForChannel(series);
+  if (dest === "foot") return NOTE_KINDS["הערה"];
+  if (dest === "end") return NOTE_KINDS["הערתסיום"];
+  if (dest === "side") return NOTE_KINDS["הערת_גיליון"];
+  const known = NOTE_KINDS[series];
+  if (known) return known;
+  return { family: `series:${series}`, scheme: "1" };
+}
+
 /** The note kind of a node, or null where the node is not a numbered note. */
 function noteKindOf(doc: Scan, text: string, s: Node): NoteKind | null {
   let kind: NoteKind | null = NOTE_KINDS[s.name] ?? null;
@@ -1156,7 +1178,13 @@ function noteKindOf(doc: Scan, text: string, s: Node): NoteKind | null {
   }
   if (!kind) return null;
   if (!DEFER_REF_NAMES.has(s.name) && !noteBodyOf(doc, text, s)) return null;
-  return kind;
+  // A named channel or a stream re-files the note by its series. Only an
+  // explicit argument or a stream command does: a deferred marker's layout
+  // (`סוג`) is not a channel, and `seriesOf` would answer its default there.
+  const args = s.args ? text.slice(s.args.from, s.args.to) : "";
+  const channeled = /(?:^|,)\s*(?:ערוץ|channel)\s*:/u.test(args);
+  const stream = s.name === "הערה_זרם" || s.name === "stream_note";
+  return channeled || stream ? channelKind(seriesOf(s.name, args)) : kind;
 }
 
 /** Number a document's notes from nothing: one walk of its nodes. */
