@@ -173,6 +173,32 @@ export async function run() {
   {
     check("a document with no notes says so", (await noteList([])).empty, "notesPaneEmpty");
   }
+  {
+    // Two markers naming one deferred body: the engine reports both rows, each
+    // printing a note. Two rows must not share one keyed identity or the pane's
+    // reconciler refuses to draw the list at all.
+    const dup = 'א#הערה_בשם("1") ב#הערה_בשם("1")\n#גוף_הערה("1")[אבג]\n';
+    const def = '#גוף_הערה("1")[אבג]';
+    const bodyFrom = dup.indexOf("אבג");
+    const row = (from) => ({
+      from,
+      to: from + '#הערה_בשם("1")'.length,
+      bodyFrom,
+      bodyTo: bodyFrom + "אבג".length,
+      hasBody: true,
+      command: "הערה",
+      depth: 0,
+      series: "הערה",
+      deferred: { name: "1", defFrom: dup.indexOf(def), defTo: dup.indexOf(def) + def.length },
+    });
+    const first = dup.indexOf('#הערה_בשם("1")');
+    const second = dup.indexOf('#הערה_בשם("1")', first + 1);
+    install(dup, [row(first), row(second)]);
+    const list = await noteList(notesIn(dup), dup);
+    const keys = list.rows.map(panelRowKey);
+    check("duplicate markers are two rows with distinct identities", new Set(keys).size, keys.length);
+    check("and both rows are drawn", list.rows.length, 2);
+  }
 
   // ------------------------------------------- the number is the note's, not the row's
   //

@@ -389,7 +389,7 @@ export async function noteList(
         return {
           does: { kind: "note" as const, at: n.bodyFrom, marker: n.from },
           indent: n.depth,
-          id: `note:${n.series}:${n.command}:${n.bodyFrom}`,
+          id: `note:${n.series}:${n.command}:${n.from}:${n.bodyFrom}`,
           chip: printed[i] ?? String(ordinals[i]),
           // The whole note, and the sentence it hangs off — *"the notes drawer
           // should expand to the whole note, and to the line the note sits on"*.
