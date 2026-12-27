@@ -26,6 +26,7 @@ import { closeMenus } from "./panels";
 import { saveBeforeLeaving } from "./save";
 import { setStatus } from "./runtime";
 import { voidAction } from "./asyncaction";
+import { writerViewOn } from "./writerview";
 
 /**
  * Give the preview to the document arriving, synchronously, right now.
@@ -160,6 +161,10 @@ export function movePaneToTab(pane: panes.Leaf, index: number) {
 /** The strip, or nothing. */
 export function buildTabStrip(): HTMLElement {
   const strip = el("div", { class: "tabstrip", id: "tabstrip" });
+  // The clean writer view does not spend a row on a single arrangement's tab
+  // (and its +): the second arrangement brings the strip back, and the keyboard
+  // and the View menu remain the route to a new one.
+  if (writerViewOn() && tabs.all().length <= 1) return strip;
   if (!tabs.stripVisible(settings.tabStrip ?? "always")) return strip;
   const titleOf = (id: string) => docs.library().find((e) => e.id === id)?.title;
   tabs.all().forEach((tab, i) => {
