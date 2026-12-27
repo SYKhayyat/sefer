@@ -1,0 +1,146 @@
+{
+  "version": "2026-12-27 wikidata",
+  "source": "Wikidata structured data (CC0 1.0) — https://www.wikidata.org/wiki/Wikidata:Licensing",
+  "people": [
+    {
+      "name": "רש\"י",
+      "place": "טרואה",
+      "latitude": 48.298888888889,
+      "longitude": 4.0780555555556,
+      "source": "Wikidata item Q26456 (https://www.wikidata.org/wiki/Q26456); place item Q5489 (https://www.wikidata.org/wiki/Q5489)"
+    },
+    {
+      "name": "שמואל בן מאיר",
+      "place": "רמרו",
+      "latitude": 48.519166666667,
+      "longitude": 4.2922222222222,
+      "source": "Wikidata item Q722697 (https://www.wikidata.org/wiki/Q722697); place item Q633616 (https://www.wikidata.org/wiki/Q633616)"
+    },
+    {
+      "name": "אברהם אבן עזרא",
+      "place": "טודלה",
+      "latitude": 42.065277777778,
+      "longitude": -1.6066666666667,
+      "source": "Wikidata item Q270670 (https://www.wikidata.org/wiki/Q270670); place item Q244747 (https://www.wikidata.org/wiki/Q244747)"
+    },
+    {
+      "name": "רמב\"ן",
+      "place": "ז'ירונה",
+      "latitude": 41.983333333333,
+      "longitude": 2.8166666666667,
+      "source": "Wikidata item Q355455 (https://www.wikidata.org/wiki/Q355455); place item Q7038 (https://www.wikidata.org/wiki/Q7038)"
+    },
+    {
+      "name": "עובדיה ספורנו",
+      "place": "צ'זנה",
+      "latitude": 44.133333333333,
+      "longitude": 12.233333333333,
+      "source": "Wikidata item Q1195977 (https://www.wikidata.org/wiki/Q1195977); place item Q6662 (https://www.wikidata.org/wiki/Q6662)"
+    },
+    {
+      "name": "יעקב בן אשר",
+      "place": "קלן",
+      "latitude": 50.942222222222,
+      "longitude": 6.9577777777778,
+      "source": "Wikidata item Q1376849 (https://www.wikidata.org/wiki/Q1376849); place item Q365 (https://www.wikidata.org/wiki/Q365)"
+    },
+    {
+      "name": "רלב\"ג",
+      "place": "באניול-סור-סז",
+      "latitude": 44.1625,
+      "longitude": 4.62,
+      "source": "Wikidata item Q353633 (https://www.wikidata.org/wiki/Q353633); place item Q274183 (https://www.wikidata.org/wiki/Q274183)"
+    },
+    {
+      "name": "יצחק אברבנאל",
+      "place": "ליסבון",
+      "latitude": 38.708042,
+      "longitude": -9.139016,
+      "source": "Wikidata item Q319902 (https://www.wikidata.org/wiki/Q319902); place item Q597 (https://www.wikidata.org/wiki/Q597)"
+    },
+    {
+      "name": "חיים בן עטר",
+      "place": "סלא",
+      "latitude": 34.04555555555555,
+      "longitude": -6.817777777777778,
+      "source": "Wikidata item Q982046 (https://www.wikidata.org/wiki/Q982046); place item Q466046 (https://www.wikidata.org/wiki/Q466046)"
+    },
+    {
+      "name": "מהר\"ל מפראג",
+      "place": "פוזנן",
+      "latitude": 52.40833333333333,
+      "longitude": 16.933611111111112,
+      "source": "Wikidata item Q363513 (https://www.wikidata.org/wiki/Q363513); place item Q268 (https://www.wikidata.org/wiki/Q268)"
+    },
+    {
+      "name": "אליהו מזרחי",
+      "place": "איסטנבול",
+      "latitude": 41.01,
+      "longitude": 28.960277777778,
+      "source": "Wikidata item Q463374 (https://www.wikidata.org/wiki/Q463374); place item Q406 (https://www.wikidata.org/wiki/Q406)"
+    },
+    {
+      "name": "שד\"ל",
+      "place": "טריאסטה",
+      "latitude": 45.65027777777778,
+      "longitude": 13.770277777777778,
+      "source": "Wikidata item Q1391533 (https://www.wikidata.org/wiki/Q1391533); place item Q546 (https://www.wikidata.org/wiki/Q546)"
+    },
+    {
+      "name": "רש\"ר הירש",
+      "place": "המבורג",
+      "latitude": 53.55,
+      "longitude": 10,
+      "source": "Wikidata item Q76985 (https://www.wikidata.org/wiki/Q76985); place item Q1055 (https://www.wikidata.org/wiki/Q1055)"
+    },
+    {
+      "name": "נפתלי צבי יהודה ברלין",
+      "place": "מיר",
+      "latitude": 53.45472222222222,
+      "longitude": 26.466666666666665,
+      "source": "Wikidata item Q1861531 (https://www.wikidata.org/wiki/Q1861531); place item Q922668 (https://www.wikidata.org/wiki/Q922668)"
+    },
+    {
+      "name": "מלבי\"ם",
+      "place": "וולוצ'יסק",
+      "latitude": 49.536083333333,
+      "longitude": 26.212722222222,
+      "source": "Wikidata item Q1391091 (https://www.wikidata.org/wiki/Q1391091); place item Q219762 (https://www.wikidata.org/wiki/Q219762)"
+    },
+    {
+      "name": "רד\"ק",
+      "place": "נרבון",
+      "latitude": 43.184722222222,
+      "longitude": 3.0036111111111,
+      "source": "Wikidata item Q733619 (https://www.wikidata.org/wiki/Q733619); place item Q6555 (https://www.wikidata.org/wiki/Q6555)"
+    },
+    {
+      "name": "בחיי בן אשר",
+      "place": "סרגוסה",
+      "latitude": 41.65,
+      "longitude": -0.88333333333333,
+      "source": "Wikidata item Q458707 (https://www.wikidata.org/wiki/Q458707); place item Q10305 (https://www.wikidata.org/wiki/Q10305)"
+    },
+    {
+      "name": "ברוך הלוי אפשטיין",
+      "place": "בוברויסק",
+      "latitude": 53.15,
+      "longitude": 29.233333333333,
+      "source": "Wikidata item Q4865853 (https://www.wikidata.org/wiki/Q4865853); place item Q207294 (https://www.wikidata.org/wiki/Q207294)"
+    },
+    {
+      "name": "שבתי בס",
+      "place": "קאליש",
+      "latitude": 51.757,
+      "longitude": 18.083,
+      "source": "Wikidata item Q911755 (https://www.wikidata.org/wiki/Q911755); place item Q52842 (https://www.wikidata.org/wiki/Q52842)"
+    },
+    {
+      "name": "שלמה אפרים מלונטשיץ",
+      "place": "לנצ'יצה",
+      "latitude": 52.05833333333333,
+      "longitude": 19.2,
+      "source": "Wikidata item Q2891483 (https://www.wikidata.org/wiki/Q2891483); place item Q325727 (https://www.wikidata.org/wiki/Q325727)"
+    }
+  ]
+}
