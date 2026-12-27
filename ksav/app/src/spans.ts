@@ -2663,9 +2663,12 @@ function demandByStart(scan: Scan): void {
 }
 
 /** A tail node, moved. Its tree is rebuilt by `contain`; `options` are text and do not move. */
+function moveGroup(r: Group, delta: number): Group {
+  return { from: r.from + delta, to: r.to + delta };
+}
+
 function moveNode(o: Node, delta: number): Node {
-  const g = (r: Group): Group => ({ from: r.from + delta, to: r.to + delta });
-  const bodies = o.bodies.map(g);
+  const bodies = o.bodies.length === 0 ? [] : o.bodies.map((r) => moveGroup(r, delta));
   const n: Node = {
     from: o.from + delta,
     to: o.to + delta,
@@ -2674,7 +2677,7 @@ function moveNode(o: Node, delta: number): Node {
     lang: o.lang,
     nameFrom: o.nameFrom + delta,
     nameTo: o.nameTo + delta,
-    args: o.args && g(o.args),
+    args: o.args && moveGroup(o.args, delta),
     bodies,
     ctx: o.ctx,
     depth: 0,
@@ -2686,11 +2689,11 @@ function moveNode(o: Node, delta: number): Node {
   // shape a fresh one has.
   if (o.level !== undefined) n.level = o.level;
   if (o.levelFixed !== undefined) n.levelFixed = o.levelFixed;
-  if (o.titleGroups !== undefined) n.titleGroups = o.titleGroups === o.bodies ? bodies : o.titleGroups.map(g);
+  if (o.titleGroups !== undefined) n.titleGroups = o.titleGroups === o.bodies ? bodies : o.titleGroups.map((r) => moveGroup(r, delta));
   if (o.listKind !== undefined) n.listKind = o.listKind;
   if (o.cols !== undefined) n.cols = o.cols;
   if (o.widths !== undefined) n.widths = o.widths;
-  if (o.colsArg !== undefined) n.colsArg = g(o.colsArg);
+  if (o.colsArg !== undefined) n.colsArg = moveGroup(o.colsArg, delta);
   if (o.cells !== undefined) n.cells = [];
   if (o.options !== undefined) n.options = o.options;
   if (o.header !== undefined) n.header = o.header;
