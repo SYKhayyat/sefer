@@ -165,7 +165,8 @@ const box = (id, scope, mode, leader = null) => ({
   link: leader ? { leader, mode: "scroll" } : { leader: null, mode: "unlinked" },
 });
 const beside = (a, b) => ({ kind: "split", id: "p9", dir: "row", frac: 0.62, a, b });
-const bodyAnd = (scope) => beside(box("p1", { part: "body" }, "writer"), box("p2", scope, "writer", "p1"));
+const bodyAnd = (scope, bodyScope = { part: "body" }) =>
+  beside(box("p1", bodyScope, "writer"), box("p2", scope, "writer", "p1"));
 
 /**
  * The windows. `text` makes the document from the sefer, `panes` is a window
@@ -177,12 +178,13 @@ const WINDOWS = {
   default: {},
   "two-lists": { text: withTwoSeries },
   "one-of-two": { text: withTwoSeries, panes: () => bodyAnd({ part: "notes", series: ["sources"], depth: 1 }) },
+  // The body's scope names the section, as the mode line's scope picker
+  // keeps it; the pane menu only offers narrowing on a source box since #351.
   section: {
-    arrange: async (page, pane) => {
-      await page.click(`[data-pane="${pane}"] [data-pane-act="menu"]`);
-      await page.click('.pane-menu [data-pane-act="narrow"]');
-      await page.waitForSelector(`[data-pane="${pane}"] [data-narrow="on"]`, { timeout: 5000 });
-    },
+    panes: (text, at) => bodyAnd(
+      { part: "notes", series: ["הערה"], depth: 1 },
+      { part: "body", within: sectionAt(text, at) },
+    ),
   },
   "section-notes": { panes: (text, at) => bodyAnd({ part: "notes", within: sectionAt(text, at) }) },
   note: {
