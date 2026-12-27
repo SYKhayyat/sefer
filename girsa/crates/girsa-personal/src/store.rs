@@ -279,6 +279,12 @@ pub trait Store: Sized {
 #[must_use]
 pub fn open<S: Store>(mut store: S) -> (S, Vec<String>) {
     let live = store.log().live::<S::Record>(S::WHAT, S::key_of);
+    // A line that would not parse is still a line somebody wrote. Compacting
+    // the file from the index it replays to would rewrite the file as the
+    // records that could be read — and when nothing parsed, that is an empty
+    // file over the only copy of the layer. So a log with trouble in it is
+    // left as it is: it is longer than it needs to be, and it is still there.
+    let unreadable = !live.trouble.is_empty();
     let mut trouble = live.trouble;
     for record in live.records {
         store.hold(record);
@@ -286,7 +292,7 @@ pub fn open<S: Store>(mut store: S) -> (S, Vec<String>) {
     // The one moment the whole file is written, and only when it has grown past
     // twice what it holds. Failing to tidy up is not a reason to refuse a reader
     // their layer, so it is reported and not returned.
-    if Log::bloated(live.lines, store.count()) {
+    if !unreadable && Log::bloated(live.lines, store.count()) {
         // `rewrite_after` and not `compact`: this rewrite replaces a file the
         // replay above read a moment ago, and a second process holding the same
         // layer open — the MCP server, `girsa-suspects` — may have appended to
@@ -424,6 +430,24 @@ mod tests {
         assert!(
             refused.unwrap_err().to_string().contains("things.jsonl"),
             "the error names the file it was about"
+        );
+    }
+
+    #[test]
+    fn compaction_does_not_erase_lines_it_could_not_read() {
+        // A log of nothing but damaged lines replays to no live records and
+        // counts as bloated. Compacting to the empty index replaced the whole
+        // file with nothing: the damaged lines were the only copy of whatever
+        // a crash or a newer build had written there.
+        let path = scratch("all-damaged");
+        let body = "not a thing at all\n".repeat(65);
+        std::fs::write(&path, &body).expect("writes");
+        let (_things, trouble) = Things::at(path.clone());
+        assert!(!trouble.is_empty(), "the damaged lines are reported");
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("reads"),
+            body,
+            "a compaction destroyed the unreadable lines"
         );
     }
 
