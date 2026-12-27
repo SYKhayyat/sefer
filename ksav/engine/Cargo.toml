@@ -7,7 +7,7 @@ edition = "2021"
 autotests = false
 description = "Hebrew-first typesetting engine built on real Typst compilation"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/SYKhayyat/ksav"
+repository = "https://github.com/SYKhayyat/sefer"
 # The six fonts under assets/fonts are separately licensed (OFL 1.1 / GUST);
 # see THIRD-PARTY-NOTICES.md at the repository root.
 

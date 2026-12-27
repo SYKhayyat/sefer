@@ -2224,7 +2224,7 @@ fn the_update_check_asks_the_release_endpoint_and_reports_what_it_found() {
     assert!(found.newer);
     assert_eq!(
         found.at.as_deref(),
-        Some("https://github.com/SYKhayyat/girsa/releases/tag/v9.9.9")
+        Some("https://github.com/SYKhayyat/sefer/releases/tag/girsa-v9.9.9")
     );
 
     {
@@ -3666,4 +3666,37 @@ fn the_plugin_runner_runs_a_wasm_handler_and_the_store_install_is_on_the_surface
     )
     .is_err());
     let _ = std::fs::remove_dir_all(&personal);
+}
+
+#[test]
+fn the_measure_command_answers_both_readings_and_refuses_a_measure_it_does_not_know() {
+    // G7 in the shell: the window asks for the table, and for one quantity
+    // under both published readings. The converter never chooses a posek for
+    // the reader and every answer carries the sentence that says so.
+    let table = crate::commands::measure::measure_units();
+    assert!(table.iter().any(|unit| unit.key == "amah"));
+    assert!(table.iter().any(|unit| unit.key == "reviit"));
+
+    let answer =
+        crate::commands::measure::measure_convert(1.0, "amah".to_string(), Some("cm".to_string()))
+            .expect("a conversion");
+    assert!(answer.caveat.contains("not a pesak"), "{}", answer.caveat);
+    assert_eq!(answer.readings.len(), 2, "both readings, never one");
+    assert_eq!(answer.readings[0].called, "R. Chaim Naeh");
+    assert_eq!(answer.readings[0].converted[0].amount, 48.0);
+    assert_eq!(answer.readings[1].called, "Chazon Ish");
+    assert_eq!(answer.readings[1].converted[0].amount, 57.6);
+
+    // An empty target is no target: every measure of the kind is listed.
+    let all =
+        crate::commands::measure::measure_convert(1.0, "amah".to_string(), Some(String::new()))
+            .expect("a conversion with no target");
+    assert!(all
+        .readings
+        .iter()
+        .all(|row| row.converted.iter().any(|unit| unit.unit == "etzba")));
+
+    let refused = crate::commands::measure::measure_convert(1.0, "parsec".to_string(), None)
+        .expect_err("an unknown measure is refused");
+    assert_eq!(refusal(&refused), Some(girsa_app::trouble::Code::NoSuch));
 }

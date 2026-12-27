@@ -22,7 +22,7 @@
 ;; they are what the package requires of itself.
 
 (ksav :fetcher github
-      :repo "SYKhayyat/ksav"
+            :repo "SYKhayyat/sefer"
       :files (
               "ksav/editors/emacs/ksav-services.el"
               "ksav/editors/emacs/ksav-release.el"

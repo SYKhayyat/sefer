@@ -68,7 +68,16 @@ fn an_import_that_stops_after_its_first_flush_leaves_the_incoming_half_unknown()
         .expect("starts girsa-link-import");
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    while corpus.join("links/inbound.built").exists() {
+    // The cleanup removes the derived files one by one in directory order, so
+    // wait for all of them, not only the first one gone.
+    let derived = [
+        corpus.join("links/inbound.built"),
+        corpus.join("links/companions.jsonl"),
+        work.join("inbound.jsonl"),
+        work.join("inbound.landing"),
+        work.join("touching.bits"),
+    ];
+    while derived.iter().any(|path| path.exists()) {
         if let Some(status) = child.try_wait().unwrap() {
             panic!("girsa-link-import exited ({status}) while still holding the built marker");
         }

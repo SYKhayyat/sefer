@@ -31,7 +31,10 @@ export const CURRENT_VERSION: string =
 // the serving side.
 import feed from "../../policy/feed.json";
 
-const RELEASES: string = feed.latest;
+const RELEASES: string = feed.releases_api;
+
+/** The tag prefix that marks a release as this application's own. */
+const TAG_PREFIX: string = feed.tagPrefix;
 
 /** The page a "newer Ksav exists" banner sends the writer to. */
 const RELEASES_PAGE: string = feed.releases;
@@ -72,12 +75,18 @@ export function isNewer(latest: string, current = CURRENT_VERSION): boolean {
 }
 
 /**
- * Ask GitHub for the newest release.
+ * Ask GitHub for the newest Ksav release.
+ *
+ * Ksav and Girsa share this repository and its releases, so the newest release
+ * overall can belong to the other application. The list endpoint is read and
+ * the first release whose tag carries this application's prefix is the one
+ * that counts.
  *
  * `null` for every way this can fail — offline, rate-limited, the repository
- * moved, a draft release that the unauthenticated API cannot see. None of them
- * is worth interrupting a writer over, and all of them are indistinguishable
- * from "there is no update" as far as anything the writer can act on.
+ * moved, a draft release that the unauthenticated API cannot see, no release
+ * tagged for Ksav. None of them is worth interrupting a writer over, and all
+ * of them are indistinguishable from "there is no update" as far as anything
+ * the writer can act on.
  */
 export async function latestRelease(fetchImpl: typeof fetch = fetch): Promise<Release | null> {
   try {
@@ -85,12 +94,20 @@ export async function latestRelease(fetchImpl: typeof fetch = fetch): Promise<Re
       headers: { Accept: "application/vnd.github+json" },
     });
     if (!res.ok) return null;
-    const body = (await res.json()) as { tag_name?: string; html_url?: string; body?: string };
-    if (!body?.tag_name) return null;
+    const body = (await res.json()) as Array<{
+      tag_name?: string;
+      html_url?: string;
+      body?: string;
+    }>;
+    if (!Array.isArray(body)) return null;
+    const release = body.find(
+      (r) => typeof r?.tag_name === "string" && r.tag_name.startsWith(TAG_PREFIX),
+    );
+    if (!release?.tag_name) return null;
     return {
-      version: body.tag_name.replace(/^v/i, ""),
-      url: body.html_url ?? RELEASES_PAGE,
-      notes: body.body ?? "",
+      version: release.tag_name.slice(TAG_PREFIX.length).replace(/^v/i, ""),
+      url: release.html_url ?? RELEASES_PAGE,
+      notes: release.body ?? "",
     };
   } catch {
     // silent: an offline machine or a rate-limited API means no news, and no news

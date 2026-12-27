@@ -1389,13 +1389,55 @@ export type DictionaryAnswer =
   | { state: "silent"; version: string; entries: number; headwords: number }
   | { state: "told"; version: string; entries: DictionaryEntry[] };
 
+/** The two dictionaries the shelf answers from (#22 items 1–2, G8). */
+export type DictionaryKind = "aramaic" | "acronyms";
+
 /** A dictionary lookup as the window receives it. */
 export interface DictionaryLookup {
-  kind: "aramaic" | "acronyms";
+  kind: DictionaryKind;
   word: string;
   /** The normalized key the lookup was joined by. */
   key: string;
   answer: DictionaryAnswer;
+}
+
+/** One measure the shiurim converter knows — `girsa_app::measure::Named` (G7). */
+export interface MeasureUnit {
+  key: string;
+  /** The measure as a sefer prints it: `אמה`, `רביעית`. */
+  hebrew: string;
+  kind: "length" | "volume";
+}
+
+/** One converted amount, in one unit — `girsa_app::measure::Reading`. */
+export interface MeasureReading {
+  unit: string;
+  hebrew: string;
+  amount: number;
+}
+
+/** One quantity under one published reading — `girsa_app::measure::Conversion`. */
+export interface MeasureConversion {
+  value: number;
+  from: string;
+  from_hebrew: string;
+  kind: "length" | "volume";
+  opinion: "naeh" | "chazon-ish";
+  /** The reader's name for the reading: `R. Chaim Naeh`, `Chazon Ish`. */
+  called: string;
+  /** The published source the anchors come from. */
+  source: string;
+  /** The one unit asked for, absent when the answer lists the whole kind. */
+  to?: string;
+  converted: MeasureReading[];
+}
+
+/** One conversion under both readings, with the limit said on the answer (G7). */
+export interface MeasureAnswer {
+  /** Published conversions, not a pesak — worded once in Rust. */
+  caveat: string;
+  /** Both readings, R. Chaim Naeh first. */
+  readings: MeasureConversion[];
 }
 
 /** How one commentator stands in the tab being read —
@@ -2386,8 +2428,15 @@ export const api = {
   /** What this shelf's Aramaic–Hebrew or rashei-tevot dictionary says of one
    * word (#22 items 1–2). The loader owns the four answers; nothing is decided
    * here. */
-  dictionaryLookup: (kind: "aramaic" | "acronyms", word: string) =>
+  dictionaryLookup: (kind: DictionaryKind, word: string) =>
     call<DictionaryLookup>(svc.dictionary_lookup({ kind, word })),
+  /** Every measure the shiurim converter knows (G7). */
+  measureUnits: () => call<MeasureUnit[]>(svc.measure_units()),
+  /** One quantity under both published readings, each naming its source (G7). */
+  measureConvert: (value: number, from: string, to?: string) =>
+    call<MeasureAnswer>(
+      svc.measure_convert({ value, from, to: to && to.trim() ? to : null }),
+    ),
   /** Find a phrase inside one sefer — Ctrl+F. The whole sefer, not the lines
    * the pane happens to be holding. */
   seferFind: (slug: string, query: string) =>
@@ -3895,6 +3944,12 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         key: args?.word,
         answer: { state: "no_file" },
       } as T;
+    // The shiurim converter is arithmetic in Rust, as the date converter is.
+    // There is no Rust out here and a table written in the browser shim would
+    // be a second answer to what an amah is.
+    case "measure_units":
+    case "measure_convert":
+      throw new Error("the shiurim converter is the shell's");
     // Same: the fold that makes `שהחיינו` match `שֶׁהֶחֱיָנוּ` is in Rust, and a
     // second one written here would be a second answer to *what matches*.
     case "sefer_find":

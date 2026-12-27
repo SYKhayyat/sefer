@@ -354,9 +354,23 @@ impl Chips {
             chips.sounding = Sounding::Gematria;
             return (chips, rest.trim().to_string());
         }
-        if let Some(inner) = wrapped(&text, '"') {
+        // A quotation mark at the edge of a phrase opens or closes it; a
+        // gershayim *between* the letters of a word (`רש"י`, `שו"ע`) is part
+        // of that word and must not turn the whole query into a phrase.
+        let chars: Vec<char> = text.chars().collect();
+        let mut without_quotes = String::with_capacity(text.len());
+        let mut opened = false;
+        for (at, &c) in chars.iter().enumerate() {
+            if girsa_hebrew::is_gershayim(c) && !is_inside_a_word(&chars, at) {
+                opened = true;
+                continue;
+            }
+            without_quotes.push(c);
+        }
+        if opened {
+            // A quote with no partner runs to the end of the query (#62).
             chips.together = Together::Phrase;
-            text = inner;
+            text = without_quotes.trim().to_string();
         }
 
         let mut words: Vec<String> = Vec::new();
@@ -367,20 +381,43 @@ impl Chips {
                 chips.together = Together::Near { words: number };
                 continue;
             }
-            if let Some(rest) = word.strip_prefix('~') {
+            if let Some(rest) = word.strip_prefix('~').filter(|rest| !rest.is_empty()) {
                 chips.matching = Match::Letters;
                 words.push(rest.to_string());
                 continue;
             }
             if word.len() > 2 && word.starts_with('*') && word.ends_with('*') {
-                chips.matching = Match::Contains;
-                words.push(word.trim_matches('*').to_string());
-                continue;
+                let inner = word.trim_matches('*');
+                // `***` is punctuation, not an empty word with the match
+                // chip flipped: a sigil never asks for nothing.
+                if !inner.is_empty() {
+                    chips.matching = Match::Contains;
+                    words.push(inner.to_string());
+                    continue;
+                }
             }
             words.push(word.to_string());
         }
         (chips, words.join(" "))
     }
+}
+
+/// Whether the gershayim at `at` sits between two letters of a word.
+///
+/// Nikud and bidi controls do not stop a letter being a letter: a word copied
+/// with its pointing still has the gershayim inside it.
+fn is_inside_a_word(chars: &[char], at: usize) -> bool {
+    let before = chars[..at]
+        .iter()
+        .rev()
+        .find(|c| !girsa_hebrew::is_mark(**c) && !girsa_hebrew::is_bidi_control(**c));
+    let after = chars[at + 1..]
+        .iter()
+        .find(|c| !girsa_hebrew::is_mark(**c) && !girsa_hebrew::is_bidi_control(**c));
+    matches!(
+        (before, after),
+        (Some(a), Some(b)) if a.is_alphabetic() && b.is_alphabetic()
+    )
 }
 
 /// What is inside a pair of these, if the whole string is wrapped in them.
@@ -654,6 +691,31 @@ mod tests {
     }
 
     #[test]
+    fn an_unclosed_quote_is_a_phrase_running_to_the_end() {
+        // #62: one unmatched quote used to be searched for as a character.
+        let (chips, text) = Chips::default().read("\"יתגבר כארי");
+        assert_eq!(chips.together, Together::Phrase);
+        assert_eq!(text, "יתגבר כארי");
+    }
+
+    #[test]
+    fn a_gershayim_inside_a_word_is_not_a_quote_sigil() {
+        // #62's ruling: `רש"י` is a name, not the opening of a phrase.
+        for typed in ["רש\"י", "שו\"ע", "רמב\"ם", "חת\"ם סופר"] {
+            let (chips, text) = Chips::default().read(typed);
+            assert_eq!(chips.together, Together::Anywhere, "{typed}");
+            assert_eq!(text, typed, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_acronym_keeps_its_inner_gershayim() {
+        let (chips, text) = Chips::default().read("\"שו\"ע\"");
+        assert_eq!(chips.together, Together::Phrase);
+        assert_eq!(text, "שו\"ע");
+    }
+
+    #[test]
     fn the_instrument_is_a_chip_and_not_something_you_have_to_type() {
         let chips = Chips {
             mode: Mode::Instruments,
@@ -765,6 +827,14 @@ mod tests {
         // `*` alone, or a quote in the middle of a phrase, is text somebody
         // typed. Reading it as a control would change the search under them.
         assert_eq!(Chips::default().read("*").1, "*");
+        // A tilde with nothing behind it is not the letters-in-order sigil
+        // either, and `***` must not become an empty contains search.
+        let (chips, text) = Chips::default().read("~");
+        assert_eq!(chips.matching, Match::Word);
+        assert_eq!(text, "~");
+        let (chips, text) = Chips::default().read("***");
+        assert_eq!(chips.matching, Match::Word);
+        assert_eq!(text, "***");
         let (chips, text) = Chips::default().read("שו\"ע");
         assert_eq!(chips.together, Together::Anywhere);
         assert_eq!(text, "שו\"ע", "the gershayim is part of the word");

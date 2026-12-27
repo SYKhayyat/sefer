@@ -1700,6 +1700,8 @@ export interface Backend {
   scanDoc(req: ScanDocRequest): Promise<ScanDocAnswer>;
   /** The words a range prints, with the markup taken out (#373). */
   words(text: string, from?: number, to?: number, opts?: { signal?: AbortSignal }): Promise<string>;
+  /** The count of those words without sending the text back (O6, item 10). */
+  wordCount(text: string, opts?: { signal?: AbortSignal }): Promise<{ words: number; chars: number }>;
   /**
    * The words of many ranges of one text, from one scan.
    *

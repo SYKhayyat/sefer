@@ -538,10 +538,13 @@ export const STRUCTURAL_NAMES: string[] = [
 ];
 
 /**
- * How many levels the menus and command lists enumerate — nine.
+ * How many levels the editor offers in a document that has nothing deeper — nine.
  *
  * This is not a ceiling on the model: headings parse, nest, number and fold at
- * any depth, and the number box beside the dropdown reaches deeper levels.
+ * any depth, and the number box beside the dropdown reaches deeper levels. Nor
+ * is it what the per-document menus list: `headings.levelCount` answers nine,
+ * or as deep as the document itself goes (#42), and the paragraph-style box
+ * and the styles panel take their list from it.
  */
 export const MAX_LEVEL = 9;
 
@@ -821,184 +824,406 @@ export interface ScanChanged {
 
 export type ScanDocAnswer = ScanWhole | ScanChanged;
 
-// ------------------------------------------------------- the lazy splice
+// ------------------------------------------------------- the spliced facts
 //
 // A scan's fact lists are big and are not all read on the typing path: the
 // delimiter list, the close pairs, the head records, the frames and the
 // ranges. An edit shifts them, drops the stretch it replaced and inserts the
-// window's own facts; keeping that as a descriptor instead of rebuilding the
-// arrays costs nothing per keystroke and builds a list only if somebody asks
-// for it (#238). Without this every windowed rescan of a 634 KB sefer spent
-// more time copying the untouched facts than lexing the window.
+// window's own facts. Rebuilding those arrays on every keystroke is the work
+// this avoids: a list is kept as a few *pieces* of immutable base arrays, each
+// piece moved by a constant offset, so a splice is O(pieces) and no fact is
+// copied until somebody materializes the list (#238).
+//
+// Each base array carries the index its questions need — its keys, a prefix
+// maximum of its ends, and a range-maximum tree when a range is asked for — so
+// "does this edit touch any fact" and "what is the widest fact crossing this
+// line" are binary searches over a handful of pieces, not walks over every
+// fact of the document. Walking was 22-108 ms per keystroke at 634 KB, and it
+// grew with every unflattened knot of the chained descriptors this replaces.
 
-interface LazyList<T> {
-  readonly lazy: true;
-  readonly prev: LazyList<T> | readonly T[];
-  readonly win: readonly T[] | null;
-  readonly head: number;
-  readonly tail: number;
-  readonly shift: number;
-  readonly oldLen: number;
+interface IndexedBase {
+  /** The item's start (or only) position, ascending. */
+  readonly keys: number[];
+  /** The item's end — a range's `to`, a closer's index, a head's `nameTo` — or its key for a point. */
+  readonly ends: number[];
+  /** The largest `end` in `[0, i]`; monotone. */
+  readonly prefMax: number[];
+  /** Range-maximum tree over `ends`, built on the first non-trivial range query. */
+  tree: Float64Array | null;
+  size: number;
+}
+
+interface FactBase<T> extends IndexedBase {
+  readonly items: readonly T[];
+}
+
+interface Piece<T> {
+  readonly base: FactBase<T>;
+  /** The slice of the base's items this piece holds, `lo` inclusive. */
+  readonly lo: number;
+  /** One past the last item index in the base. */
+  readonly hi: number;
+  /** Added to every key and every end of this piece. */
+  readonly delta: number;
+}
+
+/** A fact list as pieces of immutable base arrays; keys ascend across pieces. */
+interface FactList<T> {
+  readonly pieces: Piece<T>[];
+  readonly count: number;
   readonly key: (t: T) => number;
+  readonly end: (t: T) => number;
   readonly move: (t: T, by: number) => T;
 }
 
-type ListSource<T> = LazyList<T> | readonly T[];
+type ListSource<T> = FactList<T> | readonly T[];
 
-/** Layers a descriptor may have before it is flattened, so a long run of local
- *  keystrokes is not O(edits) deep to read. */
-const MAX_LAZY_LAYERS = 64;
+/** What the queries below read of a fact list: its pieces and their indexed bases. */
+interface Indexed {
+  readonly pieces: ReadonlyArray<{
+    readonly base: IndexedBase;
+    readonly lo: number;
+    readonly hi: number;
+    readonly delta: number;
+  }>;
+}
 
-function lazyList<T>(
+/** Pieces a list may hold before it is flattened into one base array. */
+const MAX_PIECES = 96;
+
+/** The index of a base array, built once and kept for as long as the array is. */
+const BASES = new WeakMap<object, unknown>();
+
+/**
+ * How many facts the splice's questions have touched, since the last reset:
+ * one per fact copied out of a piece, one per piece a query looked at. It is
+ * the work a keystroke's answer costs before the facts are read, and the fence
+ * that the typing path does not walk the document (read by
+ * `scanincremental.test.mjs`).
+ */
+let FACT_VISITS = 0;
+
+/** The work the splice's questions have done since the last reset. */
+export function scanWorkCount(): number {
+  return FACT_VISITS;
+}
+
+function baseOf<T>(items: readonly T[], key: (t: T) => number, end: (t: T) => number): FactBase<T> {
+  const held = BASES.get(items);
+  if (held !== undefined) return held as FactBase<T>;
+  const n = items.length;
+  const keys = new Array<number>(n);
+  const ends = new Array<number>(n);
+  const prefMax = new Array<number>(n);
+  let max = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const item = items[i];
+    keys[i] = key(item);
+    const e = end(item);
+    ends[i] = e;
+    if (e > max) max = e;
+    prefMax[i] = max;
+  }
+  const base: FactBase<T> = { items, keys, ends, prefMax, tree: null, size: 0 };
+  BASES.set(items, base);
+  return base;
+}
+
+/** The first index in `[lo, hi)` whose key is not less than `x`. */
+function lowerBoundIn(keys: readonly number[], x: number, lo: number, hi: number): number {
+  let a = lo;
+  let b = hi;
+  while (a < b) {
+    const mid = (a + b) >>> 1;
+    if (keys[mid] < x) a = mid + 1;
+    else b = mid;
+  }
+  return a;
+}
+
+function treeOf(base: IndexedBase): Float64Array {
+  if (base.tree !== null) return base.tree;
+  let size = 1;
+  while (size < base.ends.length) size <<= 1;
+  const tree = new Float64Array(2 * size);
+  tree.fill(-Infinity);
+  for (let i = 0; i < base.ends.length; i++) tree[size + i] = base.ends[i];
+  for (let i = size - 1; i >= 1; i--) tree[i] = Math.max(tree[2 * i], tree[2 * i + 1]);
+  base.size = size;
+  base.tree = tree;
+  return tree;
+}
+
+/** The largest `end` among base items `[lo, hi)`, or -Infinity. */
+function rangeMax(base: IndexedBase, lo: number, hi: number): number {
+  if (hi <= lo) return -Infinity;
+  if (lo === 0) return base.prefMax[hi - 1];
+  if (hi - lo <= 8) {
+    let m = -Infinity;
+    for (let i = lo; i < hi; i++) if (base.ends[i] > m) m = base.ends[i];
+    return m;
+  }
+  const tree = treeOf(base);
+  let m = -Infinity;
+  let a = lo + base.size;
+  let b = hi + base.size;
+  while (a < b) {
+    if (a & 1) m = Math.max(m, tree[a++]);
+    if (b & 1) m = Math.max(m, tree[--b]);
+    a >>= 1;
+    b >>= 1;
+  }
+  return m;
+}
+
+/** The first index in `[lo, hi)` whose `end` is greater than `threshold`, or -1. */
+function firstAbove(base: IndexedBase, lo: number, hi: number, threshold: number): number {
+  if (hi - lo <= 8) {
+    for (let i = lo; i < hi; i++) if (base.ends[i] > threshold) return i;
+    return -1;
+  }
+  const tree = treeOf(base);
+  const size = base.size;
+  const descend = (node: number, nl: number, nr: number): number => {
+    if (nr <= lo || hi <= nl || tree[node] <= threshold) return -1;
+    if (nr - nl === 1) return nl < base.ends.length ? nl : -1;
+    const mid = (nl + nr) >> 1;
+    const left = descend(node * 2, nl, mid);
+    return left >= 0 ? left : descend(node * 2 + 1, mid, nr);
+  };
+  return descend(1, 0, size);
+}
+
+/** One array as a fact list of one piece. */
+function factsOf<T>(
+  items: readonly T[],
+  key: (t: T) => number,
+  end: (t: T) => number,
+  move: (t: T, by: number) => T,
+): FactList<T> {
+  const pieces: Piece<T>[] = items.length > 0 ? [{ base: baseOf(items, key, end), lo: 0, hi: items.length, delta: 0 }] : [];
+  return { pieces, count: items.length, key, end, move };
+}
+
+/**
+ * The list after `[head, tail)` is replaced by the window's own facts (in the
+ * window's coordinates) and everything from `tail` on moves by `shift`.
+ */
+function spliceFacts<T>(
   prev: ListSource<T>,
-  win: readonly T[] | null,
+  win: readonly T[],
   head: number,
   tail: number,
   shift: number,
-  oldLen: number,
   key: (t: T) => number,
+  end: (t: T) => number,
   move: (t: T, by: number) => T,
-): LazyList<T> {
-  let base = prev;
-  let depth = 0;
-  for (let s = base; !Array.isArray(s); s = (s as LazyList<T>).prev) depth++;
-  if (depth >= MAX_LAZY_LAYERS) base = listOf(base);
-  return { lazy: true, prev: base, win, head, tail, shift, oldLen, key, move };
+): FactList<T> {
+  const src = Array.isArray(prev) ? factsOf(prev as readonly T[], key, end, move) : (prev as FactList<T>);
+  const left: Piece<T>[] = [];
+  const right: Piece<T>[] = [];
+  for (const p of src.pieces) {
+    const keys = p.base.keys;
+    const cutHead = lowerBoundIn(keys, head - p.delta, p.lo, p.hi);
+    const cutTail = lowerBoundIn(keys, tail - p.delta, cutHead, p.hi);
+    if (cutHead > p.lo) left.push({ base: p.base, lo: p.lo, hi: cutHead, delta: p.delta });
+    if (cutTail < p.hi) right.push({ base: p.base, lo: cutTail, hi: p.hi, delta: p.delta + shift });
+  }
+  const pieces: Piece<T>[] = [];
+  const push = (p: Piece<T>): void => {
+    if (p.hi <= p.lo) return;
+    const last = pieces[pieces.length - 1];
+    if (last !== undefined && last.base === p.base && last.hi === p.lo && last.delta === p.delta) {
+      pieces[pieces.length - 1] = { base: last.base, lo: last.lo, hi: p.hi, delta: last.delta };
+    } else {
+      pieces.push(p);
+    }
+  };
+  for (const p of left) push(p);
+  if (win.length > 0) push({ base: baseOf(win, key, end), lo: 0, hi: win.length, delta: head });
+  for (const p of right) push(p);
+  let count = 0;
+  for (const p of pieces) count += p.hi - p.lo;
+  const list: FactList<T> = { pieces, count, key, end, move };
+  return pieces.length > MAX_PIECES ? factsOf(listOf(list), key, end, move) : list;
 }
 
+/** Every item of a list at its final offsets, materialized. */
 function listOf<T>(src: ListSource<T>): T[] {
   if (Array.isArray(src)) return src as T[];
-  const d = src as LazyList<T>;
-  const old = listOf(d.prev);
-  const out: T[] = [];
-  for (const x of old) if (d.key(x) < d.head) out.push(x);
-  if (d.win) for (const x of d.win) out.push(d.move(x, d.head));
-  if (d.tail < d.oldLen) for (const x of old) if (d.key(x) >= d.tail) out.push(d.move(x, d.shift));
+  const list = src as FactList<T>;
+  FACT_VISITS += list.count;
+  const out = new Array<T>(list.count);
+  let at = 0;
+  for (const p of list.pieces) {
+    const items = p.base.items;
+    const by = p.delta;
+    if (by === 0) {
+      for (let i = p.lo; i < p.hi; i++) out[at++] = items[i];
+    } else {
+      for (let i = p.lo; i < p.hi; i++) out[at++] = list.move(items[i], by);
+    }
+  }
   return out;
 }
 
-/** The lazy sources behind a spliced wire's fact lists. */
-interface LazyWire {
-  delims: ListSource<Delimiter>;
-  closes: ListSource<[number, number]>;
-  heads: ListSource<Head>;
-  comments: ListSource<Comment>;
-  strictComments: ListSource<Comment>;
-  raws: ListSource<Comment>;
-  strings: ListSource<Group>;
-  contentGroups: ListSource<Group>;
-}
-const LAZY_WIRE = new WeakMap<ScanWire, LazyWire>();
-
-function delimsSrc(w: ScanWire): ListSource<Delimiter> {
-  return LAZY_WIRE.get(w)?.delims ?? w.delims;
-}
-function closesSrc(w: ScanWire): ListSource<[number, number]> {
-  return LAZY_WIRE.get(w)?.closes ?? w.closes;
-}
-function headsSrc(w: ScanWire): ListSource<Head> {
-  return LAZY_WIRE.get(w)?.heads ?? w.heads;
-}
-function commentsSrc(w: ScanWire): ListSource<Comment> {
-  return LAZY_WIRE.get(w)?.comments ?? w.comments;
-}
-function strictCommentsSrc(w: ScanWire): ListSource<Comment> {
-  return LAZY_WIRE.get(w)?.strictComments ?? w.strictComments;
-}
-function rawsSrc(w: ScanWire): ListSource<Comment> {
-  return LAZY_WIRE.get(w)?.raws ?? w.raws;
-}
-function stringsSrc(w: ScanWire): ListSource<Group> {
-  return LAZY_WIRE.get(w)?.strings ?? w.strings;
-}
-function contentGroupsSrc(w: ScanWire): ListSource<Group> {
-  return LAZY_WIRE.get(w)?.contentGroups ?? w.contentGroups;
-}
-/** Call `fn` on every item of `src` at its final offsets, building no list. */
-function listEach<T>(src: ListSource<T>, fn: (t: T) => void): void {
-  if (Array.isArray(src)) {
-    for (const x of src as T[]) fn(x);
-    return;
+/** The largest end among the items whose key is less than `x`, or -Infinity. */
+function maxEndBefore(list: Indexed, x: number): number {
+  let best = -Infinity;
+  FACT_VISITS += list.pieces.length;
+  for (const p of list.pieces) {
+    const k = lowerBoundIn(p.base.keys, x - p.delta, p.lo, p.hi);
+    if (k <= p.lo) continue;
+    const m = rangeMax(p.base, p.lo, k) + p.delta;
+    if (m > best) best = m;
   }
-  const d = src as LazyList<T>;
-  listEach(d.prev, (x) => {
-    const p = d.key(x);
-    if (p < d.head) fn(x);
-    else if (d.tail < d.oldLen && p >= d.tail) fn(d.move(x, d.shift));
-  });
-  if (d.win) for (const x of d.win) fn(d.move(x, d.head));
+  return best;
 }
 
-/** Whether any item of `src`, at its final offsets through the layers, passes `pred`. */
-function listSome<T>(src: ListSource<T>, key: (t: T) => number, pred: (t: T) => boolean): boolean {
-  if (Array.isArray(src)) {
-    for (const x of src as T[]) if (pred(x)) return true;
-    return false;
+/** How many items have a key less than `x`. */
+function countBefore(list: Indexed, x: number): number {
+  let n = 0;
+  FACT_VISITS += list.pieces.length;
+  for (const p of list.pieces) n += lowerBoundIn(p.base.keys, x - p.delta, p.lo, p.hi) - p.lo;
+  return n;
+}
+
+/**
+ * The items whose key is less than `x` and whose end is more than `x - adj`:
+ * the earliest start among them and the largest end, or null when there is
+ * none. `adj` is 1 where a closer at the line boundary still counts as
+ * crossing it.
+ */
+function crossAt(list: Indexed, x: number, adj: number): { earliest: number; latest: number } | null {
+  let earliest = Infinity;
+  let latest = -Infinity;
+  FACT_VISITS += list.pieces.length;
+  for (const p of list.pieces) {
+    const k = lowerBoundIn(p.base.keys, x - p.delta, p.lo, p.hi);
+    if (k <= p.lo) continue;
+    const threshold = x - adj - p.delta;
+    const m = rangeMax(p.base, p.lo, k);
+    if (m <= threshold) continue;
+    if (m + p.delta > latest) latest = m + p.delta;
+    const i = firstAbove(p.base, p.lo, k, threshold);
+    if (i >= 0 && p.base.keys[i] + p.delta < earliest) earliest = p.base.keys[i] + p.delta;
   }
-  const d = src as LazyList<T>;
-  return (
-    listSome(d.prev, key, (x) => {
-      const p = key(x);
-      if (p < d.head) return pred(x);
-      if (d.tail < d.oldLen && p >= d.tail) return pred(d.move(x, d.shift));
-      return false;
-    }) ||
-    (d.win ? d.win.some((x) => pred(d.move(x, d.head))) : false)
-  );
+  return latest === -Infinity ? null : { earliest, latest };
+}
+
+// The accessors each list kind reads, and the copy a move makes of an item.
+
+const KEY_DELIM = (d: Delimiter): number => d.pos;
+const MOVE_DELIM = (d: Delimiter, by: number): Delimiter => ({ ...d, pos: d.pos + by });
+const KEY_PAIR = (p: [number, number]): number => p[0];
+const END_PAIR = (p: [number, number]): number => p[1];
+const MOVE_PAIR = (p: [number, number], by: number): [number, number] => [p[0] + by, p[1] + by];
+const KEY_HEAD = (h: Head): number => h.from;
+const END_HEAD = (h: Head): number => h.nameTo;
+const MOVE_HEAD = (h: Head, by: number): Head => ({ ...h, from: h.from + by, nameFrom: h.nameFrom + by, nameTo: h.nameTo + by });
+const KEY_RANGE = (r: { from: number }): number => r.from;
+const END_RANGE = (r: { to: number }): number => r.to;
+const MOVE_RANGE = <T extends { from: number; to: number }>(r: T, by: number): T =>
+  ({ ...r, from: r.from + by, to: r.to + by });
+const KEY_FRAME = (f: Frame): number => f.open;
+const END_FRAME = (f: Frame): number => f.close;
+const MOVE_FRAME = (f: Frame, by: number): Frame => ({ ...f, open: f.open + by, close: f.close + by });
+
+/** The fact lists behind a wire: its own arrays wrapped, or the pieces a splice left. */
+interface WireLists {
+  delims?: FactList<Delimiter>;
+  closes?: FactList<[number, number]>;
+  heads?: FactList<Head>;
+  comments?: FactList<Comment>;
+  strictComments?: FactList<Comment>;
+  raws?: FactList<Comment>;
+  strings?: FactList<Group>;
+  contentGroups?: FactList<Group>;
+  frames?: FactList<Frame>;
+}
+const WIRE_LISTS = new WeakMap<ScanWire, WireLists>();
+
+function listsOf(w: ScanWire): WireLists {
+  let held = WIRE_LISTS.get(w);
+  if (held === undefined) {
+    held = {};
+    WIRE_LISTS.set(w, held);
+  }
+  return held;
+}
+
+function delimsSrc(w: ScanWire): FactList<Delimiter> {
+  const l = listsOf(w);
+  return (l.delims ??= factsOf(w.delims, KEY_DELIM, KEY_DELIM, MOVE_DELIM));
+}
+function closesSrc(w: ScanWire): FactList<[number, number]> {
+  const l = listsOf(w);
+  return (l.closes ??= factsOf(w.closes, KEY_PAIR, END_PAIR, MOVE_PAIR));
+}
+function headsSrc(w: ScanWire): FactList<Head> {
+  const l = listsOf(w);
+  return (l.heads ??= factsOf(w.heads, KEY_HEAD, END_HEAD, MOVE_HEAD));
+}
+function commentsSrc(w: ScanWire): FactList<Comment> {
+  const l = listsOf(w);
+  return (l.comments ??= factsOf(w.comments, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>));
+}
+function strictCommentsSrc(w: ScanWire): FactList<Comment> {
+  const l = listsOf(w);
+  return (l.strictComments ??= factsOf(w.strictComments, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>));
+}
+function rawsSrc(w: ScanWire): FactList<Comment> {
+  const l = listsOf(w);
+  return (l.raws ??= factsOf(w.raws, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>));
+}
+function stringsSrc(w: ScanWire): FactList<Group> {
+  const l = listsOf(w);
+  return (l.strings ??= factsOf(w.strings, KEY_RANGE, END_RANGE, MOVE_RANGE<Group>));
+}
+function contentGroupsSrc(w: ScanWire): FactList<Group> {
+  const l = listsOf(w);
+  return (l.contentGroups ??= factsOf(w.contentGroups, KEY_RANGE, END_RANGE, MOVE_RANGE<Group>));
+}
+function framesSrc(w: ScanWire): FactList<Frame> {
+  const l = listsOf(w);
+  return (l.frames ??= factsOf(w.frames, KEY_FRAME, END_FRAME, MOVE_FRAME));
 }
 
 function spliceWire(old: ScanWire, win: ScanWire, head: number, tail: number, shift: number, textLength: number): ScanWire {
-  const oldLen = old.text_length;
-  const frames: Frame[] = [];
-  for (const f of old.frames) {
-    if (f.open < head) frames.push(f.close === oldLen && oldLen !== textLength ? { ...f, close: textLength } : f);
-  }
-  for (const f of win.frames) frames.push({ ...f, open: f.open + head, close: f.close + head });
-  if (tail < oldLen) {
-    for (const f of old.frames) {
-      if (f.open >= tail) frames.push({ ...f, open: f.open + shift, close: f.close + shift });
-    }
-  }
-  const delims = lazyList(delimsSrc(old), win.delims, head, tail, shift, oldLen, (d) => d.pos, (d, by) => ({ ...d, pos: d.pos + by }));
-  const closes = lazyList(closesSrc(old), win.closes, head, tail, shift, oldLen, (p) => p[0], (p, by) => [p[0] + by, p[1] + by] as [number, number]);
-  const heads = lazyList(headsSrc(old), win.heads, head, tail, shift, oldLen, (h) => h.from, (h, by) => ({ ...h, from: h.from + by, nameFrom: h.nameFrom + by, nameTo: h.nameTo + by }));
-  const range = <T extends { from: number; to: number }>(src: ListSource<T>, b: readonly T[]): ListSource<T> =>
-    lazyList(src, b, head, tail, shift, oldLen, (r) => r.from, (r, by) => ({ ...r, from: r.from + by, to: r.to + by }));
-  const comments = range(commentsSrc(old), win.comments);
-  const strictComments = range(strictCommentsSrc(old), win.strictComments);
-  const raws = range(rawsSrc(old), win.raws);
-  const strings = range(stringsSrc(old), win.strings);
-  const contentGroups = range(contentGroupsSrc(old), win.contentGroups);
-  const wire: ScanWire = {
-    version: 1,
-    text_length: textLength,
-    get delims(): Delimiter[] {
-      return listOf(delims);
-    },
-    get comments(): Comment[] {
-      return listOf(comments);
-    },
-    get strictComments(): Comment[] {
-      return listOf(strictComments);
-    },
-    get raws(): Comment[] {
-      return listOf(raws);
-    },
-    get strings(): Group[] {
-      return listOf(strings);
-    },
-    get contentGroups(): Group[] {
-      return listOf(contentGroups);
-    },
-    get closes(): [number, number][] {
-      return listOf(closes);
-    },
-    get heads(): Head[] {
-      return listOf(heads);
-    },
-    frames,
+  const prev = listsOf(old);
+  const delims = spliceFacts(prev.delims ??= factsOf(old.delims, KEY_DELIM, KEY_DELIM, MOVE_DELIM), win.delims, head, tail, shift, KEY_DELIM, KEY_DELIM, MOVE_DELIM);
+  const closes = spliceFacts(prev.closes ??= factsOf(old.closes, KEY_PAIR, END_PAIR, MOVE_PAIR), win.closes, head, tail, shift, KEY_PAIR, END_PAIR, MOVE_PAIR);
+  const heads = spliceFacts(prev.heads ??= factsOf(old.heads, KEY_HEAD, END_HEAD, MOVE_HEAD), win.heads, head, tail, shift, KEY_HEAD, END_HEAD, MOVE_HEAD);
+  // Each list is taken from the old wire's pieces when it has them, and only
+  // otherwise from its array — which the lazy getter there would build whole.
+  const comments = spliceFacts(prev.comments ?? factsOf(old.comments, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>), win.comments, head, tail, shift, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>);
+  const strictComments = spliceFacts(prev.strictComments ?? factsOf(old.strictComments, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>), win.strictComments, head, tail, shift, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>);
+  const raws = spliceFacts(prev.raws ?? factsOf(old.raws, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>), win.raws, head, tail, shift, KEY_RANGE, END_RANGE, MOVE_RANGE<Comment>);
+  const strings = spliceFacts(prev.strings ?? factsOf(old.strings, KEY_RANGE, END_RANGE, MOVE_RANGE<Group>), win.strings, head, tail, shift, KEY_RANGE, END_RANGE, MOVE_RANGE<Group>);
+  const contentGroups = spliceFacts(prev.contentGroups ?? factsOf(old.contentGroups, KEY_RANGE, END_RANGE, MOVE_RANGE<Group>), win.contentGroups, head, tail, shift, KEY_RANGE, END_RANGE, MOVE_RANGE<Group>);
+  const frames = spliceFacts(prev.frames ?? factsOf(old.frames, KEY_FRAME, END_FRAME, MOVE_FRAME), win.frames, head, tail, shift, KEY_FRAME, END_FRAME, MOVE_FRAME);
+  const wire = { version: 1, text_length: textLength } as ScanWire;
+  const lazy = <K extends keyof ScanWire>(name: K, build: () => ScanWire[K]): void => {
+    Object.defineProperty(wire, name, {
+      configurable: true,
+      enumerable: true,
+      get(this: ScanWire) {
+        const value = build();
+        Object.defineProperty(this, name, { configurable: true, enumerable: true, writable: true, value });
+        return value;
+      },
+    });
   };
-  LAZY_WIRE.set(wire, { delims, closes, heads, comments, strictComments, raws, strings, contentGroups });
+  lazy("delims", () => listOf(delims));
+  lazy("comments", () => listOf(comments));
+  lazy("strictComments", () => listOf(strictComments));
+  lazy("raws", () => listOf(raws));
+  lazy("strings", () => listOf(strings));
+  lazy("contentGroups", () => listOf(contentGroups));
+  lazy("closes", () => listOf(closes));
+  lazy("heads", () => listOf(heads));
+  lazy("frames", () => listOf(frames));
+  WIRE_LISTS.set(wire, { delims, closes, heads, comments, strictComments, raws, strings, contentGroups, frames });
   return wire;
 }
 
@@ -1095,7 +1320,7 @@ function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | nul
     contentGroups: [],
     byStart: new Map(),
     closes: new Map(),
-    frames: newWire.frames,
+    frames: [],
     text: newText,
   };
   const lazyField = <T>(key: string, build: () => T): void => {
@@ -1121,6 +1346,7 @@ function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | nul
     for (const [o, c] of listOf(closesSrc(w))) built.set(o, c);
     return built;
   });
+  lazyField("frames", () => listOf(framesSrc(w)));
   demandByStart(fresh);
   WIRE_OF.set(fresh, newWire);
   let mark = MARK_OF.get(old);
@@ -1142,28 +1368,28 @@ const MARKUP_CHAR = /[#`\\/"'()[\]{}:*_@<>=~$|]/;
 
 /** Whether a fact of `wire`, or a call, touches the stretch an edit changes. */
 function editTouchesMarkup(wire: ScanWire, nodes: readonly Node[], a: number, b: number): boolean {
+  // A fact touches the edit when it starts before the edit's end and ends after
+  // its start; an insertion (`a === b`) touches only a fact that strictly
+  // contains the point. Both are one question of a list's index: the largest
+  // end of the facts starting before `b`. This used to walk every fact of the
+  // document on every keystroke.
+  const overlaps = (list: Indexed): boolean => maxEndBefore(list, b) > a;
+  if (overlaps(commentsSrc(wire))) return true;
+  if (overlaps(strictCommentsSrc(wire))) return true;
+  if (overlaps(rawsSrc(wire))) return true;
+  if (overlaps(stringsSrc(wire))) return true;
+  if (overlaps(contentGroupsSrc(wire))) return true;
+  if (overlaps(framesSrc(wire))) return true;
+  if (overlaps(closesSrc(wire))) return true;
+  if (overlaps(headsSrc(wire))) return true;
   const touches = (s: number, e: number): boolean => (a === b ? s < a && e > a : s < b && e > a);
-  let hit = false;
-  const seeRange = (r: { from: number; to: number }): void => {
-    if (touches(r.from, r.to)) hit = true;
-  };
-  listEach(commentsSrc(wire), seeRange);
-  if (hit) return true;
-  listEach(strictCommentsSrc(wire), seeRange);
-  if (hit) return true;
-  listEach(rawsSrc(wire), seeRange);
-  if (hit) return true;
-  listEach(stringsSrc(wire), seeRange);
-  if (hit) return true;
-  listEach(contentGroupsSrc(wire), seeRange);
-  if (hit) return true;
-  for (const f of wire.frames) if (touches(f.open, f.close)) return true;
-  if (listSome(closesSrc(wire), (p) => p[0], ([o, c]) => touches(o, c))) return true;
-  if (listSome(headsSrc(wire), (h) => h.from, (h) => touches(h.from, h.nameTo))) return true;
   for (const n of nodes) if (touches(n.from, n.to)) return true;
-  // Only a replacement or deletion looks inside the delimiter list, which the
-  // wasm scan keeps lazy until somebody asks for it.
-  if (a !== b && listSome(delimsSrc(wire), (d) => d.pos, (d) => d.pos > a && d.pos < b)) return true;
+  // Only a replacement or deletion looks inside the delimiter list: a point,
+  // counted on either side of the stretch the edit replaces.
+  if (a !== b) {
+    const delims = delimsSrc(wire);
+    if (countBefore(delims, b) - countBefore(delims, a + 1) > 0) return true;
+  }
   return false;
 }
 
@@ -1628,13 +1854,8 @@ function scanBy(text: string): Scan {
   // whole scan.
   if (INSTALLED && INSTALLED.text !== text) {
     const before = INSTALLED.text;
-    const room = Math.min(before.length, text.length);
-    let p = 0;
-    while (p < room && before.charCodeAt(p) === text.charCodeAt(p)) p++;
-    let q = 0;
-    while (q < room - p && before.charCodeAt(before.length - 1 - q) === text.charCodeAt(text.length - 1 - q)) q++;
-    const insert = text.slice(p, text.length - q);
-    if (carryScan(before, [{ from: p, to: before.length - q, insert }], text)) {
+    const edit = editOf(before, text);
+    if (edit !== null && carryScan(before, [edit], text)) {
       const carried = cachedScan(text);
       if (carried) return carried;
     }
@@ -1694,6 +1915,7 @@ export function scanMissCount(): number {
 export function resetScanInstrumentation(): void {
   SCAN_MISSES = 0;
   LEX_PASSES = 0;
+  FACT_VISITS = 0;
 }
 
 /**
@@ -2491,6 +2713,40 @@ function windowWire(scan: Scan): ScanWire {
 }
 
 /**
+ * The edit between two versions of one text: the stretch between the longest
+ * common prefix and the longest common suffix, or null when the documents
+ * differ in a way that is not one replaced stretch.
+ *
+ * The comparisons are native chunk comparisons first: a keystroke in the
+ * middle of a 634 KB sefer used to walk one `charCodeAt` per character of the
+ * untouched half before it found the edit (4.2 ms a keystroke in the browser),
+ * and a keystroke near the top walked the whole rest of the document.
+ */
+function editOf(before: string, after: string): ScanChange | null {
+  const room = Math.min(before.length, after.length);
+  const delta = after.length - before.length;
+  const CHUNK = 4096;
+  let p = 0;
+  while (p + CHUNK <= room && before.slice(p, p + CHUNK) === after.slice(p, p + CHUNK)) p += CHUNK;
+  while (p < room && before.charCodeAt(p) === after.charCodeAt(p)) p++;
+  let q = 0;
+  for (let m = 16; ; m *= 2) {
+    const a = p + m;
+    const b = a + delta;
+    if (a >= before.length || b >= after.length) break;
+    if (b >= p && before.slice(a) === after.slice(b)) {
+      q = before.length - a;
+      break;
+    }
+  }
+  while (q < room - p && before.charCodeAt(before.length - 1 - q) === after.charCodeAt(after.length - 1 - q)) q++;
+  const from = p;
+  const to = before.length - q;
+  if (to < from) return null;
+  return { from, to, insert: after.slice(from, after.length - q) };
+}
+
+/**
  * The scan of `text`, from the most recent scan and a wasm scan of only the
  * stretch the edit touched — or null, to scan it whole.
  *
@@ -2508,61 +2764,45 @@ function rescan(text: string): Scan | null {
   const old = was.text;
 
   // The edit: what is left between the longest common prefix and suffix.
-  const room = Math.min(old.length, text.length);
   const delta = text.length - old.length;
-  // The prefix in native chunk comparisons first: a keystroke in the middle of
-  // a 634 KB sefer used to walk one charCodeAt per character of the untouched
-  // half before it found the edit.
-  const CHUNK = 4096;
-  let p = 0;
-  while (p + CHUNK <= room && old.slice(p, p + CHUNK) === text.slice(p, p + CHUNK)) p += CHUNK;
-  while (p < room && old.charCodeAt(p) === text.charCodeAt(p)) p++;
-  // The suffix by native comparison of ever longer tails first: a keystroke
-  // near the top would otherwise walk the whole rest of the document in a
-  // `charCodeAt` loop.
-  let q = 0;
-  for (let m = 16; ; m *= 2) {
-    const a = p + m;
-    const b = a + delta;
-    if (a >= old.length || b >= text.length) break;
-    if (b >= p && old.slice(a) === text.slice(b)) {
-      q = old.length - a;
-      break;
-    }
-  }
-  while (q < room - p && old.charCodeAt(old.length - 1 - q) === text.charCodeAt(text.length - 1 - q)) q++;
+  const found = editOf(old, text);
+  if (found === null) return null;
+  const { from: p, to: oldEnd, insert } = found;
 
   // The window: the edit's lines, widened until no fact of the old scan crosses
   // either boundary — so a call spanning several lines (a table, a list) is
   // included whole, the way the old scanner's `safe` newlines did.
-  const oldEnd = old.length - q;
   const lineStartAt = (pos: number): number =>
     pos === 0 ? 0 : old.lastIndexOf("\n", pos - 1) + 1;
   const lineEndAfter = (exclusiveEnd: number): number => {
     const at = old.indexOf("\n", Math.max(0, exclusiveEnd - 1));
     return at < 0 ? old.length : at + 1;
   };
-  // The widest fact crossing the head and the tail. Read the lists directly,
-  // without first flattening every fact of the document into one array: the
-  // old version allocated a pair per node and per delimiter on every keystroke
-  // and spent most of the rescan in that allocation and its garbage (#238).
-  // The widest fact crossing the head and the tail, in one pass over the old
-  // facts (frames and close pairs end at their closer, inclusive).
+  // The widest fact crossing the head and the tail: each list's index answers
+  // it by binary search (frames and close pairs end at their closer,
+  // inclusive). This used to walk every fact of the document on every
+  // keystroke.
   const crossings = (h: number, t: number): { earliest: number; latest: number } => {
     let earliest = -1;
     let latest = -1;
+    const through = (list: Indexed, adj: number): void => {
+      const atHead = crossAt(list, h, adj);
+      if (atHead !== null && (earliest < 0 || atHead.earliest < earliest)) earliest = atHead.earliest;
+      const atTail = crossAt(list, t, adj);
+      if (atTail !== null && atTail.latest > latest) latest = atTail.latest;
+    };
+    through(framesSrc(oldWire), 1);
+    through(closesSrc(oldWire), 1);
+    through(commentsSrc(oldWire), 0);
+    through(strictCommentsSrc(oldWire), 0);
+    through(rawsSrc(oldWire), 0);
+    through(stringsSrc(oldWire), 0);
+    through(contentGroupsSrc(oldWire), 0);
+    through(headsSrc(oldWire), 0);
     const see = (a: number, end: number): void => {
       if (a < h && end > h && (earliest < 0 || a < earliest)) earliest = a;
       if (a < t && end > t && end > latest) latest = end;
     };
-    for (const f of oldWire.frames) see(f.open, f.close + 1);
-    listEach(closesSrc(oldWire), ([a, b]) => see(a, b + 1));
-    listEach(commentsSrc(oldWire), (r) => see(r.from, r.to));
-    listEach(strictCommentsSrc(oldWire), (r) => see(r.from, r.to));
-    listEach(rawsSrc(oldWire), (r) => see(r.from, r.to));
-    listEach(stringsSrc(oldWire), (r) => see(r.from, r.to));
-    listEach(contentGroupsSrc(oldWire), (r) => see(r.from, r.to));
-    listEach(headsSrc(oldWire), (hd) => see(hd.from, hd.nameTo));
     for (const n of was.nodes) see(n.from, n.to);
     return { earliest, latest };
   };
@@ -2594,7 +2834,6 @@ function rescan(text: string): Scan | null {
   if (head === 0 && tail === old.length) return null;
 
   const shift = delta;
-  const insert = text.slice(p, text.length - q);
   const winText = old.slice(head, p) + insert + old.slice(oldEnd, tail);
   const reachesEnd = head + winText.length === text.length;
 
@@ -2971,6 +3210,71 @@ function nodeIndex(s: Scan): NodeIndex {
 }
 
 const BY_NAME = new WeakMap<Scan, Map<string, Node[]>>();
+/** The same index, by the mark an edit carries from the scan it was made of. */
+const NAME_INDEX_OF_MARK = new WeakMap<object, Map<string, Node[]>>();
+/** Nodes put into a name index, for the fence that counts what a rule reads. */
+let NAME_INDEX_READS = 0;
+
+/** Reset the node-read counter without evicting any index. */
+export function resetNameIndexInstrumentation(): void {
+  NAME_INDEX_READS = 0;
+}
+
+/** How many nodes the name index has read since the last reset. */
+export function nameIndexReads(): number {
+  return NAME_INDEX_READS;
+}
+
+function markOfScan(s: Scan): object {
+  let mark = MARK_OF.get(s);
+  if (!mark) MARK_OF.set(s, (mark = {}));
+  return mark;
+}
+
+function pushNamed(byName: Map<string, Node[]>, n: Node): void {
+  NAME_INDEX_READS++;
+  const held = byName.get(n.name);
+  if (held) held.push(n);
+  else byName.set(n.name, [n]);
+}
+
+/**
+ * The by-name index of a scan, kept through an edit (item 9 of the plan).
+ *
+ * Built whole for a fresh scan the first time a lint asks; after an edit, the
+ * calls before the stretch the edit reached are kept from the index before it
+ * (they are the same nodes, unmoved), and only the stretch and what follows are
+ * read from the new scan. That is the same carrying-forward the writer's
+ * drawing does with `editBetween`, applied to the calls by name.
+ */
+function nameIndex(s: Scan): Map<string, Node[]> {
+  const kept = BY_NAME.get(s);
+  if (kept) return kept;
+  const edit = EDIT_OF.get(s);
+  const old = edit ? NAME_INDEX_OF_MARK.get(edit.was) : undefined;
+  const byName = new Map<string, Node[]>();
+  if (old && edit) {
+    for (const [name, arr] of old) {
+      // `arr` is in scan order, so the calls before the stretch are a prefix.
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (arr[mid].from < edit.head) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0) byName.set(name, arr.slice(0, lo));
+    }
+    for (let i = lowerBound(s.nodes, edit.head, (n) => n.from); i < s.nodes.length; i++) {
+      pushNamed(byName, s.nodes[i]);
+    }
+  } else {
+    for (const n of s.nodes) pushNamed(byName, n);
+  }
+  BY_NAME.set(s, byName);
+  NAME_INDEX_OF_MARK.set(markOfScan(s), byName);
+  return byName;
+}
 
 /**
  * Every call spelt with one of these names, in document order.
@@ -2986,16 +3290,7 @@ const BY_NAME = new WeakMap<Scan, Map<string, Node[]>>();
  * indexed, and a bare name inside an argument list is a call too.
  */
 export function nodesNamed(s: Scan, names: readonly string[]): readonly Node[] {
-  let byName = BY_NAME.get(s);
-  if (!byName) {
-    byName = new Map();
-    for (const n of s.nodes) {
-      const held = byName.get(n.name);
-      if (held) held.push(n);
-      else byName.set(n.name, [n]);
-    }
-    BY_NAME.set(s, byName);
-  }
+  const byName = nameIndex(s);
   let only: Node[] | null = null;
   let several: Node[] | null = null;
   const asked = new Set<string>();

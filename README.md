@@ -16,7 +16,7 @@ Your documents stay on your machine. Ksav has no account, no server, and uploads
 | **use it** | [`docs/start-here.md`](docs/start-here.md) |
 | **switch from Word** | [`docs/from-word.md`](docs/from-word.md) |
 | **fix something that went wrong** | [`docs/troubleshooting.md`](docs/troubleshooting.md) |
-| **learn the keyboard** | [`docs/shortcuts.md`](docs/shortcuts.md) — all 110<!--=bindings--> bindings in both languages, generated from the source |
+| **learn the keyboard** | [`docs/shortcuts.md`](docs/shortcuts.md) — all 111<!--=bindings--> bindings in both languages, generated from the source |
 | **build or change it** | [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/your-first-change.md`](docs/your-first-change.md) |
 | **decide how the shell is shaped** | [`docs/ui-architecture.md`](docs/ui-architecture.md) — menus as the floor, a tab strip as a switch |
 | **understand the architecture** | [`ksav/README.md`](ksav/README.md) |
@@ -26,7 +26,7 @@ Your documents stay on your machine. Ksav has no account, no server, and uploads
 
 ## Download
 
-Installers for Windows, macOS (Apple Silicon and Intel) and Linux are attached to the [latest release](https://github.com/SYKhayyat/ksav/releases). You do not need Rust, Node, or a terminal to use Ksav — those are only for building it yourself.
+Installers for Windows, macOS (Apple Silicon and Intel) and Linux are attached to the [latest release](https://github.com/SYKhayyat/sefer/releases). You do not need Rust, Node, or a terminal to use Ksav — those are only for building it yourself.
 
 **The installers are not code-signed, so the first launch is blocked on every system.** The download is not broken; a certificate is a cost Ksav has not paid yet. Getting past it:
 
@@ -68,7 +68,7 @@ Start with a user-visible issue: record the operating system, installation metho
 
 ## Girsa, the other half
 
-Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/girsa) is the library; Ksav is the pen.** They exchange versioned Source Packets through the shared crates in this repository. Ksav remains useful without Girsa installed.
+Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/sefer/tree/main/girsa) is the library; Ksav is the pen.** They exchange versioned Source Packets through the shared crates in this repository. Ksav remains useful without Girsa installed.
 
 ## Repository layout
 

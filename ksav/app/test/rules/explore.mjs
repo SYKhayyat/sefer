@@ -300,7 +300,6 @@ function pick(rand, ids) {
 async function act(page, reg, id) {
   if (id === "@type") return page.keyboard.type("שלום ");
   if (id === "@reload") {
-    await page.waitForTimeout(1200); // past the autosave's debounce
     await page.reload({ waitUntil: "networkidle" });
     return ready(page);
   }
@@ -373,9 +372,18 @@ async function walk(app, reg, { rand, exportRand, length, steps, stopAt, start =
       // A reload is not promised to keep the scroll place, so both looks are
       // taken with every pane at its top (as survives.mjs does): what is left
       // to differ is the text, and a box narrowed or not (#414).
-      if (step === "@reload") await page.evaluate(TO_TOP);
+      if (step === "@reload") {
+        // The autosave debounce passes BEFORE the snapshot that says what the
+        // reload must keep (#11): closeDoc and the other document commands
+        // finish asynchronously, so a snapshot taken before this wait could
+        // describe the document a close was still leaving. The switch it
+        // caused then completed during the wait, and the reload — which kept
+        // the arriving document faithfully — was blamed for losing the text.
+        await page.waitForTimeout(1200);
+        await page.evaluate(TO_TOP);
+      }
       const before = await page.evaluate(SNAPSHOT);
-      const savedBefore = await page.evaluate(() => window.__saved.length);
+      const savedBefore = isExport(step) ? await page.evaluate(() => window.__saved.length) : 0;
       errors.length = 0;
       const door = await act(page, reg, step).catch((e) => { errors.push(`the step itself failed: ${String(e.message).split("\n")[0]}`); return null; });
       await page.waitForTimeout(250);

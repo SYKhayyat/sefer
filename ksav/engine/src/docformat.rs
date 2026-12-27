@@ -275,7 +275,12 @@ impl Dialect {
                 // paragraph break is a numbered reference and a definition
                 // like any other; writing it as `[fn::…]` as well duplicated
                 // its text, once inline and once in the definitions.
-                if at_line_start && !text.contains('\n') {
+                //
+                // A note that starts a line with a block — a list item, a
+                // heading, a table row — is a definition too: the inline form
+                // holds prose, and the block was read back as the literal
+                // words it was written with (`- אחד` as a sentence).
+                if at_line_start && !text.contains('\n') && !org_block_start(text) {
                     format!("[fn::{text}]")
                 } else {
                     format!("[fn:{number}]")
@@ -300,6 +305,13 @@ impl Dialect {
                 let body = n.replace('\n', &format!("\n{indent}"));
                 match self {
                     Dialect::Markdown => format!("[^{}]: {body}", k + 1),
+                    // A heading, a block, a table row or a rule cannot follow
+                    // the `[fn:N]` marker on the same line: Org reads the rest
+                    // of that line as the note's prose, so the note's first
+                    // block came back as the literal words `#+begin_quote`.
+                    Dialect::Org if org_block_start(&body) => {
+                        format!("[fn:{}]\n{indent}{body}", k + 1)
+                    }
                     _ => format!("[fn:{}] {body}", k + 1),
                 }
             })
@@ -848,7 +860,7 @@ pub struct Warning {
 /// How deep a command may nest before the walker switches to its iterative
 /// text collector. Deep enough for any real sefer, shallow enough that the
 /// process stack cannot be exhausted.
-const MAX_WALK_DEPTH: usize = 256;
+const MAX_WALK_DEPTH: usize = 128;
 
 struct Walk<'a> {
     text: &'a str,
@@ -1123,7 +1135,7 @@ impl<'a> Walk<'a> {
                 let len = ch.len_utf8();
                 if ch == '\\' && i + 1 < end {
                     let next = self.text[i + 1..].chars().next().unwrap();
-                    if crate::escape::MARKUP.contains(&next) || next == '(' {
+                    if crate::escape::MARKUP.contains(&next) || next == '(' || next == '/' {
                         out.push_str(&self.prose(&out, i + 1, next));
                         i += 1 + next.len_utf8();
                         continue;
@@ -1183,7 +1195,7 @@ impl<'a> Walk<'a> {
                         // escape is the Org reader's own (#378).
                         if i + 1 < to {
                             let next = self.text[i + 1..].chars().next().unwrap();
-                            if crate::escape::MARKUP.contains(&next) || next == '(' {
+                            if crate::escape::MARKUP.contains(&next) || next == '(' || next == '/' {
                                 let text = self.prose(&out, i + 1, next);
                                 out.push_str(&text);
                                 i += 1 + next.len_utf8();
@@ -1507,7 +1519,10 @@ impl<'a> Walk<'a> {
                 // Org's inline form is one line only: a note whose body is
                 // several lines is a definition, like any other note.
                 let inline = self.dialect == Dialect::Plain
-                    || (self.dialect == Dialect::Org && at_line_start && !text.contains('\n'));
+                    || (self.dialect == Dialect::Org
+                        && at_line_start
+                        && !text.contains('\n')
+                        && !org_block_start(&text));
                 if let Some(number) = reserved {
                     self.collected[number - 1] = text.clone();
                     out.push_str(&self.dialect.note(&text, number, at_line_start));
@@ -1537,15 +1552,37 @@ impl<'a> Walk<'a> {
                 if !nested {
                     self.active_marks.push(kind);
                 }
+                // A space at the edge of a mark's body belongs to the
+                // sentence, not to the mark. `inner` trimmed it away, so
+                // `#הדגשה[מילה ]הבאה` came out as one word in every text
+                // export, and a mark whose whole body was a space — the run
+                // a Word round trip leaves between two bold words — vanished
+                // and glued `א` to `ב`.
+                let mut before = String::new();
+                let mut after = String::new();
+                let single_line = node
+                    .bodies
+                    .first()
+                    .is_some_and(|&(a, b)| !self.text[a..b].contains('\n'));
                 let text = if node.bodies.is_empty() && matches!(canon, "גמרא" | "דיבור_המתחיל")
                 {
                     self.mark_text(&node, canon)
+                } else if node.bodies.len() == 1 && single_line {
+                    let (a, b) = node.bodies[0];
+                    let raw = self.walk(a, b, None, false);
+                    let lead = raw.len() - raw.trim_start().len();
+                    let rest = raw.trim_start();
+                    let core = rest.trim_end();
+                    before = raw[..lead].to_string();
+                    after = rest[core.len()..].to_string();
+                    core.to_string()
                 } else {
                     self.inner(&node, false)
                 };
                 if !nested {
                     self.active_marks.pop();
                 }
+                out.push_str(&before);
                 if nested || text.trim().is_empty() {
                     out.push_str(&text);
                 } else {
@@ -1561,6 +1598,7 @@ impl<'a> Walk<'a> {
                     }
                     out.push_str(&self.dialect.emphasis(kind, &text));
                 }
+                out.push_str(&after);
             } else if canon == "מקביל" {
                 // Parallel texts: no plain-text format has facing columns or
                 // pages. Both sides are kept, one after the other, and the
@@ -2083,11 +2121,151 @@ impl OrgCtx {
             *ordered = false;
             *start = None;
         };
-        for raw in lines {
+        let mut i = 0usize;
+        while i < lines.len() {
+            let raw = &lines[i];
             let line = raw.trim_end();
             if line.trim().is_empty() {
                 flush_para(&mut para, &mut blocks, self);
                 flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
+                i += 1;
+                continue;
+            }
+            // A block inside a note. The Org writer indents a note's
+            // continuation lines and the reader strips that indent before
+            // calling here, so a `#+begin_quote` in a note is a real block:
+            // it was read as a paragraph, and the note came back holding the
+            // literal words `#+begin_quote` … `#+end_quote`.
+            if let Some(begin) = begin_block(line) {
+                flush_para(&mut para, &mut blocks, self);
+                flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
+                let end_pat = format!("#+end_{begin}");
+                let mut inner: Vec<String> = Vec::new();
+                let mut j = i + 1;
+                while j < lines.len() && !lines[j].to_lowercase().trim_start().starts_with(&end_pat)
+                {
+                    inner.push(lines[j].trim_end().to_string());
+                    j += 1;
+                }
+                let prose: Vec<String> = inner.iter().map(|l| self.raw_ksav(l)).collect();
+                let block = match begin.as_str() {
+                    "quote" => format!(
+                        "{}{}{}",
+                        marked("#ציטוט[\n"),
+                        prose.join("\n"),
+                        marked("\n]")
+                    ),
+                    "center" => format!(
+                        "{}{}{}",
+                        marked("#מרכז["),
+                        prose.join(&marked("#מעבר_שורה\n")),
+                        marked("]")
+                    ),
+                    "verse" => prose.join(&marked("#מעבר_שורה\n")),
+                    "src" | "example" => {
+                        let mut s = marked("#קוד[");
+                        for (k, l) in inner.iter().enumerate() {
+                            if k > 0 {
+                                s.push_str(&marked("#מעבר_שורה\n"));
+                            }
+                            s.push_str(&marked(&content(l)));
+                        }
+                        s.push_str(&marked("]"));
+                        s
+                    }
+                    other => {
+                        self.drop_(&format!("#+begin_{other} blocks"));
+                        prose.join("\n")
+                    }
+                };
+                blocks.push(block);
+                i = j + 1;
+                continue;
+            }
+            // A heading inside a note: it was read as prose, so the note came
+            // back with the literal asterisks the heading was written with.
+            if let Some((level, mut text)) = heading_line(line) {
+                flush_para(&mut para, &mut blocks, self);
+                flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
+                if let Some(rest) = strip_todo(&text) {
+                    self.drop_(DROPPED_TODO_KEYWORDS);
+                    text = rest;
+                }
+                if let Some(rest) = strip_priority(&text) {
+                    self.drop_(DROPPED_HEADING_PRIORITIES);
+                    text = rest;
+                }
+                if let Some((rest, _tags)) = strip_tags(&text) {
+                    self.drop_(DROPPED_HEADING_TAGS);
+                    text = rest;
+                }
+                let body = self.raw_ksav(text.trim());
+                blocks.push(format!(
+                    "{}{}{}",
+                    marked(&format!("#כותרת{level}[")),
+                    body,
+                    marked("]")
+                ));
+                i += 1;
+                continue;
+            }
+            if is_rule(line) {
+                flush_para(&mut para, &mut blocks, self);
+                flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
+                blocks.push(marked("#קו_מפריד"));
+                i += 1;
+                continue;
+            }
+            if table_row(line).is_some() {
+                flush_para(&mut para, &mut blocks, self);
+                flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
+                let mut rows: Vec<Vec<String>> = Vec::new();
+                let mut j = i;
+                while j < lines.len() {
+                    let Some(row) = table_row(lines[j].trim_end()) else {
+                        break;
+                    };
+                    if row
+                        .chars()
+                        .all(|c| c.is_whitespace() || c == '|' || c == '+' || c == '-')
+                    {
+                        self.drop_(DROPPED_TABLE_HEADER_RULES);
+                        j += 1;
+                        continue;
+                    }
+                    rows.push(
+                        table_cells(&row)
+                            .into_iter()
+                            .map(|c| self.raw_ksav(c.trim()))
+                            .collect(),
+                    );
+                    j += 1;
+                }
+                if !rows.is_empty() {
+                    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+                    let mut s = marked(&format!("#טבלה(עמודות: {cols},\n"));
+                    for (r, row) in rows.iter().enumerate() {
+                        if r > 0 {
+                            s.push('\n');
+                        }
+                        let cells: Vec<String> = (0..cols)
+                            .map(|c| {
+                                format!(
+                                    "{}{}{}",
+                                    marked("תא["),
+                                    row.get(c).cloned().unwrap_or_default(),
+                                    marked("],")
+                                )
+                            })
+                            .collect();
+                        s.push_str("  ");
+                        s.push_str(&cells.join(" "));
+                    }
+                    s.push('\n');
+                    s.push_str(&marked(")"));
+                    blocks.push(s);
+                }
+                i = j;
                 continue;
             }
             if let Some((indent, ord, text, number)) = list_item_of(line) {
@@ -2102,10 +2280,12 @@ impl OrgCtx {
                 ordered = ord;
                 let converted = self.raw_ksav(&text);
                 items.push(converted);
+                i += 1;
                 continue;
             }
             flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
             para.push(line.to_string());
+            i += 1;
         }
         flush_para(&mut para, &mut blocks, self);
         flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
@@ -2855,6 +3035,19 @@ fn is_rule(line: &str) -> bool {
     t.len() >= 5 && t.chars().all(|c| c == '-')
 }
 
+/// Whether a note body has to start on its own line in an Org footnote
+/// definition. A heading, a `#+begin_…` block, a table row and a rule are all
+/// line-shaped in Org: written after the `[fn:N]` marker they are ordinary
+/// prose, and the note's first block came back as its own markup words.
+fn org_block_start(body: &str) -> bool {
+    let first = body.lines().next().unwrap_or("");
+    begin_block(first).is_some()
+        || heading_line(first).is_some()
+        || table_row(first).is_some()
+        || list_item_of(first).is_some()
+        || is_rule(first)
+}
+
 fn heading_line(line: &str) -> Option<(usize, String)> {
     let stars = line.chars().take_while(|&c| c == '*').count();
     if stars == 0 {
@@ -3267,6 +3460,29 @@ mod tests {
         assert!(!out.contains("[fn:1] הערה אחת"), "{out}");
         assert!(out.contains("[fn:1]"), "{out}");
         assert!(out.contains("[fn:1] הערה שתיים"), "{out}");
+    }
+
+    /// A slash the importer escaped to keep it from opening a comment is read
+    /// back as a slash. Left as written, every save and reopen added another
+    /// layer of backslashes.
+    #[test]
+    fn an_escaped_comment_opener_survives_repeated_round_trips() {
+        let mut text = "א \\/\\*ב\\*\\/ ג".to_string();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let org = convert("ksav", "org", &text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            text = convert("org", "ksav", &org)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            seen.push(text.clone());
+        }
+        assert_eq!(seen[1], seen[0]);
+        assert_eq!(seen[2], seen[0]);
+        assert!(!seen[0].contains("\\\\"), "{}", seen[0]);
     }
 
     /// Deeply nested commands must not recurse until the process stack is
@@ -4156,6 +4372,97 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A block inside a note keeps its shape through an Org round trip. The
+    /// writer put the block's first line after the `[fn:N]` marker, where Org
+    /// reads it as the note's prose, and the note reader had no block reader at
+    /// all: a quote in a note came back as the literal words `#+begin_quote`,
+    /// a heading as `\*\* פנים`, a table as `| … |` prose and a rule as `-----`.
+    #[test]
+    fn a_block_inside_a_note_round_trips_through_org() {
+        let cases: &[(&str, &str, &str)] = &[
+            ("א #הערה[#ציטוט[מה שאמר]]\n", "#ציטוט[", "מה שאמר"),
+            ("א #הערה[יש #כותרת1[פנים]]\n", "#כותרת1[פנים]", "פנים"),
+            (
+                "א #הערה[יש #טבלה(עמודות: 2, [תא אחד], [תא שני])]\n",
+                "#טבלה(",
+                "תא אחד",
+            ),
+            ("א #הערה[יש #קו_מפריד]\n", "#קו_מפריד", "יש"),
+        ];
+        for (text, want, word) in cases {
+            let org = convert("ksav", "org", text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let body = convert("org", "ksav", &org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains(want), "{text:?} -> {org:?} -> {body:?}");
+            assert!(body.contains(word), "{text:?} -> {org:?} -> {body:?}");
+            assert!(!body.contains("\\#+begin"), "{org:?} -> {body:?}");
+            assert!(!body.contains("\\*"), "{org:?} -> {body:?}");
+            assert!(!body.contains("-----"), "{org:?} -> {body:?}");
+        }
+    }
+
+    /// A space at the edge of a mark's body is the sentence's, not the
+    /// mark's. The walk trimmed it on `inner`, so the two words on either side
+    /// of `#הדגשה[מילה ]הבאה` were glued into one in every text export, and a
+    /// mark whose whole body was a space — the run a Word round trip leaves
+    /// between two bold words — disappeared entirely.
+    #[test]
+    fn a_space_inside_a_mark_is_kept_in_the_text_exports() {
+        let cases: &[(&str, &str)] = &[
+            ("markdown", "**מילה** הבאה"),
+            ("org", "*מילה* הבאה"),
+            ("plaintext", "מילה הבאה"),
+        ];
+        for (to, want) in cases {
+            let out = convert("ksav", to, "#הדגשה[מילה ]הבאה\n")["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(out.contains(want), "{to}: {out}");
+            let out = convert("ksav", to, "א#הדגשה[ ]ב\n")["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(out.contains("א ב"), "{to}: {out}");
+        }
+    }
+
+    /// A note that starts a line with a block is a definition, not Org's
+    /// inline `[fn::…]` form. The inline form holds prose: a list, a table or
+    /// a heading at the head of a note was written inline and came back as
+    /// the literal words it was spelled with (`#הערה[- אחד]`).
+    #[test]
+    fn a_block_note_at_line_start_is_a_definition_and_round_trips() {
+        let cases: &[(&str, &str)] = &[
+            ("#הערה[#רשימה(פריט[אחד],)]\n", "#רשימה("),
+            ("#הערה[#טבלה(עמודות: 2, [א], [ב],)]\n", "#טבלה(עמודות: 2,"),
+            ("#הערה[#כותרת2[פנים]]\n", "#כותרת2[פנים]"),
+        ];
+        for (text, want) in cases {
+            let org = convert("ksav", "org", text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(!org.contains("[fn::"), "{text:?} wrote {org:?}");
+            let body = convert("org", "ksav", &org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains(want), "{text:?} -> {org:?} -> {body:?}");
+        }
+        // A plain one-line note at the start of a line keeps the inline form.
+        let org = convert("ksav", "org", "#הערה[הערה אחת]\n")["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(org.contains("[fn::הערה אחת]"), "{org}");
     }
 
     /// Org's `[[target][description]]` closes with **two** brackets, and the

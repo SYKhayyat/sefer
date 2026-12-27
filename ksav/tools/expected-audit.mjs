@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const KSAV = path.resolve(HERE, "..");
-const REPO = "SYKHayyat/ksav";
+const REPO = "SYKHayyat/sefer";
 
 const asJson = process.argv.includes("--json");
 

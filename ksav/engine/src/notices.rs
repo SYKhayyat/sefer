@@ -123,7 +123,7 @@ pub static NOTICES: &[Notice] = &[
         copyright: "Built from Public Domain texts (Sefaria, Project Ben-Yehuda)",
         licence: "MIT OR Apache-2.0",
         licence_file: "",
-        url: "https://github.com/SYKhayyat/ksav",
+        url: "https://github.com/SYKhayyat/sefer",
         // The two halves and the two hand-kept lists, not the union file that is
         // no longer embedded: a notice naming an asset the engine stopped shipping
         // is a licence claim about a file nobody has.

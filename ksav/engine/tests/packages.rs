@@ -29,7 +29,8 @@ use ksav_engine::{probe, DocConfig};
 fn local_root() -> std::path::PathBuf {
     static ROOT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
-        let root = std::env::temp_dir().join("ksav-test-local-packages");
+        let root =
+            std::env::temp_dir().join(format!("ksav-test-{}-local-packages", std::process::id()));
         let pkg = root.join("local").join("kavlocal").join("1.0.0");
         std::fs::create_dir_all(&pkg).expect("a @local package root");
         std::fs::write(

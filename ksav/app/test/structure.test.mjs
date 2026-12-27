@@ -451,6 +451,64 @@ export async function run() {
       backMoved?.text,
       "#ממוספרת(\n  פריט[א\n    ],\n  פריט[ב],\n  פריט[ג],\n)\n",
     );
+
+    // An English list stays English when Tab nests an item (#13: generated
+    // markup follows the document's language, not the interface's).
+    const english = "#bullets(\n  item[one],\n  item[two],\n)\n";
+    const nestedEnglish = ind.run(english, english.indexOf("two"));
+    ok("Tab on an English list writes an English nested list", (nestedEnglish?.text ?? "").includes("#bullets(item[two],)"));
+    ok("…and no Hebrew item name", !(nestedEnglish?.text ?? "").includes("פריט"));
+  }
+
+  // Backspace at the start of an item is the way out of a list that has no
+  // empty item to press Enter on (#13): a nested item outdents, an empty one is
+  // removed, and a top-level item becomes a paragraph again.
+  {
+    const backspace = actionById("list.backspace");
+    const nestedDoc = "#רשימה(\n  פריט[אחד\n    #רשימה(פריט[שני],)],\n  פריט[שלוש],\n)\n";
+    const nestedAt = nestedDoc.indexOf("שני");
+    const nestedOut = backspace.run(nestedDoc, nestedAt);
+    ok("Backspace at the start of a nested item outdents it", nestedOut !== null);
+    ok(
+      "…into its parent list",
+      (nestedOut?.text ?? "").replace(/\s+/gu, " ").includes("פריט[אחד ], פריט[שני],"),
+    );
+    check("…and the action is enabled there", isEnabled(backspace, nestedDoc, nestedAt), true);
+
+    const middleEmpty = "#רשימה(\n  פריט[אחד],\n  פריט[],\n  פריט[שלוש],\n)\n";
+    const middleAt = middleEmpty.indexOf("פריט[]") + "פריט[".length;
+    check(
+      "Backspace in an empty middle item removes it and keeps the list",
+      backspace.run(middleEmpty, middleAt)?.text,
+      "#רשימה(\n  פריט[אחד],\n  פריט[שלוש],\n)\n",
+    );
+    const lastEmpty = "#רשימה(\n  פריט[אחד],\n  פריט[],\n)\n";
+    const lastAt = lastEmpty.indexOf("פריט[]") + "פריט[".length;
+    check(
+      "Backspace in an empty last item leaves the list",
+      backspace.run(lastEmpty, lastAt)?.text,
+      "#רשימה(\n  פריט[אחד],\n)\n\n",
+    );
+    const single = "#רשימה(\n  פריט[יחיד],\n)\n";
+    check(
+      "Backspace at the start of a one-item list turns it back into a paragraph",
+      backspace.run(single, single.indexOf("יחיד")),
+      { text: "יחיד\n", caret: 0 },
+    );
+    const three = "#רשימה(\n  פריט[א],\n  פריט[ב],\n  פריט[ג],\n)\n";
+    const unlisted = backspace.run(three, three.indexOf("ב"));
+    check(
+      "Backspace at the start of a top-level item takes it out between two lists",
+      unlisted?.text,
+      "#רשימה(\n  פריט[א],\n)\n\nב\n\n#רשימה(\n  פריט[ג],\n)\n",
+    );
+    check("…with the caret in the paragraph", unlisted?.caret, "#רשימה(\n  פריט[א],\n)\n\n".length);
+    check(
+      "Backspace away from the start of an item is the editor's own",
+      backspace.run(three, three.indexOf("ב") + 1),
+      null,
+    );
+    check("…and the action is grey there", isEnabled(backspace, three, three.indexOf("ב") + 1), false);
   }
 
   // The four arrow keys in a table stop at the grid's edge: a horizontal step

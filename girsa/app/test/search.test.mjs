@@ -146,7 +146,7 @@ export async function run() {
   const readBody = readEnd > readAt ? chipsSrc.slice(readAt, readEnd) : "";
   ok("the engine's sigil reader is where this test looks", readBody.includes("strip_prefix"));
   for (const [sigil, read] of [
-    ['"', "wrapped(&text, '\"')"],
+    ['"', "is_gershayim(c) && !is_inside_a_word"],
     ["*", "starts_with('*')"],
     ["~", "strip_prefix('~')"],
     ["/", "wrapped(&text, '/')"],

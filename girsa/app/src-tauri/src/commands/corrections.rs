@@ -6,7 +6,7 @@
 //! negotiable.
 
 use girsa_app::trouble::{refuse, Code};
-use girsa_app::view::{Fixed, Line, PatchRow};
+use girsa_app::view::{Fixed, PatchRow};
 use girsa_corpus::segment::SegmentId;
 
 use crate::{Shared, State};
@@ -67,16 +67,29 @@ pub(crate) fn fix(
     state.shelf_mut()?.fix(patch).map_err(|e| e.to_string())?;
     state.reread(&slug);
 
+    // Redrawn through the same window path the reading pane used, so a quoted
+    // mekor on this line is still a live citation after a correction (#45).
+    let handle = state.shelf_handle()?;
     let (sefer, lexicon) = state.reading(&slug)?;
     let position = sefer
         .position_of(&at)
         .ok_or_else(|| refuse(Code::NoSuch, format!("{at} is not in this sefer")))?;
-    let segment = sefer
-        .segments
-        .get(position)
+    let shelf = handle.read().map_err(|_| State::poisoned())?;
+    let mut lines = girsa_app::view::window_quoting(
+        sefer,
+        &shelf,
+        position,
+        position + 1,
+        pointing,
+        shemos,
+        style,
+        lexicon,
+    );
+    let line = lines
+        .pop()
         .ok_or_else(|| refuse(Code::NoSuch, format!("{at} is not in this sefer")))?;
     Ok(Fixed {
-        line: Line::of(sefer, segment, pointing, shemos, style, lexicon),
+        line,
         said: Some(format!("{was} → {now}")),
     })
 }
@@ -116,16 +129,29 @@ pub(crate) fn unfix(
     }
     state.reread(&slug);
 
+    // The same redraw as `fix`, for the same reason: taking a correction back
+    // must not turn a quoted mekor on the line back into plain ink (#45).
+    let handle = state.shelf_handle()?;
     let (sefer, lexicon) = state.reading(&slug)?;
     let position = sefer
         .position_of(&at)
         .ok_or_else(|| refuse(Code::NoSuch, format!("{at} is not in this sefer")))?;
-    let segment = sefer
-        .segments
-        .get(position)
+    let shelf = handle.read().map_err(|_| State::poisoned())?;
+    let mut lines = girsa_app::view::window_quoting(
+        sefer,
+        &shelf,
+        position,
+        position + 1,
+        pointing,
+        shemos,
+        style,
+        lexicon,
+    );
+    let line = lines
+        .pop()
         .ok_or_else(|| refuse(Code::NoSuch, format!("{at} is not in this sefer")))?;
     Ok(Fixed {
-        line: Line::of(sefer, segment, pointing, shemos, style, lexicon),
+        line,
         // Nothing to name: this took a correction back, and the window says so.
         said: None,
     })

@@ -199,6 +199,93 @@ pub fn written(text: &str, how: Shemos) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// The same text with the shem forms the page **draws** replaced by the
+/// sefer's own spelling, the other way round from [`written`].
+///
+/// The page draws `אלקים` where the sefer says `אלהים`, and a reader who types
+/// what they see into a search box is asking the index for the drawn spelling
+/// while the index holds the written one (F16). This is the translation that
+/// makes the question match the answer.
+///
+/// **Only the forms with no second reading are translated.** `קל`, `שקי` and
+/// `אמני` are ordinary words as well as the drawn shemos — *light*, *my
+/// field*, *my craftsman* — and turning them back silently would change what
+/// was asked. The forms built on `ק` where the sefer has `ה` (`אלקים`,
+/// `יקוק`, `אלוק`) are not words and cannot mean anything else, so those
+/// and only those are reversed. Pointed `קֵל` and `שַׁקַּי` are left alone for
+/// the same reason as their unpointed forms.
+#[must_use]
+pub fn unwritten(text: &str, how: Shemos) -> Cow<'_, str> {
+    if how == Shemos::AsWritten {
+        return Cow::Borrowed(text);
+    }
+    let mut swaps: BTreeMap<usize, char> = BTreeMap::new();
+    let mut after_drawn = false;
+    for word in words(text) {
+        after_drawn = unchange(&word, after_drawn, &mut swaps);
+    }
+    if swaps.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    for (at, ch) in text.char_indices() {
+        out.push(*swaps.get(&at).unwrap_or(&ch));
+    }
+    Cow::Owned(out)
+}
+
+/// Which letters of a drawn form go back to the sefer's spelling.
+fn unchange(word: &[Letter], after_drawn: bool, swaps: &mut BTreeMap<usize, char>) -> bool {
+    for from in 0..=2.min(word.len()) {
+        if word[..from].iter().any(|l| !PREFIX.contains(&l.ch)) {
+            break;
+        }
+        let body = &word[from..];
+        if let Some((change, is_a_shem)) = drawn_shem(body, after_drawn) {
+            swaps.insert(body[change.at].at, change.instead);
+            if let Some(also) = change.also {
+                swaps.insert(body[also].at, change.instead);
+            }
+            return is_a_shem;
+        }
+    }
+    false
+}
+
+/// The reverse of [`shem`] for the unambiguous drawn forms.
+fn drawn_shem(body: &[Letter], after_drawn: bool) -> Option<(Change, bool)> {
+    let letters = spelled(body);
+    // יקוק → יהוה. Both ק's.
+    if letters == "יקוק" {
+        return Some((
+            Change {
+                at: 3,
+                also: Some(1),
+                instead: 'ה',
+            },
+            true,
+        ));
+    }
+    // אלוק, אלוקים … → אלוה …
+    if let Some(rest) = letters.strip_prefix("אלוק") {
+        if rest.is_empty() || SUFFIXES.contains(&rest) {
+            return Some((Change::to(3, 'ה'), true));
+        }
+    }
+    // אלקים, אלקי, אלקיך … → אלהים …
+    if let Some(rest) = letters.strip_prefix("אלק") {
+        if SUFFIXES.contains(&rest) {
+            return Some((Change::to(2, 'ה'), true));
+        }
+    }
+    // צבקות → צבאות, only straight after a drawn shem, the mirror of
+    // `shem`'s rule for צבאות.
+    if letters == "צבקות" && after_drawn {
+        return Some((Change::to(2, 'א'), false));
+    }
+    None
+}
+
 /// Every word of the text, as letters with their marks.
 ///
 /// A word is a run of Hebrew letters and the marks on them. Anything else —
@@ -486,7 +573,50 @@ mod tests {
         }
     }
 
-    /// The default is a ruling, not a Rust convention, so it gets its own test.
+    #[test]
+    fn a_drawn_shem_typed_at_search_is_read_back_as_the_sefer_writes_it() {
+        // F16: the reader sees the page's spelling and types it; the index
+        // holds the sefer's spelling.
+        let back = |text: &str| unwritten(text, Shemos::Changed).into_owned();
+        assert_eq!(back("אלקים"), "אלהים");
+        assert_eq!(back("אלקי"), "אלהי");
+        assert_eq!(back("אלקיך"), "אלהיך");
+        assert_eq!(back("אלקיהם"), "אלהיהם");
+        assert_eq!(back("יקוק"), "יהוה");
+        assert_eq!(back("אלוק"), "אלוה");
+        assert_eq!(back("ובאלקים"), "ובאלהים");
+        assert_eq!(back("ולאלקים"), "ולאלהים");
+        assert_eq!(back("אֱלֹקִים"), "אֱלֹהִים");
+        assert_eq!(back("יְקוָק"), "יְהוָה");
+        assert_eq!(back("יקוק צבקות"), "יהוה צבאות");
+
+        // The ambiguous drawn forms are left as typed: קל is also *light*,
+        // שקי is also *my field*, אמני is also *my craftsman*.
+        for word in ["קל", "שקי", "אמני", "קֵל", "שַׁקַּי"] {
+            assert!(
+                matches!(unwritten(word, Shemos::Changed), Cow::Borrowed(_)),
+                "{word} was changed"
+            );
+        }
+        // Nothing is changed when the setting is off.
+        assert!(matches!(
+            unwritten("אלקים", Shemos::AsWritten),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn the_drawn_spelling_round_trips_through_the_written_one() {
+        for original in ["אלהים", "אלהי", "אלהיך", "אלהינו", "אלוה", "יהוה"]
+        {
+            let drawn = changed(original);
+            assert_ne!(drawn, original, "{original}");
+            let back = unwritten(&drawn, Shemos::Changed).into_owned();
+            assert_eq!(back, original, "{original} -> {drawn}");
+        }
+    }
+
+    /// The default is a ruling, not a Rust convention, so it gets its own test.    /// The default is a ruling, not a Rust convention, so it gets its own test.
     ///
     /// A reader who has not been asked might print, and a page that came out of
     /// a printer with a shem on it cannot be thrown away. The harm runs one

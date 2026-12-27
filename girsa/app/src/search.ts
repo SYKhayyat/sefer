@@ -480,6 +480,29 @@ export class SearchView {
   }
 
   /**
+   * Open the search scoped to one of the reader's folders (F4, B5).
+   *
+   * The quick button on a folder is the other half of *save these results as a
+   * folder*: the folder made from a result set becomes the place the next
+   * search looks. The folder is ticked in the scope panel, then the panel is
+   * drawn with that scope so the reader sees where the next question will be
+   * asked before asking it.
+   */
+  async showFolder(opened: Opened, name: string): Promise<void> {
+    this.opened = opened;
+    this.open = true;
+    this.element.hidden = false;
+    this.element.classList.remove("is-small");
+    try {
+      await api.findScopeFolder(name, true);
+    } catch (e) {
+      sayTrouble(this.head, e, "general");
+    }
+    this.box.focus();
+    await this.drawControls();
+  }
+
+  /**
    * Draw everything that is not a result: the chips, the scope, and whatever the
    * header should say about what is on screen.
    *

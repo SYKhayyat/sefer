@@ -58,8 +58,8 @@ and you never reach a compiler.
 ### Clone and build
 
 ```sh
-git clone https://github.com/SYKhayyat/girsa
-cd girsa
+git clone https://github.com/SYKhayyat/sefer
+cd sefer/girsa
 cargo build --all-targets
 cargo test
 npm --prefix app install

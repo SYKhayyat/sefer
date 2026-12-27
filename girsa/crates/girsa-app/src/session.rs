@@ -235,8 +235,18 @@ pub struct Session {
     /// A Girsa session written before this field existed opens with Ksav's
     /// shipped defaults — nothing it said is lost, because it never said
     /// anything about these.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_writer_lenient")]
     pub writer: Writer,
+}
+
+/// Read the `writer` block field by field so a wrong-typed Ksav value costs
+/// only that field (or the block) and never Girsa's workspace (#80).
+fn read_writer_lenient<'de, D>(deserializer: D) -> Result<Writer, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <serde_json::Value as Deserialize>::deserialize(deserializer)?;
+    Ok(ksav_settings::read_writer_member(Some(&value)).0)
 }
 
 /// The hour a session that has never said otherwise turns the daf over on.
@@ -700,7 +710,7 @@ impl Session {
             }
             Ok(body) => body,
         };
-        let (mut session, noted): (Self, Option<String>) = match serde_json::from_str(&body) {
+        let (mut session, mut noted): (Self, Option<String>) = match serde_json::from_str(&body) {
             Ok(session) => (session, None),
             Err(e) => (
                 Self::default(),
@@ -708,7 +718,37 @@ impl Session {
             ),
         };
         session.sane();
+        if noted.is_none() {
+            let discarded = ksav_settings::session_discards(&body);
+            if !discarded.is_empty() {
+                noted = Some(Self::keep_copy_aside(path, &discarded));
+            }
+        }
         (session, noted)
+    }
+
+    /// Keep a copy of a session file that loaded only in part, and say where
+    /// the copy went. The original path is left alone so the recovered
+    /// workspace keeps being saved to it.
+    fn keep_copy_aside(path: &Path, discarded: &[String]) -> String {
+        let mut aside = path.with_extension("json.unreadable");
+        let mut n = 1;
+        while aside.exists() {
+            n += 1;
+            aside = path.with_extension(format!("json.unreadable.{n}"));
+        }
+        let where_it_went = match std::fs::copy(path, &aside) {
+            Ok(_) => format!("a copy of the original is at {}", aside.display()),
+            Err(e) => format!("the original could not be copied aside either ({e})"),
+        };
+        refuse(
+            Code::Unreadable,
+            format!(
+                "some values in your session file would not read ({}) — the rest of your \
+                 workspace is being shown, and {where_it_went}",
+                discarded.join(", ")
+            ),
+        )
     }
 
     /// Move a session file that would not read out of the way, and say where it
@@ -1624,6 +1664,41 @@ mod tests {
         let (back, noted) = Session::load(&path);
         assert!(noted.is_none());
         assert_eq!(back, session, "every field survives the one file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wrong_typed_writer_field_keeps_the_workspace_and_keeps_a_copy_aside() {
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-bad-writer-field-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+        let base = Session {
+            text_size: 120,
+            ..Session::default()
+        };
+        let mut value = serde_json::to_value(&base).expect("a session serializes");
+        value["writer"] = serde_json::json!({"zoom": "big", "editingMode": "vim"});
+        let original = serde_json::to_string(&value).expect("valid JSON");
+        std::fs::write(&path, &original).expect("writes");
+
+        let (session, noted) = Session::load(&path);
+        assert_eq!(session.workspace, base.workspace, "the workspace stays");
+        assert_eq!(
+            session.text_size, 120,
+            "and so does the rest of the session, not a fresh one"
+        );
+        assert_eq!(session.writer.zoom, 1.0, "only the bad field fell back");
+        assert_eq!(session.writer.editing_mode, EditingMode::Vim);
+        let said = noted.expect("the reader is told what was discarded");
+        assert_eq!(crate::trouble::named(&said), Some(Code::Unreadable));
+        let aside = path.with_extension("json.unreadable");
+        assert!(aside.is_file(), "a copy of the original is kept");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), original);
+        assert!(path.is_file(), "and the active file stays in place");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

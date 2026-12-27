@@ -685,6 +685,32 @@
       ]
     },
     {
+      "name": "measure_units",
+      "family": "measure",
+      "params": []
+    },
+    {
+      "name": "measure_convert",
+      "family": "measure",
+      "params": [
+        {
+          "name": "value",
+          "optional": false,
+          "rust": "f64"
+        },
+        {
+          "name": "from",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "to",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
       "name": "mefarshim",
       "family": "mefarshim",
       "params": [

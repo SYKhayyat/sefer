@@ -232,7 +232,7 @@ pub(crate) fn sefer_find(
     // The find bar runs on every keystroke, so it is the *last* place that
     // should hold the state lock across an engine call. Chips out, guard
     // down, ask, then back in to draw. See `find` for the whole argument.
-    let (chips, bar) = {
+    let (chips, bar, shemos) = {
         let mut state = shared.lock().map_err(|_| State::poisoned())?;
         // The scope is this sefer, replaced on every ask. It is the one chip a
         // reader cannot set here, because setting it is what would stop this
@@ -240,6 +240,7 @@ pub(crate) fn sefer_find(
         state.here_chips.scope = girsa_search::scope::Scope::everything()
             .only([slug.clone()], girsa_app::inside::THIS_SEFER);
         let chips = state.here_chips.clone();
+        let shemos = state.session.shemos;
         if query.trim().is_empty() {
             // The same rule the panel has: an empty box is not a refusal. The
             // bar asks with `""` to draw its chip row before anything is typed.
@@ -259,7 +260,15 @@ pub(crate) fn sefer_find(
                 refused: Some(why),
             });
         };
-        (chips, bar)
+        (chips, bar, shemos)
+    };
+    // The page draws the shemos with a letter changed; the index holds the
+    // sefer's own spelling. A reader who types what the find bar shows is
+    // asking for the drawn spelling (F16), so turn it back to the written one.
+    let query = if shemos == girsa_app::shemos::Shemos::Changed {
+        girsa_app::shemos::unwritten(&query, shemos).into_owned()
+    } else {
+        query
     };
     let answer = bar.ask(
         &query,

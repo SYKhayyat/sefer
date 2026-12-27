@@ -151,14 +151,50 @@ fn shelf(name: &str) -> PathBuf {
             .iter()
             .map(|text| json!({ "text": text, "lang": "he" }))
             .collect();
+        let levels: &[&str] = if named.categories.contains(&"Talmud") {
+            &["דף", "עמוד"]
+        } else {
+            &["סימן", "סעיף"]
+        };
         let schema = json!({
             "title": named.en,
             "heTitle": named.he,
             "categories": named.categories,
-            "schema": { "titles": titles },
+            "schema": { "titles": titles, "heSectionNames": levels },
         });
         let file = schemas.join(format!("{}.json", named.en.replace(' ', "_")));
-        std::fs::write(file, schema.to_string()).expect("a schema");
+        std::fs::write(&file, schema.to_string()).expect("a schema");
+        let slug = if named.categories.contains(&"Talmud") {
+            "bavli/berakhot"
+        } else if named.en.ends_with("Orach Chayim") {
+            "shulchan-arukh/orach-chayim"
+        } else {
+            "shulchan-arukh/choshen-mishpat"
+        };
+        let work = Work {
+            slug: slug.to_string(),
+            he_title: named.he.to_string(),
+            en_title: named.en.to_string(),
+            categories: named.categories.iter().map(|c| (*c).to_string()).collect(),
+            order: Vec::new(),
+            source: Source::Sefaria,
+            origin: PathBuf::new(),
+            schema: Some(file),
+            he_sections: levels.iter().map(|s| (*s).to_string()).collect(),
+            author: None,
+            era: None,
+            comp_date: None,
+            version: None,
+            commentary_on: Vec::new(),
+            representations: Vec::new(),
+        };
+        let work_dir = import::work_dir(&root, slug);
+        std::fs::create_dir_all(&work_dir).expect("a work directory");
+        std::fs::write(
+            work_dir.join("work.json"),
+            serde_json::to_string(&work).expect("a work"),
+        )
+        .expect("work.json");
     }
     let built = girsa_corpus::lexicon::from_schemas(&schemas).expect("schemas that read");
     assert_eq!((built.works, built.skipped), (3, 0));
@@ -348,6 +384,23 @@ fn bare_letters_with_no_number_after_them_are_not_a_name() {
             "{typed}: {landed}"
         );
     }
+}
+
+#[test]
+fn a_daf_typed_with_its_amud_as_a_second_numeral_opens_the_daf() {
+    // F17: name, daf numeral, amud numeral; with a comma; and with the words
+    // for daf and amud written out. The all-Hebrew addresses open the daf.
+    check(
+        "girsa-a-daf-as-two-numerals",
+        &[
+            ("ברכות ב א", DAF_2A),
+            ("ברכות ב, א", DAF_2A),
+            ("ברכות דף ב עמוד א", DAF_2A),
+            ("ברכות ב ב", DAF_2B),
+            ("ברכות ב, ב", DAF_2B),
+            ("ברכות דף ב עמוד ב", DAF_2B),
+        ],
+    );
 }
 
 #[test]

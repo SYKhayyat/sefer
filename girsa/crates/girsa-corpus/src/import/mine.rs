@@ -61,6 +61,8 @@ pub enum MineError {
     NotAPdf(String, String),
     #[error("{0} will not open as a DOCX: {1}")]
     NotADocx(String, String),
+    #[error("{0}: the Word document expands past the {1}-byte limit")]
+    DocxTooLarge(String, u64),
     #[error(transparent)]
     Import(#[from] ImportError),
     #[error("reading {path}: {source}")]
@@ -1000,17 +1002,41 @@ fn point(code: u32) -> char {
 // Word
 // ---------------------------------------------------------------------------
 
+/// The largest `word/document.xml` uncompressed this importer will read.
+///
+/// Real Word documents are a few megabytes of XML at most; 64 MiB is far past
+/// any real sefer and stops a zip bomb from expanding without bound.
+const DOCX_XML_LIMIT: u64 = 64 * 1024 * 1024;
+
 /// The paragraphs of a .docx, with the headings Word declared.
 fn from_docx(file: &Path) -> Result<Vec<RawSegment>, MineError> {
     let handle = std::fs::File::open(file).map_err(io(file))?;
     let mut zip = zip::ZipArchive::new(handle)
         .map_err(|e| MineError::NotADocx(file.display().to_string(), e.to_string()))?;
-    let mut xml = String::new();
-    zip.by_name("word/document.xml")
-        .map_err(|e| MineError::NotADocx(file.display().to_string(), e.to_string()))?
-        .read_to_string(&mut xml)
-        .map_err(io(file))?;
+    let entry = zip
+        .by_name("word/document.xml")
+        .map_err(|e| MineError::NotADocx(file.display().to_string(), e.to_string()))?;
+    let xml = read_capped(entry, DOCX_XML_LIMIT, file)?;
     Ok(docx_paragraphs(&xml))
+}
+
+/// Read `word/document.xml`, refusing to decompress past `limit` bytes.
+///
+/// Reads at most `limit + 1` bytes so an over-limit entry is detected without
+/// ever being expanded in full.
+fn read_capped<R: Read>(reader: R, limit: u64, file: &Path) -> Result<String, MineError> {
+    let mut bytes = Vec::new();
+    reader
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io(file))?;
+    if bytes.len() as u64 > limit {
+        return Err(MineError::DocxTooLarge(file.display().to_string(), limit));
+    }
+    String::from_utf8(bytes).map_err(|e| MineError::Io {
+        path: file.display().to_string(),
+        source: std::io::Error::new(std::io::ErrorKind::InvalidData, e),
+    })
 }
 
 /// `word/document.xml`, as segments.
@@ -1437,6 +1463,24 @@ mod tests {
             paths[3],
             vec!["1".to_string(), "2".to_string()],
             "a second sub-point of item 1 is 1:2, not a deeper child: {paths:?}"
+        );
+    }
+
+    #[test]
+    fn a_word_document_that_expands_past_the_limit_is_refused_by_name() {
+        // Issue #88: `word/document.xml` was read with `read_to_string`, so a
+        // decompression bomb could exhaust memory before a single paragraph was
+        // seen. The cap is checked against bytes actually read, and says so.
+        let file = std::path::Path::new("bomb.docx");
+        let exactly = [b'a'; 100];
+        let text = read_capped(&exactly[..], 100, file).expect("at the limit is fine");
+        assert_eq!(text.len(), 100);
+
+        let over = [b'a'; 101];
+        let refused = read_capped(&over[..], 100, file);
+        assert!(
+            matches!(refused, Err(MineError::DocxTooLarge(ref name, 100)) if name == "bomb.docx"),
+            "{refused:?}"
         );
     }
 

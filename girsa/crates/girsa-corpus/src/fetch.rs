@@ -157,9 +157,17 @@ pub fn plan(root: &Path) -> Result<Plan, FetchError> {
     );
 
     let plan = Plan { targets };
-    fs::create_dir_all(root)?;
-    fs::write(&cached, serde_json::to_vec_pretty(&plan)?)?;
+    save_plan(root, &plan)?;
     Ok(plan)
+}
+
+/// Cache the plan at the corpus root, beside and renamed so a crash while it
+/// is being written leaves the previous plan rather than a truncated one.
+fn save_plan(root: &Path, plan: &Plan) -> Result<(), FetchError> {
+    let cached = root.join(PLAN_FILE);
+    fs::create_dir_all(root)?;
+    crate::beside::write(&cached, serde_json::to_vec_pretty(plan)?)?;
+    Ok(())
 }
 
 /// Hebrew `merged.json` only.
@@ -610,6 +618,7 @@ pub fn sections(plan: &Plan) -> BTreeSet<&str> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
 
@@ -766,6 +775,31 @@ mod tests {
             !already_complete(&dir, &target),
             "a 9-byte file must not pass for a 100-byte one"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_plan_is_written_beside_and_renamed_rather_than_in_place() {
+        // Issue #90: the plan was cached with `fs::write`, which truncates the
+        // old plan in place. Now it goes beside and is renamed over, so no
+        // `.part` file is left and an older plan is replaced whole.
+        let dir = std::env::temp_dir().join("girsa-fetch-test-plan-atomic");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a corpus root");
+        let plan = Plan {
+            targets: vec![Target {
+                url: "https://example.invalid/x".into(),
+                rel_path: "x.json".into(),
+                size: Some(1),
+            }],
+        };
+        save_plan(&dir, &plan).expect("the plan writes");
+        save_plan(&dir, &plan).expect("the plan writes again");
+        let path = dir.join(PLAN_FILE);
+        let body = fs::read_to_string(&path).expect("reads");
+        assert!(body.contains("x.json"), "{body}");
+        let part = crate::beside::temp_path(&path);
+        assert!(!part.exists(), "the temp file was left behind");
         let _ = fs::remove_dir_all(&dir);
     }
 }

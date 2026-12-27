@@ -1659,14 +1659,14 @@ export function changedFiles() {
   const out = new Set();
   // The base is the nearest integration branch, not simply `main`.
   //
-  // This branch is stacked on `work/kint`, which is hundreds of commits ahead of
-  // `main`; `git merge-base HEAD origin/main` is therefore the branch point of
-  // the whole stack and the diff against it is 663 files, which selects the
-  // whole gate — the opposite of quick. The merge-base with the candidate that
-  // is newest is the commit this branch actually left.
+  // A work branch may be stacked on the integration branch, which can be ahead
+  // of `main`; `git merge-base HEAD origin/main` is therefore the branch point
+  // of a larger stack and the diff against it selects far more than this branch
+  // touched. The merge-base with the candidate that is newest is the commit
+  // this branch actually left.
   let base = null;
   let newest = -1;
-  for (const ref of ["origin/main", "main", "origin/work/kint", "work/kint"]) {
+  for (const ref of ["origin/main", "main", "origin/work/gmerge", "work/gmerge"]) {
     const r = git(["merge-base", "HEAD", ref]);
     if (r.status !== 0 || !r.stdout.trim()) continue;
     const sha = r.stdout.trim();

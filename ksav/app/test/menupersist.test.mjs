@@ -62,6 +62,19 @@ export async function run() {
     );
     check("nothing threw while the header was redrawn", errors, []);
 
+    // #41: the File menu needed a second press in a deep run — the first click
+    // landed while the header was being redrawn and toggled nothing. Closing
+    // the menu and pressing File once after the redraw must open it first time.
+    await page.keyboard.press("Escape");
+    check("Escape closes the menu but leaves the bar unfolded", await page.getAttribute("#shell-menubar", "data-folded"), "open");
+    await page.click('.menu[data-menu="file"] .menu-btn');
+    const firstPress = await page
+      .locator('.menu-item[data-action="importOrg"]')
+      .waitFor({ state: "visible", timeout: 2_000 })
+      .then(() => true, () => false);
+    ok("the first File press after a chrome redraw opens the menu", firstPress);
+    await page.keyboard.press("Escape");
+
     // Picking a row out of the folded bar ends the menu interaction: the bar
     // folds, and the chrome redraw the document switch causes does not keep it
     // unfolded. #459 is about redraws nobody asked for through a menu row.

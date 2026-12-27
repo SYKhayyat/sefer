@@ -5,7 +5,7 @@ kuntres. It compiles to PDF through Typst, it spell-checks Hebrew and English, a
 it has one feature nothing else has: **a citation that opens the source it names.**
 
 If you have five minutes, read
-[Girsa's own start-here](https://github.com/SYKhayyat/girsa/blob/main/docs/start-here.md) instead. That page
+[Girsa's own start-here](https://github.com/SYKhayyat/sefer/blob/main/girsa/docs/start-here.md) instead. That page
 walks the loop across both applications and it is the actual argument for either of
 them. This page is Ksav on its own.
 
@@ -21,7 +21,7 @@ set of documents.
 
 | | |
 |---|---|
-| **The desktop app** | An installer from the [latest release](https://github.com/SYKhayyat/ksav/releases) — Windows, macOS, Linux. Nothing else to install. It is unsigned, so the first launch is blocked; the [README](../README.md#download) has the four sentences that get past it. |
+| **The desktop app** | An installer from the [latest release](https://github.com/SYKhayyat/sefer/releases) — Windows, macOS, Linux. Nothing else to install. It is unsigned, so the first launch is blocked; the [README](../README.md#download) has the four sentences that get past it. |
 | **A browser** | The same release attaches the engine on its own — one file, `ksav-engine-<platform>`. Run `ksav serve` and open the address it prints: the editor is *inside* the binary, so there is nothing to build and nothing to host. |
 | **Emacs** | `ksav-<version>.tar` on the same release. `M-x package-install-file`, then `M-x ksav-install-engine`, and `.ksav` files open in `ksav-mode`. See [the package's README](../ksav/editors/emacs/README.md). |
 
@@ -480,8 +480,8 @@ like a transposition, then by how common the word is. `teh` gives you `the`.
 
 ## Next
 
-- [`shortcuts.md`](shortcuts.md) — all 110<!--=bindings--> bindings, both languages, generated from
+- [`shortcuts.md`](shortcuts.md) — all 111<!--=bindings--> bindings, both languages, generated from
   the source so it cannot drift.
 - [`from-word.md`](from-word.md) — what is better and what is worse, in a table.
-- [Girsa's own start-here](https://github.com/SYKhayyat/girsa/blob/main/docs/start-here.md) — the loop, which is
+- [Girsa's own start-here](https://github.com/SYKhayyat/sefer/blob/main/girsa/docs/start-here.md) — the loop, which is
   the point.

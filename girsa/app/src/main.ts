@@ -47,6 +47,7 @@ import { TimelineView } from "./timelineview.ts";
 import { NavBox, intentOf } from "./navbox.ts";
 import { SheetView } from "./sheetview.ts";
 import { printSection } from "./printview.ts";
+import { ExportPanel } from "./exportview.ts";
 import { DesksView } from "./desksview.ts";
 import { LinksView } from "./linksview.ts";
 import { CompareView } from "./compareview.ts";
@@ -94,6 +95,8 @@ import { closeOthersOrder, draggedFrom, livePaneIds, overflowing } from "./tabs.
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
+import { lookupRequest, type LookupRequest } from "./lookup.ts";
+import { measureSaid } from "./measure.ts";
 import { reportText } from "./report.ts";
 import { proofRow } from "./proof.ts";
 
@@ -334,6 +337,10 @@ async function main(): Promise<void> {
   // is focused is the window's business.
   yoursview.onOpen(openFound);
   yoursview.onAsk((typed) => find.askAgain(openFound, typed));
+  yoursview.onSearchFolder((name) => {
+    yoursview.close();
+    return find.showFolder(openFound, name);
+  });
   yoursview.onChanged(repaintMarks);
   find.onKeep(keepQuery);
   findhere.onTabPanes(() => {
@@ -510,6 +517,128 @@ function closeDatePanel(): void {
   datePanel = null;
 }
 
+let measurePanel: HTMLElement | null = null;
+
+function closeMeasurePanel(): void {
+  measurePanel?.remove();
+  measurePanel = null;
+}
+
+/** G7: the measures of the Mishnah and Shulchan Arukh, converted under both
+ * published readings — each naming itself and its source, never choosing a posek. */
+function openMeasurePanel(): void {
+  closeMeasurePanel();
+  closeDatePanel();
+  closeLexiconPanel();
+  closePrintPanel();
+  const panel = document.createElement("div");
+  panel.className = "print-panel";
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", say("measure"));
+  panel.append(about(say("measureWhy")));
+  const from = choice(say("measureFrom"), "measure-from");
+  const to = choice(say("measureTo"), "measure-to");
+  const amount = field(say("measureValue"), {
+    className: "measure-value",
+    inputMode: "decimal",
+    value: "1",
+  });
+  const out = document.createElement("div");
+  out.className = "date-out measure-out";
+  out.setAttribute("role", "status");
+  const run = (): void => {
+    tap((async () => {
+      const value = Number.parseFloat(amount.value.trim());
+      if (!Number.isFinite(value) || value < 0 || !from.value) {
+        out.textContent = say("measureInvalid");
+        return;
+      }
+      try {
+        const answer = await api.measureConvert(value, from.value, to.value || undefined);
+        const said = measureSaid(answer);
+        out.replaceChildren();
+        for (const line of said.lines) {
+          const reading = document.createElement("p");
+          reading.className = "measure-reading";
+          const who = document.createElement("strong");
+          who.textContent = line.called;
+          const what = document.createElement("span");
+          what.textContent = ` — ${line.text}`;
+          const source = document.createElement("div");
+          source.className = "measure-source";
+          source.textContent = line.source;
+          reading.append(who, what, source);
+          out.append(reading);
+        }
+        const caveat = document.createElement("p");
+        caveat.className = "measure-caveat";
+        caveat.textContent = say("measureCaveat");
+        caveat.title = said.caveat;
+        out.append(caveat);
+      } catch (e) {
+        out.textContent = trouble(e).said;
+      }
+    })());
+  };
+  // The table is Rust's. Every unit is offered, and the first conversion runs
+  // as soon as the list is here, so the panel opens on an answer rather than on
+  // an empty form.
+  const populate = (): void => {
+    tap((async () => {
+      try {
+        const units = await api.measureUnits();
+        for (const unit of units) {
+          const option = document.createElement("option");
+          option.value = unit.key;
+          option.textContent = `${unit.hebrew} (${unit.key})`;
+          from.append(option);
+        }
+        const any = document.createElement("option");
+        any.value = "";
+        any.textContent = say("measureAny");
+        to.append(any);
+        for (const unit of units) {
+          const option = document.createElement("option");
+          option.value = unit.key;
+          option.textContent = `${unit.hebrew} (${unit.key})`;
+          to.append(option);
+        }
+        if (units.some((unit) => unit.key === "amah")) from.value = "amah";
+        run();
+      } catch (e) {
+        out.textContent = trouble(e).said;
+      }
+    })());
+  };
+  const row = document.createElement("div");
+  row.className = "print-panel-row";
+  row.append(from, amount, to);
+  const actions = document.createElement("div");
+  actions.className = "print-panel-actions";
+  actions.append(
+    button(say("measureGo"), say("measureGoWhy"), run),
+    shut(() => closeMeasurePanel()),
+  );
+  panel.append(row, out, actions);
+  panel.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      if (event.target instanceof HTMLButtonElement) return;
+      event.preventDefault();
+      event.stopPropagation();
+      run();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMeasurePanel();
+    }
+  });
+  document.body.append(panel);
+  measurePanel = panel;
+  populate();
+  amount.focus();
+}
+
 let lexiconPanel: HTMLElement | null = null;
 
 function closeLexiconPanel(): void {
@@ -517,10 +646,12 @@ function closeLexiconPanel(): void {
   lexiconPanel = null;
 }
 
-/** #22 items 1–2: what this shelf's dictionary says of one word. */
-function openLexiconPanel(): void {
+/** #22 items 1–2: what this shelf's dictionary says of one word. G8: the
+ * selection menu opens it on the words that were highlighted. */
+function openLexiconPanel(preset?: LookupRequest): void {
   closeLexiconPanel();
   closeDatePanel();
+  closeMeasurePanel();
   closePrintPanel();
   const panel = document.createElement("div");
   panel.className = "print-panel";
@@ -600,9 +731,17 @@ function openLexiconPanel(): void {
       closeLexiconPanel();
     }
   });
+  if (preset) {
+    kind.value = preset.kind;
+    word.value = preset.word;
+  }
   document.body.append(panel);
   lexiconPanel = panel;
   word.focus();
+  // A lookup asked from a selection is an answer, not a form: the word is
+  // already in the box, so the panel asks rather than waiting for a second
+  // press.
+  if (preset) run();
 }
 
 /** What a lifecycle line is called, and what a moved date says about itself. */
@@ -1744,7 +1883,7 @@ function addControls(view: PaneView, id: PaneId): void {
   // asks **where**, which it did not.
   const save = button(say("exportSefer"), say("exportWhy"), () => {
     const pane = tab()?.panes.find((p) => p.id === id);
-    if (pane) void exportSefer(pane.slug);
+    if (pane) openExportPanel(pane.slug);
   });
   const close = button(say("closePane"), say("closePaneWhy"), async () => {
     try {
@@ -2460,6 +2599,8 @@ function toolBar(): HTMLElement {
   const setup = button(say("settings"), say("settingsWhy"), () => void settingsview.toggle());
   const pluginsButton = button(say("plugins"), say("pluginsWhy"), () => void pluginsview.toggle());
   const dates = button(say("dateConvert"), say("dateConvertWhy"), () => openDatePanel());
+  const measures = button(say("measure"), say("measureWhy"), () => openMeasurePanel());
+  measures.classList.add("tools-advanced");
   const ocr = button(say("ocrTitle"), say("ocrViewWhy"), () => void ocrview.toggle());
   const addSefer = button(say("addSefer"), say("addSeferWhy"), () => void addSeferDialog());
   addSefer.classList.add("tools-advanced");
@@ -2502,6 +2643,7 @@ function toolBar(): HTMLElement {
     setup,
     pluginsButton,
     dates,
+    measures,
     lexicon,
     ocr,
     addSefer,
@@ -3013,47 +3155,30 @@ function whatIsHighlighted(): [number, number] | null {
 }
 
 /**
- * Write the sefer out with your corrections in it (spec.md §7.4) — **into a
- * folder the reader chose**.
+ * Open the export panel for a sefer (W22, multiple export).
  *
- * > *"send to ksav and export dont let you pick a folder."*
- *
- * It did not ask: it wrote into `personal/exports/` and then said the path,
- * which is a fine way to produce a file and a poor way to hand somebody a sefer.
- * The dialog is the shell's own, and a reader who cancels it gets nothing
- * written rather than a file somewhere they did not choose.
- *
- * Outside the shell there is no dialog, so `null` comes straight back and Rust
- * falls through to where the last one went — which is also what happens on the
- * second export, so the question is asked once.
+ * The panel is one at a time, like the print and date panels beside it. It
+ * asks for the folder once, writes every ticked format, and reports each one's
+ * outcome on its own line — the single-format `.docx` export is still what a
+ * reader gets by leaving the default tick alone.
  */
-async function exportSefer(slug: string): Promise<void> {
-  try {
-    const into = await pickFolder(say("chooseFolder"));
-    if (isShell() && into === null) return;
-    const written = await api.exportSefer(slug, "docx", into ?? undefined);
-    // The path, because the file is the point and a reader has to be able to
-    // find it — and what did *not* land, because exporting is the moment
-    // somebody would otherwise never hear about a stale correction.
-    const trouble = written.stale > 0 ? ` · ${written.stale} ${say("staleFixes")}` : "";
-    // Composed here, from a file name, a name for which text went out, and a
-    // number. The shell used to hand over the whole line — including a
-    // hand-rolled Hebrew agreement for the count, three weeks after `93f4979`
-    // settled that a count is said as *label: number* because agreement belongs
-    // to `girsa_plain::said` and to nothing else.
-    const showing = say(
-      written.showing === "as-printed"
-        ? "showingAsPrinted"
-        : written.showing === "fixed"
-          ? "showingFixed"
-          : "showingVariants",
-    );
-    const said = `${written.file} · ${showing} · ${say("wroteFixes")}: ${written.corrections}`;
-    announce(`${say("wrote")} — ${said}${trouble} · ${written.path}`, written.stale > 0);
-  } catch (e) {
-    const t = trouble(e, "export");
-    announce(t.said, true, t.detail);
-  }
+let exportPanel: ExportPanel | null = null;
+
+function openExportPanel(slug: string): void {
+  exportPanel?.close();
+  exportPanel = new ExportPanel(
+    slug,
+    {
+      write: (sefer, format, into) => api.exportSefer(sefer, format, into),
+      pickFolder,
+      shell: isShell(),
+      announce,
+    },
+    () => {
+      exportPanel = null;
+    },
+  );
+  exportPanel.open();
 }
 
 async function resize(by: number): Promise<void> {
@@ -4133,6 +4258,22 @@ function openPageMenu(x: number, y: number, paneId: PaneId): void {
     item(say("menuBookmark"), say("menuBookmarkWhy"), () => tap(markHere(true)));
     item(say("bookStart"), say("bookStartWhy"), () => tap(toggleStartPage(paneId)));
     item(say("menuCorrect"), say("menuCorrectWhy"), () => correct());
+    // G8: the selected words looked up in the shelf's two dictionaries. The
+    // offer is drawn only when there is something selected, so a right-click
+    // on empty page does not promise a lookup it cannot do.
+    const selected = view.fixSelection()?.words ?? "";
+    const aramaic = lookupRequest("aramaic", selected);
+    if (aramaic) {
+      item(say("menuLookupAramaic"), say("menuLookupAramaicWhy"), () =>
+        openLexiconPanel(aramaic),
+      );
+    }
+    const acronym = lookupRequest("acronyms", selected);
+    if (acronym) {
+      item(say("menuLookupAcronym"), say("menuLookupAcronymWhy"), () =>
+        openLexiconPanel(acronym),
+      );
+    }
     item(say("links"), say("linksWhy"), () => tap(showLinks()));
     item(say("menuParallel"), say("menuParallelWhy"), () => tap(jumpToParallel()));
     item(say("menuCompare"), say("menuCompareWhy"), () => tap(showCompare()));

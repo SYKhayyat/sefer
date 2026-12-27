@@ -92,11 +92,24 @@ export async function run() {
     // no control reaches, and its list is empty. So is this one. A service that
     // genuinely should have no Emacs door goes in it *with the reason*, and
     // adding a name here should feel like what it is.
-    const NO_DOOR_IN_EMACS = [];
+    // A service that genuinely should have no Emacs door opts out here, with
+    // the reason written beside it (#35): an exemption without a reason is the
+    // kind of list that quietly grows until the compile stops covering the
+    // services it was meant to cover. Every entry is checked in both
+    // directions — the name has to be a real service, and the reason has to be
+    // a sentence somebody wrote rather than a blank string.
+    const NO_DOOR_IN_EMACS = new Map();
     check(
-      "every service the engine answers has a door in Emacs",
+      "every service the engine answers has a door in Emacs, or an opt-out with a reason",
       SERVICES.filter((s) => !names.includes(s.name)).map((s) => s.name),
-      NO_DOOR_IN_EMACS,
+      [...NO_DOOR_IN_EMACS.keys()],
+    );
+    check(
+      "every Emacs door opt-out names a real service and says why",
+      [...NO_DOOR_IN_EMACS].filter(
+        ([name, reason]) => !SERVICES.some((s) => s.name === name) || typeof reason !== "string" || !reason.trim(),
+      ).map(([name]) => name),
+      [],
     );
 
     // The registry's fourth column, read by something other than its own unit
@@ -279,6 +292,19 @@ export async function run() {
       "every service is named in the README",
       SERVICES.filter((s) => !readme.includes(`\`${s.name}\``)).map((s) => s.name),
       UNDOCUMENTED,
+    );
+    // The service table itself is the list a reader uses; it must be the
+    // registry's own names, each once, with nothing invented (#18/#35). A
+    // count in prose drifted to forty-seven while the registry answered 49.
+    const tableSection = readme.slice(
+      readme.indexOf("### Every service, and where it is"),
+      readme.indexOf("### Why there are two steps"),
+    );
+    const listed = [...tableSection.matchAll(/^\| `([^`]+)` \|/gmu)].map((m) => m[1]);
+    check(
+      "the README's service table is exactly the engine's registry",
+      { missing: SERVICES.map((s) => s.name).filter((n) => !listed.includes(n)), extra: listed.filter((n) => !SERVICES.some((s) => s.name === n)), twice: listed.filter((n, i) => listed.indexOf(n) !== i) },
+      { missing: [], extra: [], twice: [] },
     );
     // Every key the mode binds is in the table. A binding nobody is told about
     // is a feature that does not exist for anybody who did not write it.

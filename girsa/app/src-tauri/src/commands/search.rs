@@ -371,7 +371,7 @@ pub(crate) fn find(
     // over five million segments is unbounded — and for every one of those
     // milliseconds the scroll handler beside it could not be served, in a
     // panel whose whole design is to stay open while you read.
-    let (chips, bar, lane, shelf_handle, timeline, language, cite) = {
+    let (chips, bar, lane, shelf_handle, timeline, language, cite, shemos) = {
         let mut state = shared.lock().map_err(|_| State::poisoned())?;
         // A sigil sets a chip, and the chip stays set — that is what makes
         // typing one a way of *finding* the chips rather than a syntax beside
@@ -404,9 +404,19 @@ pub(crate) fn find(
             state.timeline.clone(),
             state.session.language,
             state.session.cite,
+            state.session.shemos,
         )
     };
 
+    // The page draws the shemos with a letter changed; the index holds the
+    // sefer's own spelling. A reader who types what they see is asking for
+    // the drawn spelling (F16), so turn the unambiguous drawn shemos back
+    // before the engine is asked.
+    let query = if shemos == girsa_app::shemos::Shemos::Changed {
+        girsa_app::shemos::unwritten(&query, shemos).into_owned()
+    } else {
+        query
+    };
     let context = girsa_ref::resolve::Context::default();
     // One search: the regular group (if the pick has one), the semantic group
     // (if the pick has one), and why the lane could not look when it could

@@ -911,7 +911,13 @@ function handOver(): void {
   saving = true;
   void saveSnapshot(snapshotObject())
     .then((next) => {
-      if (next) {
+      // The answer describes the settings as they were when this request left.
+      // If another change arrived while it was out, `dirty` is set and the live
+      // object already holds newer values; copying the stale answer over it
+      // reverted the newer change, and the queued save then sent the reverted
+      // object — so a fast second toggle was silently lost. Skip the adopt and
+      // let the queued request answer for the newer state.
+      if (next && !dirty) {
         adopt(next);
         if (!desktop()) {
           try {
@@ -921,7 +927,7 @@ function handOver(): void {
           }
         }
       }
-      if (desktop()) kept();
+      if (desktop() && !dirty) kept();
     })
     .catch((e: unknown) => {
       if (desktop()) failed(String((e as Error)?.message ?? e));

@@ -103,7 +103,9 @@ pub const SHORTLISTED: &str = "ranked from a shortlist rather than by reading ev
 pub const A_QUESTION: &str = "this reads as a question, and the lane is measured to be \
                               poor at those — one in twelve reaches the top ten, against \
                               ten in ten for a line you half remember. Try writing the \
-                              line as you recall it.";
+                              line as you recall it. It does not pasken: it only shows \
+                              places that may speak to the question, and the ruling is a \
+                              rabbi's.";
 
 /// Whether a query reads as a question.
 ///
@@ -868,6 +870,8 @@ mod tests {
         // line* is a limit a reader cannot act on.
         assert!(A_QUESTION.contains("one in twelve"));
         assert!(A_QUESTION.contains("ten in ten"));
+        assert!(A_QUESTION.contains("does not pasken"), "{A_QUESTION}");
+        assert!(A_QUESTION.contains("ruling is a rabbi's"), "{A_QUESTION}");
         assert!(
             A_QUESTION.contains("Try writing the line"),
             "and it says what to do instead"

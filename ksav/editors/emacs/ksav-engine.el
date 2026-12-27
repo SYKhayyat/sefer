@@ -56,9 +56,12 @@ package writing an executable onto a system path is a thing to be asked about
 and this is not asking."
   :type 'directory)
 
-(defcustom ksav-release-repository "SYKhayyat/ksav"
+(defcustom ksav-release-repository "SYKhayyat/sefer"
   "The GitHub repository \\[ksav-install-engine] downloads a release from."
   :type 'string)
+
+(defconst ksav-release-tag-prefix "ksav-v"
+  "The prefix Ksav release tags carry in the shared repository.")
 
 (defcustom ksav-server-url nil
   "An engine that is already running, as \"http://127.0.0.1:7878\".
@@ -214,18 +217,61 @@ download.  So the status is read, and a refusal is reported as a refusal."
               (write-region (point) (point-max) file nil 'silent))))
       (kill-buffer buffer))))
 
+(defun ksav-release-first-tag (releases)
+  "The first release in RELEASES whose tag carries a Ksav prefix.
+
+RELEASES is a list of alists as `json-parse-string' reads GitHub's releases
+endpoint.  Girsa releases share the list, and only a tag starting with
+`ksav-release-tag-prefix' is this application's."
+  (seq-some (lambda (release)
+              (let ((tag (alist-get 'tag_name release)))
+                (and (stringp tag)
+                     (string-prefix-p ksav-release-tag-prefix tag)
+                     tag)))
+            releases))
+
+(defun ksav--github-get (url)
+  "Fetch URL and read its JSON body, or signal a user error.
+
+The status is checked before the body is read so an HTTP error is reported as
+that error rather than as a JSON parse failure."
+  (let ((buffer (url-retrieve-synchronously url t t 10)))
+    (unless buffer (user-error "Ksav: no answer from %s" url))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((status (and (boundp 'url-http-response-status) url-http-response-status)))
+            (unless (eq status 200)
+              (user-error "Ksav: %s answered %s" url (or status "nothing")))
+            (goto-char url-http-end-of-headers)
+            (json-parse-string
+             (decode-coding-string
+              (buffer-substring-no-properties (point) (point-max))
+              'utf-8)
+             :object-type 'alist
+             :array-type 'list
+             :null-object nil
+             :false-object :false)))
+      (kill-buffer buffer))))
+
+(defun ksav-release-latest-tag ()
+  "The newest Ksav release tag in `ksav-release-repository'."
+  (let* ((url (format "https://api.github.com/repos/%s/releases?per_page=100"
+                      ksav-release-repository))
+         (releases (ksav--github-get url))
+         (tag (and (listp releases) (ksav-release-first-tag releases))))
+    (or tag
+        (user-error "Ksav: %s has no release tagged %s yet"
+                    ksav-release-repository ksav-release-tag-prefix))))
+
 (defun ksav-release-url (row tag)
-  "Where the engine in ROW is downloaded from, at release TAG or the newest one."
-  (format "https://github.com/%s/releases/%s/%s"
-          ksav-release-repository
-          (if tag (concat "download/" tag) "latest/download")
-          (ksav-release-asset row)))
+  "Where the engine in ROW is downloaded from, at release TAG."
+  (format "https://github.com/%s/releases/download/%s/%s"
+          ksav-release-repository tag (ksav-release-asset row)))
 
 (defun ksav-release-checksum-url (tag)
-  "Where the release's SHA256SUMS file is, at TAG or the newest release."
-  (format "https://github.com/%s/releases/%s/SHA256SUMS"
-          ksav-release-repository
-          (if tag (concat "download/" tag) "latest/download")))
+  "Where the release's SHA256SUMS file is, at release TAG."
+  (format "https://github.com/%s/releases/download/%s/SHA256SUMS"
+          ksav-release-repository tag))
 
 (defun ksav--sha256-file (file)
   "The SHA-256 of FILE, as lowercase hex."
@@ -273,12 +319,13 @@ Nothing is put on variable `exec-path' and nothing outside your Emacs
 directory is touched.  `ksav-executable' still wins if it names a program
 that exists, so a Ksav you installed yourself is never quietly replaced by
 this one."
-  (interactive (list (when current-prefix-arg (read-string "Release tag (e.g. v0.1.0): "))))
+  (interactive (list (when current-prefix-arg (read-string "Release tag (e.g. ksav-v0.1.0): "))))
   (let ((row (ksav-release-this-machine)))
     (unless row
       (user-error "Ksav publishes no engine for %s on %s — build one with `cargo build --release' in ksav/engine"
                   system-type (ksav-release-arch)))
-    (let* ((url (ksav-release-url row tag))
+    (let* ((tag (or tag (ksav-release-latest-tag)))
+           (url (ksav-release-url row tag))
            (dest (expand-file-name (ksav-release-binary row) ksav-install-directory))
            ;; Written beside the destination and renamed into place.  An
            ;; interrupted download must not leave a truncated file that

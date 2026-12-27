@@ -313,6 +313,27 @@ export async function run() {
     check("…and the newest survives", list[list.length - 1].body, big + 11);
   }
 
+  {
+    // The byte ceiling counted UTF-16 code units, not UTF-8 bytes. A Hebrew sefer
+    // is two bytes per letter in storage while `body.length` reports one, so the
+    // history was allowed to grow to twice the ceiling the writer set — and the
+    // quota it spent came out of the documents stored beside it.
+    await resetStorage();
+    const doc = await docs.createDoc("t", "");
+    const hebrew = "א".repeat(150 * 1024);
+    for (let i = 0; i < 12; i++) await docs.pushSnapshot(doc.id, hebrew + i);
+    const list = await docs.snapshots(doc.id);
+    const bytes = list.reduce((n, s) => n + Buffer.byteLength(s.body, "utf8"), 0);
+    const ceiling = Math.round(settingsBoot.settings.maxHistoryMB * 1024 * 1024);
+    ok(`history stays within the MB ceiling for Hebrew (${bytes} bytes)`, bytes <= ceiling);
+    ok("…and keeps at least the newest", list.length >= 1);
+    check(
+      "and the reported cost is the real byte size",
+      docs.historyCost(list).bytes,
+      bytes,
+    );
+  }
+
   // ------------------------------------------------------------ migration
   //
   // Losing someone's work to a storage refactor would be unforgivable, so both

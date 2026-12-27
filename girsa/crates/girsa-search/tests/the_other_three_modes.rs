@@ -969,6 +969,24 @@ fn the_chip_row_says_what_the_search_will_do_before_it_runs() {
 }
 
 #[test]
+fn an_unclosed_quote_is_highlighted_as_the_phrase_it_searched_for() {
+    // The window draws marks from the same query the engine ran. An unclosed
+    // quote must not leave a quote character in the words it highlights.
+    let shelf = Shelf::new("girsa-w14-unclosed-mark");
+    let bar = shelf.bar();
+    let found = results(ask(&bar, "\"יתגבר כארי", &Chips::default()));
+    assert_eq!(found.total, 2, "both lines saying the phrase were found");
+    let hit = &found.hits[0];
+    let marks = found.marker.marks(hit);
+    let words: Vec<&str> = marks
+        .iter()
+        .map(|(from, to)| &hit.text[*from..*to])
+        .collect();
+    assert_eq!(words, ["יתגבר", "כארי"], "the phrase's words are marked");
+    assert!(!hit.text.contains('"'));
+}
+
+#[test]
 fn the_mode_decides_what_is_asked_and_never_the_shape_of_the_text() {
     // The same three characters mean three different searches, and which one
     // is a chip rather than a guess from what it looks like.

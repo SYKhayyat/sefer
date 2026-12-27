@@ -92,8 +92,11 @@ const HEADER = 1024;
  * the quote named, carried beside `תווים:` so a correction above it cannot
  * move the range), measured at 543,037 bytes. That is code a writer's citation
  * carries, not prose.
+ *
+ * Raised on 2026-12-27 (543_100 -> 543_700) for the English names of the
+ * two-sided note wrapper (`sides:`, `both`), measured at 543,610 bytes.
  */
-const PRELUDE = 543_100;
+const PRELUDE = 543_700;
 
 const results = [];
 const record = (id, ok, detail) => {

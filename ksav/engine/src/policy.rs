@@ -79,7 +79,7 @@ mod tests {
         let feed: serde_json::Value =
             serde_json::from_str(include_str!("../../policy/feed.json")).expect("feed.json parses");
         let origin = feed["origin"].as_str().expect("feed.json names an origin");
-        let latest = feed["latest"]
+        let latest = feed["releases_api"]
             .as_str()
             .expect("feed.json names the endpoint");
         assert!(

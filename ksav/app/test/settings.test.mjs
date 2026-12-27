@@ -355,7 +355,7 @@ export async function run() {
     const block = at > 0 && end > at ? src.slice(at, end) : "";
     ok(
       "…naming the issue tracker",
-      block.includes("https://github.com/SYKhayyat/ksav/issues"),
+      block.includes("https://github.com/SYKhayyat/sefer/issues"),
       block.slice(0, 120),
     );
     ok(
@@ -434,6 +434,111 @@ export async function run() {
       "the shell gives the drawer settings.ts's own value reader and writer",
       /live:\s*now,/.test(mainSrc) && /write:\s*setSetting,/.test(mainSrc),
     );
+  }
+
+  // -------------------------------------- a newer change racing an older answer
+  //
+  // The Rust answer describes the snapshot as it was when the request left.
+  // `adopt` copied that answer straight over the live object, so a second
+  // change made while the first save was in flight was overwritten by the
+  // older answer — and the queued save then sent the reverted object. The
+  // second toggle disappeared from the screen and from the store.
+  {
+    const realFetch = globalThis.fetch;
+    const saved = settings.settings.zoom;
+    localStorage.setItem(ipc.SETTINGS_KEY, JSON.stringify(settings.settings));
+    let finishFirst = null;
+    let saves = 0;
+    try {
+      // Boot through the service so `remoteRules` is true (the browser/wasm
+      // path the static bundle uses).
+      globalThis.fetch = async () => ({
+        ok: true,
+        text: async () => JSON.stringify({ settings: { ...settings.settings }, rules: settings.rules }),
+      });
+      await ipc.bootSettings();
+      globalThis.fetch = (_url, init) => {
+        const body = JSON.parse(init.body);
+        const answer = { ok: true, settings: { ...body.settings } };
+        saves += 1;
+        if (saves === 1) {
+          return new Promise((resolve) => {
+            finishFirst = () => resolve({ ok: true, text: async () => JSON.stringify(answer) });
+          });
+        }
+        return Promise.resolve({ ok: true, text: async () => JSON.stringify(answer) });
+      };
+      settings.settings.zoom = 1.5;
+      settings.saveSettings();
+      settings.settings.zoom = 1.75;
+      settings.saveSettings();
+      finishFirst();
+      await new Promise((r) => setTimeout(r, 40));
+      check(
+        "a change made while a save is in flight is not reverted by the older answer",
+        settings.settings.zoom,
+        1.75,
+      );
+      check("the queued save carried the newer value", saves, 2);
+    } finally {
+      settings.settings.zoom = saved;
+      settings.saveSettings();
+      await new Promise((r) => setTimeout(r, 20));
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  // ------------------------------ a readable blob is not quarantined on a failed write
+  //
+  // The desktop shell reports one failure channel for two different things: a
+  // blob that would not read, and a blob that read perfectly well but could not
+  // be written to the session file (a full disk). The old copy must only be
+  // moved to the unreadable key in the first case; quarantining a readable one
+  // left the reader's preferences under a key nothing reads.
+  {
+    const realFetch = globalThis.fetch;
+    const readable = JSON.stringify({ theme: "dark", zoom: 1.25 });
+    try {
+      localStorage.setItem(ipc.SETTINGS_KEY, readable);
+      localStorage.removeItem(ipc.UNREADABLE_KEY);
+      globalThis.fetch = async () => ({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            settings: { ...settings.settings },
+            rules: settings.rules,
+            failure: "your preferences were read but could not be saved (disk full)",
+          }),
+      });
+      await ipc.bootSettings();
+      check(
+        "a readable old blob survives a boot whose save failed",
+        localStorage.getItem(ipc.SETTINGS_KEY),
+        readable,
+      );
+      check(
+        "and is not moved to the unreadable key",
+        localStorage.getItem(ipc.UNREADABLE_KEY),
+        null,
+      );
+
+      localStorage.setItem(ipc.SETTINGS_KEY, "{not json at all");
+      globalThis.fetch = async () => ({
+        ok: true,
+        text: async () =>
+          JSON.stringify({ settings: { ...settings.settings }, rules: settings.rules, failure: "would not read" }),
+      });
+      await ipc.bootSettings();
+      check(
+        "an unreadable blob is still quarantined rather than overwritten",
+        localStorage.getItem(ipc.UNREADABLE_KEY),
+        "{not json at all",
+      );
+    } finally {
+      globalThis.fetch = realFetch;
+      localStorage.removeItem(ipc.SETTINGS_KEY);
+      localStorage.removeItem(ipc.UNREADABLE_KEY);
+    }
   }
 }
 

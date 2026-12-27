@@ -999,12 +999,18 @@ pub fn write(root: &Path, imported: &ImportedWork) -> Result<(), ImportError> {
     let dir = work_dir(root, &imported.work.slug);
     fs::create_dir_all(&dir).map_err(ImportError::io(&dir))?;
 
+    let segments_path = dir.join("segments.jsonl");
+    // The three files are each atomic on their own, but the set is not one
+    // transaction: two processes writing the same work could interleave a
+    // work.json from one with segments.jsonl from the other. Held for the whole
+    // set, across the redirects write or removal below.
+    let _held = crate::beside::hold(&segments_path);
+
     let meta_path = dir.join("work.json");
     let meta = serde_json::to_vec_pretty(&imported.work)
         .map_err(|e| ImportError::malformed(&meta_path, e.to_string()))?;
     crate::beside::write(&meta_path, meta).map_err(ImportError::io(&meta_path))?;
 
-    let segments_path = dir.join("segments.jsonl");
     let mut body = String::new();
     for segment in &imported.segments {
         let line = serde_json::to_string(segment)
@@ -1371,6 +1377,40 @@ mod tests {
         catalogue(&dir, &work()).expect("the first entry is written");
         let body = fs::read_to_string(dir.join("works/index.jsonl")).expect("reads");
         assert!(body.contains("shulchan-arukh/orach-chayim"), "{body}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writing_a_work_takes_the_lock_for_the_whole_three_file_set() {
+        // Issue #89: work.json, segments.jsonl and redirects.jsonl were each
+        // atomic, but two processes writing the same work could still
+        // interleave one process's work.json with another's segments.jsonl.
+        // A held lock makes the next write wait until the set is free.
+        let dir = std::env::temp_dir().join("girsa-import-test-work-lock");
+        let _ = fs::remove_dir_all(&dir);
+        let imported = ImportedWork::assemble(work(), vec![raw(&["1"], "א")]);
+        let slug = "shulchan-arukh/orach-chayim";
+        let work_dir = work_dir(&dir, slug);
+        fs::create_dir_all(&work_dir).expect("the work directory");
+        let lock = crate::beside::lock_path(&work_dir.join("segments.jsonl"));
+        fs::write(&lock, "").expect("another writer holds the lock");
+        let released = lock.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = fs::remove_file(&released);
+        });
+        let started = std::time::Instant::now();
+        write(&dir, &imported).expect("writes after the lock is free");
+        let waited = started.elapsed();
+        releaser.join().expect("the releaser finishes");
+        assert!(
+            waited >= std::time::Duration::from_millis(100),
+            "the write did not wait for the work lock: {waited:?}"
+        );
+        assert!(
+            !lock.exists(),
+            "the lock is released when the write finishes"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

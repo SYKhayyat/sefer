@@ -1,5 +1,6 @@
 {
   "origin": "https://api.github.com",
-  "latest": "https://api.github.com/repos/SYKhayyat/ksav/releases/latest",
-  "releases": "https://github.com/SYKhayyat/ksav/releases"
+  "releases_api": "https://api.github.com/repos/SYKhayyat/sefer/releases?per_page=100",
+  "releases": "https://github.com/SYKhayyat/sefer/releases",
+  "tagPrefix": "ksav-v"
 }

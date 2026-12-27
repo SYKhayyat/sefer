@@ -862,16 +862,33 @@ impl Notes {
     /// is what a layer starts as.
     pub fn merge(&mut self, theirs: &Path) -> Result<girsa_personal::Merged, NoteError> {
         let mut merged = girsa_personal::Merged::default();
-        let Ok(entries) = std::fs::read_dir(dir_in(theirs)) else {
-            return Ok(merged);
+        let dir = dir_in(theirs);
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            // A layer with no notes directory yet is an empty layer; a notes
+            // path that is there and cannot be read is not, and answering it as
+            // an empty merge would hide notes that were there to take.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(merged),
+            Err(source) => {
+                return Err(NoteError::Io {
+                    path: dir.display().to_string(),
+                    source,
+                });
+            }
         };
         // Sorted, so two runs of the same merge report in the same order and a
         // failure part-way through is a failure at a nameable place.
-        let mut files: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|e| e == "md"))
-            .collect();
+        let mut files: Vec<PathBuf> = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|source| NoteError::Io {
+                path: dir.display().to_string(),
+                source,
+            })?;
+            let path = entry.path();
+            if path.extension().is_some_and(|e| e == "md") {
+                files.push(path);
+            }
+        }
         files.sort();
 
         for path in files {

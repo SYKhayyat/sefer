@@ -31,7 +31,7 @@
 //!   `writer`, `interface`, `look.theme` and `keys` parts of the one
 //!   `session.json` while keeping every other field Girsa wrote.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -679,6 +679,19 @@ pub struct Writer {
     /// the same question and still read ([`Writer::body_home`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_body_home: Option<NoteBodyHome>,
+    /// How a sorted commentary's own notes are numbered: `reserve` or `append`.
+    /// This and the three below are what the sort dialog was last answered with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_interweave: Option<String>,
+    /// Whether a sort also copies the base text's headings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_headings: Option<bool>,
+    /// Which heading levels that copy takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_heading_levels: Option<String>,
+    /// How far down the copied headings are demoted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_heading_shift: Option<i64>,
     /// The two-answer spelling of `note_body_home`, still written and still read.
     pub defer_note_bodies: bool,
     /// Per destination, where that kind of note's prose is written.
@@ -771,6 +784,10 @@ impl Default for Writer {
             snippets: String::new(),
             reviewer: String::new(),
             note_body_home: None,
+            linked_interweave: None,
+            linked_headings: None,
+            linked_heading_levels: None,
+            linked_heading_shift: None,
             defer_note_bodies: false,
             note_body_placement: BTreeMap::new(),
             hydra_keys: BTreeMap::new(),
@@ -916,18 +933,6 @@ fn string_list(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// Whether a JSON value is *truthy* in JavaScript's sense — what Ksav's
-/// `if (!s.newDocument)` asked before rescuing the old page fields.
-fn truthy(value: &serde_json::Value) -> bool {
-    match value {
-        serde_json::Value::Null => false,
-        serde_json::Value::Bool(on) => *on,
-        serde_json::Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        serde_json::Value::String(s) => !s.is_empty(),
-        serde_json::Value::Array(_) | serde_json::Value::Object(_) => true,
-    }
-}
-
 /// A point in the shape Ksav stores `minimapAt` in.
 fn point(raw: &Raw, key: &str) -> Option<Point> {
     let p = object(raw.get(key))?;
@@ -937,16 +942,15 @@ fn point(raw: &Raw, key: &str) -> Option<Point> {
     })
 }
 
-/// The compile budget: a number, or a string holding one, positive and finite.
+/// The compile budget: a stored number, positive and finite.
 ///
-/// Ksav's `compiletime.ts` (`usable`) coerced a string to a number here and
-/// refused everything that was not positive; the refusal part is [`Writer::sane`].
+/// `loadSettings` type-checked `compileBudgetS` against its number shape and
+/// dropped anything else, so a string — even one holding a number — never
+/// reached `compiletime.ts`. `usable`'s own string coercion was for the meta
+/// tag and the desktop shell, not for the stored preference. The positivity
+/// check is [`Writer::sane`].
 fn budget(raw: &Raw) -> Option<f64> {
-    match raw.get("compileBudgetS") {
-        Some(serde_json::Value::Number(n)) => n.as_f64(),
-        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
-        _ => None,
-    }
+    numeric(raw, "compileBudgetS")
 }
 
 /// The per-destination note body map.
@@ -994,8 +998,10 @@ pub fn read_keybindings(raw: &Raw) -> BTreeMap<String, String> {
 fn page_view(raw: &Raw) -> bool {
     match raw.get("pageView") {
         Some(serde_json::Value::Bool(on)) => *on,
-        None => text(raw, "layout") == Some("page"),
-        Some(_) => false,
+        // `loadSettings` dropped a wrong-typed `pageView` before the migration
+        // looked at it, so it counts as absent here as well: a blob with
+        // `pageView: "yes"` and `layout: "page"` still migrates to on.
+        _ => text(raw, "layout") == Some("page"),
     }
 }
 
@@ -1008,8 +1014,12 @@ fn page_view(raw: &Raw) -> bool {
 /// struct has no such fields).
 fn new_document(raw: &Raw) -> Option<PageSetup> {
     match raw.get("newDocument") {
-        Some(value) if truthy(value) => object(Some(value)).and_then(read_page_setup),
-        _ => read_page_setup(raw),
+        // Ksav rescued the old top-level page fields only when `newDocument`
+        // was absent or `null`. Any other falsy value (`false`, `""`, `0`)
+        // was still something the writer had stored, and it suppressed the
+        // rescue, so it must not fall through to the top-level fields here.
+        None | Some(serde_json::Value::Null) => read_page_setup(raw),
+        Some(value) => object(Some(value)).and_then(read_page_setup),
     }
 }
 
@@ -1349,6 +1359,16 @@ impl Writer {
                 .map(str::to_string)
                 .unwrap_or_default(),
             note_body_home: text(raw, "noteBodyHome").and_then(NoteBodyHome::named),
+            linked_interweave: text(raw, "linkedInterweave")
+                .filter(|v| matches!(*v, "reserve" | "append"))
+                .map(str::to_string),
+            linked_headings: raw
+                .get("linkedHeadings")
+                .and_then(serde_json::Value::as_bool),
+            linked_heading_levels: text(raw, "linkedHeadingLevels").map(str::to_string),
+            linked_heading_shift: raw
+                .get("linkedHeadingShift")
+                .and_then(serde_json::Value::as_i64),
             defer_note_bodies: boolean(raw, "deferNoteBodies").unwrap_or(d.defer_note_bodies),
             note_body_placement: placement_map(raw.get("noteBodyPlacement")),
             hydra_keys: key_map(raw.get("hydraKeys")),
@@ -1368,6 +1388,208 @@ impl Writer {
             check_updates: boolean(raw, "checkUpdates").unwrap_or(d.check_updates),
         }
     }
+}
+
+// ------------------------------------------------- the writer block's keys
+
+/// The camelCase names of every field this build's [`Writer`] owns in the
+/// session file.
+///
+/// A key outside this list is unknown to this build: it is left where it is
+/// when Ksav writes the writer block back (#79). A key inside it that is absent
+/// from the serialized writer is removed, which is how a cleared optional field
+/// still goes away.
+pub const WRITER_FIELDS: &[&str] = &[
+    "newDocument",
+    "panes",
+    "tabs",
+    "namedLayouts",
+    "panelPlacement",
+    "pageView",
+    "zoom",
+    "sourceZoom",
+    "fitWidth",
+    "outline",
+    "notesPane",
+    "marksPane",
+    "nikud",
+    "autocomplete",
+    "autoPairBrackets",
+    "autoPairQuotes",
+    "showWhitespace",
+    "clickSelectsTag",
+    "indentView",
+    "dimOutsideTag",
+    "minimap",
+    "minimapColors",
+    "minimapAt",
+    "indentAmount",
+    "indentMinWords",
+    "indentPercent",
+    "keepMenuPosition",
+    "shell",
+    "proseStrip",
+    "spellcheck",
+    "spellcheckComments",
+    "spellModernHebrew",
+    "spellTalmudicHebrew",
+    "tabStrip",
+    "syncScroll",
+    "followCaret",
+    "compileBudgetS",
+    "clickToPreview",
+    "clickToSource",
+    "clickTarget",
+    "outlineJump",
+    "openIn",
+    "noteDelete",
+    "syncMatch",
+    "syncDeadZone",
+    "syncSettleMs",
+    "syncExact",
+    "previewDelay",
+    "searchScope",
+    "searchCaseSensitive",
+    "renumberAuto",
+    "renumberReport",
+    "deferGrouped",
+    "maxSnapshots",
+    "maxHistoryMB",
+    "autosaveFile",
+    "autoSnapshot",
+    "autoSnapshotMinutes",
+    "customCommands",
+    "snippets",
+    "reviewer",
+    "noteBodyHome",
+    "linkedInterweave",
+    "linkedHeadings",
+    "linkedHeadingLevels",
+    "linkedHeadingShift",
+    "deferNoteBodies",
+    "noteBodyPlacement",
+    "hydraKeys",
+    "macros",
+    "editingMode",
+    "tabCompile",
+    "scrollSpeed",
+    "focusMode",
+    "typewriter",
+    "typewriterAnchor",
+    "checkUpdates",
+];
+
+/// Keys an older Ksav wrote in the writer block that this build migrates or
+/// drops, so a save does not carry them forward as if they were unknown
+/// future fields.
+const RETIRED_WRITER_FIELDS: &[&str] = &[
+    "layout",
+    "previewSide",
+    "previewFrac",
+    // Top-level page setup fields rescued into `newDocument`.
+    "font",
+    "size_pt",
+    "margin_cm",
+    "dir",
+    "numbering",
+    "justify",
+    "text_align",
+    "line_spacing_em",
+    "para_spacing_em",
+    "first_line_indent_em",
+    "columns",
+    "line_numbers",
+    "paper",
+    "page_width_cm",
+    "page_height_cm",
+    "hebrew_numbering",
+    "header",
+    "footer",
+    "margin_top_cm",
+    "margin_bottom_cm",
+    "margin_inner_cm",
+    "margin_outer_cm",
+    "gutter_cm",
+    "two_sided",
+    "header_even",
+    "header_odd",
+    "footer_even",
+    "footer_odd",
+    "head_align",
+    "reserve_overflow",
+    "notes_region_cm",
+    "max_lines_warn",
+    "max_lines_refuse",
+    "title",
+    "author",
+    "keywords",
+    "pdf_standard",
+    "pdf_tagged",
+    "engine",
+    "unprintable",
+    "prevent_orphans",
+    "continuous",
+    "separate_volume",
+];
+
+/// Whether a value in a known writer field is one the strict schema would
+/// refuse — the values [`Writer::read_ksav`] falls back to the default for.
+fn writer_field_refused(key: &str, value: &serde_json::Value) -> bool {
+    match key {
+        // These four are opaque and `read_ksav` keeps only the right shape.
+        "panes" | "tabs" => !value.is_null() && !value.is_object(),
+        "namedLayouts" | "macros" => !value.is_null() && !value.is_array(),
+        // The compile budget is the one field read as a number or a string
+        // holding one; anything else is the fallback.
+        "compileBudgetS" => match value {
+            serde_json::Value::Null => false,
+            serde_json::Value::Number(_) => false,
+            serde_json::Value::String(s) => s.trim().parse::<f64>().is_err(),
+            _ => true,
+        },
+        _ => {
+            let mut one = serde_json::Map::new();
+            one.insert(key.to_string(), value.clone());
+            serde_json::from_value::<Writer>(serde_json::Value::Object(one)).is_err()
+        }
+    }
+}
+
+/// Read the `writer` member of a session file field by field.
+///
+/// A member that is not an object costs the writer block and nothing else; a
+/// known field with the wrong type or spelling costs that one field. The
+/// returned list names what was discarded so the shell can keep the original
+/// file aside. Unknown fields are neither read nor reported — they survive a
+/// save (see [`ReaderSession::apply`]).
+#[must_use]
+pub fn read_writer_member(value: Option<&serde_json::Value>) -> (Writer, Vec<String>) {
+    let Some(value) = value else {
+        return (Writer::default(), Vec::new());
+    };
+    let Some(raw) = value.as_object() else {
+        return (Writer::default(), vec!["writer".to_string()]);
+    };
+    let mut discarded = Vec::new();
+    for (key, value) in raw {
+        if WRITER_FIELDS.contains(&key.as_str()) && writer_field_refused(key, value) {
+            discarded.push(format!("writer.{key}"));
+        }
+    }
+    (Writer::read_ksav(raw), discarded)
+}
+
+/// The Ksav-owned values in a session body that this build would discard.
+///
+/// Empty when the body is fully readable or is not a JSON object at all (a
+/// file that will not parse is handled by the caller as a whole). Used by the
+/// shells' session loaders to keep the original file aside whenever a partial
+/// read drops something (#80).
+#[must_use]
+pub fn session_discards(text: &str) -> Vec<String> {
+    ReaderSession::from_session_json(text)
+        .map(|session| session.discarded().to_vec())
+        .unwrap_or_default()
 }
 
 // ------------------------------------------------------- the browser's shape
@@ -1585,22 +1807,6 @@ enum GirsaTheme {
     Dark,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-struct LookView {
-    theme: GirsaTheme,
-}
-
-/// The slice of `session.json` Ksav reads, in the names Girsa writes.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-struct SessionView {
-    writer: Writer,
-    interface: GirsaInterface,
-    look: LookView,
-    keys: BTreeMap<String, String>,
-}
-
 /// Ksav's side of the one session file: the `writer` block, the interface
 /// language, the theme and the key overrides, read from and written back into
 /// a JSON object that also holds Girsa's fields.
@@ -1613,6 +1819,7 @@ struct SessionView {
 pub struct ReaderSession {
     root: serde_json::Value,
     last: Snapshot,
+    discarded: Vec<String>,
 }
 
 impl ReaderSession {
@@ -1622,44 +1829,109 @@ impl ReaderSession {
         Self {
             root: serde_json::Value::Object(serde_json::Map::new()),
             last: Snapshot::default(),
+            discarded: Vec::new(),
         }
     }
 
     /// Read the Ksav slice out of a `session.json` body.
     ///
-    /// Field by field through serde's own defaults, so a session written before
-    /// a field existed opens the way Girsa opens it: absent means the shipped
-    /// default. A field of the wrong type — including a `writer` that is not an
-    /// object — is an error, and the shell moves the file aside and reports it
-    /// exactly as `Session::load` does.
+    /// Field by field, so a session written before a field existed opens the
+    /// way Girsa opens it: absent means the shipped default. A wrong-typed
+    /// `writer` field or a `writer` that is not an object costs only that field
+    /// or block (the rest of the shared session — Girsa's workspace included —
+    /// is kept), and [`Self::discarded`] names what was dropped so the shell can
+    /// keep the original file aside (#80).
     ///
     /// # Errors
     ///
-    /// If the text is not JSON, is not an object, or one of the fields this
-    /// reader owns has the wrong type.
+    /// If the text is not JSON or is not a JSON object.
     pub fn from_session_json(text: &str) -> Result<Self, String> {
         let root: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-        if !root.is_object() {
-            return Err("the session file is not a JSON object".to_string());
+        let root_object = root
+            .as_object()
+            .ok_or_else(|| "the session file is not a JSON object".to_string())?;
+        let mut discarded = Vec::new();
+        let (writer, writer_discarded) = read_writer_member(root_object.get("writer"));
+        discarded.extend(writer_discarded);
+        let interface = match root_object.get("interface") {
+            None => GirsaInterface::Hebrew,
+            Some(serde_json::Value::String(word)) => match word.as_str() {
+                "hebrew" => GirsaInterface::Hebrew,
+                "english" => GirsaInterface::English,
+                _ => {
+                    discarded.push("interface".to_string());
+                    GirsaInterface::Hebrew
+                }
+            },
+            Some(_) => {
+                discarded.push("interface".to_string());
+                GirsaInterface::Hebrew
+            }
+        };
+        let theme = match root_object.get("look") {
+            None => GirsaTheme::System,
+            Some(serde_json::Value::Object(look)) => match look.get("theme") {
+                None => GirsaTheme::System,
+                Some(serde_json::Value::String(word)) => match word.as_str() {
+                    "dark" => GirsaTheme::Dark,
+                    "light" => GirsaTheme::Light,
+                    "system" => GirsaTheme::System,
+                    _ => {
+                        discarded.push("look.theme".to_string());
+                        GirsaTheme::System
+                    }
+                },
+                Some(_) => {
+                    discarded.push("look.theme".to_string());
+                    GirsaTheme::System
+                }
+            },
+            Some(_) => {
+                discarded.push("look".to_string());
+                GirsaTheme::System
+            }
+        };
+        let mut keybindings = BTreeMap::new();
+        match root_object.get("keys") {
+            None => {}
+            Some(serde_json::Value::Object(keys)) => {
+                for (name, chord) in keys {
+                    if let Some(chord) = chord.as_str() {
+                        keybindings.insert(name.clone(), chord.to_string());
+                    } else {
+                        discarded.push(format!("keys.{name}"));
+                    }
+                }
+            }
+            Some(_) => discarded.push("keys".to_string()),
         }
-        let view: SessionView = serde_json::from_value(root.clone()).map_err(|e| e.to_string())?;
-        let writer = view.writer.sane();
         let last = Snapshot {
-            lang: match view.interface {
+            lang: match interface {
                 GirsaInterface::Hebrew => Interface::Hebrew,
                 GirsaInterface::English => Interface::English,
             },
-            theme: match view.look.theme {
+            theme: match theme {
                 GirsaTheme::Dark => Theme::Dark,
                 // Girsa's `system` has no Ksav spelling, and Ksav's shipped
                 // default was light. `apply` notices when the writer never
                 // changed it and leaves `look.theme` as `system` on disk.
                 GirsaTheme::Light | GirsaTheme::System => Theme::Light,
             },
-            writer,
-            keybindings: view.keys,
+            writer: writer.sane(),
+            keybindings,
         };
-        Ok(Self { root, last })
+        Ok(Self {
+            root,
+            last,
+            discarded,
+        })
+    }
+
+    /// The Ksav fields of the session file that would not read and were
+    /// replaced by their defaults. Empty when everything read.
+    #[must_use]
+    pub fn discarded(&self) -> &[String] {
+        &self.discarded
     }
 
     /// The settings this session currently holds.
@@ -1692,10 +1964,25 @@ impl ReaderSession {
             .root
             .as_object_mut()
             .ok_or_else(|| "the session root is not an object".to_string())?;
-        root.insert(
-            "writer".to_string(),
-            serde_json::to_value(&canonical.writer).map_err(|e| e.to_string())?,
-        );
+        // Replace only the fields this build owns inside `writer`, so a field
+        // a newer Ksav wrote survives the save (#79), while a known optional
+        // field the snapshot cleared is removed because it is no longer in the
+        // serialized writer.
+        let mut merged = root
+            .get("writer")
+            .and_then(serde_json::Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for key in WRITER_FIELDS.iter().chain(RETIRED_WRITER_FIELDS.iter()) {
+            merged.remove(*key);
+        }
+        let written = serde_json::to_value(&canonical.writer).map_err(|e| e.to_string())?;
+        if let serde_json::Value::Object(fields) = written {
+            for (key, value) in fields {
+                merged.insert(key, value);
+            }
+        }
+        root.insert("writer".to_string(), serde_json::Value::Object(merged));
         root.insert(
             "interface".to_string(),
             serde_json::Value::String(
@@ -1757,6 +2044,58 @@ impl ReaderSession {
     pub fn to_json(&self) -> Result<String, String> {
         serde_json::to_string_pretty(&self.root).map_err(|e| e.to_string())
     }
+}
+
+/// Lay the change *this* window made over the settings another window saved.
+///
+/// A window holds the session it read at boot and sends the whole snapshot back
+/// on every change. Two windows therefore write whole snapshots built from the
+/// same starting point, and the later write replaced the whole `writer` block —
+/// so a shell handed back the value the other window had just changed. The
+/// session file is one file shared by every window, and a preference lost to
+/// whichever window saved last is the same bug the page-side hand-over had.
+///
+/// `base` is the snapshot this window started from, `next` is what it now wants,
+/// and `disk` is the session as it currently stands on disk (read again just
+/// before the write). Every field that differs between `base` and `next` is
+/// taken from `next`; every field this window did not touch keeps the value on
+/// disk. Compared as JSON objects, so a field added to the schema later is
+/// carried without touching this function.
+#[must_use]
+pub fn merge_changes(base: &Snapshot, next: &Snapshot, disk: &Snapshot) -> Snapshot {
+    let (Ok(base_value), Ok(next_value), Ok(mut disk_value)) = (
+        serde_json::to_value(base),
+        serde_json::to_value(next),
+        serde_json::to_value(disk),
+    ) else {
+        return next.clone();
+    };
+    let (Some(base_obj), Some(next_obj), Some(disk_obj)) = (
+        base_value.as_object(),
+        next_value.as_object(),
+        disk_value.as_object_mut(),
+    ) else {
+        return next.clone();
+    };
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    names.extend(base_obj.keys().map(String::as_str));
+    names.extend(next_obj.keys().map(String::as_str));
+    for name in names {
+        let before = base_obj.get(name);
+        let after = next_obj.get(name);
+        if before == after {
+            continue;
+        }
+        match after {
+            Some(value) => {
+                disk_obj.insert(name.to_string(), value.clone());
+            }
+            None => {
+                disk_obj.remove(name);
+            }
+        }
+    }
+    serde_json::from_value(disk_value).unwrap_or_else(|_| next.clone())
 }
 
 #[cfg(test)]
@@ -1859,14 +2198,15 @@ mod tests {
     }
 
     #[test]
-    fn a_compile_budget_is_a_positive_number_or_a_string_holding_one() {
+    fn a_compile_budget_is_a_positive_number_or_nothing() {
         assert_eq!(
             read(r#"{"compileBudgetS": 45}"#).compile_budget_s,
             Some(45.0)
         );
         assert_eq!(
             read(r#"{"compileBudgetS": "45"}"#).compile_budget_s,
-            Some(45.0)
+            None,
+            "a stored string is the wrong type and is dropped as loadSettings did"
         );
         assert_eq!(read(r#"{"compileBudgetS": ""}"#).compile_budget_s, None);
         assert_eq!(read(r#"{"compileBudgetS": -2}"#).compile_budget_s, None);
@@ -1878,6 +2218,12 @@ mod tests {
         assert!(!read(r#"{"layout": "one"}"#).page_view);
         assert!(!read(r#"{"layout": "page", "pageView": false}"#).page_view);
         assert!(!read(r#"{"previewSide": "right", "previewFrac": 0.3}"#).page_view);
+
+        // A wrong-typed pageView was deleted by the type check before the
+        // migration read it, so the migration still ran.
+        assert!(read(r#"{"layout": "page", "pageView": "yes"}"#).page_view);
+        assert!(read(r#"{"layout": "page", "pageView": null}"#).page_view);
+        assert!(!read(r#"{"pageView": "yes"}"#).page_view);
 
         // The retired keys are not fields of this schema at all, so a round trip
         // cannot carry them.
@@ -1904,6 +2250,24 @@ mod tests {
             "a page field is off the app settings"
         );
         assert!(body.get("size_pt").is_none());
+    }
+
+    #[test]
+    fn only_an_absent_or_null_new_document_lets_the_old_page_fields_be_rescued() {
+        for stored in ["false", "\"\"", "0", "[]", "{}"] {
+            let blob = format!(r#"{{"dir":"ltr","newDocument":{stored}}}"#);
+            assert_eq!(
+                read(&blob).new_document,
+                None,
+                "newDocument {stored} suppresses the rescue, as loadSettings did"
+            );
+        }
+        for absent in [r#"{"dir":"ltr"}"#, r#"{"dir":"ltr","newDocument":null}"#] {
+            let page = read(absent)
+                .new_document
+                .expect("the top-level page fields are rescued");
+            assert_eq!(page.dir, Some(Direction::Ltr));
+        }
     }
 
     #[test]
@@ -2043,6 +2407,44 @@ mod tests {
             Some("r")
         );
         assert!(back.shell.ribbon.is_some(), "and the ribbon is kept whole");
+    }
+
+    #[test]
+    fn a_window_change_is_laid_over_what_another_window_saved() {
+        // This window booted from the defaults and changed the theme and a
+        // keybinding. Another window, starting from the same defaults, changed
+        // the zoom and the editing mode and saved first.
+        let base = Snapshot::default();
+        let mut mine = base.clone();
+        mine.theme = Theme::Dark;
+        mine.keybindings
+            .insert("save".to_string(), "Mod-s".to_string());
+        let mut disk = base.clone();
+        disk.writer.zoom = 1.8;
+        disk.writer.editing_mode = EditingMode::Vim;
+
+        let merged = merge_changes(&base, &mine, &disk);
+        assert_eq!(merged.theme, Theme::Dark, "this window's change lands");
+        assert_eq!(
+            merged.keybindings.get("save").map(String::as_str),
+            Some("Mod-s")
+        );
+        assert_eq!(merged.writer.zoom, 1.8, "the other window's zoom survives");
+        assert_eq!(
+            merged.writer.editing_mode,
+            EditingMode::Vim,
+            "and its editing mode"
+        );
+
+        // And a field both windows set: this window's later answer wins.
+        let mut both = base.clone();
+        both.writer.editing_mode = EditingMode::Emacs;
+        let merged = merge_changes(&base, &both, &disk);
+        assert_eq!(merged.writer.editing_mode, EditingMode::Emacs);
+        assert_eq!(
+            merged.writer.zoom, 1.8,
+            "the untouched field still survives"
+        );
     }
 
     #[test]
@@ -2343,11 +2745,106 @@ mod boot_tests {
     }
 
     #[test]
-    fn a_session_file_whose_ksav_slice_is_wrong_is_an_error() {
-        assert!(ReaderSession::from_session_json(r#"{"writer": "not an object"}"#).is_err());
-        assert!(ReaderSession::from_session_json(r#"{"writer": {"zoom": "big"}}"#).is_err());
+    fn a_wrong_typed_writer_field_costs_only_that_field_not_the_shared_session() {
+        let text = r#"{
+            "workspace": {"active": 0, "tabs": ["gemara"]},
+            "text_size": 120,
+            "writer": {"zoom": "big", "editingMode": "vim"}
+        }"#;
+        let mut session = ReaderSession::from_session_json(text).expect("the session still reads");
+        let snapshot = session.snapshot();
+        assert_eq!(
+            snapshot.writer.zoom, DEFAULT_ZOOM,
+            "the bad field fell back"
+        );
+        assert_eq!(
+            snapshot.writer.editing_mode,
+            EditingMode::Vim,
+            "its neighbour still read"
+        );
+        assert_eq!(session.discarded(), &["writer.zoom".to_string()]);
+        session.apply(snapshot).expect("applies");
+        let value: serde_json::Value =
+            serde_json::from_str(&session.to_json().expect("serializes")).expect("valid JSON");
+        assert_eq!(
+            value["workspace"]["active"], 0,
+            "Girsa's workspace survives"
+        );
+        assert_eq!(value["workspace"]["tabs"][0], "gemara");
+        assert_eq!(value["text_size"], 120);
+
+        let whole = r#"{"workspace": {"active": 1}, "writer": "not an object"}"#;
+        let session = ReaderSession::from_session_json(whole).expect("the session still reads");
+        assert_eq!(session.snapshot().writer, Writer::default());
+        assert_eq!(session.discarded(), &["writer".to_string()]);
+        assert_eq!(session.root["workspace"]["active"], 1);
+
         assert!(ReaderSession::from_session_json("[1,2,3]").is_err());
         assert!(ReaderSession::from_session_json("not json").is_err());
+    }
+
+    #[test]
+    fn a_good_writer_block_reports_nothing_discarded() {
+        let text =
+            r#"{"writer": {"zoom": 1.25, "compileBudgetS": "45", "shell": {"quick": ["print"]}}}"#;
+        let session = ReaderSession::from_session_json(text).expect("a session reads");
+        assert!(session.discarded().is_empty(), "{:?}", session.discarded());
+        assert_eq!(session.snapshot().writer.zoom, 1.25);
+    }
+
+    #[test]
+    fn an_unknown_field_inside_writer_survives_a_save_and_a_cleared_one_is_removed() {
+        let text = r#"{
+            "writer": {"futureFlag": true, "zoom": 1.5, "minimapAt": {"x": 3, "y": 4}}
+        }"#;
+        let mut session = ReaderSession::from_session_json(text).expect("a session reads");
+        let mut next = session.snapshot();
+        next.writer.minimap_at = None;
+        next.writer.zoom = 1.25;
+        session.apply(next).expect("applies");
+        let value: serde_json::Value =
+            serde_json::from_str(&session.to_json().expect("serializes")).expect("valid JSON");
+        assert_eq!(
+            value["writer"]["futureFlag"], true,
+            "an unknown field survives a Ksav save"
+        );
+        assert_eq!(value["writer"]["zoom"], 1.25);
+        assert!(
+            value["writer"].get("minimapAt").is_none(),
+            "a cleared optional field is removed"
+        );
+    }
+
+    #[test]
+    fn the_known_writer_field_list_is_the_whole_schema() {
+        let mut probe = Writer::default();
+        probe.new_document = Some(PageSetup::default());
+        probe.panes = Some(serde_json::json!({}));
+        probe.tabs = Some(serde_json::json!({}));
+        probe.named_layouts = Some(serde_json::json!([]));
+        probe.minimap_at = Some(Point { x: 0.0, y: 0.0 });
+        probe.compile_budget_s = Some(1.0);
+        probe.note_body_home = Some(NoteBodyHome::Inline);
+        probe.linked_interweave = Some(String::new());
+        probe.linked_headings = Some(false);
+        probe.linked_heading_levels = Some(String::new());
+        probe.linked_heading_shift = Some(0);
+        probe
+            .note_body_placement
+            .insert("x".to_string(), NoteBodyHome::Inline);
+        probe.hydra_keys.insert("x".to_string(), String::new());
+        probe.macros = Some(serde_json::json!([]));
+        let value = serde_json::to_value(&probe).expect("a writer serializes");
+        let mut written: Vec<&str> = value
+            .as_object()
+            .expect("an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut known: Vec<&str> = WRITER_FIELDS.to_vec();
+        written.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(written, known, "WRITER_FIELDS drifted from Writer");
     }
 
     #[test]
@@ -2401,5 +2898,108 @@ mod boot_tests {
         }"#;
         let read = read_ksav_blob(blob).expect("wrong types are not an unreadable blob");
         assert_eq!(read, Snapshot::default());
+    }
+
+    #[test]
+    fn what_the_sort_dialog_was_answered_with_survives_a_reload() {
+        let blob = r#"{"linkedInterweave":"append","linkedHeadings":true,
+            "linkedHeadingLevels":"1","linkedHeadingShift":-2}"#;
+        let read = read_ksav_blob(blob).expect("a blob Ksav wrote reads");
+        let written = serde_json::to_value(&read).expect("a snapshot serializes");
+        assert_eq!(written["linkedInterweave"], "append");
+        assert_eq!(written["linkedHeadings"], true);
+        assert_eq!(written["linkedHeadingLevels"], "1");
+        assert_eq!(written["linkedHeadingShift"], -2);
+    }
+
+    /// Every field the view's `Settings` interface names has a field here.
+    ///
+    /// The merge moved the schema into this crate and the interface stayed in
+    /// TypeScript; nothing compared the two, so four fields sefer had added
+    /// were silently dropped by serde on every save (#69). This reads the
+    /// interface out of the source and holds the serialized snapshot's keys
+    /// against it, both ways.
+    #[test]
+    fn every_type_script_setting_has_a_rust_field() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../ksav/app/src/settings.ts");
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{} reads: {e}", path.display()));
+        let body = text
+            .split_once("export interface Settings {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .expect("the Settings interface is in settings.ts");
+        let mut named: Vec<String> = Vec::new();
+        for line in body.lines() {
+            let Some(rest) = line.strip_prefix("  ") else {
+                continue;
+            };
+            let Some((key, _)) = rest.split_once(':') else {
+                continue;
+            };
+            let key = key.trim_end_matches('?');
+            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                named.push(key.to_string());
+            }
+        }
+        assert!(!named.is_empty(), "the interface named no fields");
+        // The JSON names of `Writer`'s fields, read from its declaration: a
+        // default snapshot omits the optional ones on the way out, so the
+        // serialized shape would not name them.
+        let source = include_str!("lib.rs");
+        let writer = source
+            .split_once("pub struct Writer {")
+            .and_then(|(_, rest)| rest.split_once("\n}\n"))
+            .map(|(body, _)| body)
+            .expect("the Writer struct is in this file");
+        let mut rust: Vec<String> = vec![
+            "lang".to_string(),
+            "theme".to_string(),
+            "keybindings".to_string(),
+        ];
+        let mut renamed: Option<String> = None;
+        for line in writer.lines() {
+            if let Some(rest) = line.trim().strip_prefix("#[serde(rename = \"") {
+                renamed = rest.split('"').next().map(str::to_string);
+                continue;
+            }
+            let Some(rest) = line.trim().strip_prefix("pub ") else {
+                continue;
+            };
+            let Some((name, _)) = rest.split_once(':') else {
+                continue;
+            };
+            if let Some(json) = renamed.take() {
+                rust.push(json);
+                continue;
+            }
+            let mut camel = String::new();
+            let mut up = false;
+            for c in name.chars() {
+                if c == '_' {
+                    up = true;
+                } else if up {
+                    camel.extend(c.to_uppercase());
+                    up = false;
+                } else {
+                    camel.push(c);
+                }
+            }
+            rust.push(camel);
+        }
+        let missing: Vec<&String> = named.iter().filter(|k| !rust.contains(*k)).collect();
+        assert!(
+            missing.is_empty(),
+            "these TypeScript settings have no Rust field: {missing:?}"
+        );
+        let extra: Vec<&String> = rust
+            .iter()
+            .filter(|k| !named.iter().any(|n| n == *k))
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "these Rust fields are not on the Settings interface: {extra:?}"
+        );
     }
 }

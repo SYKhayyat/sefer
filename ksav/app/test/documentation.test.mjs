@@ -27,6 +27,7 @@ import { ok, check } from "./harness.mjs";
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { card } from "../tools/card.mjs";
+import { SERVICES } from "../.tmp-test/services.gen.mjs";
 import path from "node:path";
 import {
   facts,
@@ -85,6 +86,32 @@ export async function run() {
     // printing a bare id is a row nobody has named in either language.
     const unnamed = [...onDisk.matchAll(/^\| .+ \| `([\w.]+)` \|/gmu)].map((m) => m[1]);
     check("every binding on the card is named in both languages", unnamed, []);
+  }
+
+  // ------------------------------------------- the service table cites its registry
+  //
+  // `## The engine's services` restates the registry's service list with each
+  // route's request and answer. A restatement is a second copy unless something
+  // holds it to the original; a service added to the engine registry and
+  // forgotten here was a documentation page describing an engine it no longer
+  // knew (#18). The names must be the registry's, each once.
+  {
+    const body = readFileSync(path.join(ROOT, "ksav/README.md"), "utf8");
+    const at = body.indexOf("## The engine's services");
+    const end = body.indexOf("`GET /` and everything else", at);
+    const section = at < 0 || end < 0 ? "" : body.slice(at, end);
+    const listed = [...section.matchAll(/^\| `([^`]+)` \|/gmu)].map((m) => m[1]);
+    const names = SERVICES.map((s) => s.name);
+    check(
+      "ksav/README.md's service table lists every service the registry answers, each once",
+      {
+        missing: names.filter((n) => !listed.includes(n)),
+        extra: listed.filter((n) => !names.includes(n)),
+        twice: listed.filter((n, i) => listed.indexOf(n) !== i),
+      },
+      { missing: [], extra: [], twice: [] },
+    );
+    ok("…and says which registry it cites", section.includes("engine/src/services"));
   }
 
   // ------------------------------------------------------------ the numbers

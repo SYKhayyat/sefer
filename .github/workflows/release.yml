@@ -32,13 +32,18 @@
 # package-install-file` accepts, because until it did, every route into that
 # package began "clone the monorepo".
 #
-# Trigger: push a tag, e.g.  git tag v0.1.0 && git push origin v0.1.0
+# Trigger: push a Ksav tag, e.g.  git tag ksav-v0.1.0 && git push origin ksav-v0.1.0
+#
+# Ksav and Girsa share this repository and therefore share its releases. The
+# prefix is what keeps a tag from releasing the wrong application: this file
+# only runs for `ksav-v*`, while Girsa's `bundle` job in `ci.yml` only runs for
+# `girsa-v*`.
 
 name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["ksav-v*"]
   workflow_dispatch: # builds everything and publishes nothing; see `tagName`
 
 jobs:
@@ -333,7 +338,7 @@ jobs:
       # anybody the page is a strange thing to hand someone as "Ksav".
       - name: Build the engine with the editor inside it
         working-directory: ./ksav/engine
-        run: cargo build --release --features embed-ui --bin ksav --target ${{ matrix.target.triple }}
+        run: cargo build --locked --release --features embed-ui --bin ksav --target ${{ matrix.target.triple }}
 
       # It has to *run*, not merely link. A cross-compiled binary that starts and
       # dies is the failure this catches, and `--version` is the cheapest thing

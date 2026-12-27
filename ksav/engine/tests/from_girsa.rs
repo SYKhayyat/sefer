@@ -760,3 +760,26 @@ fn a_multiplication_sign_before_a_hebrew_word_is_not_double_encoded() {
     // The real corruption is still caught.
     assert!(looks_double_encoded("×¨××•×™ ×œ×›×œ ×™×¨× ×©×ž×™×"));
 }
+
+/// A packet that carries the newer optional fields still renders.
+///
+/// `related` (#47) and `companions` (#44) are optional fields the Source
+/// Packet gained after the fixture was last regenerated. Ksav must accept a
+/// packet that carries them exactly as it accepts the older one, and the
+/// fixture without them must keep reading.
+#[test]
+fn a_packet_carrying_related_refs_and_kept_companions_is_accepted() {
+    let _env = crate::env_lock();
+    let amended = format!(
+        "{},\"related\":[\"girsa:tanakh/shemot/20:1\"],\"companions\":[\"rashi\"]}}",
+        PACKET
+            .trim_end()
+            .strip_suffix('}')
+            .expect("the fixture is one object")
+    );
+    let packet = SourcePacket::from_json(&amended).expect("Ksav accepts the new fields");
+    assert_eq!(packet.related, vec!["girsa:tanakh/shemot/20:1".to_string()]);
+    assert_eq!(packet.companions, vec!["rashi".to_string()]);
+    let markup = insert(&amended, CitationPlacement::Mekor).expect("the packet still renders");
+    assert!(markup.contains("ציטוט"), "{markup}");
+}

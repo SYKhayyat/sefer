@@ -41,7 +41,9 @@
 //! price of an advisory lock and the reason the writes are funnelled rather
 //! than merely documented.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 /// How long a lock may be held before another process assumes its holder died.
@@ -67,6 +69,10 @@ const BETWEEN: Duration = Duration::from_millis(10);
 #[derive(Debug)]
 pub struct Held {
     path: PathBuf,
+    /// What this holder wrote inside the lock file, so a drop can tell its
+    /// own lock from a new one another process made after breaking it as
+    /// stale.
+    token: String,
 }
 
 impl Drop for Held {
@@ -74,8 +80,30 @@ impl Drop for Held {
         // Best effort and deliberately silent. A lock file that outlives its
         // holder is broken by the next writer after `STALE_AFTER`; an error
         // reported from a destructor is noise about a file nobody asked about.
-        let _ = std::fs::remove_file(&self.path);
+        //
+        // Removing only a lock that still holds this holder's token is what
+        // keeps a resumed holder from deleting the lock a second process took
+        // after it broke this one as stale: without the check, the first
+        // holder's drop released a lock it no longer held, and a third writer
+        // walked in while the second was still compacting.
+        if std::fs::read_to_string(&self.path).is_ok_and(|held| held.trim() == self.token) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
+}
+
+/// A string no two holders in this process share, and no other process shares
+/// because the pid is in it.
+fn fresh_token() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{}-{nanos}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// Where the lock for a file lives: beside it, named after it.
@@ -101,7 +129,17 @@ pub fn hold(path: &Path) -> Option<Held> {
             .create_new(true)
             .open(&lock)
         {
-            Ok(_) => return Some(Held { path: lock }),
+            Ok(mut file) => {
+                let mine = fresh_token();
+                // The token lives in the lock file so a drop can prove the
+                // file is still the one it made. A failed write leaves an
+                // empty file no holder will own, which goes stale on its own.
+                let _ = file.write_all(mine.as_bytes());
+                return Some(Held {
+                    path: lock,
+                    token: mine,
+                });
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if is_stale(&lock) {
                     // The holder is gone. Removing it does not take the lock —
@@ -162,6 +200,31 @@ mod tests {
         drop(held);
         assert!(!lock_path(&path).exists(), "and it is released on drop");
         assert!(hold(&path).is_some(), "so the next writer gets it");
+    }
+
+    /// A holder that was paused past the limit has lost the lock. Its drop
+    /// must not remove the new holder's lock file.
+    #[test]
+    fn a_broken_holder_does_not_release_the_new_holders_lock() {
+        let path = scratch("taken-over.jsonl");
+        let first = hold(&path).expect("takes it");
+        let lock = lock_path(&path);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&lock)
+            .expect("the lock file");
+        file.set_modified(SystemTime::now() - STALE_AFTER - Duration::from_secs(1))
+            .expect("its age is set");
+        drop(file);
+
+        let second = hold(&path).expect("breaks the stale lock and takes it");
+        drop(first);
+        assert!(
+            lock.exists(),
+            "the old holder's drop removed the lock the new holder owns"
+        );
+        drop(second);
+        assert!(!lock.exists(), "the holder that still owns it releases it");
     }
 
     /// A crashed holder must not wedge the layer for ever.

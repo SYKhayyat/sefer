@@ -382,7 +382,7 @@ highlighted.
 
 If the chip is happy and a **citation in a finished PDF** still does not open
 the page it names, that half is Ksav's: see
-[Ksav's troubleshooting](https://github.com/SYKhayyat/ksav/blob/main/docs/troubleshooting.md).
+[Ksav's troubleshooting](https://github.com/SYKhayyat/sefer/blob/main/docs/troubleshooting.md).
 Girsa answers the request; Ksav is what wrote the ref into the document.
 
 ---

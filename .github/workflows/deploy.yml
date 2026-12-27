@@ -42,11 +42,11 @@
 # only automatic trigger is a tag. A tag is not a branch, so the `publish` job
 # below was refused before it ran a single step — two seconds, no log, no steps
 # in the API, and a green `build` job above it. The fix is a deployment branch
-# policy of type `tag` matching `v*` on that environment (Settings →
+# policy of type `tag` matching `ksav-v*` on that environment (Settings →
 # Environments → github-pages → Deployment branches and tags):
 #
 #     gh api -X POST repos/OWNER/REPO/environments/github-pages/\
-#       deployment-branch-policies -f name='v*' -f type='tag'
+#       deployment-branch-policies -f name='ksav-v*' -f type='tag'
 #
 # Worth saying plainly because the two halves fail in opposite ways. Pages being
 # off fails loudly in `build`, at the top, with a sentence. The environment
@@ -56,7 +56,7 @@ name: deploy
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["ksav-v*"]
   workflow_dispatch:
 
 # Least privilege, and the three Pages needs. `contents: read` is the default
@@ -82,7 +82,7 @@ jobs:
 
       - name: Resolve the URL being published to
         id: pages
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
@@ -177,7 +177,7 @@ jobs:
       - name: Disable Jekyll
         run: touch ./ksav/app/dist/.nojekyll
 
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: ./ksav/app/dist
 
@@ -191,4 +191,4 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

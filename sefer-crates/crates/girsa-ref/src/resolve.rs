@@ -118,7 +118,7 @@ enum Reading {
 /// Resolve a citation, completing a partial one against where the reader is.
 #[must_use]
 pub fn resolve_in_context(lexicon: &Lexicon, citation: &str, context: &Context) -> Resolution {
-    resolve_reading(lexicon, citation, context, Reading::Labelled, &[])
+    resolve_reading(lexicon, citation, context, Reading::Labelled, &[], &[])
 }
 
 /// The same citation, read as though every level word were part of a name.
@@ -140,7 +140,7 @@ pub fn resolve_in_context(lexicon: &Lexicon, citation: &str, context: &Context) 
 /// uses, and **is** the title of one of its sections.
 #[must_use]
 pub fn resolve_labels_as_names(lexicon: &Lexicon, citation: &str, context: &Context) -> Resolution {
-    resolve_reading(lexicon, citation, context, Reading::Named, &[])
+    resolve_reading(lexicon, citation, context, Reading::Named, &[], &[])
 }
 
 /// The same citation, with the section titles of the work's schema known.
@@ -163,7 +163,26 @@ pub fn resolve_with_section_names(
     context: &Context,
     sections: &[String],
 ) -> Resolution {
-    resolve_reading(lexicon, citation, context, Reading::Labelled, sections)
+    resolve_reading(lexicon, citation, context, Reading::Labelled, sections, &[])
+}
+
+/// The same citation, with the work's own level vocabulary known.
+///
+/// The vocabulary is the ordered list of level names a work's schema uses —
+/// `["סימן", "סעיף"]` for the Shulchan Arukh, `["פרק", "הלכה"]` for the
+/// Mishneh Torah, `["דף", "עמוד"]` for the Bavli. It settles two readings
+/// the resolver's grammar cannot tell from the tokens alone: whether a
+/// gershayim token that can be both a numeral and a label is labelling the
+/// level the schema uses, and whether two numerals after a title name a daf
+/// and its amud.
+#[must_use]
+pub fn resolve_with_level_words(
+    lexicon: &Lexicon,
+    citation: &str,
+    context: &Context,
+    levels: &[String],
+) -> Resolution {
+    resolve_reading(lexicon, citation, context, Reading::Labelled, &[], levels)
 }
 
 fn resolve_reading(
@@ -172,6 +191,7 @@ fn resolve_reading(
     context: &Context,
     reading: Reading,
     known: &[String],
+    level_words: &[String],
 ) -> Resolution {
     // A citation quoted or bracketed in prose arrives with its wrappers on.
     let citation = trim_token_punctuation(citation.trim());
@@ -204,7 +224,7 @@ fn resolve_reading(
         let span = if rest.trim().is_empty() {
             None
         } else {
-            match parse_span(&rest, reading, known) {
+            match parse_span(&rest, reading, known, level_words) {
                 Some(s) => Some(s),
                 // Text after the title that is not an address. Falling back to
                 // a ref for the whole sefer would silently drop it and open the
@@ -247,7 +267,7 @@ fn resolve_reading(
     // No title at all. If the reader is standing in a sefer, a bare address is
     // a citation into it — "see se'if 5".
     if let (Some(work), Some(here)) = (&context.work, &context.address) {
-        if let Some((from, to)) = parse_span(citation, reading, known) {
+        if let Some((from, to)) = parse_span(citation, reading, known, level_words) {
             return Resolution::Exact(match to {
                 // The range survives: the reader asked for a span, and dropping
                 // its end would open only the first place it names.
@@ -288,6 +308,7 @@ fn parse_span(
     rest: &str,
     reading: Reading,
     known: &[String],
+    level_words: &[String],
 ) -> Option<(Address, Option<Address>)> {
     // A hyphen is a range separator *only if the side after it is addressed
     // entirely by number*. It is also an ordinary character in a section name —
@@ -309,8 +330,8 @@ fn parse_span(
     for (at, mark) in rest.match_indices(crate::reference::RANGE_MARKS) {
         let (from, to) = rest.split_at(at);
         let (Some(from), Some(to)) = (
-            parse_address(from, reading, known),
-            parse_address(&to[mark.len()..], reading, known),
+            parse_address(from, reading, known, level_words),
+            parse_address(&to[mark.len()..], reading, known, level_words),
         ) else {
             continue;
         };
@@ -325,7 +346,7 @@ fn parse_span(
             (from, Some(to))
         });
     }
-    Some((parse_address(rest, reading, known)?, None))
+    Some((parse_address(rest, reading, known, level_words)?, None))
 }
 
 /// Words that name a division rather than being part of the address.
@@ -548,13 +569,32 @@ fn join_known_names(tokens: Vec<String>, known: &[String]) -> Vec<String> {
 }
 
 /// Read whatever address is left after the title has been taken off.
-fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Address> {
+fn parse_address(
+    rest: &str,
+    reading: Reading,
+    known: &[String],
+    level_words: &[String],
+) -> Option<Address> {
     // Otzaria writes a daf's amud after a comma with a space: `ב, א`. That is
     // one address with a space inside it, so tokenising first tore it into two
     // numbers (`2:1`) before the daf reader was ever asked. Ask it about the
     // whole address first.
     if let Some(daf) = crate::daf::parse(rest.trim()) {
         return Some(Address::new(vec![Level::canonical(daf)]));
+    }
+    // A daf at the head of an address followed by another level: `ב, א:1` is
+    // daf 2a, segment 1, and `ב.:א` is daf 2a, se'if 1. The comma form was
+    // known to the daf reader only as the whole address, so anything after it
+    // made the daf reader refuse the whole and the token splitter tear the
+    // amud off into a level of its own.
+    if let Some((daf, rest)) = daf_prefix(rest) {
+        let mut levels = vec![Level::canonical(daf)];
+        let rest = rest.trim_start_matches([':', ' ', '\t']);
+        if !rest.is_empty() {
+            let tail = parse_address(rest, reading, known, level_words)?;
+            levels.extend(tail.levels().iter().cloned());
+        }
+        return Some(Address::new(levels));
     }
     let mut levels: Vec<Level> = Vec::new();
     // A section name is usually several words — `שער ייחוד המעשה` is one
@@ -573,7 +613,17 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
 
     let tokens = split_tokens(rest);
     let tokens = join_known_names(tokens, known);
+    let mut skipped = 0usize;
+    if level_words.first().is_some_and(|name| is_daf_level(name)) {
+        if let Some((daf, took)) = leading_daf(&tokens) {
+            levels.push(Level::canonical(daf));
+            skipped = took;
+        }
+    }
     for (nth, token) in tokens.iter().enumerate() {
+        if nth < skipped {
+            continue;
+        }
         let token = token.trim();
         if token.is_empty() {
             continue;
@@ -674,7 +724,12 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
             continue;
         }
 
-        if let Some(n) = label_or_number(token, tokens.get(nth + 1).map(String::as_str)) {
+        if let Some(n) = label_or_number(
+            token,
+            tokens.get(nth + 1).map(String::as_str),
+            levels.len(),
+            level_words,
+        ) {
             flush_name!();
             levels.push(Level::number(n));
             continue;
@@ -808,6 +863,107 @@ fn stem_of(word: &str) -> &str {
     word.strip_suffix(['.', ':']).unwrap_or(word)
 }
 
+/// The longest head of an address that the daf reader accepts, with what
+/// follows it. The comma form is the reason it exists: `ב, א:1` is one daf and
+/// a segment, but the whole string is not a daf and the comma was taken away
+/// before the daf reader was asked.
+fn daf_prefix(rest: &str) -> Option<(String, &str)> {
+    for (at, _) in rest.char_indices().rev() {
+        if at == 0 {
+            continue;
+        }
+        let prefix = rest[..at].trim_end();
+        // `3:1` is level 3, level 1; the colon is a separator, not the amud
+        // mark of daf 3b. A daf prefix in the printed notation has Hebrew
+        // letters (or Sefaria's `a`/`b` suffix), never a bare ASCII number.
+        if stem_of(prefix).chars().all(|ch| ch.is_ascii_digit()) {
+            continue;
+        }
+        let Some(daf) = crate::daf::parse(prefix) else {
+            continue;
+        };
+        let after = &rest[at..];
+        if after.is_empty() || after.starts_with(':') || after.starts_with(char::is_whitespace) {
+            return Some((daf, after));
+        }
+    }
+    None
+}
+
+/// A number written as a Hebrew numeral, with or without its marks, or as
+/// ASCII digits.
+fn number_token(token: &str) -> Option<u32> {
+    numerals::parse(token).or_else(|| token.trim().parse::<u32>().ok())
+}
+
+fn is_daf_level(name: &str) -> bool {
+    let normal = normalize(name);
+    let bare = normal.trim_matches(['\'', '"']);
+    bare == normalize("דף") || bare.eq_ignore_ascii_case("daf")
+}
+
+fn is_amud_word(token: &str) -> bool {
+    let normal = normalize(token);
+    let bare = normal.trim_matches(['\'', '"']);
+    bare == normalize("עמוד") || bare.eq_ignore_ascii_case("amud")
+}
+
+/// A daf and its amud written as two numerals after a title whose first level
+/// is a daf: `ברכות ב ב`, `ברכות ב, ב`, `ברכות דף ב עמוד ב`.
+fn leading_daf(tokens: &[String]) -> Option<(String, usize)> {
+    let mut at = 0;
+    if tokens.get(at).is_some_and(|token| is_daf_level(token)) {
+        at += 1;
+    }
+    let first = tokens.get(at)?;
+    if crate::daf::parse(first).is_some() {
+        return None;
+    }
+    let daf = number_token(first)?;
+    if daf < 2 {
+        return None;
+    }
+    at += 1;
+    let next = tokens.get(at)?;
+    if let Some(amud) = AMUD_MARKERS
+        .iter()
+        .find(|(marker, _)| *marker == normalize(next))
+        .map(|(_, amud)| *amud)
+    {
+        return Some((format!("{daf}{amud}"), at + 1));
+    }
+    let after_label = if is_amud_word(next) {
+        at += 1;
+        tokens.get(at)?
+    } else {
+        next
+    };
+    let amud = match number_token(after_label)? {
+        1 => 'a',
+        2 => 'b',
+        _ => return None,
+    };
+    Some((format!("{daf}{amud}"), at + 1))
+}
+
+/// Whether a one-letter label such as `פ` names the level the schema calls
+/// `name`.
+fn label_fits_level(letter: char, name: &str) -> bool {
+    let normal = normalize(name);
+    let bare = normal.trim_matches(['\'', '"']);
+    let names: &[&str] = match letter {
+        'פ' => &["פרק", "perek", "chapter"],
+        'ה' => &["הלכה", "הלכות", "halacha", "halakhah"],
+        'ס' => &["סימן", "siman", "סעיף", "seif"],
+        'ד' => &["דף", "daf", "דיבור", "דבור"],
+        'מ' => &["משנה", "mishnah", "מאמר"],
+        _ => &[],
+    };
+    names
+        .iter()
+        .any(|candidate| normalize(candidate).trim_matches(['\'', '"']) == bare)
+}
+
 /// Read a token that is either a label-and-number (`פ"ד`, perek 4) or a
 /// canonical numeral that happens to start with one of the label letters
 /// (`מ"ב`, 42).
@@ -817,11 +973,37 @@ fn stem_of(word: &str) -> &str {
 /// או"ח מ"ב סעיף א'` resolved to `2:1`. A label token is kept only when the
 /// next token is itself a label-and-number that cannot be a numeral (`ה"א`,
 /// halacha 1), which is the perek-halacha chain `פ"ד ה"א`.
-fn label_or_number(token: &str, next: Option<&str>) -> Option<u32> {
+///
+/// When the caller supplies the work's own level vocabulary, it settles the
+/// reading: `פ"ט ה"א` in the Shulchan Arukh is siman 89, se'if 1, because the
+/// work's levels are `סימן` and `סעיף` and neither `פ` nor `ה` names them;
+/// in the Mishneh Torah the same letters are perek 4 (or 84), halacha 1. The
+/// two labels are kept only if both name the levels the work uses.
+fn label_or_number(
+    token: &str,
+    next: Option<&str>,
+    level: usize,
+    level_words: &[String],
+) -> Option<u32> {
     match (split_label_and_number(token), numerals::parse(token)) {
         (Some(label), Some(number)) => {
             if next.is_some_and(is_label_only) {
-                Some(label)
+                if let (Some(word), Some(next_word)) =
+                    (level_words.get(level), level_words.get(level + 1))
+                {
+                    let label_letter = split_label_letter(token);
+                    let next_letter = next.and_then(split_label_letter);
+                    let both_fit = label_letter
+                        .is_some_and(|letter| label_fits_level(letter, word))
+                        && next_letter.is_some_and(|letter| label_fits_level(letter, next_word));
+                    if both_fit {
+                        Some(label)
+                    } else {
+                        Some(number)
+                    }
+                } else {
+                    Some(label)
+                }
             } else {
                 Some(number)
             }
@@ -841,6 +1023,15 @@ fn is_label_only(token: &str) -> bool {
 
 /// `פ"ד` → 4. `קכ"א` → None, because its head is two letters and it is 121.
 fn split_label_and_number(token: &str) -> Option<u32> {
+    let (_, number) = split_label_letter_and_number(token)?;
+    Some(number)
+}
+
+fn split_label_letter(token: &str) -> Option<char> {
+    split_label_letter_and_number(token).map(|(letter, _)| letter)
+}
+
+fn split_label_letter_and_number(token: &str) -> Option<(char, u32)> {
     let normalized = normalize(token);
     let (head, tail) = normalized.split_once('"')?;
     let mut head_chars = head.chars();
@@ -848,7 +1039,7 @@ fn split_label_and_number(token: &str) -> Option<u32> {
     if head_chars.next().is_some() || !LABEL_LETTERS.contains(&label) {
         return None;
     }
-    numerals::parse_hebrew(tail)
+    Some((label, numerals::parse_hebrew(tail)?))
 }
 
 #[cfg(test)]
@@ -891,6 +1082,14 @@ mod tests {
                 en_title: "Shulchan Arukh".into(),
             },
             &["שולחן ערוך", "שו\"ע"],
+        );
+        lex.add(
+            Work {
+                slug: "shulchan-arukh/yoreh-deah".into(),
+                he_title: "שולחן ערוך, יורה דעה".into(),
+                en_title: "Shulchan Arukh, Yoreh De'ah".into(),
+            },
+            &["שולחן ערוך יורה דעה", "שו\"ע יו\"ד"],
         );
         lex.add(
             Work {
@@ -1184,6 +1383,94 @@ mod tests {
         ] {
             assert_eq!(resolved(written), want, "{written}");
         }
+    }
+
+    #[test]
+    fn a_daf_followed_by_another_level_keeps_its_amud() {
+        // #72: the comma daf was read as a daf only when it was the whole
+        // address; `ב, א:1` was split into three numbers and landed on 2:1:1.
+        assert_eq!(resolved("ברכות ב, א:1"), "girsa:bavli/berakhot/2a:1");
+        assert_eq!(resolved("ברכות ב, ב:3"), "girsa:bavli/berakhot/2b:3");
+        assert_eq!(resolved("ברכות ב, א:1-3"), "girsa:bavli/berakhot/2a:1-3");
+        // Other notations followed by a level keep the amud too.
+        assert_eq!(resolved("ברכות ב.:א"), "girsa:bavli/berakhot/2a:1");
+        assert_eq!(resolved("ברכות 2a:1"), "girsa:bavli/berakhot/2a:1");
+    }
+
+    #[test]
+    fn the_works_level_vocabulary_settles_a_label_that_is_also_a_numeral() {
+        // #71: `פ"ט ה"א` is siman 89, se'if 1 in the Shulchan Arukh, whose
+        // levels are סימן and סעיף — not perek 9. The same letters in the
+        // Mishneh Torah, whose levels are פרק and הלכה, are perek 4, halacha 1.
+        let sefer = |written: &str| -> String {
+            match resolve_with_level_words(
+                &lexicon(),
+                written,
+                &Context::default(),
+                &["סימן".to_string(), "סעיף".to_string()],
+            ) {
+                Resolution::Exact(r) => r.to_string(),
+                Resolution::Ambiguous(rs) => format!("AMBIGUOUS({})", rs.len()),
+                Resolution::Unresolved => "UNRESOLVED".into(),
+            }
+        };
+        for (written, want) in [
+            (
+                "שו\"ע או\"ח פ\"ט ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/89:1",
+            ),
+            (
+                "שו\"ע או\"ח מ\"ב ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/42:1",
+            ),
+            (
+                "שו\"ע או\"ח ס\"א ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/61:1",
+            ),
+            (
+                "שו\"ע או\"ח פ\"ד ה\"א",
+                "girsa:shulchan-arukh/orach-chayim/84:1",
+            ),
+        ] {
+            assert_eq!(sefer(written), want, "{written}");
+        }
+        assert_eq!(
+            resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
+            "girsa:mishneh-torah/tefilah/4:1"
+        );
+        assert_eq!(
+            resolve_with_level_words(
+                &lexicon(),
+                "רמב\"ם הל' תפילה פ\"ד ה\"א",
+                &Context::default(),
+                &["פרק".to_string(), "הלכה".to_string()],
+            )
+            .exact()
+            .map(ToString::to_string)
+            .as_deref(),
+            Some("girsa:mishneh-torah/tefilah/4:1")
+        );
+    }
+
+    #[test]
+    fn a_daf_and_its_amud_written_as_two_numerals_need_the_works_vocabulary() {
+        // F17: the same two numerals after a masechet are a daf and its amud;
+        // after a work addressed by perek and mishnah they are still 2:2.
+        let daf = ["דף".to_string(), "עמוד".to_string()];
+        let read = |written: &str| -> String {
+            match resolve_with_level_words(&lexicon(), written, &Context::default(), &daf) {
+                Resolution::Exact(r) => r.to_string(),
+                Resolution::Ambiguous(rs) => format!("AMBIGUOUS({})", rs.len()),
+                Resolution::Unresolved => "UNRESOLVED".into(),
+            }
+        };
+        for written in ["ברכות ב ב", "ברכות ב, ב", "ברכות דף ב עמוד ב"] {
+            assert_eq!(read(written), "girsa:bavli/berakhot/2b", "{written}");
+        }
+        assert_eq!(read("ברכות ב ב א"), "girsa:bavli/berakhot/2b:1");
+        assert_eq!(read("ברכות דף ב עמוד א"), "girsa:bavli/berakhot/2a");
+        // Without the vocabulary the two numerals are still two levels.
+        assert_eq!(resolved("ברכות ב ב"), "girsa:bavli/berakhot/2:2");
     }
 
     #[test]
@@ -1537,6 +1824,40 @@ mod tests {
         // While the amud after a daf is still the amud.
         assert_eq!(resolved("ברכות ב ע\"א"), "girsa:bavli/berakhot/2a");
         assert_eq!(resolved("ברכות ב ע\"ב"), "girsa:bavli/berakhot/2b");
+    }
+
+    #[test]
+    fn a_siman_in_the_eighties_is_a_siman_and_not_a_perek_label() {
+        // #67: `פ"ט` is how siman 89 is written. Reading the head as a label
+        // turned it into perek 9 — a place that exists and looks right.
+        assert_eq!(
+            resolved("שו\"ע יו\"ד פ\"ט:א"),
+            "girsa:shulchan-arukh/yoreh-deah/89:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע יו\"ד פ\"ח:ב"),
+            "girsa:shulchan-arukh/yoreh-deah/88:2"
+        );
+        let letters = ["א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט"];
+        for (offset, tail) in letters.iter().enumerate() {
+            let n = 81 + offset as u32;
+            let citation = format!("שו\"ע יו\"ד פ\"{tail}:א");
+            assert_eq!(
+                resolved(&citation),
+                format!("girsa:shulchan-arukh/yoreh-deah/{n}:1"),
+                "{citation}"
+            );
+            assert!(
+                !resolved(&citation).ends_with("/9:1"),
+                "{citation} was read as perek 9"
+            );
+        }
+        // The label reading itself is not removed: on a perakim work `פ"ד ה"א`
+        // is still perek 4, halacha 1.
+        assert_eq!(
+            resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
+            "girsa:mishneh-torah/tefilah/4:1"
+        );
     }
 
     #[test]

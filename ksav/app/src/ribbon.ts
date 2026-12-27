@@ -261,12 +261,23 @@ export function paragraphStyleControl(): HTMLElement {
   ]);
 }
 
+/**
+ * One level's name in a menu.
+ *
+ * Each of the nine the editor offers has its own string in both dictionaries;
+ * anything deeper than nine (#42) is named by the numbered form the styles
+ * panel already uses, rather than by a key the dictionaries do not have.
+ */
+export function levelName(n: number): string {
+  return n <= heads.MAX_LEVEL ? t("headingLevel" + n) : tf("oneLevel", String(n));
+}
+
 /** The dropdown's options: body text, the levels, this document's own styles, other. */
 export function fillParagraphStyles(sel: HTMLSelectElement) {
   const doc = docTextNow();
   sel.replaceChildren(el("option", { value: "0" }, [t("bodyText")]));
-  for (let i = 1; i <= heads.MAX_LEVEL; i++) {
-    sel.append(el("option", { value: String(i) }, [t("headingLevel" + i)]));
+  for (const i of heads.levelsFor(doc)) {
+    sel.append(el("option", { value: String(i) }, [levelName(i)]));
   }
   const own = styles.findCustomStyles(doc);
   if (own.length) {

@@ -21,7 +21,61 @@ const files = readdirSync(dir).filter((f) => f.endsWith(".yml"));
 const uses = files.flatMap((f) =>
   [...readFileSync(new URL(f, dir), "utf8").matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((m) => `${f}: ${m[1]}`),
 );
-const ci = readFileSync(new URL("ci.yml", dir), "utf8");
+const ci = readFileSync(new URL("ci.yml", dir), "utf8").replace(/\r\n?/g, "\n");
+
+/**
+ * Mapping keys a YAML mapping repeats.
+ *
+ * GitHub rejects a whole workflow file when one mapping carries the same key
+ * twice. A merge left two `if:` keys on three jobs, and every job in the file
+ * stopped running. The files here are block-style YAML, so walking their
+ * indents finds each mapping scope without a parser dependency; `run: |`
+ * bodies are skipped rather than read as mappings.
+ */
+function duplicateKeys(text) {
+  const found = [];
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const scopes = [];
+  let blockScalarIndent = -1;
+  const keyOf = (s) => {
+    const m = /^(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.$][\w.$-]*))\s*:(?=\s|$)/.exec(s);
+    return m ? (m[1] ?? m[2] ?? m[3]) : null;
+  };
+  const opensBlockScalar = (s) => /^[|>][+-]?\d*\s*$/.test(s.slice(s.indexOf(":") + 1).trim());
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    if (!raw.trim()) continue;
+    const indent = raw.length - raw.trimStart().length;
+    if (blockScalarIndent >= 0) {
+      if (indent > blockScalarIndent) continue;
+      blockScalarIndent = -1;
+    }
+    const content = raw.trimStart();
+    if (content.startsWith("#")) continue;
+    const item = /^-(\s+)(.*)$/.exec(content);
+    let keyIndent = indent;
+    let body = content;
+    if (item) {
+      while (scopes.length && scopes[scopes.length - 1].indent > indent) scopes.pop();
+      keyIndent = indent + 1 + item[1].length;
+      body = item[2];
+    }
+    const key = keyOf(body);
+    if (key === null) continue;
+    while (scopes.length && scopes[scopes.length - 1].indent > keyIndent) scopes.pop();
+    if (!scopes.length || scopes[scopes.length - 1].indent < keyIndent) {
+      scopes.push({ indent: keyIndent, keys: new Map() });
+    }
+    const scope = scopes[scopes.length - 1];
+    if (scope.keys.has(key)) {
+      found.push(`line ${i + 1}: "${key}" repeats the key on line ${scope.keys.get(key)}`);
+    } else {
+      scope.keys.set(key, i + 1);
+    }
+    if (opensBlockScalar(body)) blockScalarIndent = indent;
+  }
+  return found;
+}
 
 /** What `areas.mjs` answers for one event, as `{ area: "true" }`. */
 function areas(env) {
@@ -42,6 +96,10 @@ check(
   [],
 );
 check("CI's token can only read", /^permissions:\n  contents: read$/m.test(ci), true);
+const repeated = files.flatMap((f) =>
+  duplicateKeys(readFileSync(new URL(f, dir), "utf8")).map((where) => `${f}: ${where}`),
+);
+check("no workflow repeats a mapping key", repeated, []);
 
 // What runs when (#5).
 const push = ci.slice(ci.indexOf("\non:"), ci.indexOf("pull_request:"));

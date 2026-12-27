@@ -60,6 +60,29 @@ export function hebrewLayers(s: typeof settings = settings): { modern: boolean; 
  *  silence this feature was built to avoid. */
 let spellFailed = false;
 
+// A pause is not a reason to ask again while the engine cannot be reached.
+//
+// A failed check leaves the whole document owed one (`spellFullPending` stays
+// true), so the next pause retried every pause: a whole-document check, 17 ms
+// and 650 KB on the request, for as long as the engine was away (O7). The
+// document is still owed the check — the region is right — and what was
+// missing is a wait between attempts that fail. Each failure doubles the wait,
+// capped, and a check that answers clears it.
+let spellFailures = 0;
+let spellRetryAt = 0;
+
+/** How long to wait after `failures` failed checks in a row. */
+export function spellRetryDelay(failures: number): number {
+  return Math.min(60_000, 5_000 * 2 ** Math.max(0, failures - 1));
+}
+
+/** Forget the wait after a failure — for a test, or when the engine comes back. */
+export function resetSpellFailureWait(): void {
+  spellFailures = 0;
+  spellRetryAt = 0;
+  spellFailed = false;
+}
+
 export function scheduleSpellCheck() {
   clearTimeout(spellTimer);
   if (!settings.spellcheck) return;
@@ -123,6 +146,10 @@ export function forceFullSpellCheck(): void {
 
 export async function runSpellCheck() {
   if (!runtime.backend || !settings.spellcheck || !runtime.view) return;
+  // Inside the wait a failed check owed, do not ask again: the next pause after
+  // the wait will. Read the clock rather than schedule a second timer, so a
+  // pause is the only thing that starts a check.
+  if (Date.now() < spellRetryAt) return;
   const doc = runtime.view.state.doc;
   const realText = docTextOf(doc);
   // Full when something changed the answer everywhere (or nothing has told us
@@ -155,6 +182,8 @@ export async function runSpellCheck() {
     // fiction, so drop it and let the next scheduled check answer the real text.
     if (mine !== spellGeneration || runtime.view.state.doc !== doc) return;
     spellFailed = false;
+    spellFailures = 0;
+    spellRetryAt = 0;
     spell.noteLexiconSizes(res.lexicon_sizes);
     // The panel is built before the first check answers, so the note starts as
     // the general statement and becomes the measured one here. Updating the node
@@ -184,7 +213,9 @@ export async function runSpellCheck() {
     // two lexicons, so a silence here is exactly the false all-clear this feature
     // exists to refuse. Mark it, and let the coverage note tell the truth.
     spellFailed = true;
-    const note = document.getElementById("spell-coverage");
+    spellFailures++;
+    spellRetryAt = Date.now() + spellRetryDelay(spellFailures);
+    const note = typeof document !== "undefined" ? document.getElementById("spell-coverage") : null;
     if (note) note.textContent = spellCoverageNote();
     console.warn("spell check failed:", e);
   }
