@@ -22,6 +22,7 @@ import { setStatus } from "./runtime";
 import { revealNoteAt } from "./notenav";
 import { headingsNow } from "./headings";
 import { shelfState } from "./edits";
+import { isNotesRowView } from "./noteslistview";
 
 /**
  * Put a change into every other source pane, without recording it again.
@@ -67,7 +68,10 @@ function mirrorChange(from: EditorView, tr: Transaction) {
  */
 function inHistory(command: StateCommand, v: EditorView): boolean {
   const primary = panestate.primaryView();
-  if (!primary || primary === v || !panestate.paneViewsAll().includes(v)) return command(v);
+  // A notes-list row editor is a single-range editor of one note: it carries
+  // no history of its own either, so Ctrl+Z in a row is the primary's too.
+  const row = isNotesRowView(v);
+  if (!primary || primary === v || (!panestate.paneViewsAll().includes(v) && !row)) return command(v);
   panestate.setForwarding(true);
   try {
     // The primary is not the box being typed in: the undo the writer asked
@@ -76,6 +80,7 @@ function inHistory(command: StateCommand, v: EditorView): boolean {
   } finally {
     panestate.setForwarding(false);
   }
+  if (row) return true;
   v.dispatch({
     selection: primary.state.selection,
     scrollIntoView: true,

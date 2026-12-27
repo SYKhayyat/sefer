@@ -64,7 +64,7 @@ interface RowHandle {
   /** The row's place in `list.rows`, so the DOM keeps document order. */
   index: number;
   /** Set while a primary-originated text replacement is being applied. */
-  applying: boolean;
+  applying: { now: boolean };
 }
 
 /** The visible list of a notes-list pane. */
@@ -175,10 +175,12 @@ export class NotesListView {
       ],
     });
 
-    let applying = false;
-    let view: EditorView;
-    const dispatch = (tr: Tr) => {
-      if (applying || !tr.docChanged) {
+    const applying = { now: false };
+    const held: { view?: EditorView } = {};
+    const dispatchRow = (tr: Tr) => {
+      const view = held.view;
+      if (!view) return;
+      if (applying.now || !tr.docChanged) {
         view.update([tr]);
         if (tr.selection && !tr.docChanged) this.reportSelection(row, tr);
         return;
@@ -204,7 +206,9 @@ export class NotesListView {
       view.update([tr]);
       if (tr.selection) this.reportSelection(row, tr);
     };
-    view = new EditorView({ state, parent: editorHost, dispatch });
+    const view: EditorView = new EditorView({ state, parent: editorHost, dispatch: dispatchRow });
+    held.view = view;
+    rowViews.add(view);
     const handle: RowHandle = {
       row,
       wrap,
@@ -212,7 +216,7 @@ export class NotesListView {
       editorHost,
       view,
       index,
-      applying: false,
+      applying,
       editor: {
         setText: (text: string) => this.setRowText(handle, text),
         focus: (edge) => {
@@ -238,11 +242,11 @@ export class NotesListView {
   private setRowText(handle: RowHandle, text: string): void {
     const view = handle.view;
     if (view.state.doc.toString() === text) return;
-    handle.applying = true;
+    handle.applying.now = true;
     try {
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
     } finally {
-      handle.applying = false;
+      handle.applying.now = false;
     }
   }
 
@@ -410,6 +414,17 @@ export class NotesListView {
 // ---------------------------------------------------------------- registry
 
 const views = new Map<string, NotesListView>();
+
+/**
+ * The live row editors, by identity. A row editor is a box's view of one note,
+ * not a pane (it is not in `panestate.paneViews`), and `paneview.inHistory` asks
+ * this so that Ctrl+Z in a row undoes on the shared primary history.
+ */
+const rowViews = new WeakSet<EditorView>();
+
+export function isNotesRowView(v: EditorView): boolean {
+  return rowViews.has(v);
+}
 
 /** The visible list of a notes-list pane, when it has one. */
 export function notesListViewOf(paneId: string): NotesListView | undefined {
