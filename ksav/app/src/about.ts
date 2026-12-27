@@ -58,7 +58,7 @@ const BUNDLED_LEXICON_NOTICES = BUNDLED_NOTICES.filter((n) => n.kind === "lexico
  * sentence pointing at "the address below" is a promise the file keeps on paper
  * and on screen.
  */
-const ISSUES_URL = "https://github.com/SYKhayyat/ksav/issues";
+const ISSUES_URL = "https://github.com/SYKhayyat/sefer/issues";
 
 function buildFeedbackRows(): Node[] {
   return [

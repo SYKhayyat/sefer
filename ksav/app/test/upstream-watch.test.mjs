@@ -137,7 +137,7 @@ export async function run() {
 
   // Not a credential: a marker string, to see it arrive where it should.
   const TOKEN = ["not", "a", "real", "token"].join("-");
-  const env = { GITHUB_REPOSITORY: "SYKhayyat/ksav", GITHUB_TOKEN: TOKEN };
+  const env = { GITHUB_REPOSITORY: "SYKhayyat/sefer", GITHUB_TOKEN: TOKEN };
 
   // Nothing to say: no issue, no POST.
   {
@@ -172,7 +172,7 @@ export async function run() {
   {
     const { fetchImpl, calls } = fake({
       crates: { versions: [{ num: "0.16.0", yanked: false }] },
-      open: [{ number: 41, body: `text\n<!-- ${MARKER} -->\nmore`, html_url: "https://github.com/SYKhayyat/ksav/issues/41" }],
+      open: [{ number: 41, body: `text\n<!-- ${MARKER} -->\nmore`, html_url: "https://github.com/SYKhayyat/sefer/issues/41" }],
     });
     const result = await watchRun({ root: ROOT, env, fetchImpl });
     check("an open issue is not opened again", result.opened, false);

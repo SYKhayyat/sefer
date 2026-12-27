@@ -8,8 +8,8 @@
 # Usage:
 #   From a fresh clone of girsa, personal/ is already there:
 #
-#     git clone https://github.com/SYKhayyat/girsa.git
-#     cd girsa
+#     git clone https://github.com/SYKhayyat/sefer.git
+#     cd sefer/girsa
 #     ls personal/          # shelf.json, scans.json, tessdata/, works/, etc.
 #
 #   If personal/ is missing (old clone, or was deleted):

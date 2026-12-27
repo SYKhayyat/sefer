@@ -106,7 +106,7 @@ self_test() {
     "/$windows" || { echo "self-test: a windows path id was not recognised"; bad=1; }
   # …and one that came from the pinned commit must not be.
   from_this_checkout \
-    '"id":"git+https://github.com/SYKhayyat/sefer-crates?rev=d869ccc#girsa-ref@0.5.3"' \
+    '"id":"git+https://github.com/SYKhayyat/sefer?rev=d869ccc#girsa-ref@0.5.3"' \
     "$linux" && { echo "self-test: a git id was taken for a path id"; bad=1; }
   # Nor one from a directory that merely starts with the same letters.
   from_this_checkout \

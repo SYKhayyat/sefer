@@ -767,7 +767,7 @@ export const BUNDLED_NOTICES: readonly BundledNotice[] = [
   { kind: "font", name: "Cascadia Mono", copyright: "Copyright (c) 2020 Microsoft Corporation", licence: "SIL Open Font License 1.1", url: "https://github.com/microsoft/cascadia-code", selectable: true },
   { kind: "font", name: "New Computer Modern Math", copyright: "Copyright (C) 2019–2026 Antonis Tsolomitis", licence: "GUST Font License 1.0 (LPPL 1.3c)", url: "https://tug.org/fonts/licenses/GUST-FONT-LICENSE.txt", selectable: false },
   { kind: "lexicon", name: "English Speller Database (SCOWL)", copyright: "Copyright 2000–2026 Kevin Atkinson; Australian data © 2016 Benjamin Titze", licence: "ESDB licence", url: "https://wordlist.aspell.net", selectable: false },
-  { kind: "lexicon", name: "Ksav Hebrew lexicon", copyright: "Built from Public Domain texts (Sefaria, Project Ben-Yehuda)", licence: "MIT OR Apache-2.0", url: "https://github.com/SYKhayyat/ksav", selectable: false },
+  { kind: "lexicon", name: "Ksav Hebrew lexicon", copyright: "Built from Public Domain texts (Sefaria, Project Ben-Yehuda)", licence: "MIT OR Apache-2.0", url: "https://github.com/SYKhayyat/sefer", selectable: false },
 ];
 
 /** The font families the engine bundles and a writer may choose. */

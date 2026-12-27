@@ -45,7 +45,7 @@ const STRUCTURE_LABEL = Object.fromEntries(STRUCTURE_ACTIONS.map((a) => [a.id, a
  * that does not resolve to a tracked file, which is what makes this the only
  * spelling available.
  */
-const GIRSA_START_HERE = "https://github.com/SYKhayyat/girsa/blob/main/docs/start-here.md";
+const GIRSA_START_HERE = "https://github.com/SYKhayyat/sefer/blob/main/girsa/docs/start-here.md";
 
 /**
  * How many commands the registry holds.

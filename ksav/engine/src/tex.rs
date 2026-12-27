@@ -147,7 +147,7 @@ impl Install {
         Some(match self.source {
             Source::Ksav | Source::TexLive => format!("{} install {list}", tlmgr.display()),
             Source::MikTex => format!("miktex packages install {list}"),
-            Source::Nix => "nix shell github:SYKhayyat/ksav#texlive".to_owned(),
+            Source::Nix => "nix shell github:SYKhayyat/sefer#texlive".to_owned(),
             Source::System => {
                 format!("tlmgr install {list}  (or your system's TeX Live packages that hold them)")
             }
