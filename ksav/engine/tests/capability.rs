@@ -269,8 +269,8 @@ fn the_channel_settings_are_read_off_the_prelude() {
     }
 }
 
-/// A channel's `ראש` is reported part by part: LaTeX heads a note at the
-/// page foot by its line and quotation, and says what it leaves out.
+/// A channel's `ראש` is reported part by part: LaTeX heads a critical note
+/// at the page foot by its line and quotation, and says what it leaves out.
 #[test]
 fn an_entry_head_is_reported_part_by_part() {
     let flow = model::lower(
@@ -282,13 +282,17 @@ fn an_entry_head_is_reported_part_by_part() {
         .into_iter()
         .map(|(f, _, _)| f)
         .collect();
-    let head = |part, kept| Feature::EntryHead { part, kept };
+    let head = |part, kept, numbered| Feature::EntryHead {
+        part,
+        kept,
+        numbered,
+    };
     for f in [
-        head("שורה", false),
-        head("ציטוט", false),
-        head("עמוד", true),
-        head("ציטוט", true),
-        head("תווית", false),
+        head("שורה", false, false),
+        head("ציטוט", false, false),
+        head("עמוד", true, false),
+        head("ציטוט", true, false),
+        head("תווית", false, false),
     ] {
         assert!(uses.contains(&f), "{f:?} in {uses:?}");
     }
@@ -300,12 +304,48 @@ fn an_entry_head_is_reported_part_by_part() {
     );
     let latex = Report::of(&flow, Engine::Latex);
     let gaps: Vec<_> = latex.gaps.iter().map(|g| g.feature).collect();
-    assert!(!gaps.contains(&head("שורה", false)), "{gaps:?}");
-    assert!(!gaps.contains(&head("ציטוט", false)), "{gaps:?}");
-    assert!(!gaps.contains(&head("ציטוט", true)), "{gaps:?}");
-    assert!(gaps.contains(&head("עמוד", true)), "{gaps:?}");
-    assert!(gaps.contains(&head("תווית", false)), "{gaps:?}");
+    assert!(!gaps.contains(&head("שורה", false, false)), "{gaps:?}");
+    assert!(!gaps.contains(&head("ציטוט", false, false)), "{gaps:?}");
+    assert!(!gaps.contains(&head("ציטוט", true, false)), "{gaps:?}");
+    assert!(gaps.contains(&head("עמוד", true, false)), "{gaps:?}");
+    assert!(gaps.contains(&head("תווית", false, false)), "{gaps:?}");
     assert!(Report::of(&flow, Engine::Typst).gaps.is_empty());
+}
+
+/// A numbered channel at the page foot is a familiar series: reledmac prints
+/// its mark and its text and nothing else, so a head that asked for the line
+/// or the quotation is reported rather than dropped in silence. The same two
+/// words on a critical channel are its native head.
+#[test]
+fn a_numbered_entry_at_the_foot_is_headed_by_its_number_only() {
+    let flow = model::lower(
+        "#ערוץ(\"ב\", ראש: (\"מספר\", \"שורה\", \"ציטוט\"))\n\n\
+         טקסט#הערה(ערוץ: \"ב\", ציטוט: \"טקסט\")[ביאור].\n",
+    );
+    let latex = Report::of(&flow, Engine::Latex);
+    let gaps: Vec<_> = latex.gaps.iter().map(|g| g.feature).collect();
+    for part in ["שורה", "ציטוט"] {
+        let f = Feature::EntryHead {
+            part,
+            kept: false,
+            numbered: true,
+        };
+        let gap = latex
+            .gaps
+            .iter()
+            .find(|g| g.feature == f)
+            .unwrap_or_else(|| panic!("{part} is not reported: {gaps:?}"));
+        assert!(matches!(gap.support, Support::Approximate(_)), "{gap:?}");
+    }
+    assert!(
+        !gaps.contains(&Feature::EntryHead {
+            part: "מספר",
+            kept: false,
+            numbered: true,
+        }),
+        "{gaps:?}"
+    );
+    assert_eq!(latex.refused().count(), 0, "{gaps:?}");
 }
 
 /// The parts are the prelude's own.

@@ -60,6 +60,11 @@ pub enum Feature {
     EntryHead {
         part: &'static str,
         kept: bool,
+        /// Whether the channel's head keeps the number (`מספר`). A numbered
+        /// channel is a familiar series, addressed by its mark; a head that
+        /// leaves the number out is the critical series, which reledmac
+        /// addresses by line and lemma instead.
+        numbered: bool,
     },
     /// A channel asking for a balanced series at the page foot (`מאוזן`): its
     /// notes run on and split across the page break rather than standing in
@@ -422,14 +427,33 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
              and it applies to every page rather than only to a full one",
         ),
         (Latex, F::EntryHead { part: "מספר", .. }) => Native,
-        (Latex, F::EntryHead { part: "ציטוט", kept: true }) => Native,
-        (Latex, F::EntryHead { part: "ציטוט" | "שורה", kept: false }) => Native,
+        (Latex, F::EntryHead { part: "ציטוט", kept: true, .. }) => Native,
+        // A critical series: reledmac's critical footnote leads with the line
+        // the `\edtext` stands on and with the lemma its `\lemma{}` prints,
+        // which is the whole of what "שורה" and "ציטוט" ask for.
+        (Latex, F::EntryHead {
+            part: "ציטוט" | "שורה",
+            kept: false,
+            numbered: false,
+        }) => Native,
         (Latex, F::EntryHead { part: "תווית", .. }) => {
             Approximate("a channel's label is not printed in LaTeX yet")
         }
         (Latex, F::EntryHead { kept: true, .. }) => {
             Approximate("collected notes in LaTeX are headed by their number only")
         }
+        // A numbered channel at the page foot is a familiar series: reledmac
+        // prints its mark and its text. Only a critical series is headed by
+        // the line, and only its entry leads with the quotation.
+        (Latex, F::EntryHead {
+            part: "שורה" | "ציטוט",
+            kept: false,
+            numbered: true,
+        }) => Approximate(
+            "a numbered note at the page foot is headed by its number only in LaTeX: \
+             the line and the quotation head a critical series, whose entries \
+             replace the mark in the text",
+        ),
         (Latex, F::EntryHead { .. }) => Approximate(
             "an entry at the page foot is addressed by line or quotation in LaTeX, not by page, daf or siman",
         ),
@@ -443,7 +467,7 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
         ),
         (Context, F::ChannelOption("כותרת")) => Native,
         (Context, F::EntryHead { part: "מספר", .. }) => Native,
-        (Context, F::EntryHead { part: "ציטוט", kept: true }) => Native,
+        (Context, F::EntryHead { part: "ציטוט", kept: true, .. }) => Native,
         (Context, F::EntryHead { kept: true, .. }) => {
             Approximate("collected notes in ConTeXt are headed by their number only")
         }
@@ -747,8 +771,17 @@ impl Walk<'_> {
                                         | Placement::File
                                 )
                             });
-                        for part in entry_head(&opt.value) {
-                            self.add(Feature::EntryHead { part, kept }, Some(d.name.clone()));
+                        let parts = entry_head(&opt.value);
+                        let numbered = parts.contains(&"מספר");
+                        for part in parts {
+                            self.add(
+                                Feature::EntryHead {
+                                    part,
+                                    kept,
+                                    numbered,
+                                },
+                                Some(d.name.clone()),
+                            );
                         }
                         continue;
                     }
@@ -1071,8 +1104,27 @@ impl std::fmt::Display for Feature {
             Feature::Channel(Some(p)) => write!(f, "channel placed {}", p.hebrew()),
             Feature::NoteColumns(n) => write!(f, "channel in {n} columns"),
             Feature::ChannelOption(name) => write!(f, "channel setting {name}"),
-            Feature::EntryHead { part, kept: false } => write!(f, "entry head {part}"),
-            Feature::EntryHead { part, kept: true } => {
+            Feature::EntryHead {
+                part,
+                kept: false,
+                numbered: false,
+            } => write!(f, "entry head {part} of a critical series"),
+            Feature::EntryHead {
+                part,
+                kept: false,
+                numbered: true,
+            } => write!(f, "entry head {part}"),
+            Feature::EntryHead {
+                part,
+                kept: true,
+                numbered: false,
+            } => write!(
+                f,
+                "entry head {part} in collected notes of a critical series"
+            ),
+            Feature::EntryHead {
+                part, kept: true, ..
+            } => {
                 write!(f, "entry head {part} in collected notes")
             }
             Feature::BalancedSeries { .. } => write!(f, "balanced foot series"),
