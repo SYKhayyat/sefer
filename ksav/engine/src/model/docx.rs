@@ -2896,6 +2896,25 @@ mod tests {
         }
     }
 
+    /// One bold phrase leaves as one phrase and comes back as one mark, not a
+    /// mark around each word (#95).
+    #[test]
+    fn a_bold_phrase_round_trips_as_one_mark() {
+        let cfg = rtl_setup();
+        for (body, expected) in [
+            ("#הדגשה[two words]\n", "#הדגשה[two words]"),
+            ("#הדגשה[שתי מילים]\n", "#הדגשה[שתי מילים]"),
+        ] {
+            let (exported, _files) = package(body, &cfg, &Assets::default());
+            let back = crate::docx::import_docx(&exported.bytes).expect("read back");
+            assert!(
+                back.body.contains(expected),
+                "round trip split the phrase for {body:?}: {}",
+                back.body
+            );
+        }
+    }
+
     /// Word writes a paragraph after a table and opens a body with no block at
     /// all only after repairing it: the body always closes with a paragraph
     /// before its section properties.

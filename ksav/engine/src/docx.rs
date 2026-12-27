@@ -827,9 +827,56 @@ fn flush_text(text: &mut String, parts: &mut Vec<String>) {
     }
 }
 
-/// One run's text, wrapped in whatever the run's properties ask for.
-fn convert_run(run: &Node, styles: &Styles) -> String {
-    let r_pr = kids(run, "w:rPr").into_iter().next();
+/// A run's `w:rPr`, the element its formatting lives in.
+fn run_props(run: &Node) -> Option<&Node> {
+    kids(run, "w:rPr").into_iter().next()
+}
+
+/// The formatting the importer actually reads off a run.
+///
+/// Word stores one phrase as a run per word and space, each repeating the same
+/// `w:rPr`; the exporter leaves `w:rtl` and `w:rFonts/@w:hint` off a space run
+/// beside Hebrew words. Comparing the properties that reach the markup — not
+/// the raw element — is what makes those runs one phrase again (#95).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RunStyle {
+    vert: Option<String>,
+    small_caps: bool,
+    strike: bool,
+    underline: bool,
+    italic: bool,
+    bold: bool,
+    highlight: Option<String>,
+}
+
+fn run_style(r_pr: Option<&Node>, styles: &Styles) -> RunStyle {
+    let highlight = match run_value(r_pr, "w:highlight", styles) {
+        Some(hl) if !hl.is_empty() && hl != "none" => Some(match highlight_color(&hl) {
+            None => "#סימון".to_string(),
+            Some(hex) => format!("#סימון(צבע: rgb(\"#{hex}\"))"),
+        }),
+        Some(_) => None,
+        None => run_fill(r_pr, styles)
+            .filter(|fill| !fill.is_empty() && !fill.eq_ignore_ascii_case("auto"))
+            .map(|fill| format!("#סימון(צבע: rgb(\"#{fill}\"))")),
+    };
+    RunStyle {
+        vert: run_value(r_pr, "w:vertAlign", styles)
+            .filter(|v| matches!(v.as_str(), "superscript" | "subscript")),
+        small_caps: toggle_on(r_pr, "w:smallCaps", styles),
+        strike: toggle_on(r_pr, "w:strike", styles),
+        underline: toggle_on(r_pr, "w:u", styles),
+        italic: toggle_on(r_pr, "w:i", styles),
+        bold: toggle_on(r_pr, "w:b", styles),
+        highlight,
+    }
+}
+
+/// The text of one or more adjacent runs that share a [`RunStyle`], wrapped
+/// once. Adjacent runs with the same formatting are one phrase in the markup
+/// rather than one mark per word (#95).
+fn convert_runs(runs: &[&Node], styles: &Styles) -> String {
+    let style = run_style(runs.first().and_then(|run| run_props(run)), styles);
     // Escaped text and generated commands, kept apart until the end.
     //
     // This built one string and escaped the whole of it, so the `#מעבר_שורה` it
@@ -840,40 +887,42 @@ fn convert_run(run: &Node, styles: &Styles) -> String {
     // passed, because `\#מעבר_שורה` *contains* that substring.
     let mut parts: Vec<String> = Vec::new();
     let mut text = String::new();
-    for child in &run.children {
-        let Child::Node(c) = child else { continue };
-        match c.tag.as_str() {
-            "w:t" => text.push_str(&text_of(c)),
-            "w:tab" => text.push(' '),
-            // A `w:br` inside a run is a line break that does not start a
-            // paragraph. `#מעבר_שורה` is exactly that; a bare "\n" would be a
-            // paragraph break in Ksav's source and would silently restructure
-            // the document.
-            "w:br" => {
-                flush_text(&mut text, &mut parts);
-                parts.push(
-                    match c.attr("w:type") {
-                        Some("page") => "\n\n#מעבר_עמוד\n\n",
-                        Some("column") => "\n\n#מעבר_טור\n\n",
-                        _ => "#מעבר_שורה\n",
-                    }
-                    .to_string(),
-                );
+    for run in runs {
+        for child in &run.children {
+            let Child::Node(c) = child else { continue };
+            match c.tag.as_str() {
+                "w:t" => text.push_str(&text_of(c)),
+                "w:tab" => text.push(' '),
+                // A `w:br` inside a run is a line break that does not start a
+                // paragraph. `#מעבר_שורה` is exactly that; a bare "\n" would be a
+                // paragraph break in Ksav's source and would silently restructure
+                // the document.
+                "w:br" => {
+                    flush_text(&mut text, &mut parts);
+                    parts.push(
+                        match c.attr("w:type") {
+                            Some("page") => "\n\n#מעבר_עמוד\n\n",
+                            Some("column") => "\n\n#מעבר_טור\n\n",
+                            _ => "#מעבר_שורה\n",
+                        }
+                        .to_string(),
+                    );
+                }
+                // A carriage return is Word's other spelling of a line break.
+                // Dropped here, it glued the runs on either side of it together.
+                "w:cr" => {
+                    flush_text(&mut text, &mut parts);
+                    parts.push("#מעבר_שורה\n".to_string());
+                }
+                // Word stores a hyphen the writer asked not to break, and an
+                // optional hyphenation point, as elements rather than as text.
+                // `w:noBreakHyphen` names a visible character, so losing it turned
+                // `ג־ד` into `גד`; the soft hyphen is invisible but is still the
+                // writer's text and travels as the character Word meant.
+                "w:noBreakHyphen" => text.push('\u{2011}'),
+                "w:softHyphen" => text.push('\u{00ad}'),
+                _ => {}
             }
-            // A carriage return is Word's other spelling of a line break.
-            // Dropped here, it glued the runs on either side of it together.
-            "w:cr" => {
-                flush_text(&mut text, &mut parts);
-                parts.push("#מעבר_שורה\n".to_string());
-            }
-            // Word stores a hyphen the writer asked not to break, and an
-            // optional hyphenation point, as elements rather than as text.
-            // `w:noBreakHyphen` names a visible character, so losing it turned
-            // `ג־ד` into `גד`; the soft hyphen is invisible but is still the
-            // writer's text and travels as the character Word meant.
-            "w:noBreakHyphen" => text.push('\u{2011}'),
-            "w:softHyphen" => text.push('\u{00ad}'),
-            _ => {}
         }
     }
     flush_text(&mut text, &mut parts);
@@ -882,39 +931,30 @@ fn convert_run(run: &Node, styles: &Styles) -> String {
     }
     let mut out = parts.concat();
     // Innermost first, so the nesting reads the way it was written.
-    match run_value(r_pr, "w:vertAlign", styles).as_deref() {
+    match style.vert.as_deref() {
         Some("superscript") => out = format!("#עילי[{out}]"),
         Some("subscript") => out = format!("#תחתי[{out}]"),
         _ => {}
     }
-    if toggle_on(r_pr, "w:smallCaps", styles) {
+    if style.small_caps {
         out = format!("#רברבתי[{out}]");
     }
-    if toggle_on(r_pr, "w:strike", styles) {
+    if style.strike {
         out = format!("#קו_חוצה[{out}]");
     }
-    if toggle_on(r_pr, "w:u", styles) {
+    if style.underline {
         out = format!("#קו_תחתון[{out}]");
     }
-    if toggle_on(r_pr, "w:i", styles) {
+    if style.italic {
         out = format!("#נטוי[{out}]");
     }
-    if toggle_on(r_pr, "w:b", styles) {
+    if style.bold {
         out = format!("#הדגשה[{out}]");
     }
     // The highlight the exporter writes is a `w:highlight` name or a `w:shd`
     // fill; neither was read, so a marked word came back unmarked.
-    if let Some(hl) = run_value(r_pr, "w:highlight", styles) {
-        if !hl.is_empty() && hl != "none" {
-            out = match highlight_color(&hl) {
-                None => format!("#סימון[{out}]"),
-                Some(hex) => format!("#סימון(צבע: rgb(\"#{hex}\"))[{out}]"),
-            };
-        }
-    } else if let Some(fill) = run_fill(r_pr, styles) {
-        if !fill.is_empty() && !fill.eq_ignore_ascii_case("auto") {
-            out = format!("#סימון(צבע: rgb(\"#{fill}\"))[{out}]");
-        }
+    if let Some(highlight) = &style.highlight {
+        out = format!("{highlight}[{out}]");
     }
     out
 }
@@ -1088,7 +1128,10 @@ fn paragraph_text(p: &Node, notes: &Notes, styles: &Styles) -> String {
 /// is deliberately not entered: its text is what the writer removed, and Word
 /// stores it in `w:delText` rather than `w:t` in any case.
 fn inline_text(node: &Node, notes: &Notes, styles: &Styles, out: &mut String) {
-    for child in &node.children {
+    let mut index = 0usize;
+    while index < node.children.len() {
+        let child = &node.children[index];
+        index += 1;
         let Child::Node(c) = child else { continue };
         if c.tag == "m:oMath" || c.tag == "m:oMathPara" {
             let math = omml_text(c);
@@ -1122,7 +1165,28 @@ fn inline_text(node: &Node, notes: &Notes, styles: &Styles, out: &mut String) {
                 }
                 continue;
             }
-            out.push_str(&convert_run(c, styles));
+            // Word stores one phrase as a run per word and space, each carrying
+            // the same formatting; wrapping every run on its own put a mark
+            // around each word on the way back in (#95). Consecutive runs whose
+            // formatting reads back identically are converted as one run.
+            let style = run_style(run_props(c), styles);
+            let mut runs: Vec<&Node> = vec![c];
+            while index < node.children.len() {
+                match &node.children[index] {
+                    Child::Text(t) if t.trim().is_empty() => index += 1,
+                    Child::Node(next)
+                        if next.tag == "w:r"
+                            && find(next, "w:footnoteReference").is_none()
+                            && find(next, "w:endnoteReference").is_none()
+                            && run_style(run_props(next), styles) == style =>
+                    {
+                        runs.push(next);
+                        index += 1;
+                    }
+                    _ => break,
+                }
+            }
+            out.push_str(&convert_runs(&runs, styles));
             continue;
         }
         if c.tag == "w:hyperlink" && c.attr("w:anchor").is_some() {
@@ -2042,6 +2106,43 @@ pub(crate) mod tests {
         let p =
             "<w:p><w:r><w:rPr><w:vertAlign w:val=\"superscript\"/></w:rPr><w:t>2</w:t></w:r></w:p>";
         assert_eq!(convert(&doc(p)).body.trim(), "#עילי[2]");
+    }
+
+    #[test]
+    fn adjacent_runs_with_the_same_formatting_are_one_phrase() {
+        // Word stores a phrase as a run per word and space, each repeating the
+        // same `w:rPr`; wrapping each run on its own put a mark around every
+        // word on the way back in (#95).
+        let p = "<w:p>\
+            <w:r><w:rPr><w:b/></w:rPr><w:t>two</w:t></w:r>\
+            <w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\"> </w:t></w:r>\
+            <w:r><w:rPr><w:b/></w:rPr><w:t>words</w:t></w:r>\
+            </w:p>";
+        assert_eq!(convert(&doc(p)).body.trim(), "#הדגשה[two words]");
+
+        // The exporter leaves `w:rtl` and `w:hint` off a space run beside
+        // Hebrew words; that changes nothing the importer reads, so the phrase
+        // still comes back as one mark.
+        let p = "<w:p>\
+            <w:r><w:rPr><w:b/><w:rFonts w:hint=\"cs\"/><w:rtl/></w:rPr><w:t>א</w:t></w:r>\
+            <w:r><w:rPr><w:b/><w:rFonts/></w:rPr><w:t xml:space=\"preserve\"> </w:t></w:r>\
+            <w:r><w:rPr><w:b/><w:rFonts w:hint=\"cs\"/><w:rtl/></w:rPr><w:t>ב</w:t></w:r>\
+            </w:p>";
+        assert_eq!(convert(&doc(p)).body.trim(), "#הדגשה[א ב]");
+
+        // Runs with no properties at all are the same formatting too.
+        let p = "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:t>b</w:t></w:r></w:p>";
+        assert_eq!(convert(&doc(p)).body.trim(), "ab");
+
+        // A change of formatting still starts a new mark.
+        let p = "<w:p>\
+            <w:r><w:rPr><w:b/></w:rPr><w:t>one</w:t></w:r>\
+            <w:r><w:rPr><w:b/><w:i/></w:rPr><w:t> two</w:t></w:r>\
+            </w:p>";
+        assert_eq!(
+            convert(&doc(p)).body.trim(),
+            "#הדגשה[one]#הדגשה[#נטוי[ two]]"
+        );
     }
 
     #[test]
