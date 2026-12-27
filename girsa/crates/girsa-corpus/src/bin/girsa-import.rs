@@ -471,7 +471,13 @@ fn rewrite_metadata(root: &Path, sefaria: &Path, catalogue: &Catalogue) -> (usiz
     let mut merged = Vec::new();
     let mut missing = 0usize;
     for work in catalogue.works() {
-        let path = import::work_dir(root, &work.slug).join("work.json");
+        let work_dir = import::work_dir(root, &work.slug);
+        let path = work_dir.join("work.json");
+        // The same per-work lock `import::write` takes across the three-file
+        // set: a metadata pass rewriting work.json while a full import rewrites
+        // the set could otherwise leave one import's metadata beside another's
+        // segments.
+        let _held = beside::hold(&work_dir.join("segments.jsonl"));
         let Ok(existing) = std::fs::read_to_string(&path) else {
             missing += 1;
             continue;
