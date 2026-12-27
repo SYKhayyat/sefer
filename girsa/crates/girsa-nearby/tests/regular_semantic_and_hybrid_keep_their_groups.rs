@@ -521,6 +521,37 @@ fn a_hybrid_search_reads_the_sigil_once_for_both_halves() {
 }
 
 #[test]
+fn an_unclosed_quote_is_a_phrase_for_the_lane_too() {
+    // #62's ruling reaches the lane because the sigil is read once, before
+    // either half searches. The quote is not embedded and the words are.
+    let built = built("unclosed");
+    let searcher = Searcher::new(&built.bar, &built.lane, Names::on(&built.shelf));
+    let context = Context::default();
+    let chips = Chips::default();
+    let answer = searcher.ask(&request(Pick::Hybrid, "\"קורין את שמע", &chips, &context));
+    let semantic = answer.semantic.as_ref().expect("the semantic group");
+    assert!(
+        semantic
+            .near
+            .iter()
+            .any(|near| near.text.contains("קורין את שמע")),
+        "the unclosed quote was embedded: {:?}",
+        semantic
+            .near
+            .iter()
+            .map(|near| &near.text)
+            .collect::<Vec<_>>()
+    );
+    for near in &semantic.near {
+        assert!(
+            !near.text.contains('"'),
+            "a quote reached the lane: {}",
+            near.text
+        );
+    }
+}
+
+#[test]
 fn a_scope_excluding_one_sefer_is_honoured_by_the_semantic_half() {
     let built = built("exclude");
     let searcher = Searcher::new(&built.bar, &built.lane, Names::on(&built.shelf));
