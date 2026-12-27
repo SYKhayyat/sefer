@@ -13,7 +13,9 @@
 // seforim with one name merge; sort while gathering and the order the engine
 // answered in is quietly replaced by an alphabet.
 
-import { check } from "./harness.mjs";
+import { readFileSync } from "node:fs";
+
+import { check, ok } from "./harness.mjs";
 import {
   byClass,
   classSaid,
@@ -276,4 +278,18 @@ export function run() {
   check("no line at all is no pin", pinSpan(null, "a#1", span), null);
   check("and no highlight is no pin", pinSpan("a#1", "a#1", () => null), null);
 
+  // --- coming back to the line before a follow settles cancels the follow ----
+  //
+  // `follow` returned before cancelling the timer when the reported line was
+  // already `this.at`. Scrolling A -> B -> A inside the settle window left B's
+  // timer running, and it fired and moved the panel to B while the reader was
+  // back on A.
+  const source = readFileSync(new URL("../src/linksview.ts", import.meta.url), "utf8");
+  const followAt = source.indexOf("  follow(at: string | null): void {");
+  const followBody = followAt >= 0 ? source.slice(followAt, source.indexOf("  /** What the pin reads", followAt)) : "";
+  ok("the follow method is where this guard looks", followBody.length > 0);
+  ok(
+    "a report of the line already shown cancels a pending follow",
+    /if \(at === this\.at\) \{\s*this\.cancelFollow\(\);\s*return;\s*\}/.test(followBody),
+  );
 }

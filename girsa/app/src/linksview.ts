@@ -421,7 +421,14 @@ export class LinksView {
    * every scroll frame and each one of these is a read of that work's shards.
    */
   follow(at: string | null): void {
-    if (!this.isOpen || this.stay || !at || at === this.at) return;
+    if (!this.isOpen || this.stay || !at) return;
+    // Back on the line the panel already shows: a pending follow to a line the
+    // reader passed through on the way must not fire and move the panel away
+    // from where they actually stopped.
+    if (at === this.at) {
+      this.cancelFollow();
+      return;
+    }
     // **Settled, not every line.** A reader dragging the scrollbar crosses
     // dozens of lines a second; each one used to ask Rust for that line's links
     // and its folders and rebuild the whole panel, so the panel's own work
