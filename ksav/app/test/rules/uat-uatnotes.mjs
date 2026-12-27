@@ -100,14 +100,17 @@ async function openDerived(app, name, text, sentinel, { fresh = true } = {}) {
 /** Both boxes as plain data. Run in the page. */
 const PANES = () =>
   [...document.querySelectorAll("[data-pane]")].map((p) => {
-    const cm = p.querySelector(".cm-content");
+    // The visible editors only: a notes-list box keeps its state view hidden
+    // behind its virtualized rows (noteslistview.ts).
+    const visible = [...p.querySelectorAll(".cm-content")].filter((c) => !c.closest(".nl-head"));
+    const cm = visible[0];
     const v = cm?.cmView?.rootView?.view;
     return {
       id: p.dataset.pane,
       notes: !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
       head: (p.querySelector(".pane-head")?.textContent ?? "").replace(/\s+/g, " "),
-      text: cm?.textContent ?? "",
-      inner: cm?.innerText ?? "",
+      text: visible.map((c) => c.textContent ?? "").join("\n"),
+      inner: visible.map((c) => c.innerText ?? "").join("\n"),
       doc: v?.state.doc.toString() ?? "",
       fn: p.querySelectorAll(".pm-fn").length,
       bold: p.querySelectorAll(".pm-bold").length,
@@ -171,7 +174,8 @@ try {
     try {
       await page.evaluate(() => {
         const p = [...document.querySelectorAll("[data-pane]")].find((x) => !!x.querySelector(".notes-box-head"));
-        const v = p.querySelector(".cm-content").cmView.rootView.view;
+        const cm = [...p.querySelectorAll(".cm-content")].find((c) => !c.closest(".nl-head"));
+        const v = cm.cmView.rootView.view;
         v.focus();
         const at = v.state.doc.toString().indexOf("אבג");
         v.dispatch({ selection: { anchor: at, head: at + 3 } });

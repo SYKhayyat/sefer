@@ -53,18 +53,23 @@ export async function run() {
     page.evaluate((viewSrc) => {
       const view = new Function("id", `return (${viewSrc})(id)`);
       const box = document.querySelector('[data-pane="p2"]');
+      // The visible editors: the list's row editors, not the hidden state view
+      // behind them (noteslistview.ts).
+      const visible = [...box.querySelectorAll(".cm-content")].filter((c) => !c.closest(".nl-head"));
       const styleOf = (text) => {
-        const w = document.createTreeWalker(box.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
-        for (let n; (n = w.nextNode()); ) {
-          if (n.data.includes(text) && n.parentElement) {
-            const st = getComputedStyle(n.parentElement);
-            return { size: st.fontSize, weight: st.fontWeight };
+        for (const c of visible) {
+          const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+          for (let n; (n = w.nextNode()); ) {
+            if (n.data.includes(text) && n.parentElement) {
+              const st = getComputedStyle(n.parentElement);
+              return { size: st.fontSize, weight: st.fontWeight };
+            }
           }
         }
         return null;
       };
       return {
-        shown: box.querySelector(".cm-content").textContent,
+        shown: visible.map((c) => c.textContent).join("\n"),
         lit: [...box.querySelectorAll(".notes-box-caret")].map((h) => h.textContent).join(""),
         band: [...box.querySelectorAll(".cm-activeLine")].map((l) => getComputedStyle(l).backgroundColor),
         dim: [...box.querySelectorAll(".cm-line")].map((l) => getComputedStyle(l).opacity).filter((o) => o !== "1"),
@@ -82,15 +87,18 @@ export async function run() {
   const at = (id, word) =>
     page.evaluate(
       ([id, word]) => {
-        const w = document.createTreeWalker(document.querySelector(`[data-pane="${id}"] .cm-content`), NodeFilter.SHOW_TEXT);
-        for (let n; (n = w.nextNode()); ) {
-          const i = n.data.indexOf(word);
-          if (i < 0) continue;
-          const r = document.createRange();
-          r.setStart(n, i + 1);
-          r.setEnd(n, i + 2);
-          const b = r.getBoundingClientRect();
-          return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+        const contents = [...document.querySelectorAll(`[data-pane="${id}"] .cm-content`)].filter((c) => !c.closest(".nl-head"));
+        for (const c of contents) {
+          const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+          for (let n; (n = w.nextNode()); ) {
+            const i = n.data.indexOf(word);
+            if (i < 0) continue;
+            const r = document.createRange();
+            r.setStart(n, i + 1);
+            r.setEnd(n, i + 2);
+            const b = r.getBoundingClientRect();
+            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          }
         }
         return null;
       },
