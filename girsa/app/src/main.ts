@@ -86,7 +86,7 @@ import { Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
 import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
-import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
+import { closeOthersOrder, draggedFrom, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
 import { HOME_LOOP, homeLearning, homeRecent } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
@@ -1909,9 +1909,11 @@ function dragTab(holder: HTMLElement, index: number): void {
   holder.addEventListener("drop", (event) => {
     event.preventDefault();
     holder.classList.remove("is-target");
-    const from = Number(event.dataTransfer?.getData("text/plain"));
+    // An empty payload is not tab 0: `Number("")` is 0, so a text or file
+    // dropped on the strip used to move the first tab to where it landed.
+    const from = draggedFrom(event.dataTransfer?.getData("text/plain"));
     const to = Number(holder.dataset.tab);
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from === to) return;
+    if (from === null || !Number.isInteger(to) || from === to) return;
     tap((async () => {
       await api.moveTab(from, to);
       backs.moved(from, to);
