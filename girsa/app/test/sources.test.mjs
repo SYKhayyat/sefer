@@ -358,6 +358,16 @@ export async function run() {
     /if \(this\.live\?\.current\(\)\) sayTrouble\(this\.note, e\);/.test(yours),
   );
 
+  // ------------------- the marks drawer lists highlights, not bookmarks only
+  //
+  // `api.bookmarks()` is the bookmark-only *take me back* list. The drawer's
+  // own Marks tab drew from it, so a highlight made on a page never appeared
+  // in the one list meant to hold everything of yours.
+  ok(
+    "the marks drawer asks for every mark and not the bookmark list",
+    yours.includes("api.marks()") && !yours.includes("api.bookmarks()"),
+  );
+
   // ------------------------- a click's `pick` answer is newest-only and caught
   //
   // `moved` took a ticket and handled only its success; `pick` took neither, so

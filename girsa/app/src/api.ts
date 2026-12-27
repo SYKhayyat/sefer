@@ -2946,6 +2946,8 @@ export const api = {
     })),
   markForget: (mark: string) => call<boolean>(svc.mark_forget({ mark })),
   marksIn: (slug: string) => call<MarkRow[]>(svc.marks_in({ slug })),
+  /** Every mark — highlights and bookmarks together, most recent first. */
+  marks: () => call<MarkRow[]>(svc.marks()),
   bookmarks: () => call<MarkRow[]>(svc.bookmarks()),
 
   queryKeep: (name: string, typed: string) => call<QueryRow>(svc.query_keep({ name, typed })),
@@ -3757,6 +3759,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "notes":
     case "note_read":
     case "marks_in":
+    case "marks":
     case "bookmarks":
     case "queries":
     case "folders":
