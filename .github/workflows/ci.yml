@@ -53,9 +53,19 @@
 
 name: ci
 
+# What runs when (#5, #3, #2).
+#
+# A push used to run the whole matrix on every branch. With a dozen work
+# branches pushing, the same commit was tested in a copy only that branch could
+# see, and the runners were the bottleneck: in run 52026302395 the browser jobs
+# waited 100 minutes behind other people's runs before starting, and the run
+# took 2h43m. So a push now runs for the two branches the merge work lands on —
+# `main` and `work/gmerge` — and for tags; a work branch is checked by opening
+# the pull request that is going to land it. `pull_request`, `workflow_dispatch`
+# and the nightly `schedule` are unchanged.
 on:
   push:
-    branches: ["**"]
+    branches: [main, work/gmerge]
     # Tags too, and this used to say `tags-ignore: ["v*"] # tags are
     # release.yml's job`. That was true and it was the wrong conclusion:
     # `release.yml` builds installers and `deploy.yml` publishes the site, and
@@ -77,11 +87,15 @@ permissions:
   contents: read
 
 concurrency:
-  # A new push supersedes the run in flight for the same branch. There is no
+  # A new push supersedes the run in flight for the same ref. There is no
   # value in finishing a check of code that has already been replaced.
   # The nightly run has a group of its own, so a push does not cancel it.
+  # A tag run is never cancelled: the ref is what a release is named after, and
+  # a second tag is a different ref anyway — but two events on one tag (a push
+  # and a re-run) must both be allowed to finish rather than one killing the
+  # other mid-release.
   group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   app:
