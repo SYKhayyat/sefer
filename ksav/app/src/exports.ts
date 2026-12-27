@@ -22,6 +22,7 @@ import { escapeAttr } from "./dom";
 import * as docs from "./docs";
 import { PAPERS, paperName } from "./engine.gen";
 import { saveExportAs } from "./files";
+import type { MultiExportFormat, ProducedFormat } from "./exportmany";
 import { troubleSaid } from "./diagnostics";
 import { voidAction } from "./asyncaction";
 import { zip } from "./zip";
@@ -925,6 +926,259 @@ export async function exportText() {
     runtime.fileStem() + ".txt",
     new Blob([text], { type: "text/plain;charset=utf-8" }),
   );
+}
+
+/**
+ * Prepare one format for the multi-export panel, without asking where it goes.
+ *
+ * The single-format routes above set the status line and hand their result to
+ * `handOver` one at a time. The panel writes several in sequence and needs the
+ * bytes, the file name and the format's own sentence back instead of a save
+ * dialog per format. This is that seam: the same engine calls and the same
+ * refusals, returning files to the caller rather than writing them.
+ *
+ * Every failure throws an Error whose message is what the writer should read,
+ * so `runExportMany` can record it against this format and carry on.
+ */
+export async function prepareExport(format: MultiExportFormat): Promise<ProducedFormat> {
+  switch (format) {
+    case "pdf":
+      return preparePdf();
+    case "word":
+      return prepareOffice("word");
+    case "odt":
+      return prepareOffice("odt");
+    case "epub":
+      return prepareOffice("epub");
+    case "latex":
+      return prepareLatex();
+    case "html":
+      return prepareHtml();
+    case "markdown":
+      return prepareDialect("markdown", ".md", "text/markdown;charset=utf-8");
+    case "org":
+      return prepareDialect("org", ".org", "text/plain;charset=utf-8");
+    case "text":
+      return prepareDialect("plaintext", ".txt", "text/plain;charset=utf-8");
+    case "typst":
+      return prepareTypst(false);
+    case "typstCompact":
+      return prepareTypst(true);
+  }
+}
+
+function utf8Bytes(text: string): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(text);
+}
+
+/** The PDF, by the document's engine or the typst compile. */
+async function preparePdf(): Promise<ProducedFormat> {
+  if (range.bad.length) {
+    throw new Error(tf("pagesUnreadable", range.bad.join(", ")));
+  }
+  const engine = docConfig().engine ?? "typst";
+  const name = runtime.fileStem() + ".pdf";
+  if (engine !== "typst") {
+    const res = await buildForExport("pdf", undefined, exportConfig());
+    if (!res) throw new Error(t("networkError"));
+    const refused = res.report.filter((g) => g.kind === "refused");
+    const approximate = res.report.filter((g) => g.kind === "approximate");
+    const listed = res.report
+      .map((g) => `${g.line}: ${g.kind === "refused" ? "✗" : "≈"} ${g.feature}${g.detail ? ` — ${g.detail}` : ""}: ${g.why}`)
+      .join("\n");
+    if (!res.ok || !res.pdf_base64) {
+      if (res.cancelled) throw new Error(t("exportFailed"));
+      const why = res.install
+        ? tf("engineMissing", res.engine)
+        : (res.errors?.[0] ?? t("compileError"));
+      const errors = [...(res.errors ?? []), ...(res.missing?.length ? [tf("engineLacks", res.missing.join(", "))] : [])];
+      throw new Error([why, ...errors].filter(Boolean).join(" — "));
+    }
+    const gaps = refused.length + approximate.length;
+    return {
+      files: [{ name, bytes: base64Bytes(res.pdf_base64), mime: "application/pdf" }],
+      said: gaps
+        ? tf("engineReport", res.engine, String(refused.length), String(approximate.length))
+        : tf("exported", name),
+      kind: gaps ? "warn" : "ok",
+      detail: listed,
+    };
+  }
+  const res = await compileForExport(exportConfig(rangeText ? { pdf_pages: rangeText } : {}));
+  if (!res?.pdf_base64) {
+    const why = res?.diagnostics?.find((d) => d.severity === "error")?.message;
+    throw new Error(why ? `${t("compileError")} — ${why}` : t("compileError"));
+  }
+  const note = res.diagnostics?.find((d) => d.severity === "warning")?.message;
+  return {
+    files: [{ name, bytes: base64Bytes(res.pdf_base64), mime: "application/pdf" }],
+    said: tf("exported", name),
+    kind: note ? "warn" : "ok",
+    detail: note ?? "",
+  };
+}
+
+/** Word, ODT or EPUB, written from the document model by the engine. */
+async function prepareOffice(kind: "word" | "odt" | "epub"): Promise<ProducedFormat> {
+  const backend = runtime.backend;
+  if (!backend) throw new Error(t("exportFailed"));
+  const name = runtime.fileStem() + (kind === "word" ? ".docx" : kind === "odt" ? ".odt" : ".epub");
+  try {
+    const body = exportBody().body;
+    const config = { ...docConfig(), ...exportConfig() };
+    const assets = await officeAssets(body);
+    if (kind === "word") {
+      const res: DocxAnswer = await backend.docx(body, config, assets);
+      if (!res?.ok || !res.docx_base64) {
+        const why = reasonOf(res);
+        throw new Error(`${t("exportFailed")}${why ? ` — ${why}` : ""}`);
+      }
+      const warnings = res.warnings ?? [];
+      return {
+        files: [
+          {
+            name,
+            bytes: base64Bytes(res.docx_base64),
+            mime: res.mime || "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          },
+        ],
+        said: warnings.length ? tf("exportWarnings", name, String(warnings.length)) : tf("wordWrote", name),
+        kind: warnings.length ? "warn" : "ok",
+        detail: warningLines(warnings),
+      };
+    }
+    if (kind === "odt") {
+      const res: OdtAnswer = await backend.odt(body, config, assets);
+      if (!res?.ok || !res.odt_base64) {
+        const why = reasonOf(res);
+        throw new Error(`${t("exportFailed")}${why ? ` — ${why}` : ""}`);
+      }
+      const warnings = res.warnings ?? [];
+      return {
+        files: [{ name, bytes: base64Bytes(res.odt_base64), mime: res.mime || "application/vnd.oasis.opendocument.text" }],
+        said: warnings.length ? tf("exportWarnings", name, String(warnings.length)) : tf("odtWrote", name),
+        kind: warnings.length ? "warn" : "ok",
+        detail: warningLines(warnings),
+      };
+    }
+    const res: EpubAnswer = await backend.epub(body, config, assets);
+    if (!res?.ok || !res.epub_base64) {
+      const why = reasonOf(res);
+      throw new Error(`${t("exportFailed")}${why ? ` — ${why}` : ""}`);
+    }
+    const warnings = res.warnings ?? [];
+    return {
+      files: [{ name, bytes: base64Bytes(res.epub_base64), mime: res.mime || "application/epub+zip" }],
+      said: warnings.length ? tf("exportWarnings", name, String(warnings.length)) : tf("epubWrote", name),
+      kind: warnings.length ? "warn" : "ok",
+      detail: warningLines(warnings),
+    };
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith(t("exportFailed"))) throw e;
+    const bad = troubleSaid(e, "compile");
+    throw new Error(`${t("exportFailed")} — ${bad.said}`);
+  }
+}
+
+/** LaTeX source as one `.zip`, whatever engine the document prints with. */
+async function prepareLatex(): Promise<ProducedFormat> {
+  const res = await buildForExport("source", "latex");
+  if (!res) throw new Error(t("networkError"));
+  if (!res.ok || !res.files) {
+    throw new Error(res.errors?.[0] ?? t("compileError"));
+  }
+  const encoder = new TextEncoder();
+  const entries = res.files.map((f) => ({
+    name: f.name,
+    bytes: f.text !== undefined ? encoder.encode(f.text) : base64Bytes(f.base64 ?? ""),
+  }));
+  const name = runtime.fileStem() + "-latex.zip";
+  const refused = res.report.filter((g) => g.kind === "refused").length;
+  const approximate = res.report.filter((g) => g.kind === "approximate").length;
+  const gaps = refused + approximate;
+  return {
+    files: [{ name, bytes: zip(entries), mime: "application/zip" }],
+    said: gaps
+      ? tf("latexSourceGaps", name, String(entries.length), String(refused), String(approximate))
+      : tf("latexSource", name, String(entries.length)),
+    kind: gaps ? "warn" : "ok",
+  };
+}
+
+/** Reflowable HTML, with the page-picture fallback the single route takes. */
+async function prepareHtml(): Promise<ProducedFormat> {
+  const override = exportConfig();
+  const { html, why } = await reflowableHtml(override);
+  let fallback = "";
+  if (!html) {
+    fallback = pageImageHtml();
+    if (override) {
+      const res = await compileForExport(override);
+      if (res?.pages_svg?.length) fallback = pageImageHtml("", res.pages_svg);
+    }
+  }
+  const name = runtime.fileStem() + ".html";
+  return {
+    files: [{ name, bytes: utf8Bytes(html ?? fallback), mime: "text/html;charset=utf-8" }],
+    said: html ? tf("exported", name) : `${t("htmlFellBack")}${why ? ` — ${why}` : ""}`,
+    kind: html ? "ok" : "warn",
+  };
+}
+
+/** Markdown, Org or plain text, converted by the engine. */
+async function prepareDialect(
+  to: "markdown" | "org" | "plaintext",
+  ext: string,
+  mime: string,
+): Promise<ProducedFormat> {
+  const backend = runtime.backend;
+  if (!backend) throw new Error(t("networkError"));
+  const text = runtime.docText();
+  let answer;
+  try {
+    answer = await backend.format(text, "ksav", to, { parts: await includedParts(text) });
+  } catch (e) {
+    const bad = troubleSaid(e, "general");
+    throw new Error(`${t("networkError")} — ${bad.said}`);
+  }
+  if (answer.ok === false || typeof answer.text !== "string") {
+    throw new Error(answer.error ?? t("networkError"));
+  }
+  const name = runtime.fileStem() + ext;
+  return {
+    files: [{ name, bytes: utf8Bytes(answer.text), mime }],
+    said: tf("exported", name),
+    kind: "ok",
+  };
+}
+
+/** Self-contained or compact Typst source. */
+async function prepareTypst(compact: boolean): Promise<ProducedFormat> {
+  const res = await sourceForExport(compact);
+  if (!res) throw new Error(t("networkError"));
+  const why = res.diagnostics?.find((d) => d.severity === "error")?.message;
+  if (why) throw new Error(`${t("compileError")} — ${why}`);
+  const name = runtime.fileStem() + ".typ";
+  if (!compact) {
+    return {
+      files: [{ name, bytes: utf8Bytes(res.typst_source), mime: "text/plain" }],
+      said: tf("typstSelfContained", name, sizeOf(res.typst_source)),
+      kind: "ok",
+    };
+  }
+  const prelude = res.prelude ?? "";
+  const preludeName = res.prelude_name ?? "";
+  if (!prelude || !preludeName) {
+    throw new Error(t("typstCompactNoPrelude"));
+  }
+  return {
+    files: [
+      { name: preludeName, bytes: utf8Bytes(prelude), mime: "text/plain" },
+      { name, bytes: utf8Bytes(res.typst_source), mime: "text/plain" },
+    ],
+    said: tf("typstCompactPair", name, preludeName, sizeOf(res.typst_source)),
+    kind: "ok",
+  };
 }
 
 export function doPrint(): void | Promise<void> {

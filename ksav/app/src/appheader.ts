@@ -58,6 +58,7 @@ import { openHelp } from "./help";
 import { toggleSettings } from "./settingsdrawer";
 import { buildMenus } from "./shellmenu";
 import { openBackstage } from "./backstage";
+import { openExportManyPanel } from "./exportpanel";
 import { buildRibbon, menuToggle } from "./shelltabs";
 import { makeWiring } from "./wiring";
 
@@ -277,6 +278,22 @@ function cleanRow(): HTMLElement {
   ]);
 }
 
+/** The one row in the Export menu that opens the multi-format panel. */
+function multiExportRow(): HTMLElement {
+  return el("div", { class: "menu-row" }, [
+    el(
+      "button",
+      {
+        class: "menu-item",
+        type: "button",
+        id: "export-many-open",
+        onClick: () => openExportManyPanel(),
+      },
+      [t("exportMany")],
+    ),
+  ]);
+}
+
 /** What the pages box is currently asking for, in words. */
 function pagesHint(): string {
   const spec = exports.pagesSpec();
@@ -352,7 +369,7 @@ export function buildHeader(): HTMLElement {
 
   // One shell (#233, §4): the title row, then the ribbon. The menu bar is
   // folded behind `☰`, which the ribbon puts at the end of its tab row.
-  const renderers = { pages: () => [pagesRow(), cleanRow()], templates: templateRows };
+  const renderers = { pages: () => [multiExportRow(), pagesRow(), cleanRow()], templates: templateRows };
   const menubar = el(
     "nav",
     { class: "menubar", id: "shell-menubar", "aria-label": t("menubar"), "data-folded": "folded" },

@@ -1228,6 +1228,18 @@ export const HE: Dict = {
   exportWarnings:
     "‏{0} נשמר — לפורמט הזה אין מקבילה ל‑{1} דברים; הטקסט שלהם נשמר.",
   exportFailed: "הייצוא נכשל ולא נוצר קובץ.",
+  exportMany: "ייצוא כמה פורמטים…",
+  exportManyTitle: "ייצוא כמה פורמטים",
+  exportManyLede: "סמנו את הפורמטים לייצוא. הם ייצאו יחד; כישלון של אחד אינו עוצר את האחרים.",
+  exportManyLegend: "פורמטים",
+  exportManyGo: "ייצוא הפורמטים המסומנים",
+  exportManyNone: "סמנו תחילה לפחות פורמט אחד.",
+  exportManyRunning: "מייצא…",
+  exportManyWaiting: "ממתין…",
+  exportManyWorking: "מייצא…",
+  exportManyFailed: "נכשל — {0}",
+  exportManyAllDone: "יוצאו {0} פורמטים.",
+  exportManySomeFailed: "יוצאו {0}; {1} נכשלו.",
   // bracket healing
   lintUnclosedCmd: "‏#{0} נפתח כאן ואינו נסגר.",
   lintOrphanChild: "‏#{0} היא חלק מפקודה אחרת ואינה עומדת בפני עצמה — אין כאן רשימה או טבלה שאליה תישויך.",
