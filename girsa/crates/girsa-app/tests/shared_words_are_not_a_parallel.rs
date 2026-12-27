@@ -45,14 +45,18 @@
 use std::path::{Path, PathBuf};
 
 use girsa_app::parallels::{self, Refused};
+use girsa_app::session::Pointing;
 use girsa_app::shelf::Shelf;
+use girsa_app::shemos::Shemos;
 use girsa_app::{Lenses, Link, Workspace};
+use girsa_cite::CiteStyle;
 use girsa_corpus::import::{ImportedWork, Previous, RawSegment, SegmentKind, Why};
 use girsa_corpus::segment::SegmentId;
 use girsa_corpus::work::{Source, Work};
 use girsa_link::parallels as detector;
 use girsa_link::repair::Verdict;
 use girsa_link::{Anchor, Edge, EdgeType, Method};
+use girsa_source::SourcePacket;
 
 const GEMARA: &str = "bavli/berakhot";
 const MISHNAH: &str = "mishnah-berakhot";
@@ -1120,4 +1124,40 @@ fn a_ref_that_names_nothing_is_refused_by_name() {
         parallels::compare(&shelf, &nowhere, &gemara).expect_err("opened"),
         Refused::NoSuchPlace(nowhere)
     );
+}
+
+#[test]
+fn a_comparison_packet_carries_the_other_side_in_related() {
+    // #47: a comparison is a pair of refs, and the Source Packet a citation
+    // from one side becomes has to name the other side — on the wire, not
+    // only in the window that asked for the comparison.
+    let mut shelf = shelf("compare-packet");
+    let (gemara, _) = place(&shelf, GEMARA, "2a:1");
+    let (mishnah, _) = place(&shelf, MISHNAH, "1:1");
+    shelf
+        .repairs_mut()
+        .draw(
+            Anchor::point(gemara.clone()),
+            Anchor::point(mishnah.clone()),
+            EdgeType::ParallelTo,
+            "the test",
+        )
+        .expect("draws");
+    let compared = parallels::compare(&shelf, &gemara, &mishnah).expect("opens");
+    let sent = compared
+        .packet(
+            &shelf,
+            CiteStyle::HebrewFull,
+            Pointing::Plain,
+            Shemos::AsWritten,
+        )
+        .expect("the comparison makes a packet");
+    assert_eq!(sent.packet.reference, gemara.to_ref().to_string());
+    assert_eq!(
+        sent.packet.related_refs().expect("the related ref parses"),
+        vec![mishnah.to_ref()]
+    );
+    let back =
+        SourcePacket::from_json(&sent.packet.to_json().expect("serializes")).expect("reads back");
+    assert_eq!(back.related, vec![mishnah.to_ref().to_string()]);
 }
