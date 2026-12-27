@@ -51,6 +51,31 @@ fn smart_mode_finds_the_written_out_name_from_a_bare_abbreviation() {
     );
 }
 
+fn loaded_prefixed() -> SearchIndex {
+    let index = SearchIndex::in_memory().expect("an index in memory");
+    let mut writer = index.writer().expect("a writer");
+    writer
+        .add(&segment(1, "כן פסק ובשולחן ערוך שם"), &[])
+        .expect("adding a segment");
+    writer.commit().expect("committing");
+    index.reload().expect("reloading");
+    index
+}
+
+#[test]
+fn smart_mode_expands_a_prefixed_abbreviation_onto_the_prefixed_form() {
+    // #61: the owner ruled that a written-out name carrying prefix letters
+    // expands the same way the unprefixed form does.
+    let index = loaded_prefixed();
+    let answered = Smart::new(Query::new("ובשוע"))
+        .run(&index)
+        .expect("a smart search");
+    assert_eq!(
+        answered.found.total, 1,
+        "Smart did not reach ובשולחן ערוך from ובשוע: {answered:?}"
+    );
+}
+
 #[test]
 fn the_abbreviation_table_answers_a_bare_typing() {
     assert!(

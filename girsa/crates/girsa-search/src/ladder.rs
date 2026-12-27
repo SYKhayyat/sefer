@@ -84,7 +84,7 @@
 //! proximity search that means a cross product, and a cross product means a
 //! ceiling — see [`MOST_EXACT_QUERIES`].
 
-use girsa_hebrew::{variants_with, VariantKind, PREFIX_LETTERS};
+use girsa_hebrew::{peelings, variants_with, VariantKind, PREFIX_LETTERS};
 
 use crate::torat_emet::{escape, matches_under, pattern_for, Match, Query, Together};
 use crate::{endings, spellings};
@@ -474,6 +474,42 @@ fn is_shaped(word: &str, shape: Shape, indexed: &str) -> bool {
     false
 }
 
+/// The abbreviation expansions of a word or phrase, with any prefix letters
+/// that were peeled off put back on the expansion.
+///
+/// Returns `(prefix, form)` pairs. A word with no prefix has an empty prefix.
+/// `ובשוע` yields `("וב", "שולחן ערוך")` and so does `בשוע` with `("ב", …)`:
+/// the table is keyed on `שוע`, and the prefix letters are part of the word,
+/// not a different name.
+fn expansions_including_prefixed(words: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if words.is_empty() {
+        return out;
+    }
+    let phrase = words.join(" ");
+    for form in girsa_hebrew::expansions_of(&phrase) {
+        out.push((String::new(), form));
+    }
+    // The first word is the only one that can be wearing a prefix; the rest
+    // of a phrase stay as they are.
+    let rest = if words.len() > 1 {
+        format!(" {}", words[1..].join(" "))
+    } else {
+        String::new()
+    };
+    for peeled in peelings(&words[0]) {
+        let prefix = &words[0][..words[0].len() - peeled.len()];
+        let stripped = format!("{peeled}{rest}");
+        for form in girsa_hebrew::expansions_of(&stripped) {
+            let candidate = (prefix.to_string(), form);
+            if !out.contains(&candidate) {
+                out.push(candidate);
+            }
+        }
+    }
+    out
+}
+
 /// A word with its geresh and gershayim taken out.
 fn bare(word: &str) -> String {
     word.chars().filter(|c| *c != '\'' && *c != '"').collect()
@@ -584,8 +620,8 @@ impl Widened {
             // written-out name is a key by itself. Look the phrase up whole, so
             // the short form on the page is reachable from the long form that
             // produced it as well as the other way round.
-            for form in girsa_hebrew::expansions_of(&plan.words.join(" ")) {
-                let words: Vec<String> = girsa_hebrew::normalize(&form)
+            for (prefix, form) in expansions_including_prefixed(&plan.words) {
+                let words: Vec<String> = girsa_hebrew::normalize(&format!("{prefix}{form}"))
                     .split_whitespace()
                     .map(str::to_string)
                     .collect();
@@ -663,8 +699,23 @@ impl Widened {
                     }
                 }
                 Rung::Forms(kind) => {
-                    for form in variants_with(word, &[*kind]).forms_of_kind(*kind) {
-                        let words: Vec<String> = girsa_hebrew::normalize(form)
+                    let forms: Vec<String> = if *kind == VariantKind::AbbreviationExpanded {
+                        // #61: a written-out name carrying prefix letters,
+                        // `ובשוע`, expands the same way `שוע` does — and the
+                        // prefixes come with it, so the expansion still finds
+                        // the form on the page that wears them.
+                        expansions_including_prefixed(std::slice::from_ref(&word.to_string()))
+                            .into_iter()
+                            .map(|(prefix, form)| prefix + &form)
+                            .collect()
+                    } else {
+                        variants_with(word, &[*kind])
+                            .forms_of_kind(*kind)
+                            .map(str::to_string)
+                            .collect()
+                    };
+                    for form in forms {
+                        let words: Vec<String> = girsa_hebrew::normalize(&form)
                             .split_whitespace()
                             .map(str::to_string)
                             .collect();
@@ -1204,6 +1255,27 @@ mod tests {
         }
         // And nothing under the floor: `פרימ` is peeled, `פר` is not offered.
         assert!(!shown.contains(&"פר"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_prefixed_abbreviation_expands_with_its_prefix_attached() {
+        // #61: the unprefixed `שוע` expands; so does `ובשוע`, and the prefix
+        // letters have to come with it or the expansion cannot find the form
+        // the page actually prints.
+        let widened = Widened::new(
+            Query::new("ובשוע"),
+            [Rung::Forms(VariantKind::AbbreviationExpanded)],
+        )
+        .widening();
+        assert!(widened.matches_word("ובשולחנ"));
+        assert!(widened.matches_word("ערוכ"));
+        assert!(
+            widened.positions[0]
+                .alternatives
+                .iter()
+                .any(|a| a.shown == "ובשולחנ ערוכ"),
+            "{widened:?}"
+        );
     }
 
     #[test]
