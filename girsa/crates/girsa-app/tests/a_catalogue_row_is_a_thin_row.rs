@@ -22,6 +22,7 @@ const THIN: &[&str] = &[
     "era",
     "he_title",
     "proof",
+    "representations",
     "scan",
     "slug",
     "source",
