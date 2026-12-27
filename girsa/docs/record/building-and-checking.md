@@ -272,6 +272,9 @@ cargo run --release -p girsa-app --bin girsa-chain -- corpus personal \
 cargo run --release -p girsa-mcp -- corpus personal index
 ```
 
+`girsa-mcp` is read-only unless started with `--writable` or
+`GIRSA_MCP_WRITABLE=1`; writing into your own layer stays off until asked for.
+
 A scan is a sefer with pages instead of lines, and the once-per-sefer chore that
 makes one citable can be done without a window too:
 

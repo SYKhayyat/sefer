@@ -245,7 +245,9 @@ cargo run --release -p girsa-mcp --bin girsa-mcp -- corpus personal index
 
 `girsa-mcp` is its crate's only binary, so `-p girsa-mcp` alone runs it and that
 is how the README writes it. The long form is here because it is the one that
-cannot become ambiguous later.
+cannot become ambiguous later. The tool list is read-only unless the server is
+started with `--writable` or `GIRSA_MCP_WRITABLE=1`; a write attempted against a
+read-only server is refused and the refusal says how to turn writing on.
 
 ## Reading the same data without a window
 

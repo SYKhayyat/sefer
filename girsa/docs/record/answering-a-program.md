@@ -94,16 +94,18 @@ looked.
 
 The permission is the part worth arguing, and it has four pieces:
 
-- **Off unless asked.** `--writable`, and nothing else sets it. The corpus is a
-  download and your own layer is not: nothing in it can be recovered by
-  re-fetching, so the case where nobody has thought about whether an agent
-  should be writing there is the case that has to be safe.
+- **Off unless asked.** `--writable`, or `GIRSA_MCP_WRITABLE=1` for a client
+  whose server configuration makes args awkward, and nothing else sets it. The
+  corpus is a download and your own layer is not: nothing in it can be
+  recovered by re-fetching, so the case where nobody has thought about whether
+  an agent should be writing there is the case that has to be safe.
 - **Absent from the catalogue when it is off**, rather than listed and refused.
   A tool list is what a program *plans against*, and one advertising a door it
   cannot open gets an agent halfway through a plan before the refusal lands.
 - **And refused at the door anyway.** A client that remembered the tools from a
-  writable session will call them, and the refusal names `--writable` rather
-  than saying *no such tool*, which would be a lie about why.
+  writable session will call them, and the refusal says how to turn writing on
+  (`--writable` or `GIRSA_MCP_WRITABLE=1`) rather than saying *no such tool*,
+  which would be a lie about why.
 - **`readOnlyHint: false` on each**, so a client that asks its user before a
   write knows which calls to ask about. That is a claim about the tool and not a
   promise about the client — this server does not know what the caller does with
