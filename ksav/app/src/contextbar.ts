@@ -14,6 +14,7 @@ import * as chrome from "./ribbon";
 import * as structure from "./structure";
 import * as styles from "./styles";
 import { listEdit, onEditAnswer, remembered } from "./edits";
+import * as heads from "./headings";
 import type { ListEditAnswer } from "./api";
 import { settings } from "./settings";
 import { getLang, t, tf } from "./i18n";
@@ -182,7 +183,12 @@ function drawContextBar() {
     // go stale — a style defined a keystroke ago has to be offerable now. Rebuilt
     // only when the set of names has actually changed, for the same reason the
     // value is only assigned when it differs.
-    const names = styles.findCustomStyles(doc).map((s) => s.name).join("\u0000");
+    //
+    // The levels are options too, and how many there are is a fact about this
+    // document (#42): a heading written at level 12 adds a twelfth option, and a
+    // list built before that heading existed would never offer it.
+    const names =
+      styles.findCustomStyles(doc).map((s) => s.name).join("\u0000") + "\u0001" + heads.levelCount(doc);
     if (levelSel.dataset.styles !== names) {
       levelSel.dataset.styles = names;
       chrome.fillParagraphStyles(levelSel);
