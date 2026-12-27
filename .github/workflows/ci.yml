@@ -98,8 +98,36 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # Which top-level areas this run has to check, so a change to one tree does
+  # not pay for the other two. Every job below names it in `needs:` and asks
+  # whether its own area was touched; every answer is `true` on a tag, the
+  # nightly schedule, workflow_dispatch, and whenever a shared file or a
+  # workflow file changed. See `.github/scripts/areas.mjs`.
+  changes:
+    name: what changed
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      ksav: ${{ steps.areas.outputs.ksav }}
+      girsa: ${{ steps.areas.outputs.girsa }}
+      crates: ${{ steps.areas.outputs.crates }}
+      shared: ${{ steps.areas.outputs.shared }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The diff is between real commits, not a shallow single one.
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - name: Which top-level areas changed
+        id: areas
+        run: node .github/scripts/areas.mjs
+
   app:
     name: editor
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -155,6 +183,8 @@ jobs:
 
   engine:
     name: engine
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -224,6 +254,8 @@ jobs:
   # `bin` goes on the PATH: the Rust toolchain stays the pinned one.
   latex:
     name: latex
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -269,6 +301,8 @@ jobs:
   # that path dependency reached.
   fmt:
     name: formatting
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -310,6 +344,8 @@ jobs:
   # answer for macOS. It is answered for Windows by the `windows` job below.
   macos:
     name: engine on macOS
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     # `macos-latest`, not a numbered image. `macos-14` was retired and the job
     # was cancelled about a second after it was queued — no steps, no runner,
     # the annotation reading "the configuration 'macos-14-arm64-us-default' is
@@ -362,6 +398,8 @@ jobs:
   # host target is this runner's own, so nothing extra is installed.
   windows:
     name: engine on Windows
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     # `windows-latest`, never a number: `macos-14` was retired and the job was
     # cancelled a second after queueing, and the run then read `cancelled`
     # (#173). `gate.test.mjs` refuses retired labels and `platformWorkflows()`
@@ -402,6 +440,8 @@ jobs:
 
   wasm:
     name: browser engine (${{ matrix.half }})
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 75
     # Two halves of the browser gate, each on its own runner. One job ran them
@@ -560,6 +600,8 @@ jobs:
   # 150 — see the header of the script.
   acceptance:
     name: the assembled app
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -603,6 +645,8 @@ jobs:
 
   emacs:
     name: the Emacs package
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -722,6 +766,8 @@ jobs:
   # started. The live half is covered above, at the floor.
   emacs-current:
     name: the Emacs package, current Emacs
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -809,6 +855,8 @@ jobs:
 
   desktop:
     name: desktop shell
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -909,6 +957,8 @@ jobs:
 
   rust:
     name: girsa rust
+    needs: changes
+    if: needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -958,6 +1008,8 @@ jobs:
 
   licences:
     name: girsa licences (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.girsa == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -981,6 +1033,8 @@ jobs:
 
   shell:
     name: girsa shell
+    needs: changes
+    if: needs.changes.outputs.girsa == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1023,6 +1077,8 @@ jobs:
 
   nixos:
     name: girsa on NixOS
+    needs: changes
+    if: needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1052,6 +1108,8 @@ jobs:
 
   girsa-macos:
     name: girsa on macOS
+    needs: changes
+    if: needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -1196,6 +1254,8 @@ jobs:
 
   crates:
     name: sefer-crates
+    needs: changes
+    if: needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1217,6 +1277,8 @@ jobs:
 
   dependents:
     name: sefer-crates dependents
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true' || needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-latest
     # Three workspaces built from cold, twice each (build, then test). Debug info
     # is what filled the runner's disk (the linker died with a bus error) and
@@ -1250,6 +1312,8 @@ jobs:
   # no corpus installed and hears the library say so.
   builds:
     name: the three builds
+    needs: changes
+    if: needs.changes.outputs.ksav == 'true' || needs.changes.outputs.girsa == 'true' || needs.changes.outputs.crates == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
