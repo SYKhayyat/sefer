@@ -248,21 +248,25 @@ pub struct Cited {
 pub fn cited_in(markup: &str) -> Vec<Cited> {
     let mut out = Vec::new();
     for key in keys_in(markup) {
-        let at = key.at;
-        let rest = &markup[at + KEY.len()..];
-        let Some(open) = rest.find('"') else { break };
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('"') else { break };
-        let found = &after[..close];
-        if !found.starts_with("girsa:") {
-            continue;
-        }
         // From the opening of the call's argument list, not from after the
         // ref: named arguments may be written in any order, and reading only
         // what followed the ref lost `תווים:`/`מילים:` when they came first.
         let args = call_args(&markup[key.args_from..]);
+        // The ref goes through the same string reader as every other argument.
+        // The writer escapes it for a Typst string ([`in_a_string`]), so the
+        // two quotes that delimit it here are not the only ones it can contain:
+        // a ref carrying a `"` ended the value at the escape and one carrying a
+        // `\` came back with the writer's backslash still on it. Both read as a
+        // ref — a *different* work — so nothing complained: the document cited
+        // a place Girsa had never sent it to.
+        let Some(found) = arg_string(args, KEY) else {
+            continue;
+        };
+        if !found.starts_with("girsa:") {
+            continue;
+        }
         out.push(Cited {
-            reference: found.to_string(),
+            reference: found,
             range: range_in(args),
             was: words_in(args),
             quoted: quoted_in(args),
@@ -333,9 +337,10 @@ const KEY: &str = "מקור:";
 /// One scanner, for the same reason [`cited_in`] gives: two answers to *which
 /// of these is a citation* would disagree the first time either grew an
 /// argument, and this one is asked by both walks.
-/// One `מקור:` key and where its call's argument list starts.
+/// One `מקור:` key and where its call's argument list starts. The whole
+/// argument list is what both readers of a citation work from — the key's own
+/// offset is not needed, and was not read.
 struct Key {
-    at: usize,
     args_from: usize,
 }
 
@@ -418,7 +423,7 @@ fn keys_in(markup: &str) -> Vec<Key> {
                 _ => {
                     if markup[at..].starts_with(KEY) {
                         let args_from = stack.last().map_or(at, |frame| frame.1);
-                        out.push(Key { at, args_from });
+                        out.push(Key { args_from });
                         at += KEY.len();
                         continue;
                     }
@@ -493,23 +498,22 @@ pub fn retargeted(markup: &str, mut moved: impl FnMut(&str) -> Option<String>) -
     // into the whole document, so there is only the one of them now.
     let mut written = 0usize;
     for key in keys_in(markup) {
-        let after_key = key.at + KEY.len();
-        let tail = &markup[after_key..];
-        let Some(open) = tail.find('"') else { break };
-        let after_open = &tail[open + 1..];
-        let Some(close) = after_open.find('"') else {
-            break;
+        // The value's own offsets, with its Typst string escapes read back —
+        // see [`cited_in`]: a ref read between the first two quote characters
+        // is not the ref the writer wrote when one of them is an escape.
+        let Some((start, end, value)) = value_of(&markup[key.args_from..], KEY) else {
+            continue;
         };
-        let value = &after_open[..close];
-        let start = after_key + open + 1;
-        let end = start + close;
+        let (start, end) = (key.args_from + start, key.args_from + end);
         if start < written {
             continue;
         }
         if value.starts_with("girsa:") {
-            if let Some(now) = moved(value) {
+            if let Some(now) = moved(&value) {
                 out.push_str(&markup[written..start]);
-                out.push_str(&now);
+                // Escaped, because it is going into a Typst string and the
+                // replacement is a ref this function did not choose.
+                out.push_str(&in_a_string(&now));
                 written = end;
             }
         }
@@ -555,6 +559,19 @@ fn quoted_in(args: &str) -> Vec<String> {
 /// read back. Scanned outside string literals, so the words of one argument
 /// cannot be mistaken for the next argument's key.
 fn arg_string(args: &str, key: &str) -> Option<String> {
+    value_of(args, key).map(|(_, _, value)| value)
+}
+
+/// Where the value of `key:` sits inside a call's arguments — the byte offsets
+/// of its contents, quotes off — and what it says once its Typst string escapes
+/// are read back.
+///
+/// Both halves, because the two readers of a citation need different ones:
+/// [`cited_in`] wants the words, and [`retargeted`] has to splice the old ones
+/// out of the document by offset. One scanner, so the two cannot disagree about
+/// where a value begins — the disagreement that let a ref with an escape in it
+/// be read as a shorter one.
+fn value_of(args: &str, key: &str) -> Option<(usize, usize, String)> {
     let mut at = 0usize;
     let mut in_string = false;
     while at < args.len() {
@@ -582,22 +599,25 @@ fn arg_string(args: &str, key: &str) -> Option<String> {
             continue;
         }
         if args[at..].starts_with(key) {
-            let rest = args[at + key.len()..].trim_start();
-            if let Some(after) = rest.strip_prefix('"') {
+            let after_key = at + key.len();
+            let trimmed = args[after_key..].trim_start();
+            let indent = args[after_key..].len() - trimmed.len();
+            if let Some(after) = trimmed.strip_prefix('"') {
+                let start = after_key + indent + 1;
                 let mut out = String::new();
-                let mut chars = after.chars();
-                while let Some(c) = chars.next() {
+                let mut chars = after.char_indices();
+                while let Some((i, c)) = chars.next() {
                     match c {
                         '\\' => match chars.next() {
-                            Some('n') => out.push('\n'),
-                            Some('r') => out.push('\r'),
-                            Some('t') => out.push('\t'),
-                            Some('\\') => out.push('\\'),
-                            Some('"') => out.push('"'),
-                            Some(other) => out.push(other),
+                            Some((_, 'n')) => out.push('\n'),
+                            Some((_, 'r')) => out.push('\r'),
+                            Some((_, 't')) => out.push('\t'),
+                            Some((_, '\\')) => out.push('\\'),
+                            Some((_, '"')) => out.push('"'),
+                            Some((_, other)) => out.push(other),
                             None => out.push('\\'),
                         },
-                        '"' => return Some(out),
+                        '"' => return Some((start, start + i, out)),
                         _ => out.push(c),
                     }
                 }
@@ -1230,6 +1250,61 @@ mod retargeting {
         assert_eq!(cited.len(), 2);
         assert_eq!(cited[0].reference, "girsa:shulchan-arukh/orach-chayim/1:4");
         assert_eq!(cited[1].reference, "girsa:bavli/berakhot/2a:1");
+    }
+
+    /// A ref the writer had to escape is read back as itself, and not as the
+    /// escaped spelling of itself.
+    ///
+    /// `in_a_string` is the writer: a ref goes into a Typst string, so a `\`
+    /// is doubled and a `"` is backslashed. The reader between the first two
+    /// quote characters does not undo that, so a work whose slug carries either
+    /// character was stored as a *different* work — and nothing complained,
+    /// because the mangled string is a well-formed ref too. The document then
+    /// asked Girsa for a place that is not the one the reader was reading, and
+    /// the mareh mekomos printed it.
+    ///
+    /// `Ref::from_str` accepts both characters (`is_well_formed` is true for
+    /// them), so this is a shape the packet can really carry — a reader's own
+    /// sefer named with a gershayim in it is enough.
+    #[test]
+    fn a_ref_with_an_escape_in_it_is_read_back_as_the_ref_that_was_written() {
+        for reference in [r#"girsa:foo\bar/1:1"#, r#"girsa:foo"bar/1:1"#] {
+            let parsed: girsa_source::Ref = reference.parse().expect("a ref");
+            assert!(parsed.is_well_formed(), "{reference}");
+            let mut sent = SourcePacket::new(&parsed, "ד", "words");
+            sent.reference = parsed.to_string();
+            let markup = to_ksav(&sent, CitationPlacement::Mekor);
+
+            let cited = cited_in(&markup);
+            assert_eq!(cited.len(), 1, "{markup}");
+            assert_eq!(cited[0].reference, reference, "{markup}");
+            assert_eq!(
+                cited[0].reference.parse::<girsa_source::Ref>().ok(),
+                Some(parsed),
+                "the document must cite the work Girsa sent, not another one"
+            );
+
+            // And the rewriter splices the same span the reader read, so a
+            // move lands in the whole of the old ref and nowhere else.
+            let after = retargeted(&markup, |_| Some("girsa:bavli/berakhot/2a:2".into()));
+            assert_eq!(cited_in(&after)[0].reference, "girsa:bavli/berakhot/2a:2");
+            assert!(
+                !after.contains("foo"),
+                "the old ref was left behind: {after}"
+            );
+        }
+    }
+
+    /// The ref a move writes back into the document is escaped like the ref it
+    /// replaces. A replacement chosen by the redirect table is still a ref this
+    /// function did not type, and one holding a `"` closed the string early.
+    #[test]
+    fn a_moved_ref_is_written_escaped_and_reads_back_whole() {
+        let markup = mekor("מקור", Some("girsa:bavli/berakhot/2a:1"), None);
+        let after = retargeted(&markup, |_| Some(r#"girsa:foo"bar/1:1"#.to_string()));
+        let cited = cited_in(&after);
+        assert_eq!(cited.len(), 1, "{after}");
+        assert_eq!(cited[0].reference, r#"girsa:foo"bar/1:1"#);
     }
 
     #[test]
