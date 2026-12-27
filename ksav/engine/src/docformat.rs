@@ -848,7 +848,7 @@ pub struct Warning {
 /// How deep a command may nest before the walker switches to its iterative
 /// text collector. Deep enough for any real sefer, shallow enough that the
 /// process stack cannot be exhausted.
-const MAX_WALK_DEPTH: usize = 256;
+const MAX_WALK_DEPTH: usize = 128;
 
 struct Walk<'a> {
     text: &'a str,
