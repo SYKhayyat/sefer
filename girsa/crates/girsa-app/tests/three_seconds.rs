@@ -55,6 +55,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use girsa_app::session::Pointing;
@@ -175,8 +176,19 @@ const MEASURABLE: Duration = Duration::from_millis(100);
 /// sefer.
 const A_LIFETIME: usize = 16_000;
 
+/// A fresh directory for one test in this run.
+///
+/// The name carries the process and a per-process counter, so two suites on
+/// one machine never share a directory (issue #116) and two tests in this one
+/// process never share one either. The name is still readable in a temp
+/// directory listing, and it says which test it belongs to.
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-three-seconds-{name}"));
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let run = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "girsa-three-seconds-{name}-{}-{run}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
@@ -312,6 +324,15 @@ fn correct_it(corpus: &Path, personal: &Path, at: &SegmentId) -> (Duration, Stri
     .text()
     .to_string();
     (began.elapsed(), corrected)
+}
+
+#[test]
+fn two_runs_never_share_a_scratch_directory() {
+    // A fixed name under the temp directory made two suites on one machine
+    // collide, and on Windows the second one stalled (issue #116).
+    let one = scratch("collision-check");
+    let two = scratch("collision-check");
+    assert_ne!(one, two, "two runs shared a scratch directory");
 }
 
 #[test]
