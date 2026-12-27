@@ -337,7 +337,7 @@ export class TocView {
       this.entries = [];
       this.drawDaf();
     }
-    this.note.textContent = say("tocReading");
+    this.sayNote(say("tocReading"));
     this.fill.textContent = "";
     this.renderedAt = null;
     this.shown = [];
@@ -348,9 +348,22 @@ export class TocView {
         this.entries = entries;
         this.drawDaf();
       },
-      (e) => sayTrouble(this.note, e, "contents"),
+      (e) => this.troubleNote(e),
     );
     if (drew) await this.drawList();
+  }
+
+  /** Put a note in the header, with direction set only for the bare counts. */
+  private sayNote(text: string, ltr = false): void {
+    this.note.removeAttribute("dir");
+    if (ltr) this.note.setAttribute("dir", "ltr");
+    this.note.textContent = text;
+  }
+
+  /** A failure in the header, never inheriting the count's left-to-right. */
+  private troubleNote(e: unknown): void {
+    this.note.removeAttribute("dir");
+    sayTrouble(this.note, e, "contents");
   }
 
   /**
@@ -445,7 +458,7 @@ export class TocView {
     await this.draws.attempt(
       () => api.seferContents(slug, typed),
       (shown) => this.applyShown(shown),
-      (e) => sayTrouble(this.note, e, "contents"),
+      (e) => this.troubleNote(e),
     );
   }
 
@@ -454,10 +467,17 @@ export class TocView {
     this.listVersion += 1;
     this.shownIndex.clear();
     for (let i = 0; i < shown.length; i += 1) this.shownIndex.set(shown[i]!.at, i);
-    this.note.textContent =
-      this.entries.length === 0
-        ? say("tocNone")
-        : `${shown.length.toLocaleString("he-IL")} / ${this.entries.length.toLocaleString("he-IL")}`;
+    // `12 / 500` in a right-to-left paragraph is laid out `500 / 12`. The
+    // count is an LTR number pair; the sentences and failures around it are
+    // Hebrew and stay in the document's direction.
+    if (this.entries.length === 0) {
+      this.sayNote(say("tocNone"));
+    } else {
+      this.sayNote(
+        `${shown.length.toLocaleString("he-IL")} / ${this.entries.length.toLocaleString("he-IL")}`,
+        true,
+      );
+    }
     // A filter changes which rows exist, so the list starts at the top of the
     // answers — and the scrollbar, whose length was lying for the old list,
     // lies for the new one instead.

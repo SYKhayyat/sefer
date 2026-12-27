@@ -230,6 +230,17 @@ export function run() {
     "the scroll listener goes through that same marked render",
     /this\.list\.addEventListener\("scroll", \(\) => this\.render\(\)\)/.test(source),
   );
+
+  // --- the shown / total count is a left-to-right pair ----------------------
+  //
+  // In a right-to-left paragraph `12 / 500` is laid out `500 / 12`: the reader
+  // was told the opposite pair. The count is isolated with dir="ltr" and the
+  // sentences and errors that share the note are not, or a Hebrew sentence
+  // would be laid out left to right.
+  const sortedAt = source.indexOf("private applyShown(");
+  const sortedBody = sortedAt >= 0 ? source.slice(sortedAt, source.indexOf("private render(", sortedAt)) : "";
+  ok("the shown count is set through sayNote with ltr", /this\.sayNote\([\s\S]*?true,\s*\)/.test(sortedBody));
+  ok("the note helper sets and clears dir per text", /this\.note\.removeAttribute\("dir"\);\s*if \(ltr\) this\.note\.setAttribute\("dir", "ltr"\);/.test(source));
   ok("a changed sefer clears the previous entries and its daf grid", clears);
   check(
     "and it clears them before the contents are asked for",
