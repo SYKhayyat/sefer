@@ -631,13 +631,22 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
             .find(|(marker, _)| *marker == normalized)
             .map(|(_, amud)| *amud)
         {
-            let last = levels.pop()?;
-            let daf = last.as_number()?;
-            if daf < 2 {
-                return None;
+            // `ע"א` is both the written-out amud and the numeral 71, and
+            // `ע"ב` is both amud beis and 72. It is an amud only when there
+            // is a daf before it to attach to: `ברכות ב ע"א` is daf 2a, while
+            // `סימן ע"א` (and a bare `ברכות ע"א`) is siman 71. With no
+            // level before it there is nothing to pop, and this used to fail
+            // the whole citation; with an ordinary number before it, the
+            // number was turned into a daf nobody asked for.
+            if let Some(daf) = levels
+                .last()
+                .and_then(Level::as_number)
+                .filter(|daf| *daf >= 2)
+            {
+                levels.pop();
+                levels.push(Level::canonical(format!("{daf}{amud}")));
+                continue;
             }
-            levels.push(Level::canonical(format!("{daf}{amud}")));
-            continue;
         }
 
         // A daf keeps its amud, and `ב.` must be seen before the full stop is
@@ -1446,6 +1455,33 @@ mod tests {
             resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
             "girsa:mishneh-torah/tefilah/4:1"
         );
+    }
+
+    #[test]
+    fn a_numeral_spelled_like_an_amud_word_is_still_a_number() {
+        // 71 is ע"א and 72 is ע"ב — the same letters as the written-out amud.
+        // With no daf before it the token is the number, not a side of a daf.
+        assert_eq!(
+            resolved("שו\"ע או\"ח ע\"א"),
+            "girsa:shulchan-arukh/orach-chayim/71"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח ע\"ב"),
+            "girsa:shulchan-arukh/orach-chayim/72"
+        );
+        // And a longer siman whose spelling ends in those letters is a siman,
+        // not daf 100a: 171 is קע"א.
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן קע\"א סעיף א'"),
+            "girsa:shulchan-arukh/orach-chayim/171:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן רע\"ב"),
+            "girsa:shulchan-arukh/orach-chayim/272"
+        );
+        // While the amud after a daf is still the amud.
+        assert_eq!(resolved("ברכות ב ע\"א"), "girsa:bavli/berakhot/2a");
+        assert_eq!(resolved("ברכות ב ע\"ב"), "girsa:bavli/berakhot/2b");
     }
 
     #[test]
