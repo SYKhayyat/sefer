@@ -87,12 +87,10 @@ impl Scans {
                 // when the damaged file can be kept. The same rule every other
                 // file in the personal layer follows.
                 Err(e) => {
-                    let aside = path.with_extension("json.unreadable");
-                    let where_it_went = if std::fs::rename(&path, &aside).is_ok() {
-                        format!("it is at {}", aside.display())
-                    } else {
-                        "it could not be moved aside either".to_string()
-                    };
+                    // A second damaged file gets its own suffix: renaming onto
+                    // an existing name fails on Windows and replaces the
+                    // earlier damaged copy on Unix.
+                    let where_it_went = girsa_personal::beside::keep_aside(&path);
                     trouble.push(format!(
                         "{} will not read: {e} — {where_it_went}",
                         path.display()
@@ -389,6 +387,24 @@ mod tests {
         assert!(!scans.forget("user/x").expect("writes"));
         let (again, _) = Scans::open(&dir);
         assert!(again.is_empty());
+    }
+
+    #[test]
+    fn a_second_damaged_scans_file_keeps_both_damaged_copies() {
+        let dir = scratch("unreadable-twice");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        std::fs::write(Scans::path_in(&dir), "{ one").expect("writes");
+        let _ = Scans::open(&dir);
+        std::fs::write(Scans::path_in(&dir), "{ two").expect("writes");
+        let _ = Scans::open(&dir);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("scans.json.unreadable")).expect("reads"),
+            "{ one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("scans.json.unreadable.2")).expect("reads"),
+            "{ two"
+        );
     }
 
     #[test]

@@ -1085,7 +1085,18 @@ fn find(index_dir: &Path, args: &Argv) -> std::process::ExitCode {
         }
     }
     if let Some(page) = args.value("--page") {
-        paging = pages(paging, page);
+        match page_from(paging.size, page) {
+            Ok(from) => {
+                paging = Paging {
+                    from,
+                    size: paging.size,
+                }
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                return std::process::ExitCode::from(2);
+            }
+        }
     }
 
     // Before anything is searched for, and **before the index is even opened**:
@@ -1126,11 +1137,24 @@ fn find(index_dir: &Path, args: &Argv) -> std::process::ExitCode {
     // The scope chip, set the way a facet click sets it — through the same
     // functions, so the command line cannot narrow by a rule the window does
     // not have.
+    //
+    // A narrowing that names nothing is refused, not dropped. `Scope::add`
+    // ignores a step whose seforim set is empty — right for a facet row nobody
+    // could click, wrong for `--shelf nosuch`, which vanished and left the
+    // search running over the whole shelf with nothing said.
     for (dimension, key) in narrow {
+        if let Err(why) = names_something(bar.catalogue(), dimension, &key) {
+            eprintln!("{why}");
+            return std::process::ExitCode::from(2);
+        }
         chips.scope =
             girsa_search::facets::narrow(&chips.scope, bar.catalogue(), dimension, &row(&key));
     }
     for (dimension, key) in exclude {
+        if let Err(why) = names_something(bar.catalogue(), dimension, &key) {
+            eprintln!("{why}");
+            return std::process::ExitCode::from(2);
+        }
         chips.scope =
             girsa_search::facets::exclude(&chips.scope, bar.catalogue(), dimension, &row(&key));
     }
@@ -1380,6 +1404,26 @@ fn ladder(offers: &Offers) {
     }
 }
 
+/// Whether a narrowing named on the command line names anything at all.
+///
+/// A slug, shelf, era, author, tag or link type the catalogue does not carry is
+/// refused by name: narrowing by it used to add no step, so the search ran over
+/// the whole shelf and answered with the whole shelf's hits.
+fn names_something(catalogue: &Catalogue, dimension: Dimension, key: &str) -> Result<(), String> {
+    let found = match dimension {
+        Dimension::Link => girsa_link::touching::type_named(key).is_some(),
+        _ => !catalogue.seforim_under(dimension, key).is_empty(),
+    };
+    if found {
+        return Ok(());
+    }
+    Err(format!(
+        "{} `{key}` names no sefer on this shelf — a narrowing that names nothing is refused, \
+         not searched over the whole shelf",
+        dimension.label()
+    ))
+}
+
 /// A facet row named on the command line rather than clicked.
 fn row(key: &str) -> girsa_search::facets::Row {
     girsa_search::facets::Row {
@@ -1390,12 +1434,16 @@ fn row(key: &str) -> girsa_search::facets::Row {
     }
 }
 
-fn pages(paging: Paging, n: &str) -> Paging {
-    let page: usize = n.parse().unwrap_or(1);
-    Paging {
-        from: paging.size * page.saturating_sub(1),
-        size: paging.size,
-    }
+/// Where page `n` starts, given the page size.
+///
+/// A page number that will not read is refused, not quietly read as page 1 —
+/// the same rule `--size` follows. It used to `unwrap_or(1)`, so `--page 2a`
+/// answered with the first page and exited 0.
+fn page_from(size: usize, n: &str) -> Result<usize, String> {
+    let page: usize = n
+        .parse()
+        .map_err(|_| format!("--page wants a number, and got `{n}`"))?;
+    Ok(size.saturating_mul(page.saturating_sub(1)))
 }
 
 fn sounding_named(name: &str) -> Option<Sounding> {
@@ -1622,6 +1670,55 @@ mod tests {
         assert_eq!(root, "corpus");
         assert_eq!(query, ["מאימתי", "קורין"]);
         assert!(args.switch("--phrase"));
+    }
+
+    #[test]
+    fn a_narrowing_that_names_nothing_is_refused_and_not_dropped() {
+        let work = girsa_corpus::work::Work {
+            slug: "test/one".to_string(),
+            he_title: "אחד".to_string(),
+            en_title: "One".to_string(),
+            categories: vec!["Halakhah".into()],
+            order: Vec::new(),
+            source: girsa_corpus::work::Source::Sefaria,
+            origin: std::path::PathBuf::from("/corpus/x.json"),
+            schema: None,
+            author: None,
+            era: None,
+            comp_date: None,
+            version: None,
+            he_sections: Vec::new(),
+            commentary_on: Vec::new(),
+            representations: Vec::new(),
+        };
+        let catalogue = Catalogue::of(std::slice::from_ref(&work));
+        assert!(names_something(&catalogue, Dimension::Sefer, "test/one").is_ok());
+        assert!(names_something(&catalogue, Dimension::Link, "quotes").is_ok());
+        assert!(
+            names_something(&catalogue, Dimension::Shelf, "nosuchshelf").is_err(),
+            "a shelf nobody is on is refused"
+        );
+        assert!(
+            names_something(&catalogue, Dimension::Author, "nobody").is_err(),
+            "an author nobody wrote under is refused"
+        );
+        assert!(
+            names_something(&catalogue, Dimension::Link, "nosuchtype").is_err(),
+            "a link type that does not exist is refused"
+        );
+    }
+
+    #[test]
+    fn a_page_number_that_is_not_a_number_is_refused_and_not_page_one() {
+        assert_eq!(page_from(20, "1"), Ok(0));
+        assert_eq!(page_from(20, "3"), Ok(40));
+        assert_eq!(page_from(20, "0"), Ok(0));
+        assert!(page_from(20, "2a").is_err());
+        assert_eq!(
+            page_from(usize::MAX, "4"),
+            Ok(usize::MAX),
+            "a page past the end of a usize saturates rather than overflowing"
+        );
     }
 
     #[test]

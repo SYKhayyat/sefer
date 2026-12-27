@@ -362,12 +362,37 @@ fn load_lexicon(root: &Path) -> Result<Lexicon, std::io::Error> {
 }
 
 fn load_works(root: &Path) -> Result<Vec<Work>, std::io::Error> {
-    let body = std::fs::read_to_string(root.join("works/index.jsonl"))?;
-    Ok(body
+    let path = root.join("works/index.jsonl");
+    let body = std::fs::read_to_string(&path)?;
+    let (works, unreadable) = parse_works(&body);
+    // Counted, not dropped. A row that will not parse is a work whose every
+    // link row is about to be dropped with it, and an import that silently
+    // lost one sefer's graph reads exactly like a sefer with no links.
+    if unreadable > 0 {
+        eprintln!(
+            "{}: {} corrupt row(s) in the work index — links to and from those seforim will be dropped",
+            path.display(),
+            unreadable
+        );
+    }
+    Ok(works)
+}
+
+/// The works the index holds, and how many rows would not read.
+fn parse_works(body: &str) -> (Vec<Work>, usize) {
+    let mut unreadable = 0usize;
+    let works: Vec<Work> = body
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .filter_map(|l| serde_json::from_str::<Work>(l).ok())
-        .collect())
+        .filter_map(|l| match serde_json::from_str::<Work>(l) {
+            Ok(work) => Some(work),
+            Err(_) => {
+                unreadable += 1;
+                None
+            }
+        })
+        .collect();
+    (works, unreadable)
 }
 
 fn import_sefaria(
@@ -494,4 +519,20 @@ fn import_otzaria(
         otzaria_works.len()
     );
     tally
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    #[test]
+    fn a_corrupt_work_row_is_counted_and_not_silently_dropped() {
+        let body = "not json\n";
+        let (works, unreadable) = super::parse_works(body);
+        assert!(works.is_empty());
+        assert_eq!(unreadable, 1, "a row that will not parse is named as one");
+        let (none, zero) = super::parse_works("\n  \n");
+        assert!(none.is_empty());
+        assert_eq!(zero, 0, "blank lines are not corrupt rows");
+    }
 }

@@ -42,18 +42,33 @@ impl OcrQueue {
     #[must_use]
     pub fn load(personal: &Path) -> (Self, Option<String>) {
         let path = path_in(personal);
-        let Ok(body) = std::fs::read(&path) else {
-            return (Self::default(), None);
+        let body = match std::fs::read(&path) {
+            Ok(body) => body,
+            // No file yet is a first run, and saying so would be noise.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return (Self::default(), None);
+            }
+            // A file that exists and will not be read is the same class as one
+            // that will not parse: saying nothing would let the next save
+            // overwrite it with the default queue.
+            Err(e) => {
+                let where_it_went = girsa_personal::beside::keep_aside(&path);
+                return (
+                    Self::default(),
+                    Some(refuse(
+                        Code::Unreadable,
+                        format!(
+                            "the OCR queue would not read ({e}) — {where_it_went}, \
+                             and the scans are read in shelf order"
+                        ),
+                    )),
+                );
+            }
         };
         match serde_json::from_slice::<Self>(&body) {
             Ok(queue) => (queue, None),
             Err(e) => {
-                let aside = path.with_extension("json.unreadable");
-                let where_it_went = if std::fs::rename(&path, &aside).is_ok() {
-                    format!("it is at {}", aside.display())
-                } else {
-                    "it could not be moved aside either".to_string()
-                };
+                let where_it_went = girsa_personal::beside::keep_aside(&path);
                 (
                     Self::default(),
                     Some(refuse(
@@ -165,5 +180,35 @@ mod tests {
         assert_eq!(read, OcrQueue::default());
         assert!(trouble.is_some());
         assert!(dir.join("ocr-queue.json.unreadable").exists());
+    }
+
+    #[test]
+    fn a_second_damaged_queue_keeps_both_damaged_files() {
+        let dir = scratch("broken-twice");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(path_in(&dir), b"{ one").unwrap();
+        let _ = OcrQueue::load(&dir);
+        std::fs::write(path_in(&dir), b"{ two").unwrap();
+        let _ = OcrQueue::load(&dir);
+        assert_eq!(
+            std::fs::read(dir.join("ocr-queue.json.unreadable")).unwrap(),
+            b"{ one"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("ocr-queue.json.unreadable.2")).unwrap(),
+            b"{ two"
+        );
+    }
+
+    #[test]
+    fn a_queue_path_that_will_not_read_is_reported_not_taken_as_empty() {
+        let dir = scratch("unreadable-path");
+        std::fs::create_dir_all(path_in(&dir)).unwrap();
+        let (read, trouble) = OcrQueue::load(&dir);
+        assert_eq!(read, OcrQueue::default());
+        assert!(
+            trouble.is_some(),
+            "a path that exists and cannot be read is not a first run"
+        );
     }
 }

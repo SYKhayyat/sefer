@@ -125,12 +125,7 @@ impl Words {
                 // engine cannot produce again, so the damaged file is kept
                 // where they can still open it by hand.
                 Err(e) => {
-                    let aside = fixes_path.with_extension("json.unreadable");
-                    let where_it_went = if std::fs::rename(&fixes_path, &aside).is_ok() {
-                        format!("it is at {}", aside.display())
-                    } else {
-                        "it could not be moved aside either".to_string()
-                    };
+                    let where_it_went = girsa_personal::beside::keep_aside(&fixes_path);
                     trouble.push(format!(
                         "{} will not read: {e} — {where_it_went}",
                         fixes_path.display()
@@ -689,6 +684,25 @@ mod tests {
             "the refused correction was held in memory"
         );
         assert!(words.fixes(7).is_empty());
+    }
+
+    #[test]
+    fn a_second_damaged_fixes_file_keeps_both_damaged_copies() {
+        let dir = scratch("fixes-twice");
+        let fixes = Words::dir_in(&dir, "user/x").join("fixes.json");
+        std::fs::create_dir_all(fixes.parent().expect("a directory")).expect("makes the dir");
+        std::fs::write(&fixes, "{ one").expect("writes");
+        let _ = Words::open(&dir, "user/x");
+        std::fs::write(&fixes, "{ two").expect("writes");
+        let _ = Words::open(&dir, "user/x");
+        assert_eq!(
+            std::fs::read_to_string(fixes.with_extension("json.unreadable")).expect("reads"),
+            "{ one"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixes.with_extension("json.unreadable.2")).expect("reads"),
+            "{ two"
+        );
     }
 
     #[test]

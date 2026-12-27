@@ -21,6 +21,9 @@ girsa-cite.workspace = true
 # and a second copy of that rule would drift and put the two halves of a sefer
 # in different places.
 girsa-corpus.workspace = true
+# One beside-and-rename write and one rule for moving a damaged file aside,
+# shared with the rest of the personal layer.
+girsa-personal.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
