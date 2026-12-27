@@ -1715,3 +1715,61 @@ try {
         "a missing file was taken for the archive's:\n{missing}"
     );
 }
+
+/// A zip entry that describes a path outside the tree is refused by the check
+/// that runs before any extractor is handed the archive.
+///
+/// `verifyZip` used to check only each entry's CRC32 and length. A crafted
+/// archive whose central directory named `../escaped.txt` passed that check
+/// and was then given to an extractor, which could write the file outside the
+/// tree it was unpacking into (`verifyUnpacked` refused the result afterwards,
+/// once the write had already happened).
+#[test]
+fn a_zip_entry_that_leaves_the_tree_is_refused_before_any_extractor_gets_it() {
+    let place = Place::new("traversal");
+    let archive = place.dir.join("a-traversing-archive.zip");
+    fs::write(
+        &archive,
+        zip(&[
+            entry("first.txt", "as it was"),
+            Entry {
+                name: "../escaped.txt".to_string(),
+                body: "written outside the tree",
+                sound: true,
+            },
+        ]),
+    )
+    .unwrap();
+
+    let script = r#"
+import { pathToFileURL } from "node:url";
+const { verifyZip } = await import(pathToFileURL(process.env.GIRSA_SHELF_TOOL).href);
+try {
+  await verifyZip(process.env.GIRSA_ARCHIVE);
+  process.stdout.write("ACCEPTED\n");
+} catch (error) {
+  process.stdout.write(`REFUSED: ${error.message}\n`);
+}
+"#;
+    let out = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .env("GIRSA_SHELF_TOOL", repo().join("tools/build-a-shelf.mjs"))
+        .env("GIRSA_ARCHIVE", &archive)
+        .output()
+        .expect("node runs the check");
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        said.contains("REFUSED:") && said.contains("../escaped.txt"),
+        "an archive naming a path outside the tree was handed to the extractor:\n{said}"
+    );
+    assert!(
+        !place.dir.join("escaped.txt").exists(),
+        "the entry was written outside the tree:\n{said}"
+    );
+}
