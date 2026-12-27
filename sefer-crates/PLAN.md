@@ -1,6 +1,6 @@
 # PLAN — sefer-crates (work top to bottom, one issue per worker session)
 
-Worker loop: top unchecked item only, fix + resolving test, commit, check off, stop. Routing: see AI_ISSUE_ROUTING.md.
+Worker loop: top unchecked item only, fix + resolving test, commit, check off, stop.
 
 ## Items
 
