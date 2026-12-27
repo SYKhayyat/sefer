@@ -135,8 +135,21 @@ pub fn read(text: &str) -> Result<Vec<Declared>, Refused> {
 #[must_use]
 pub fn open(root: &Path) -> (Vec<Declared>, Option<String>) {
     let path: PathBuf = root.join(FILE);
-    let Ok(body) = std::fs::read_to_string(&path) else {
-        return (Vec::new(), None);
+    let body = match std::fs::read_to_string(&path) {
+        Ok(body) => body,
+        // No file yet is a shelf with no declared twins; a file that is there
+        // and will not be read is reported, not silently read as nothing.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), None),
+        Err(e) => {
+            return (
+                Vec::new(),
+                Some(format!(
+                    "{}: {}",
+                    path.display(),
+                    Refused::Unreadable(e.to_string())
+                )),
+            );
+        }
     };
     match read(&body) {
         Ok(rows) => (rows, None),
@@ -274,6 +287,21 @@ mod tests {
         );
         let bad_form = r#"{"version": "v", "source": "s", "rows": [{"work": "a", "twin": "b", "form": "typeset"}]}"#;
         assert!(read(bad_form).is_err());
+    }
+
+    #[test]
+    fn a_representations_file_that_will_not_read_is_reported_not_taken_as_empty() {
+        let dir =
+            std::env::temp_dir().join(format!("girsa-representations-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(FILE)).expect("a directory where the file goes");
+        let (rows, trouble) = open(&dir);
+        assert!(rows.is_empty());
+        assert!(
+            trouble.is_some(),
+            "an unreadable file is not a shelf with no twins"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
