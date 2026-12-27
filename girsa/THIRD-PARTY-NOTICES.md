@@ -36,3 +36,26 @@ Nothing in Girsa is derived from it; it is used as a library, unmodified.
 - Tauri is MIT OR Apache-2.0.
 - The rendering engine is the **operating system's** — WebView2 on Windows,
   WebKit on macOS, WebKitGTK on Linux — and is not redistributed here.
+
+## Fonts
+
+**No font files ship with Girsa.** The installer carries no `.woff`, `.ttf` or
+`.otf` file, the stylesheet has no `@font-face` rule, and nothing is fetched
+from a font service. The window names families the reader's machine already
+has and lets the system's font stack do the rest; the families offered in
+Settings are a convenience, not a bundle (`docs/otzar-habina-review.md` J5).
+
+Two consequences follow, and both are deliberate:
+
+- The shipped reading stacks end in the generic `serif` or `sans-serif` family,
+  so a machine with none of the named families still has readable text.
+- The mefarshim use their own Rashi fallback chain (`--rashi`), which asks for
+  the open-licensed Noto Rashi Hebrew before the ordinary Hebrew families. If
+  the reader has chosen a family in Settings, that choice is first in the
+  chain and the fallback only fills what it cannot set.
+
+Because nothing is redistributed, no font licence notice is owed by this
+installer; the licences of any installed family remain between the reader and
+that font's author. The open-licensed families the lists name — Noto Rashi
+Hebrew and David Libre (SIL Open Font License) — are the ones the project would
+pick if it ever did bundle a face, and none is bundled today.

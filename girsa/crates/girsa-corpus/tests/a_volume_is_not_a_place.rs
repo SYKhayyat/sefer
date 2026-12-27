@@ -43,6 +43,7 @@ fn work(slug: &str) -> Work {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     }
 }
 

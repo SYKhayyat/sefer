@@ -84,6 +84,7 @@ fn work() -> Work {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     }
 }
 

@@ -20,6 +20,13 @@ semver = "1"
 # The store is one button somebody presses; the same rustls client the release
 # check uses. Nothing here runs on start.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Checking a downloaded release before anything is written.
+sha2 = "0.10"
+# Reading the host out of a release URL for the https check.
+url = "2"
+# The plugin command runner: a WebAssembly interpreter used as a capability
+# sandbox. No `wat` feature: plugins ship compiled modules, not text.
+wasmi = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

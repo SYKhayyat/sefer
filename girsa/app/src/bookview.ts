@@ -125,6 +125,8 @@ export class BookView {
   private readonly saves = new SaveQueue();
   private slug: string | null = null;
   private changedBook: () => void = () => {};
+  /** Opens another form of the same sefer (A3). */
+  private openOther: (slug: string) => void = () => {};
 
   get isOpen(): boolean {
     return this.element.classList.contains("is-open");
@@ -152,6 +154,11 @@ export class BookView {
   /** Told when the per-sefer font changed, so the open pane can use it. */
   onChanged(fn: () => void): void {
     this.changedBook = fn;
+  }
+
+  /** Asked to open another form of this sefer (A3). */
+  onOpen(fn: (slug: string) => void): void {
+    this.openOther = fn;
   }
 
   async toggle(slug: string): Promise<void> {
@@ -226,6 +233,34 @@ export class BookView {
       row(say("bookMarks"), String(book.marks)),
     ]);
     body.append(counts);
+
+    if ((book.representations ?? []).length > 0) {
+      const forms = section("book-section", say("bookForms"));
+      for (const form of book.representations) {
+        const open = button(
+          `${form.form === "scan" ? say("otherFormScan") : say("otherFormText")} · ${form.title}`,
+          say("otherFormOpen"),
+          () => this.openOther(form.slug),
+        );
+        open.className = "book-form";
+        forms.append(open);
+      }
+      body.append(forms);
+    }
+
+    if (book.status) {
+      const status = section("book-section", say("bookStatus"));
+      const said: string[] = [
+        book.status.indexed ? say("statusIndexed") : say("statusNotIndexed"),
+      ];
+      if (book.status.ocr_partial) said.push(say("statusOcrPartial"));
+      if (book.status.corrected) said.push(say("statusCorrected"));
+      const line = document.createElement("p");
+      line.className = "book-status-line";
+      line.textContent = said.join(" · ");
+      status.append(line);
+      body.append(status);
+    }
 
     const proof = section("book-section", say("bookProof"));
     if (book.work.scan) {

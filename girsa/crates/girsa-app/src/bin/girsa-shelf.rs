@@ -23,7 +23,7 @@ use std::path::Path;
 
 use girsa_app::taxonomy::Branch;
 use girsa_app::Shelf;
-use girsa_corpus::{beside, listing};
+use girsa_corpus::{beside, coverage, listing};
 use girsa_plain::argv::{self, Argv, Roots};
 
 /// What this reads. There was none of this: the nearest thing was the error for
@@ -36,6 +36,10 @@ usage: girsa-shelf [corpus] [personal] [command]
   list [file]              every sefer as one line of CSV, with the shelf it
                            stands on. Into a file, it is marked as UTF-8 so
                            that Excel reads the Hebrew
+  coverage <file> [--upstream file] [--out report.md] [--list absent.csv]
+                           diff a catalogue from elsewhere against this shelf:
+                           what is present, what is absent, and which absent
+                           works have an upstream source and licence recorded
   add <file>               put a sefer of your own on it
   move <slug> <shelf>      stand a sefer somewhere else
   reset                    forget your arrangement
@@ -47,7 +51,7 @@ fn main() -> std::process::ExitCode {
     if Argv::wants_help(&words) {
         return argv::asked(USAGE);
     }
-    let args = match Argv::of(words, &[], &[]) {
+    let args = match Argv::of(words, &[], &["--upstream", "--out", "--list"]) {
         Ok(args) => args,
         Err(e) => {
             eprintln!("{e}");
@@ -79,6 +83,8 @@ fn main() -> std::process::ExitCode {
         // The list and no tree after it: under the last row, a tree would be
         // read as more rows.
         "list" => return list(&shelf, after.first().map(String::as_str)),
+        // A report and no tree after it, for the same reason.
+        "coverage" => return cover(&shelf, after, &args),
         "add" => add(&mut shelf, after.first().map(String::as_str)),
         "move" => put(
             &mut shelf,
@@ -175,6 +181,85 @@ fn list(shelf: &Shelf, file: Option<&str>) -> std::process::ExitCode {
         format!("{count} seforim")
     };
     println!("{seforim} listed in {file}");
+    std::process::ExitCode::SUCCESS
+}
+
+/// A coverage report against a catalogue the reader already has (A2).
+///
+/// The report is Markdown on the pipe by default, or the file `--out` names.
+/// `--list` writes the absent works as CSV, with columns the upstream file
+/// itself reads back, and `--upstream` resolves an absent title to a source
+/// and its licence. Answering the question *what is this shelf missing* is the
+/// whole job; nothing here adds a work.
+fn cover(shelf: &Shelf, after: &[String], args: &Argv) -> std::process::ExitCode {
+    let Some(file) = after.first() else {
+        eprintln!("coverage what? give it the catalogue to compare against");
+        return argv::refuse(USAGE);
+    };
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let elsewhere = match coverage::read(&text) {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("{file}: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    let mut upstream = std::collections::BTreeMap::new();
+    if let Some(path) = args.value("--upstream") {
+        let body = match std::fs::read_to_string(path) {
+            Ok(body) => body,
+            Err(e) => {
+                eprintln!("{path}: {e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        };
+        upstream = match coverage::read_upstream(&body) {
+            Ok(read) => read,
+            Err(e) => {
+                eprintln!("{path}: {e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        };
+    }
+    let report = coverage::compare(&elsewhere, shelf.works(), &upstream);
+    let markdown = coverage::markdown(&report);
+    match args.value("--out") {
+        Some(path) => {
+            if let Err(e) = beside::write(Path::new(path), markdown) {
+                eprintln!("{path}: {e}");
+                return std::process::ExitCode::FAILURE;
+            }
+        }
+        None => print!("{markdown}"),
+    }
+    if let Some(path) = args.value("--list") {
+        if let Err(e) = beside::write(Path::new(path), coverage::ingestion_list(&report)) {
+            eprintln!("{path}: {e}");
+            return std::process::ExitCode::FAILURE;
+        }
+    }
+    if args.value("--out").is_some() {
+        println!(
+            "{} present, {} absent of {} — {}",
+            report.present,
+            report.absent,
+            report.elsewhere,
+            if report.resolved == 0 {
+                "no upstream source and licence recorded for the absent".to_string()
+            } else {
+                format!(
+                    "{} absent with an upstream source and licence",
+                    report.resolved
+                )
+            }
+        );
+    }
     std::process::ExitCode::SUCCESS
 }
 

@@ -1299,6 +1299,11 @@ const WORDS = {
   linksReading: ["קורא…", "reading…"] as Both,
   linksAll: ["הכל", "All"] as Both,
   linksOpen: ["פתח את המקום", "open the place"] as Both,
+  linksOutside: ["לא על המדף", "not on this shelf"] as Both,
+  linksOutsideWhy: [
+    "הספר שהקישור מצביע אליו אינו על המדף הזה, ולכן אי אפשר לפתוח אותו",
+    "the sefer this link points to is not on this shelf, so it cannot be opened",
+  ] as Both,
   linksCurated: ["טענה על הטקסטים", "a claim about the texts"] as Both,
   linksUncurated: [
     "הקורפוס לא אמר איזה קשר — לא מוצג כעובדה",
@@ -1648,6 +1653,15 @@ const WORDS = {
 
   /** The scan pane, which counts pages in two different orders. */
   scanNotInThis: ["{asked} אינו בסריקה הזאת", "{asked} is not in this scan"] as Both,
+  scanNotInThisNearest: [
+    "{asked} אינו בסריקה הזאת. הדף הממופה הקרוב ביותר: {place} (עמוד {page})",
+    "{asked} is not in this scan. The nearest mapped page is {place} (page {page})",
+  ] as Both,
+  scanGoNearest: ["לך לדף הקרוב", "Go to the nearest page"] as Both,
+  scanGoNearestWhy: [
+    "קפוץ לדף הממופה הקרוב ביותר: {place}",
+    "jump to the nearest mapped page: {place}",
+  ] as Both,
   scanPageOfFile: [
     "עמוד {page} מתוך {pages} בקובץ",
     "page {page} of {pages} in the file",
@@ -1679,6 +1693,56 @@ const WORDS = {
     "{slug} — the vectors were made with a different model and are not read",
   ] as Both,
 
+  /** Adding a sefer yourself (G10). */
+  addSefer: ["הוסף ספר…", "Add a sefer…"] as Both,
+  addSeferWhy: [
+    "בחר קובץ להוסיף למדף, כמו בגרירה",
+    "choose a file to add to the shelf, as a drop would",
+  ] as Both,
+  addSeferTitle: ["שם הספר (אפשר להשאיר ריק)", "Name for the sefer (leave blank to use the file name)"] as Both,
+  addSeferTitleHint: [
+    "ריק = השם שהקובץ נותן",
+    "blank uses the name the file gives itself",
+  ] as Both,
+  /** The OCR queue (G9): progress, rate and the two controls. */
+  ocrTitle: ["תור הסריקה", "OCR queue"] as Both,
+  ocrWhy: [
+    "מה נקרא מכל סריקה, כמה דפים בדקה, ומי קורא עכשיו",
+    "how far every scan has been read, the pages a minute, and what is being read now",
+  ] as Both,
+  ocrProgress: ["{read} מתוך {pages} דפים", "{read} of {pages} pages"] as Both,
+  ocrEmpty: ["אין סריקות על המדף", "no scans on the shelf"] as Both,
+  ocrAllDone: ["כל הסריקות נקראו", "every scan has been read"] as Both,
+  ocrReading: ["קורא: {title}, עמוד {page}", "reading: {title}, page {page}"] as Both,
+  ocrPaused: ["העבודה עצורה", "the job is paused"] as Both,
+  ocrRate: ["{rate} דפים בדקה", "{rate} pages a minute"] as Both,
+  ocrEngine: ["מנוע: {engine}", "engine: {engine}"] as Both,
+  ocrNoEngine: [
+    "אין מנוע OCR מותקן — עמוד שהוא תמונה לא ייקרא",
+    "no OCR engine is installed — a page that is a picture cannot be read",
+  ] as Both,
+  ocrPause: ["עצור", "Pause"] as Both,
+  ocrResume: ["המשך", "Resume"] as Both,
+  ocrReadScans: ["קרא את הסריקות", "Read the scans"] as Both,
+  ocrReadScansWhy: [
+    "קרא את הדפים שטרם נקראו, אחד אחד",
+    "read the pages that have not been read yet, one page at a time",
+  ] as Both,
+  ocrReadNow: ["קרא עכשיו", "Read now"] as Both,
+  ocrReadNowWhy: [
+    "העבר את הסריקה הזאת לראש התור והתחל לקרוא",
+    "put this scan at the front of the queue and start reading it",
+  ] as Both,
+  ocrFront: ["העבר לראש", "Put at the front"] as Both,
+  ocrFrontWhy: [
+    "הסריקה הזאת תיקרא לפני האחרות",
+    "this scan will be read before the others",
+  ] as Both,
+  ocrPageNext: ["הבא: עמוד {page}", "next: page {page}"] as Both,
+  ocrRowDone: ["נקרא", "read"] as Both,
+  ocrStoppedOn: ["העבודה נעצרה: {why}", "the job stopped: {why}"] as Both,
+  ocrView: ["פתח את הפאנל", "open the panel"] as Both,
+  ocrViewWhy: ["מה הסריקות קוראות, והעצירה", "what the scans are reading, and pause it"] as Both,
   /** The scanning-error queue, and the corrections overlay. */
   suspectsInQueue: ["בתור: {count}", "In the queue: {count}"] as Both,
   yoursNoteAbout: [
@@ -1762,6 +1826,30 @@ const WORDS = {
   ] as Both,
   dictionaryTold: ["{count} פירושים, גרסה {version}", "{count} senses, {version}"] as Both,
   dictionarySource: ["מקור: {source}", "source: {source}"] as Both,
+  lifeEvent: ["מה התאריך הזה?", "What is this date?"] as Both,
+  lifeEventNone: ["רק המרה", "Just convert"] as Both,
+  lifeEventYahrzeit: ["יום פטירה — יום השנה", "Date of passing — yahrzeit"] as Both,
+  lifeEventBar: ["תאריך לידה — בר מצוה", "Birth date — bar mitzvah"] as Both,
+  lifeEventBat: ["תאריך לידה — בת מצוה", "Birth date — bat mitzvah"] as Both,
+  lifeEventAveilut: ["יום פטירה — אבלות", "Date of passing — aveilut"] as Both,
+  lifeYahrzeitNext: ["יום השנה הבא", "Next yahrzeit"] as Both,
+  lifeBarMitzvah: ["בר מצוה", "Bar mitzvah"] as Both,
+  lifeBatMitzvah: ["בת מצוה", "Bat mitzvah"] as Both,
+  lifeShivaEnds: ["סוף השבעה", "Shiva ends"] as Both,
+  lifeShloshim: ["שלשים", "Shloshim"] as Both,
+  lifeNoteAdar: ["נקבע לאדר ב׳ בשנת עיבור", "kept in Adar II in a leap year"] as Both,
+  lifeNoteShortMonth: [
+    "החודש קצר השנה; נקבע ביום האחרון שלו",
+    "that month is shorter this year; kept on its last day",
+  ] as Both,
+  lifeAveilutWhy: [
+    "מחושב מיום הפטירה; יום טוב או קבורה מאוחרת מזיזים את התאריכים",
+    "counted from the day of passing; a Yom Tov or a later burial moves them",
+  ] as Both,
+  lifeEventWhy: [
+    "חשב יום השנה, בר או בת מצוה, או ימי אבלות",
+    "work out a yahrzeit, a bar or bat mitzvah, or the days of aveilut",
+  ] as Both,
   possibleDuplicate: ["אולי כפול של", "possible duplicate of"] as Both,
   bookLook: ["מראה לספר", "Look for this sefer"] as Both,
   bookLookPaper: ["נייר", "Paper"] as Both,
@@ -1808,6 +1896,13 @@ const WORDS = {
   homeStepRashi: ["פתחו ספר ולצדו מפרשים", "Open a sefer and its mefarshim beside it"] as Both,
   homeStepKsav: ["שלחו קטע לכתיבת לימוד", "Send a passage to your writing"] as Both,
   homeNotHere: ["הספר הזה לא על המדף", "that sefer is not on this shelf"] as Both,
+  homeParasha: ["פרשת השבוע", "This week's parasha"] as Both,
+  homeParashaNone: ["אין פרשה לשבוע הקרוב", "no parasha for the coming Shabbat"] as Both,
+  homeParashaWhy: [
+    "פתח את הפרשה בפסוק הראשון שלה",
+    "open the parasha at its first verse",
+  ] as Both,
+  homeParashaCard: ["פרשת {names} · {date}", "Parashat {names} · {date}"] as Both,
   emptyHint: [
     "Ctrl+O — פתח ספר · Ctrl+B — עיין במדף · Ctrl+F — חפש בספר · Ctrl+Shift+F — חפש בכל המדף · Ctrl+K — תקן",
     "Ctrl+O — open a sefer · Ctrl+B — browse · Ctrl+F — find in the sefer · Ctrl+Shift+F — search the shelf · Ctrl+K — correct",
@@ -2137,6 +2232,27 @@ const WORDS = {
   bookCreditProvenance: ["מקור ההעתק", "Provenance"] as Both,
   bookCreditLicense: ["רישיון", "Licence"] as Both,
   bookCreditOther: ["אחר", "Other"] as Both,
+  bookForms: ["צורות נוספות", "Other forms"] as Both,
+  bookStatus: ["מצב הספר", "Book status"] as Both,
+  statusIndexed: ["באינדקס", "Indexed"] as Both,
+  statusNotIndexed: ["לא באינדקס", "Not indexed"] as Both,
+  statusOcrPartial: ["OCR חלקי", "OCR partial"] as Both,
+  statusCorrected: ["תוקן", "Corrected"] as Both,
+  otherFormText: ["טקסט", "Text"] as Both,
+  otherFormScan: ["סריקה", "Scan"] as Both,
+  otherFormOpen: ["פתח את הצורה האחרת", "Open the other form"] as Both,
+  seriesTitle: ["סדרות", "Series"] as Both,
+  seriesWhy: [
+    "סדרות שהקטלוג מציע לאסוף למדף",
+    "Series the catalogue suggests collecting onto a shelf",
+  ] as Both,
+  seriesCollect: ["אסוף למדף", "Collect into a shelf"] as Both,
+  seriesCollectWhy: [
+    "יוצר מדף בשם הסדרה ומעביר אליו את הכרכים",
+    "Makes a shelf named for the series and moves its volumes onto it",
+  ] as Both,
+  seriesCollected: ["נאסף למדף {name}", "Collected into {name}"] as Both,
+  seriesVolumes: ["{count} כרכים", "{count} volumes"] as Both,
   bookReaderNote: ["ההערה שלך", "Your note"] as Both,
   bookNote: ["הערה על הספר", "Note about this sefer"] as Both,
   bookNoteHint: [
@@ -2544,6 +2660,23 @@ const WORDS = {
   apparatusTranslator: ["מתרגם: {who}", "translator: {who}"] as Both,
   apparatusWitnessKindManuscript: ["כתב יד", "manuscript"] as Both,
   apparatusWitnessKindPrinting: ["דפוס", "printing"] as Both,
+  pluginsRun: ["הרץ", "Run"] as Both,
+  pluginsRunning: ["התוסף רץ…", "Running the plugin…"] as Both,
+  pluginsRunOk: ["הפקודה הסתיימה", "The command finished"] as Both,
+  pluginsRunFailed: ["הפקודה נכשלה ({status}): {output}", "The command failed ({status}): {output}"] as Both,
+  pluginsNoModule: [
+    "לפקודה הזו אין מודול Wasm להרצה",
+    "This command has no Wasm module to run",
+  ] as Both,
+  pluginsStoreInstall: ["התקן", "Install"] as Both,
+  pluginsStoreInstallWhy: [
+    "מוריד, בודק את הטביעה והחבילה, ואז מתקין",
+    "download, check the checksum and package, then install",
+  ] as Both,
+  pluginsNoChecksum: [
+    "למהדורה הזו אין טביעת SHA-256 בקטלוג",
+    "This release has no SHA-256 checksum in the catalogue",
+  ] as Both,
 } as const;
 
 /** Every string the window can say. */

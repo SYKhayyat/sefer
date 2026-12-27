@@ -43,6 +43,8 @@ interface Group {
   work: string;
   title: string;
   class: string;
+  /** The sefer is not on this shelf (E6): listed, badged, never opened. */
+  outside: boolean;
   links: LinkRow[];
 }
 
@@ -142,7 +144,7 @@ export function openAllOf(cls: ClassGroup, cap = OPEN_ALL_CAP): { places: [strin
   const seen = new Set<string>();
   const all: [string, string][] = [];
   for (const group of cls.groups) {
-    if (seen.has(group.work) || group.links.length === 0) continue;
+    if (seen.has(group.work) || group.links.length === 0 || group.outside) continue;
     seen.add(group.work);
     all.push([group.work, group.links[0].at]);
   }
@@ -217,6 +219,7 @@ export function grouped(links: LinkRow[]): Group[] {
       work: link.work,
       title: link.title,
       class: link.class || "other",
+      outside: link.outside === true,
       links: [link],
     });
   }
@@ -1084,6 +1087,7 @@ export class LinksView {
     const where = document.createElement("button");
     where.type = "button";
     where.className = "link-where";
+    if (link.outside) where.classList.add("is-outside");
     // **The sefer, then the place.** The row used to lead with a bare arrow
     // glyph — `←` for outgoing, `→` for incoming — which is a direction nobody
     // can read without a legend, in a panel the reader described as *"hard on
@@ -1101,6 +1105,11 @@ export class LinksView {
     // the reader would take that for the quoted line.
     if (link.gone) {
       where.disabled = true;
+    } else if (link.outside) {
+      where.title = say("linksOutsideWhy");
+      where.addEventListener("click", () => {
+        this.note.textContent = say("linksOutsideWhy");
+      });
     } else {
       where.title = say("linksOpen");
       where.addEventListener("click", () => void this.goTo?.(link.work, link.at));
@@ -1117,6 +1126,15 @@ export class LinksView {
     const head = document.createElement("div");
     head.className = "link-head";
     head.append(kind, where);
+    // The sefer is outside the shelf (E6, E4): the row stays, with its badge,
+    // and the reader is told why the click opens nothing — never filtered out.
+    if (link.outside) {
+      const badge = document.createElement("span");
+      badge.className = "link-outside";
+      badge.textContent = say("linksOutside");
+      badge.title = say("linksOutsideWhy");
+      head.append(badge);
+    }
     row.append(head);
 
     // **The words, on the row.** This used to be drawn only when the other sefer

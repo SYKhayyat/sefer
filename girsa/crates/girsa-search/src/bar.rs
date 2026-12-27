@@ -749,6 +749,12 @@ impl Bar {
             }
         }
         let total = hits.len();
+        // The facets are counted over **everything the scan found**, before
+        // the page is cut — the same rule as a search, where `Tallies` runs
+        // over the whole result set and not over the page on screen. Counting
+        // the page here made a sefer's row say *1* while the header over it
+        // said *2 found*, and the row moved every time the reader paged.
+        let facets = self.facets_of(&hits, total, None)?;
         // A scan is still a result list: the page is the slice asked for, and
         // the total is the count over the whole scan. Ignoring the page made
         // every page return all of it.
@@ -757,8 +763,14 @@ impl Bar {
             .skip(paging.from)
             .take(paging.size)
             .collect();
-        let mut results = self.assembled(instrument.describe(), page, total, marker, None)?;
-        results.instrument = Some(instrument.clone());
+        let results = Results {
+            facets,
+            instrument: Some(instrument.clone()),
+            header: instrument.describe(),
+            hits: page,
+            total,
+            marker,
+        };
         Ok(Answer::Segments {
             results: Box::new(results),
             offers: Offers::default(),

@@ -13,6 +13,7 @@ import {
   whenAskedToOpen,
   whenAskedToSearch,
   pickFolder,
+  pickFiles,
   whenFilesDropped,
   whenFilesRead,
   type AppState,
@@ -23,6 +24,7 @@ import {
   type Mefarshim,
   type PaneId,
   type Presence,
+  type ProofBook,
   type SaidPlace,
   type SuspectRow,
   type Tab,
@@ -58,12 +60,14 @@ import { SettingsView, applyLook } from "./settingsview.ts";
 import { PluginsView } from "./pluginsview.ts";
 import { applyRuler } from "./ruler.ts";
 import { SuspectsView } from "./suspects.ts";
+import { OcrView } from "./ocrview.ts";
 import { WritingView } from "./writing.ts";
 import { YoursView } from "./yoursview.ts";
 import { GIRSA, type Named, sefer, speak } from "./names.ts";
 import { followOptions, followValue } from "./follow.ts";
 import {
   fill,
+  interfaceLanguage,
   ksavAs,
   reopenAfterReload,
   say,
@@ -88,9 +92,10 @@ import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
 import { closeOthersOrder, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
-import { HOME_LOOP, homeLearning, homeRecent } from "./home.ts";
+import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
 import { reportText } from "./report.ts";
+import { proofRow } from "./proof.ts";
 
 const root = document.querySelector<HTMLElement>("#app");
 const backs = new Backs();
@@ -100,6 +105,7 @@ const find = new SearchView();
 const writing = new WritingView();
 const fixbox = new FixBox();
 const suspects = new SuspectsView();
+const ocrview = new OcrView();
 const linksview = new LinksView();
 const compareview = new CompareView();
 const chainview = new ChainView();
@@ -168,11 +174,17 @@ const pickers = new Map<PaneId, Latest>();
  * open sefer over IPC**, an 18,000-segment Mishnah Berurah included, to change
  * which of two strings a tab prints.
  */
-const named = new Map<string, Named>();
+const named = new Map<string, Named & { proof?: ProofBook | null }>();
 
 function titleOf(slug: string): string {
   const held = named.get(slug);
   return held ? sefer(held) : slug;
+}
+
+/** The proof badge a tab shows for its leading sefer (I1): the same card the
+ * shelf and the search row read, so the three cannot disagree. */
+function proofOf(slug: string): ProofBook | null {
+  return named.get(slug)?.proof ?? null;
 }
 
 /**
@@ -307,6 +319,10 @@ async function main(): Promise<void> {
   shelf.onProof((card) => {
     if (card.scan) tap(openFound(card.slug, null));
     else void suspects.toggle();
+  });
+  bookview.onOpen((slug) => {
+    bookview.close();
+    void openSeferAt(slug);
   });
   linksview.onHere(whereIAm);
   linksview.onPinTo(whatIsHighlighted);
@@ -589,7 +605,32 @@ function openLexiconPanel(): void {
   word.focus();
 }
 
-/** H3: convert one date between the civil and Hebrew calendars. */
+/** What a lifecycle line is called, and what a moved date says about itself. */
+function lifeLineSaid(key: string): string {
+  switch (key) {
+    case "yahrzeitNext":
+      return say("lifeYahrzeitNext");
+    case "barMitzvah":
+      return say("lifeBarMitzvah");
+    case "batMitzvah":
+      return say("lifeBatMitzvah");
+    case "shivaEnds":
+      return say("lifeShivaEnds");
+    case "shloshim":
+      return say("lifeShloshim");
+    default:
+      return key;
+  }
+}
+
+function lifeNoteSaid(note: string | null): string {
+  if (note === "adar") return ` (${say("lifeNoteAdar")})`;
+  if (note === "shortMonth") return ` (${say("lifeNoteShortMonth")})`;
+  return "";
+}
+
+/** H3: convert one date between the civil and Hebrew calendars, and work out a
+ * lifecycle date — a yahrzeit, a bar/bat mitzvah, or the days of aveilut. */
 function openDatePanel(): void {
   closeDatePanel();
   closePrintPanel();
@@ -607,6 +648,21 @@ function openDatePanel(): void {
     option.value = value;
     option.textContent = label;
     mode.append(option);
+  }
+  // H3: what the date is a date of. The same date converts either way; this
+  // picks the question asked of it.
+  const kind = choice(say("lifeEvent"), "date-kind");
+  for (const [value, label] of [
+    ["none", say("lifeEventNone")],
+    ["yahrzeit", say("lifeEventYahrzeit")],
+    ["bar", say("lifeEventBar")],
+    ["bat", say("lifeEventBat")],
+    ["aveilut", say("lifeEventAveilut")],
+  ] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    kind.append(option);
   }
   const now = new Date();
   const year = field(say("dateYear"), {
@@ -638,7 +694,27 @@ function openDatePanel(): void {
           return;
         }
         const answer = await api.convertDate(mode.value as "civil" | "hebrew", y, m, d);
-        out.textContent = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
+        const said = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
+        if (kind.value === "none") {
+          out.textContent = said;
+          return;
+        }
+        const life = await api.lifeEvent(
+          kind.value as "yahrzeit" | "bar" | "bat" | "aveilut",
+          mode.value as "civil" | "hebrew",
+          y,
+          m,
+          d,
+          { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() },
+        );
+        const lines = [said];
+        for (const line of life.lines) {
+          lines.push(
+            `${lifeLineSaid(line.key)}: ${line.answer.civil.year}/${line.answer.civil.month}/${line.answer.civil.day} · ${line.answer.hebrew_said}${lifeNoteSaid(line.note)}`,
+          );
+        }
+        if (kind.value === "aveilut") lines.push(say("lifeAveilutWhy"));
+        out.textContent = lines.join("\n");
       } catch (e) {
         out.textContent = trouble(e, "date").said;
       }
@@ -646,7 +722,7 @@ function openDatePanel(): void {
   };
   const row = document.createElement("div");
   row.className = "print-panel-row";
-  row.append(mode, year, month, day);
+  row.append(mode, kind, year, month, day);
   const actions = document.createElement("div");
   actions.className = "print-panel-actions";
   actions.append(
@@ -877,12 +953,12 @@ async function lookForKsav(): Promise<void> {
 }
 
 /** Files dropped on the window become seforim (spec.md §5). */
-async function whenDropped(paths: string[]): Promise<void> {
+async function whenDropped(paths: string[], title?: string): Promise<void> {
   if (paths.length === 0) return;
   if (!shelf.isOpen) await shelf.show(openSeferAt);
   shelf.say(`${say("readingFiles")} ${paths.length} ${say("files")}…`, false);
   try {
-    const dropped = await api.addMine(paths);
+    const dropped = await api.addMine(paths, title);
     await shelf.refresh();
 
     const added = dropped.added.map(sefer).join(", ");
@@ -906,6 +982,27 @@ async function whenDropped(paths: string[]): Promise<void> {
     // ever, a promise nothing ever kept.
     shelf.say(trouble(e).said, true);
   }
+}
+
+/**
+ * G10: add a sefer through the same import path a drop takes, with a title
+ * when the reader wants to name it themselves. The native dialog is the shell's;
+ * a browser has none and says so rather than opening nothing.
+ */
+async function addSeferDialog(): Promise<void> {
+  if (!isShell()) {
+    announce(say("browserScans"), true);
+    return;
+  }
+  const paths = await pickFiles(say("addSefer"));
+  if (paths.length === 0) return;
+  // One title names one file. A multi-file pick skips the box rather than
+  // putting five seforim under one name.
+  const title =
+    paths.length === 1
+      ? await ask(say("addSeferTitle"), { hint: say("addSeferTitleHint") })
+      : null;
+  await whenDropped(paths, title ?? undefined);
 }
 
 /**
@@ -1145,9 +1242,20 @@ async function draw(): Promise<void> {
     redrawTabs();
 
     if (text.work.scan) {
-      const scan = new ScanView(pane.id, pane.slug, whenMoved, whenFocused, (text) => {
-        void find.showPhrase(openFound, text);
-      });
+      const scan = new ScanView(
+        pane.id,
+        pane.slug,
+        whenMoved,
+        whenFocused,
+        (text) => {
+          void find.showPhrase(openFound, text);
+        },
+        (book) => {
+          const held = named.get(pane.slug);
+          if (held) held.proof = book;
+          redrawTabs();
+        },
+      );
       scans.set(pane.id, scan);
       addScanControls(scan, pane.id);
       slot.replaceChildren(scan.element);
@@ -1995,6 +2103,16 @@ function tabBar(): HTMLElement {
       const go = document.createElement("button");
       go.className = "tab";
       go.textContent = named;
+      const led = open.panes.find((p) => open.panes.some((other) => other.follows === p.id));
+      const focused = open.panes.find((p) => p.id === open.focused) ?? open.panes[0];
+      const proof = proofRow(proofOf((led ?? focused)?.slug ?? ""));
+      if (proof) {
+        const badge = document.createElement("span");
+        badge.className = "tab-proof";
+        badge.textContent = proof.mark;
+        badge.title = proof.title;
+        go.append(badge);
+      }
       go.title = open.panes.map((p) => titleOf(p.slug)).join(" · ");
       go.addEventListener("click", () => {
         tap((async () => {
@@ -2331,6 +2449,9 @@ function toolBar(): HTMLElement {
   const setup = button(say("settings"), say("settingsWhy"), () => void settingsview.toggle());
   const pluginsButton = button(say("plugins"), say("pluginsWhy"), () => void pluginsview.toggle());
   const dates = button(say("dateConvert"), say("dateConvertWhy"), () => openDatePanel());
+  const ocr = button(say("ocrTitle"), say("ocrViewWhy"), () => void ocrview.toggle());
+  const addSefer = button(say("addSefer"), say("addSeferWhy"), () => void addSeferDialog());
+  addSefer.classList.add("tools-advanced");
   dates.classList.add("tools-advanced");
   const lexicon = button(say("dictionary"), say("dictionaryWhy"), () => openLexiconPanel());
   lexicon.classList.add("tools-advanced", "tools-dictionary");
@@ -2359,7 +2480,23 @@ function toolBar(): HTMLElement {
     back.dataset.back = returnTo.slug;
     bar.append(back);
   }
-  bar.append(daf, theme, ruler, nikud, showing, smaller, bigger, setup, pluginsButton, dates, lexicon, moreTools, where);
+  bar.append(
+    daf,
+    theme,
+    ruler,
+    nikud,
+    showing,
+    smaller,
+    bigger,
+    setup,
+    pluginsButton,
+    dates,
+    lexicon,
+    ocr,
+    addSefer,
+    moreTools,
+    where,
+  );
 
   // Presence (spec.md §10.6): the affordance is never offered when it would
   // fail. Live, it is a button; not live, it is a word saying which of the two
@@ -2918,7 +3055,13 @@ async function resize(by: number): Promise<void> {
 function nothingOpen(): HTMLElement {
   const empty = document.createElement("div");
   empty.className = "empty";
-  const title = document.createElement("p");
+  // K6: the first screen is the main landmark while it is on screen, and its
+  // name is the one heading a reader can jump to. It used to be a plain box
+  // with a paragraph, so a screen reader had no main region and no heading at
+  // all on the screen the reader meets first.
+  empty.setAttribute("role", "main");
+  empty.setAttribute("aria-label", say("theReading"));
+  const title = document.createElement("h1");
   title.className = "empty-title";
   // The application, as it spells its own name — `names.ts`, which is where
   // both applications' names live so a seventh site cannot spell one a third
@@ -2945,6 +3088,8 @@ function nothingOpen(): HTMLElement {
 
   const form = document.createElement("form");
   form.className = "home-search";
+  form.setAttribute("role", "search");
+  form.setAttribute("aria-label", say("homeSearch"));
   const box = field(say("homeSearch"), {
     className: "home-search-box",
     type: "search",
@@ -2972,12 +3117,17 @@ function nothingOpen(): HTMLElement {
   browse.classList.add("empty-button");
   actions.append(open, browse);
 
+  let partNumber = 0;
   const section = (title: string): [HTMLElement, HTMLElement] => {
     const part = document.createElement("section");
     part.className = "home-part";
     const head = document.createElement("h2");
     head.className = "home-part-title";
     head.textContent = title;
+    // K6: each part is named by its own heading, so a section is a region a
+    // screen reader can announce rather than an unnamed box.
+    head.id = `home-part-${(partNumber += 1)}`;
+    part.setAttribute("aria-labelledby", head.id);
     const body = document.createElement("div");
     body.className = "home-part-body";
     part.append(head, body);
@@ -3039,6 +3189,38 @@ function nothingOpen(): HTMLElement {
     }),
   );
 
+  // H4: the coming Shabbat's parasha, opened at its first verse. The card
+  // names the date it is for, and steps over a festival Shabbat rather than
+  // naming one that has no weekly sidra.
+  const [parashaPart, parashaBody] = section(say("homeParasha"));
+  parashaPart.classList.add("home-parasha");
+  tap(
+    todaysLuach().then((luach) => {
+      const card = parashaCard(luach?.weekly ?? null, interfaceLanguage());
+      if (!card) {
+        const none = document.createElement("p");
+        none.className = "home-none";
+        none.textContent = say("homeParashaNone");
+        parashaBody.append(none);
+        return;
+      }
+      const row = button(
+        fill("homeParashaCard", { names: card.names, date: card.date }),
+        say("homeParashaWhy"),
+        () => {
+          if (!card.first.here) {
+            announce(`${card.names} — ${say("homeNotHere")}`, true);
+            return;
+          }
+          void goToCitation(card.first.reference);
+        },
+      );
+      row.classList.add("home-card");
+      if (!card.first.here) row.classList.add("is-quiet");
+      parashaBody.append(row);
+    }),
+  );
+
   const [loopPart, loopBody] = section(say("homeLoop"));
   loopPart.classList.add("home-loop");
   const steps = document.createElement("ol");
@@ -3050,7 +3232,7 @@ function nothingOpen(): HTMLElement {
   }
   loopBody.append(steps);
 
-  home.append(lead, form, actions, recentPart, todayPart, loopPart);
+  home.append(lead, form, actions, recentPart, todayPart, parashaPart, loopPart);
   empty.append(home);
   return empty;
 }
@@ -3326,6 +3508,7 @@ const PANELS: readonly Held[] = Object.freeze([
     // daf.
     { panel: yoursview, keyboard: "typing", escape: "anywhere" },
     { panel: suspects, keyboard: "reading", escape: "anywhere" },
+    { panel: ocrview, keyboard: "reading", escape: "anywhere" },
     // A column beside the reading, and the reading is half of its answer: the
     // word is lit on the page while the list stands next to it, so the
     // shortcuts that turn the page stay the reader's.

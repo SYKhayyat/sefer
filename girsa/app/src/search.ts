@@ -61,6 +61,7 @@ import {
   rungSaid,
   unpricedSaid,
 } from "./chips.ts";
+import { proofRow } from "./proof.ts";
 import { fill, say, type Word } from "./say.ts";
 import { ScopePanel } from "./scopeview.ts";
 import { sayTrouble } from "./trouble.ts";
@@ -1118,6 +1119,36 @@ export class SearchView {
         badge.title = hit.guessed
           ? `${say("scanGuessedWhy")} (${hit.by})`
           : say("scanEmbeddedWhy");
+        row.append(badge);
+      }
+      // A3: another form of this sefer. A span rather than a button, because the
+      // row itself is a button and a button inside one is not allowed.
+      for (const form of hit.representations ?? []) {
+        const other = document.createElement("span");
+        other.className = "find-form";
+        other.setAttribute("role", "button");
+        other.tabIndex = 0;
+        other.textContent = form.form === "scan" ? say("otherFormScan") : say("otherFormText");
+        other.title = `${say("otherFormOpen")}: ${form.title}`;
+        const go = (event: Event): void => {
+          event.stopPropagation();
+          this.dock();
+          this.opened(form.slug, null, [], "tab");
+        };
+        other.addEventListener("click", go);
+        other.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") go(event);
+        });
+        row.append(other);
+      }
+      // I1/I8: the second badge, and independent of the first: how far the
+      // reader has proofed the scan, not what kind of reading this is.
+      const proof = proofRow(hit.proof);
+      if (proof) {
+        const badge = document.createElement("span");
+        badge.className = "find-badge is-proof";
+        badge.textContent = proof.mark;
+        badge.title = proof.title;
         row.append(badge);
       }
       row.append(text);

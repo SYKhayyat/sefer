@@ -41,6 +41,32 @@ export interface Card {
   proof: ProofBook | null;
   /** The sefer's status column (A8): indexed, OCR partial, corrected. */
   status: BookStatus | null;
+  /** Other forms of this sefer (A3): a twin work in another shape. */
+  representations: RepresentationRow[];
+}
+
+/** One other form of the same sefer (A3) — `form` is `text` or `scan`. */
+export interface RepresentationRow {
+  slug: string;
+  form: "text" | "scan";
+  title: string;
+}
+
+/** One volume in a suggested series (A7). */
+export interface SuggestedMember {
+  slug: string;
+  title: string;
+  /** The part of the title after the series prefix. */
+  volume: string;
+  /** Where the sefer stands now. */
+  shelf: string;
+}
+
+/** A series the catalogue's own punctuation suggests (A7). */
+export interface SuggestedSeries {
+  key: string;
+  title: string;
+  members: SuggestedMember[];
 }
 
 /**
@@ -227,6 +253,9 @@ export interface LinkRow {
   /** What kind of book speaks at the other end, from the work's taxonomy:
    * `mefarshim`, `targum`, `tanakh`, … `other` (D2, E3). */
   class: string;
+  /** The far work is not on this shelf (E6, E4): shown with a badge, never
+   * filtered out, and opening it would open nothing. */
+  outside: boolean;
   /** The sefer at the other end, in the window's language (W41). */
   title: string;
   /** The first words at the other end (W37). Absent unless that sefer is already
@@ -441,6 +470,28 @@ export interface SuspectRow {
    * a sefer that is not on this shelf. */
   title: string | null;
   address: string | null;
+}
+
+/** One queue candidate placed on a page of a scan (I2's data). */
+export interface PageSuspect {
+  id: string;
+  rare: string;
+  common: string;
+  rare_count: number;
+  common_count: number;
+  confusion: string | null;
+  how: "letter" | "added" | "dropped" | "swapped";
+  /** The page's segment id. */
+  at: string;
+  /** The word's index in the page's reading; `null` when the word is gone. */
+  word: number | null;
+  /** What the correction box would open with. */
+  suggestion: string | null;
+  /** `null` while it waits; `fixed` or `dismissed` once the reader said. */
+  decided: "fixed" | "dismissed" | null;
+  /** Whether the words around it agree with the proposal; `null` when the
+   * batch job did not look. */
+  context: boolean | null;
 }
 
 /** Where a candidate's word sits on the page, and what to put in the box. */
@@ -1010,6 +1061,20 @@ export interface DateAnswer {
   weekday: string;
 }
 
+/** One lifecycle date — `girsa_app::dates::LifeLine`. */
+export interface LifeLine {
+  key: string;
+  answer: DateAnswer;
+  note: string | null;
+}
+
+/** A lifecycle question and its answers — `girsa_app::dates::LifeAnswer`. */
+export interface LifeAnswer {
+  kind: string;
+  input: DateAnswer;
+  lines: LifeLine[];
+}
+
 /** What an update check found — `girsa_app::newer::Newer`. */
 export interface Newer {
   /** What is running. */
@@ -1038,7 +1103,13 @@ export interface InstalledPlugin {
     };
     contributes: {
       toolTab: { title: string; entry: string } | null;
-      commands: { name: string; title: string; description: string; handler: string | null }[];
+      commands: {
+        name: string;
+        title: string;
+        description: string;
+        handler: string | null;
+        module?: string | null;
+      }[];
     };
   };
   enabled: boolean;
@@ -1049,9 +1120,18 @@ export interface StoreRelease {
   version: string;
   minAppVersion: string;
   url: string;
+  sha256?: string | null;
   published: string | null;
   downloads: number;
   rating: { average: number; count: number };
+}
+
+/** What one run of a plugin command returned (`girsa_plugin::RunOutcome`). */
+export interface PluginRunOutcome {
+  /** The handler's return value; 0 is success. */
+  status: number;
+  /** What the command emitted or logged. */
+  output: string;
 }
 
 /** One plugin in the store catalogue. */
@@ -1238,6 +1318,31 @@ export interface Limud {
   here: boolean;
 }
 
+/** One part of the coming Shabbat's reading — `girsa_app::parasha::WeeklyPart`. */
+export interface WeeklyPart {
+  /** `בראשית`, or the first of a joined pair. */
+  said: string;
+  en: string;
+  /** The Chumash: `בראשית`, and the slug the corpus names it by. */
+  sefer: string;
+  sefer_en: string;
+  sefer_slug: string;
+  chapter: number;
+  verse: number;
+  /** `girsa:genesis/1:1`, filled in by the shell when the Chumash is here. */
+  reference: string;
+  here: boolean;
+}
+
+/** The coming Shabbat and what is read on it — `girsa_app::parasha::Weekly`. */
+export interface Weekly {
+  civil: { year: number; month: number; day: number };
+  /** The Shabbat's Hebrew date, said — `כ״ז אב תשפ״ו`. */
+  hebrew: string;
+  weekday: string;
+  parts: WeeklyPart[];
+}
+
 /**
  * What day it is, and what is being learned on it — `girsa_app::luach::Luach`.
  *
@@ -1254,6 +1359,8 @@ export interface Luach {
   weekday: string;
   today: Limud[];
   tomorrow: Limud[];
+  /** The coming Shabbat's parasha, when this shelf can name one (H4). */
+  weekly: Weekly | null;
 }
 
 /** One entry in a shelf's dictionary — `girsa_corpus::dictionary::Entry`. */
@@ -1536,6 +1643,14 @@ export interface PageSaid {
   id: string | null;
 }
 
+/** What the *go to daf* box asked for and what the scan can answer (H7).
+ * `page` is exact or null; `nearest` names the closest mapped page so a miss
+ * can say so without opening a page under the wrong header. */
+export interface PageLookup {
+  page: number | null;
+  nearest: PageSaid | null;
+}
+
 /**
  * How far a scan has been read (spec.md §6.3, W26).
  *
@@ -1559,6 +1674,24 @@ export interface Reading {
   engine: string | null;
   /** Corrections whose ink the current reading has no word under. */
   stranded: number;
+}
+
+/** One scan in the OCR queue (G9). */
+export interface OcrScanRow {
+  slug: string;
+  title: string;
+  pages: number;
+  read: number;
+  /** The next page to read, or null when the scan is finished. */
+  next: number | null;
+}
+
+/** The OCR panel's answer (G9): the reader's steering, the engine, and every
+ * scan with how far it has got. */
+export interface OcrQueueView {
+  paused: boolean;
+  engine: string | null;
+  rows: OcrScanRow[];
 }
 
 /** One generated credit line on a sefer's own page (A5). `of` is the label
@@ -1605,6 +1738,8 @@ export interface BookView {
   /** The sefer's status column (A8). */
   status: BookStatus | null;
   credits: CreditRow[];
+  /** Other forms of this sefer (A3). */
+  representations: RepresentationRow[];
 }
 
 /** One word on a page, and the rectangle of the page its ink is on — in
@@ -2225,6 +2360,27 @@ export const api = {
   /** Convert between the civil and Hebrew calendars (H3). */
   convertDate: (mode: "civil" | "hebrew", year: number, month: number, day: number) =>
     call<DateAnswer>(svc.convert_date({ mode, year, month, day })),
+  /** Yahrzeit, bar/bat mitzvah and the days of aveilut from one date (H3). */
+  lifeEvent: (
+    kind: "yahrzeit" | "bar" | "bat" | "aveilut",
+    mode: "civil" | "hebrew",
+    year: number,
+    month: number,
+    day: number,
+    today: { year: number; month: number; day: number },
+  ) =>
+    call<LifeAnswer>(
+      svc.life_event({
+        kind,
+        mode,
+        year,
+        month,
+        day,
+        todayYear: today.year,
+        todayMonth: today.month,
+        todayDay: today.day,
+      }),
+    ),
   /** The hour the daf turns over, 0–23. */
   setDayTurnsAt: (hour: number) => call<void>(svc.set_day_turns_at({ hour })),
   /** What this shelf's Aramaic–Hebrew or rashei-tevot dictionary says of one
@@ -2277,8 +2433,14 @@ export const api = {
   pluginSetEnabled: (id: string, enabled: boolean) =>
     call<InstalledPlugin[]>(svc.plugin_set_enabled({ id, enabled })),
   pluginRemove: (id: string) => call<InstalledPlugin[]>(svc.plugin_remove({ id })),
+  /** Run one contributed command in the sandboxed runner. */
+  pluginRun: (id: string, command: string, args?: string) =>
+    call<PluginRunOutcome>(svc.plugin_run({ id, command, args: args ?? null })),
   /** The store catalogue, fetched only when the store button is pressed. */
   pluginStore: () => call<PluginStore>(svc.plugin_store()),
+  /** Download, verify and install one release shown in the store. */
+  pluginStoreInstall: (id: string, version: string) =>
+    call<InstalledPlugin[]>(svc.plugin_store_install({ id, version })),
   /** The releases page, on the machine's own browser. No argument: one address,
    * compiled into Rust — see `girsa_app::newer::open_releases`. */
   openReleases: () => call<void>(svc.open_releases()),
@@ -2328,6 +2490,8 @@ export const api = {
   // The tree carries counts and no seforim: 7,189 cards is not a browse, it is
   // a dump. The works of one shelf are asked for when that shelf is opened.
   shelfTree: (typed?: string) => call<Branch[]>("shelf_tree", { typed: typed ?? null }),
+  /** Multi-volume series the catalogue's titles spell out (A7). */
+  shelfSeries: () => call<SuggestedSeries[]>("shelf_series"),
   shelfWorks: (key: string) => call<Card[]>("shelf_works", { key }),
   /** What these seforim are called, off the catalogue — no sefer is opened.
    * What the tab strip asks at boot so it stops printing internal slugs. */
@@ -2360,7 +2524,8 @@ export const api = {
   shelfPin: (parent: string, key: string) => call<void>("shelf_pin", { parent, key }),
   shelfMake: (parent: string, title: string) => call<string>("shelf_make", { parent, title }),
   shelfReset: () => call<void>("shelf_reset"),
-  addMine: (paths: string[]) => call<Dropped>("add_mine", { paths }),
+  addMine: (paths: string[], title?: string) =>
+    call<Dropped>("add_mine", { paths, title: title?.trim() || null }),
 
   // --- scans (W25) --------------------------------------------------------
   //
@@ -2372,16 +2537,25 @@ export const api = {
   scanMap: (slug: string, scheme: Scheme, anchors: Anchor[], of: string | null) =>
     call<ScanOpen>(svc.scan_map({ slug, scheme, anchors, of })),
   scanForget: (slug: string) => call<ScanOpen>(svc.scan_forget({ slug })),
-  /** The *go to daf* box. `null` where the scan does not carry it — never the
-   * nearest page it does. */
+  /** The *go to daf* box. `page` is null where the scan does not carry it —
+   * never the nearest page it does — and `nearest` names that page (H7). */
   scanPageOf: (slug: string, written: string) =>
-    call<number | null>(svc.scan_page_of({ slug, written })),
+    call<PageLookup>(svc.scan_page_of({ slug, written })),
   /** Ctrl+C on a page: the mareh makom, with no quote behind it. */
   scanCopy: (slug: string, page: number) => call<Copied>(svc.scan_copy({ slug, page })),
 
   // --- reading a scan (W26) -----------------------------------------------
   /** How far this scan has been read, and what with. */
   scanReading: (slug: string) => call<Reading>(svc.scan_reading({ slug })),
+  /** G9: every scan, how far it has been read, the reader's priority order,
+   * and whether the OCR job was paused. */
+  scanQueue: () => call<OcrQueueView>(svc.scan_queue()),
+  /** Put one scan at the front of the OCR queue. */
+  scanQueuePrioritise: (slug: string) =>
+    call<OcrQueueView>(svc.scan_queue_prioritise({ slug })),
+  /** Stop or resume the OCR job; the choice survives a restart. */
+  scanQueuePause: (paused: boolean) =>
+    call<OcrQueueView>(svc.scan_queue_pause({ paused })),
   /** Hand over the glyphs of one page; the words are worked out in Rust. */
   scanReadPage: (
     slug: string,
@@ -2842,6 +3016,8 @@ export interface Hit extends At {
   proof: ProofBook | null;
   /** The status of the sefer this row belongs to (A8). */
   status: BookStatus | null;
+  /** Other forms of the sefer this row is in (A3). */
+  representations: RepresentationRow[];
 }
 
 /** A rung of the relaxation ladder, priced before the click (spec.md §9.6). */
@@ -3035,6 +3211,17 @@ export async function pickFolder(title: string): Promise<string | null> {
   const { open } = await import("@tauri-apps/plugin-dialog");
   const picked = await open({ directory: true, multiple: false, title });
   return typeof picked === "string" ? picked : null;
+}
+
+/** *Choose a file to add to the shelf.* Empty outside the shell, where there is
+ * no dialog to open — the caller says so rather than looking like a cancel. */
+export async function pickFiles(title: string): Promise<string[]> {
+  if (!invoke) return [];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const picked = await open({ directory: false, multiple: true, title });
+  if (typeof picked === "string") return [picked];
+  if (Array.isArray(picked)) return picked.filter((path): path is string => typeof path === "string");
+  return [];
 }
 
 /**
@@ -3333,6 +3520,9 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       );
       return (shelves[String(args?.key)] ?? []) as T;
     }
+    case "shelf_series": {
+      return [] as T;
+    }
     // A sefer's own page in the browser is only as rich as the sample card
     // files can make it: identity and source are real, the personal-path
     // credit fields are absent, and the reader's own note is not kept here.
@@ -3351,6 +3541,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         comp_date: null,
         sections: [],
         edition: null,
+        representations: [],
         provenance: null,
         license: null,
         segments: 0,
@@ -3424,8 +3615,15 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       throw new Error(say("browserScans"));
     case "scan_at":
       return { page: Number(args?.page ?? 1), display: null, reference: null, id: null } as T;
+    // The OCR queue is the shell's: a browser has no shelf of added scans to
+    // read, and no words log to count progress from. An empty queue is true
+    // there, and the panel draws its own empty state rather than a promise.
+    case "scan_queue":
+    case "scan_queue_prioritise":
+    case "scan_queue_pause":
+      return { paused: false, engine: null, rows: [] } as T;
     case "scan_page_of":
-      return null as T;
+      return { page: null, nearest: null } as T;
     // Corrections are the shell's: they are written into your own layer, and
     // a browser has none. Saying so beats a fix that looks like it landed.
     case "fix":
@@ -3681,6 +3879,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "luach":
       throw new Error("the luach is the shell's");
     case "convert_date":
+    case "life_event":
       throw new Error("the date converter is the shell's");
     // The dictionaries are files at the corpus root and there is no corpus out
     // here. *No file* is the honest answer and is exactly what a shelf without
@@ -3769,6 +3968,10 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       return { between: false, steps: [] } as T;
     case "refresh_library":
       throw new Error("refreshing the library is the shell's");
+    case "plugin_store_install":
+      throw new Error("installing plugins is the shell's");
+    case "plugin_run":
+      throw new Error("running plugins is the shell's");
     // The scope is the shell's: it lives beside the index, and there is no
     // index out here. An empty one is the honest answer — the whole shelf —
     // rather than a panel that looks editable and forgets every click.

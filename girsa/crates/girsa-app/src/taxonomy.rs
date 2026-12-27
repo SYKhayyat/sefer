@@ -154,6 +154,80 @@ fn matching_branch(mut branch: Branch, needle: &str) -> Option<Branch> {
     Some(branch)
 }
 
+/// One volume in a suggested series (A7).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuggestedMember {
+    pub slug: String,
+    pub title: String,
+    /// The part of the title after the series prefix.
+    pub volume: String,
+    /// Where the sefer stands now, so the row can say where it would move from.
+    pub shelf: String,
+}
+
+/// A series the catalogue's own punctuation suggests (A7).
+///
+/// The shelf tree does not apply this. It is a suggestion for the reader: a
+/// series whose volumes are already together on one shelf is not offered,
+/// because they already are a shelf.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SuggestedSeries {
+    pub key: String,
+    pub title: String,
+    pub members: Vec<SuggestedMember>,
+}
+
+/// The series worth offering the reader, from the catalogue's own titles.
+///
+/// A group whose works all already stand on the same shelf is left out: the
+/// suggestion has already been taken, or the shipped taxonomy made it. Nothing
+/// is renamed, merged or split here — the window offers a button that calls the
+/// ordinary `shelf_make` and `shelf_put_work` verbs.
+#[must_use]
+pub fn suggested_series(
+    works: &[Work],
+    arrangement: &Arrangement,
+    shipped: &Shipped,
+) -> Vec<SuggestedSeries> {
+    girsa_corpus::series::suggest(works)
+        .into_iter()
+        .filter_map(|series| {
+            let members: Vec<SuggestedMember> = series
+                .members
+                .into_iter()
+                .filter_map(|member| {
+                    let work = works.iter().find(|work| work.slug == member.slug)?;
+                    Some(SuggestedMember {
+                        shelf: shelf_key_of(work, arrangement, shipped),
+                        slug: member.slug,
+                        title: member.title,
+                        volume: member.volume,
+                    })
+                })
+                .collect();
+            if members.len() < 2 {
+                return None;
+            }
+            let shelf = &members[0].shelf;
+            if members.iter().all(|member| &member.shelf == shelf) {
+                return None;
+            }
+            Some(SuggestedSeries {
+                key: series.key,
+                title: series.title,
+                members,
+            })
+        })
+        .collect()
+}
+
+/// The series suggestions for a shelf — the shell calls this by name so the
+/// command forwards to the library rather than deciding anything itself.
+#[must_use]
+pub fn suggested_of(shelf: &crate::shelf::Shelf) -> Vec<SuggestedSeries> {
+    shelf.suggested_series()
+}
+
 /// The shelf a work is on now: the shipped one, unless it was moved.
 #[must_use]
 pub fn shelf_key_of(work: &Work, arrangement: &Arrangement, shipped: &Shipped) -> String {
@@ -879,5 +953,28 @@ mod tests {
         assert!(gathered.loose);
         assert!(!gathered.mine, "the reader did not make it");
         assert!(!gathered.edited, "and has not edited it");
+    }
+
+    #[test]
+    fn a_series_is_suggested_only_when_its_volumes_stand_apart() {
+        let mut first = work_on("sa/orach", &["Halakhah", "Shulchan Arukh"]);
+        first.he_title = "שולחן ערוך, אורח חיים".into();
+        first.en_title = "Shulchan Arukh, Orach Chayim".into();
+        let mut second = work_on("sa/yoreh", &["Halakhah", "Shulchan Arukh"]);
+        second.he_title = "שולחן ערוך, יורה דעה".into();
+        second.en_title = "Shulchan Arukh, Yoreh De'ah".into();
+        let works = vec![first, second];
+        let mut arrangement = Arrangement::default();
+        let shipped = Shipped::of(&works);
+        assert!(
+            suggested_series(&works, &arrangement, &shipped).is_empty(),
+            "already on one shelf: nothing to suggest"
+        );
+        arrangement.put_work("sa/yoreh", "מקום אחר");
+        let found = suggested_series(&works, &arrangement, &shipped);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].title, "שולחן ערוך");
+        assert_eq!(found[0].members.len(), 2);
+        assert_eq!(found[0].members[0].volume, "אורח חיים");
     }
 }

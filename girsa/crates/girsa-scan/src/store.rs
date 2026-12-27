@@ -124,6 +124,14 @@ impl Scans {
         self.by_slug.get(slug)
     }
 
+    /// Every scan that has a mapping, with its slug — the reverse question a
+    /// twin (A3) has to ask: *which scans are of this sefer*.
+    pub fn mapped(&self) -> impl Iterator<Item = (&str, &Paging)> {
+        self.by_slug
+            .iter()
+            .map(|(slug, paging)| (slug.as_str(), paging))
+    }
+
     #[must_use]
     pub fn len(&self) -> usize {
         self.by_slug.len()

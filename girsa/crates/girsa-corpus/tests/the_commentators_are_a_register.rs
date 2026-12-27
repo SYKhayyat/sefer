@@ -42,6 +42,7 @@ fn commentary(slug: &str, he: &str, en: &str, author: &str, on: &[&str]) -> Work
                 mapping: Mapping::ManyToOne,
             })
             .collect(),
+        representations: Vec::new(),
     }
 }
 

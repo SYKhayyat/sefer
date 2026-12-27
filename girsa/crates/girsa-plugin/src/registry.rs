@@ -88,6 +88,16 @@ impl Registry {
         &self.root
     }
 
+    /// A file inside one installed plugin, after checking both the id and the
+    /// relative path. Installed packages were checked when they were opened,
+    /// and this checks again for a path built or changed later.
+    pub fn plugin_file(&self, id: &str, relative: &str) -> Result<PathBuf, PluginError> {
+        let dir = self.plugin_dir(id)?;
+        crate::manifest::check_relative_path("plugin file", relative)
+            .map_err(|e| PluginError::Refused(e.said))?;
+        Ok(dir.join(relative))
+    }
+
     fn plugin_dir(&self, id: &str) -> Result<PathBuf, PluginError> {
         check_id(id).map_err(|e| PluginError::Refused(e.said))?;
         Ok(self.root.join(id))
@@ -192,7 +202,17 @@ impl Registry {
     /// Install a package from a file, replacing an older copy of the same id.
     /// The plugin's private storage survives an update.
     pub fn install(&self, package: &Path, running: &str) -> Result<Installed, PluginError> {
-        let opened = Package::open(package)?;
+        self.install_package(Package::open(package)?, running)
+    }
+
+    /// Install a package that has already been read and checked in memory.
+    /// Nothing is written until the whole package has been verified, so a
+    /// downloaded release that fails its checks never reaches the disk.
+    pub fn install_package(
+        &self,
+        opened: Package,
+        running: &str,
+    ) -> Result<Installed, PluginError> {
         let manifest = opened.manifest.clone();
         if !manifest.compatible_with(running) {
             return Err(PluginError::Refused(format!(

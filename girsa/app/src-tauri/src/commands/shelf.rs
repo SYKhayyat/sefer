@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{make_searchable, Shared, State};
 use girsa_app::shelf::Companion;
-use girsa_app::taxonomy::Branch;
+use girsa_app::taxonomy::{Branch, SuggestedSeries};
 use girsa_app::view::Refusal;
 use girsa_app::view::{BookView, Card, Dropped, Duplicate, ReadingRow};
 
@@ -34,6 +34,7 @@ fn card_with(
     let mut card = Card::of(work);
     card.proof = girsa_app::proof::badge(shelf, levels, &card.slug);
     card.status = girsa_app::status::of(shelf, &card.slug, index);
+    card.representations = girsa_app::twins::of(shelf, &card.slug);
     card
 }
 
@@ -88,6 +89,17 @@ pub(crate) fn shelf_tree(
         Some(typed) if !typed.trim().is_empty() => girsa_app::taxonomy::matching(tree, &typed),
         _ => tree,
     })
+}
+
+/// Multi-volume series the catalogue's titles spell out (A7). A suggestion:
+/// the window collects one with the ordinary make-and-move commands.
+#[tauri::command(async)]
+pub(crate) fn shelf_series(
+    shared: tauri::State<'_, Shared>,
+) -> Result<Vec<SuggestedSeries>, String> {
+    let state = shared.lock().map_err(|_| State::poisoned())?;
+    let shelf = state.shelf()?;
+    Ok(girsa_app::taxonomy::suggested_of(&shelf))
 }
 
 #[tauri::command(async)]
@@ -357,6 +369,7 @@ pub(crate) fn add_mine(
     app: tauri::AppHandle,
     shared: tauri::State<'_, Shared>,
     paths: Vec<String>,
+    title: Option<String>,
 ) -> Result<Dropped, String> {
     use tauri::Emitter;
     // Where your layer is, and nothing else out of the state.
@@ -370,6 +383,13 @@ pub(crate) fn add_mine(
     let mut refused = Vec::new();
     let mut duplicates = Vec::new();
     let of = paths.len() as u64;
+    // A title names **one** file. Applying one title to a multi-file drop would
+    // put five seforim under one name and lose the other four.
+    let named = if paths.len() == 1 {
+        title.as_deref()
+    } else {
+        None
+    };
     for (n, path) in paths.into_iter().enumerate() {
         let file = PathBuf::from(&path);
         let _ = app.emit(
@@ -386,7 +406,7 @@ pub(crate) fn add_mine(
             },
         );
         // No lock held. This is the copy and the parse.
-        let read = match girsa_app::shelf::read_mine(&personal, &file, None) {
+        let read = match girsa_app::shelf::read_mine(&personal, &file, named) {
             Ok(read) => read,
             Err(e) => {
                 refused.push(Refusal {

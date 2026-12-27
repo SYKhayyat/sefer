@@ -2799,6 +2799,50 @@ fn a_date_converts_both_ways_and_an_impossible_one_is_refused() {
 }
 
 #[test]
+fn a_life_event_is_answered_and_an_unknown_one_is_refused() {
+    let answer = crate::commands::luach::life_event(
+        "yahrzeit".to_string(),
+        "hebrew".to_string(),
+        5780,
+        8,
+        12,
+        2024,
+        1,
+        1,
+    )
+    .expect("a yahrzeit is arithmetic");
+    let json = serde_json::to_value(&answer).expect("a life answer serializes");
+    assert_eq!(
+        json.get("kind").and_then(serde_json::Value::as_str),
+        Some("yahrzeit")
+    );
+    assert!(
+        json.pointer("/lines/0/key")
+            .and_then(serde_json::Value::as_str)
+            == Some("yahrzeitNext"),
+        "the life answer names its line: {json}"
+    );
+    assert!(
+        json.pointer("/lines/0/answer/hebrew_said")
+            .and_then(serde_json::Value::as_str)
+            .is_some(),
+        "and says the Hebrew date: {json}"
+    );
+    let said = crate::commands::luach::life_event(
+        "birthday".to_string(),
+        "civil".to_string(),
+        1990,
+        1,
+        1,
+        2024,
+        1,
+        1,
+    )
+    .refused("an invented life event is refused");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoSuch));
+}
+
+#[test]
 fn a_book_look_is_kept_per_sefer_and_falls_back_when_cleared() {
     use tauri::Manager;
 
@@ -2877,6 +2921,20 @@ fn page_proof_levels_are_refused_for_a_non_scan_and_a_bad_page() {
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoPage));
     let said = crate::commands::proof::set_proof_level(shared, slug, 1, 3)
         .refused("a fourth proof state is refused");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoPage));
+}
+
+/// I2's data: the page-scoped candidate list is refused for a work with no
+/// scan page, and never answers with the whole queue instead.
+#[test]
+fn the_page_suspects_command_refuses_a_page_the_work_does_not_have() {
+    use tauri::Manager;
+
+    let (built, _) = fixture_app("page-suspects", false);
+    let shared = built.state::<Shared>().clone();
+    let said =
+        crate::commands::queue::page_suspects(shared.clone(), "bavli/berakhot".to_string(), 1)
+            .refused("a text work has no page for a candidate to sit on");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoPage));
 }
 
@@ -3382,4 +3440,181 @@ fn the_three_lanes_beside_a_daf_reach_the_window_and_keep_their_settings() {
     for name in ["witnesses.json", "variants.json", "translations.json"] {
         let _ = std::fs::remove_file(root.join(name));
     }
+}
+
+#[test]
+fn shelf_series_answers_the_suggestions_and_a_shelf_is_still_required() {
+    use tauri::Manager;
+
+    // No shelf: the refusal is the ordinary one, not an empty list that looks
+    // like a shelf with no series.
+    let without = app(no_shelf(Some("no seforim yet")));
+    let said = crate::commands::shelf::shelf_series(without.state::<Shared>().clone())
+        .refused("shelf_series answered without a shelf");
+    assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::NoShelf));
+
+    // On the fixture shelf the answer is a JSON array, and every suggestion it
+    // makes has at least two members with a slug and a volume.
+    let (built, _) = fixture_app("shelf-series", false);
+    let series = crate::commands::shelf::shelf_series(built.state::<Shared>().clone())
+        .expect("a shelf answers its series suggestions");
+    let json = serde_json::to_value(&series).expect("the suggestions serialize");
+    let rows = json.as_array().expect("an array");
+    for row in rows {
+        assert!(
+            row["title"].as_str().is_some_and(|title| !title.is_empty()),
+            "{row}"
+        );
+        let members = row["members"].as_array().expect("members");
+        assert!(
+            members.len() >= 2,
+            "a series is at least two volumes: {row}"
+        );
+        assert!(
+            row["key"].as_str().is_some_and(|key| !key.is_empty()),
+            "{row}"
+        );
+        for member in members {
+            assert!(
+                member["slug"].as_str().is_some_and(|slug| !slug.is_empty()),
+                "{row}"
+            );
+            assert!(
+                member["volume"].as_str().is_some_and(|v| !v.is_empty()),
+                "{row}"
+            );
+        }
+    }
+}
+
+/// G9: the OCR queue's three commands on the fixture shelf.
+///
+/// The fixture has no scan of the reader's own, so `scan_queue` is an empty
+/// queue rather than a refusal — the panel's empty state is a real answer. A
+/// pause is written to the personal layer and read back, a non-scan slug is
+/// refused by name, and a scan queue row would carry the title's language.
+#[test]
+fn the_ocr_queue_answers_empty_pauses_and_refuses_a_sefer_that_is_not_a_scan() {
+    use tauri::Manager;
+
+    let (built, personal) = fixture_app("ocr-queue", false);
+    let shared = built.state::<Shared>().clone();
+
+    let view = crate::commands::scans::scan_queue(shared.clone()).expect("an empty queue answers");
+    assert!(
+        view.rows.is_empty(),
+        "the fixture has no scan of the reader's own"
+    );
+    assert!(!view.paused, "a fresh queue is not paused");
+
+    let paused =
+        crate::commands::scans::scan_queue_pause(shared.clone(), true).expect("a pause saves");
+    assert!(paused.paused);
+    let (on_disk, trouble) = girsa_app::ocrqueue::OcrQueue::load(&personal);
+    assert!(trouble.is_none());
+    assert!(
+        on_disk.paused,
+        "the pause is in the personal layer, not only in memory"
+    );
+
+    // A sefer that is a text work is not a scan, and asking for it by name is a
+    // refusal rather than a row that pretends to be readable.
+    let text = "bavli/berakhot";
+    let said = crate::commands::scans::scan_queue_prioritise(shared.clone(), text.to_string())
+        .err()
+        .expect("a text sefer is not a scan");
+    assert_eq!(
+        refusal(&said),
+        Some(girsa_app::trouble::Code::NoSuch),
+        "the refusal does not name what went wrong: {said}"
+    );
+
+    let resumed = crate::commands::scans::scan_queue_pause(shared, false).expect("a resume saves");
+    assert!(!resumed.paused);
+}
+
+#[test]
+fn the_plugin_runner_runs_a_wasm_handler_and_the_store_install_is_on_the_surface() {
+    use std::io::{Cursor, Write};
+    use tauri::Manager;
+
+    #[allow(clippy::type_complexity)]
+    let _install: fn(
+        tauri::State<'_, Shared>,
+        String,
+        String,
+    ) -> Result<Vec<girsa_plugin::Installed>, String> =
+        crate::commands::plugins::plugin_store_install;
+
+    // A one-function module: `(memory (export "memory") 1)`
+    // `(func (export "run") (result i32) i32.const 0)`.
+    let wasm: &[u8] = &[
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 16, 2,
+        6, 109, 101, 109, 111, 114, 121, 2, 0, 3, 114, 117, 110, 0, 0, 10, 6, 1, 4, 0, 65, 0, 11,
+    ];
+    let personal =
+        std::env::temp_dir().join(format!("girsa-shell-plugin-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&personal);
+    std::fs::create_dir_all(&personal).expect("temp personal");
+    let manifest = r#"{
+        "schemaVersion": 1,
+        "id": "org.example.runner",
+        "name": "Runner",
+        "version": "1.0.0",
+        "minAppVersion": "0.1.0",
+        "contributes": {
+            "commands": [
+                { "name": "noop", "title": "No-op", "handler": "run", "module": "run.wasm" }
+            ]
+        }
+    }"#;
+    let mut bytes = Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut bytes);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        writer
+            .start_file("manifest.json", options)
+            .expect("manifest");
+        writer
+            .write_all(manifest.as_bytes())
+            .expect("manifest write");
+        writer.start_file("run.wasm", options).expect("wasm");
+        writer.write_all(wasm).expect("wasm write");
+        writer.finish().expect("zip");
+    }
+    let package = personal.join("runner.girsa-plugin");
+    std::fs::write(&package, bytes.into_inner()).expect("package file");
+
+    let mut state = no_shelf(None);
+    state.personal = personal.clone();
+    let app = app(state);
+    let shared = app.state::<Shared>();
+
+    crate::commands::plugins::plugin_install(shared.clone(), package.display().to_string())
+        .expect("installs");
+    let outcome = crate::commands::plugins::plugin_run(
+        shared.clone(),
+        "org.example.runner".to_string(),
+        "noop".to_string(),
+        None,
+    )
+    .expect("runs");
+    assert_eq!(outcome.status, 0);
+    assert!(outcome.output.is_empty());
+
+    crate::commands::plugins::plugin_set_enabled(
+        shared.clone(),
+        "org.example.runner".to_string(),
+        false,
+    )
+    .expect("disables");
+    assert!(crate::commands::plugins::plugin_run(
+        shared.clone(),
+        "org.example.runner".to_string(),
+        "noop".to_string(),
+        None,
+    )
+    .is_err());
+    let _ = std::fs::remove_dir_all(&personal);
 }

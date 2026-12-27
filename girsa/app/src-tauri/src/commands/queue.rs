@@ -6,7 +6,7 @@
 //! negotiable.
 
 use girsa_app::trouble::{refuse, Code};
-use girsa_app::view::{Standing, SuspectRow};
+use girsa_app::view::{PageSuspect, Standing, SuspectRow};
 use girsa_corpus::segment::SegmentId;
 
 use crate::{personal_of, Shared, State};
@@ -197,6 +197,45 @@ pub(crate) fn suspect_at(
 }
 
 service! {
+    page_suspects_service, "page_suspects", "queue",
+    call: page_suspects,
+    required { slug: String, page: u32 }
+    optional { }
+    order { slug, page }
+}
+
+/// The queue's candidates on one page of a scan (I2's data: what a proof pane
+/// needs to draw the suspicious words of the page in front of the reader).
+///
+/// The proof pane is not built — it is held for a design pass — and this is the
+/// half of it that is not a design question: which candidates belong to this
+/// page, where their words sit, and what the reader has already said.
+pub(crate) fn page_suspects(
+    shared: tauri::State<'_, Shared>,
+    slug: String,
+    page: u32,
+) -> Result<Vec<PageSuspect>, String> {
+    let personal = personal_of(&shared)?;
+    let (queue, trouble) = girsa_fix::suspect::Queue::open(&personal);
+    for line in trouble {
+        eprintln!("{line}");
+    }
+    let mut state = shared.lock().map_err(|_| State::poisoned())?;
+    let sefer = state.held(&slug)?;
+    let pages = girsa_app::scanning::pages_of(&sefer);
+    if page == 0 || page as usize > pages {
+        return Err(refuse(
+            Code::NoPage,
+            format!("page {page} is not one of the {pages} pages of {slug}"),
+        ));
+    }
+    let read = state.words(&slug)?.page(page as usize);
+    let rows = girsa_app::proof::suspects_on_page(&queue, &sefer, read.as_ref(), &slug, page);
+    state.queue = Some(queue);
+    Ok(rows)
+}
+
+service! {
     suspect_decide_service, "suspect_decide", "queue",
     call: suspect_decide,
     required { id: String, decision: String }
@@ -220,7 +259,7 @@ pub(crate) fn suspect_decide(
             return Err(girsa_app::trouble::refuse(
                 girsa_app::trouble::Code::NoSuch,
                 format!("no such decision: {other}"),
-            ))
+            ));
         }
     };
     // Take the held queue if there is one; read it off disk if there is not,

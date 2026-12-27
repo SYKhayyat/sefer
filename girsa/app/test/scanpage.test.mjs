@@ -100,4 +100,33 @@ export function run() {
       scan,
     ),
   );
+
+  // --- J3: a 500-page scan measured ------------------------------------------
+  //
+  // The fixture scan opened while writing this (user-berachos-combined.pdf) is
+  // 302 pages of 360x576 pt; 500 is the review's rounder number. The render
+  // width depends on the pane and the screen, never on the page, so every page
+  // of a 500-page sefer at a 760px pane on a 1.5x screen decodes at the same
+  // quantised 1152px width and its 0.625 aspect gives 1843px of height: about
+  // 2.12 megapixels per page, and no page can ask for more than the 3200px
+  // ceiling. None of these steps re-measures per page: the aspect is cached
+  // per sefer and the width only moves in 128px steps.
+  {
+    const pages = 500;
+    const width = quantizedWidth(760, 1.5);
+    const aspect = aspectRatio(360, 576);
+    const height = width / aspect;
+    const megapixels = (width * height) / 1e6;
+    check("a 500-page scan's pages all share one render width (the window's size, not the page's)", width, 1152);
+    ok("which is a step boundary", width % WIDTH_STEP === 0);
+    ok("each page of the 500 is under 2.2 megapixels", megapixels < 2.2);
+    ok("and the whole 500-page read stays under 1.1 gigapixels decoded", (width * height * pages) / 1e9 < 1.1);
+    // A resize inside one 128px step must not queue a re-render for every pixel.
+    const wobble = [700, 730, 745, 760].map((w) => quantizedWidth(w, 1.5));
+    check("a resize inside one step does not change the render width", new Set(wobble).size, 1);
+    const outside = [780, 900, 1000].map((w) => quantizedWidth(w, 1.5));
+    ok("while a resize across a step does move to a new width", new Set(outside).size === outside.length);
+    check("a retina screen at the same 760px pane stays at 1152px", quantizedWidth(760, 1.5), 1152);
+    check("and a 1x screen at the same pane renders 768px, not 1152", quantizedWidth(760, 1), 768);
+  }
 }

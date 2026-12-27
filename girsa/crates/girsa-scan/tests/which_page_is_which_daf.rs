@@ -241,4 +241,29 @@ fn a_scan_nobody_has_paged_says_so_rather_than_guessing() {
         assert_eq!(scan.at(page), Placed::Unpaged);
     }
     assert_eq!(scan.page_of(&address("2a")), None);
+    // With no map there is no nearest page to name either: a wrong page is
+    // not made honest by calling it nearest.
+    assert_eq!(scan.nearest_page(&address("2a")), None);
+}
+
+#[test]
+fn a_miss_may_name_the_nearest_page_and_never_open_it() {
+    // H7: the daf asked for is not in the scan, and the reader is told which
+    // page is nearest rather than being handed a page under the wrong header.
+    // `berakhot(10)` maps page 5 to 2a, page 6 to 2b, …, so the last page it
+    // has is 4b and the nearest to 40a is that last one.
+    let short = berakhot(10);
+    assert_eq!(short.page_of(&address("40a")), None);
+    assert_eq!(short.nearest_page(&address("40a")), Some(10));
+    assert_eq!(placed(&short, 10), "4b");
+    // A daf just above the run is the last page of the file, not a page that
+    // claims to be it.
+    let scan = berakhot(200);
+    assert_eq!(scan.page_of(&address("121a")), None);
+    let nearest = scan.nearest_page(&address("121a")).expect("a nearest page");
+    assert_eq!(nearest, 200);
+    assert_eq!(placed(&scan, nearest), "99b");
+    // An address this scheme cannot read has no nearest page at all — there is
+    // no daf א to be near.
+    assert_eq!(short.nearest_page(&address("1")), None);
 }

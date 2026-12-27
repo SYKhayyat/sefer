@@ -267,6 +267,8 @@ pub struct Card {
     /// The sefer's status column (A8): indexed, OCR partial, corrected. `None`
     /// where the caller has no shelf or personal layer to answer from.
     pub status: Option<BookStatus>,
+    /// Other forms of this sefer (A3): a twin work in another shape.
+    pub representations: Vec<RepresentationRow>,
 }
 
 impl Card {
@@ -285,6 +287,7 @@ impl Card {
             scan: crate::is_scan(work),
             proof: None,
             status: None,
+            representations: Vec::new(),
         }
     }
 }
@@ -978,6 +981,32 @@ pub struct ReadingRow {
     pub stranded: usize,
 }
 
+/// One scan in the OCR queue (G9): how far it has been read, and what is next.
+///
+/// The order of these rows in [`OcrQueueView`] is the order the reader is
+/// steering, with the shelf's order behind it.
+#[derive(Serialize)]
+pub struct OcrScanRow {
+    pub slug: String,
+    pub title: String,
+    pub pages: usize,
+    pub read: usize,
+    /// The next page to read, or `null` when the scan is finished.
+    pub next: Option<usize>,
+}
+
+/// The OCR panel's answer (G9): the reader's steering, what the engine is, and
+/// every scan with how far it has got.
+#[derive(Serialize)]
+pub struct OcrQueueView {
+    pub paused: bool,
+    /// The OCR engine installed, if one is. `null` is *there is nothing here to
+    /// read a picture with*, said rather than left as a button that does
+    /// nothing.
+    pub engine: Option<String>,
+    pub rows: Vec<OcrScanRow>,
+}
+
 /// A sefer's own page (A4–A5, I5): identity, edition, provenance, licence,
 /// OCR/proof status, counts, where it stands, where it came from, the reader's
 /// note, and the credits generated from the catalogue record.
@@ -1025,6 +1054,19 @@ pub struct BookView {
     pub proof: Option<ProofBook>,
     /// Sources & credits, generated from the catalogue record.
     pub credits: Vec<CreditRow>,
+    /// Other forms of this sefer (A3): a twin work in another shape.
+    pub representations: Vec<RepresentationRow>,
+}
+
+/// One other form of the same sefer (A3).
+///
+/// `form` is `text` or `scan`; `title` is the twin's title as the catalogue
+/// spells it, so a row can name what it offers without a second request.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RepresentationRow {
+    pub slug: String,
+    pub form: &'static str,
+    pub title: String,
 }
 
 /// How much of a scan's pages the reader has proofed (I1).
@@ -1242,6 +1284,9 @@ pub struct LinkRow {
     /// What kind of book speaks at the other end, from the work's taxonomy
     /// (D2, E3): `mefarshim`, `targum`, `tanakh`, … `other`.
     pub class: &'static str,
+    /// The far work is not on this shelf (E6, E4): the row is shown with a
+    /// badge rather than filtered out, and the window opens no sefer for it.
+    pub outside: bool,
     /// The sefer at the other end, in the window's language (W41).
     pub title: String,
     /// The first words at the other end (W37), so the row reads as a row of
@@ -1308,6 +1353,7 @@ impl LinkRow {
             at: link.other.from.to_string(),
             work: link.work.clone(),
             class,
+            outside: link.outside,
             title: language
                 .title_of(&link.he_title, &link.en_title)
                 .to_string(),
@@ -1519,6 +1565,34 @@ pub struct SuspectRow {
     /// a reader cannot act on.
     pub title: Option<String>,
     pub address: Option<String>,
+}
+
+/// One candidate the OCR queue placed on a page of a scan, as a proof pane
+/// reads it (I2's data).
+#[derive(Serialize)]
+pub struct PageSuspect {
+    pub id: String,
+    pub rare: String,
+    pub common: String,
+    pub rare_count: u64,
+    pub common_count: u64,
+    /// `ד/ר`, where the letters are a pair that look alike in print.
+    pub confusion: Option<String>,
+    /// What the scanner did — `letter`, `added`, `dropped`, `swapped`.
+    pub how: &'static str,
+    /// The page's segment id, for the place the candidate sits in.
+    pub at: String,
+    /// The word's index in the page's reading, where its ink is; absent when
+    /// the word is no longer on the page.
+    pub word: Option<usize>,
+    /// What the correction box would open with; absent when the printed word
+    /// cannot take a suggestion (it carries nikud, or is gone).
+    pub suggestion: Option<String>,
+    /// `None` while it waits, `fixed` or `dismissed` once the reader said.
+    pub decided: Option<&'static str>,
+    /// Whether the words around it agree with the proposal; `None` when the
+    /// batch job did not look.
+    pub context: Option<bool>,
 }
 
 /// Where on the page a candidate's word is, and what to put in the box.
@@ -1919,6 +1993,8 @@ pub struct HitRow {
     /// The status of the sefer this row belongs to (A8): indexed, OCR partial,
     /// corrected. `None` where there is no shelf to answer from.
     pub status: Option<BookStatus>,
+    /// Other forms of the sefer this row is in (A3).
+    pub representations: Vec<RepresentationRow>,
 }
 
 /// One shelf above the sefer a gedolah is built round — somewhere its columns

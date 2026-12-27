@@ -617,6 +617,52 @@
       ]
     },
     {
+      "name": "life_event",
+      "family": "luach",
+      "params": [
+        {
+          "name": "kind",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "mode",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "year",
+          "optional": false,
+          "rust": "i32"
+        },
+        {
+          "name": "month",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "day",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "today_year",
+          "optional": false,
+          "rust": "i32"
+        },
+        {
+          "name": "today_month",
+          "optional": false,
+          "rust": "u32"
+        },
+        {
+          "name": "today_day",
+          "optional": false,
+          "rust": "u32"
+        }
+      ]
+    },
+    {
       "name": "set_shemos",
       "family": "luach",
       "params": [
@@ -1110,6 +1156,43 @@
       "params": []
     },
     {
+      "name": "plugin_store_install",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "version",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "plugin_run",
+      "family": "plugins",
+      "params": [
+        {
+          "name": "id",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "command",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "args",
+          "optional": true,
+          "rust": "String"
+        }
+      ]
+    },
+    {
       "name": "proof_page",
       "family": "proof",
       "params": [
@@ -1312,6 +1395,22 @@
       ]
     },
     {
+      "name": "page_suspects",
+      "family": "queue",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        },
+        {
+          "name": "page",
+          "optional": false,
+          "rust": "u32"
+        }
+      ]
+    },
+    {
       "name": "save_report",
       "family": "report",
       "params": [
@@ -1403,6 +1502,33 @@
           "name": "png",
           "optional": false,
           "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_queue",
+      "family": "scans",
+      "params": []
+    },
+    {
+      "name": "scan_queue_prioritise",
+      "family": "scans",
+      "params": [
+        {
+          "name": "slug",
+          "optional": false,
+          "rust": "String"
+        }
+      ]
+    },
+    {
+      "name": "scan_queue_pause",
+      "family": "scans",
+      "params": [
+        {
+          "name": "paused",
+          "optional": false,
+          "rust": "bool"
         }
       ]
     },

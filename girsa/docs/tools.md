@@ -92,10 +92,17 @@ walkthrough; this is the list.
 cargo run -p girsa-corpus --bin girsa-fetch       corpus/sefaria         # the seforim
 cargo run -p girsa-corpus --bin girsa-import      corpus <library>...    # onto permanent ids
 cargo run -p girsa-link   --bin girsa-link-import corpus <library>...    # the links between them
-cargo run -p girsa-link   --bin girsa-link-types  corpus personal        # the caches that read them backwards
+cargo run -p girsa-link   --bin girsa-link-types  corpus personal        # the caches that read them backwards, and links/coverage.json
 cargo run --release -p girsa-app --bin girsa-companions corpus           # which seforim open beside which
 cargo run -p girsa-search --bin girsa-index build index corpus personal  # the search index
 ```
+
+`girsa-link-types` also writes `corpus/links/coverage.json` (E1): every line
+counted once, with the lines the graph reaches against the lines none of it
+touches, by corpus class and by sefer. `girsa-link-import` keeps links whose
+far end is a work this shelf does not hold (E6) and writes their citations to
+`corpus/links/outside.jsonl`; the panel shows those rows with a *not on this
+shelf* badge rather than hiding them.
 
 `girsa-companions` walks the whole edge graph once and writes
 `corpus/links/companions.jsonl` — *which seforim are worth opening beside
@@ -276,6 +283,27 @@ an empty field there rather than a guess. Given a file, it writes the file itsel
 a byte-order mark, which is what makes Excel read the Hebrew as UTF-8. With no
 file it prints the same lines with no mark, for a pipe. Do not redirect that
 into a file from Windows PowerShell, which re-encodes it on the way.
+
+`girsa-shelf corpus personal coverage <elsewhere.csv>` is the coverage report
+behind A2: it diffs a catalogue you already have against the shelf and says what
+is present and what is absent. The file is CSV with a header row; `title`,
+`category` and `kind` are required, and `id`, `author` and `licence` are read
+where they are there. Titles and authors are compared on the same normalised key
+the catalogue uses, so pointing, punctuation and a comma after a series name do
+not hide a match, and a row whose author disagrees with the shelf's is not a
+match. The report is Markdown on stdout, or into the file `--out` names. Two
+other flags: `--list <file>` writes the absent works as an ingestion list, and
+`--upstream <file>` reads a CSV of `title,upstream,licence` and records a source
+for an absent work only where both a source and a licence are stated. It adds
+nothing to the shelf and fetches nothing; the catalogue compared is one you
+already hold.
+
+A twin (A3) is data, not a title comparison. `representations.json` at the
+corpus root declares one with `{"version", "source", "rows": [{"work", "twin",
+"form"}]}` where `form` is `text` or `scan`; the shelf writes the reverse edge
+as well, and a scan's declared page mapping is the second source of the same
+relation. The file is read when the shelf opens; a bad row is refused with its
+row number and the whole file is not trusted.
 
 `girsa-read` is the one worth knowing: `words`, `ocr`, `show`, `status` and
 `fix` over a scan you brought, all on a terminal.

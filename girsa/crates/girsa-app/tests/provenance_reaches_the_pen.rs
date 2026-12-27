@@ -105,6 +105,7 @@ fn corpus_as_the_importer_leaves_it(root: &Path) {
         version: Some(edition()),
         he_sections: vec!["סימן".into(), "סעיף".into()],
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
 
     // `work.json`, with the edition — the state `import_all` writes.

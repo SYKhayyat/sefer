@@ -53,6 +53,7 @@ fn corpus_with_berakhot(root: &Path) -> Work {
         version: None,
         he_sections: vec!["דף".to_string(), "שורה".to_string()],
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
     std::fs::create_dir_all(root.join("works")).expect("a corpus root");
     std::fs::write(

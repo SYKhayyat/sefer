@@ -35,6 +35,7 @@ fn work(slug: &str, title: &str) -> Work {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     }
 }
 
@@ -105,6 +106,15 @@ fn a_notarikon_scan_pages_like_any_other_search() {
         results.hits[0].text.contains("משה"),
         "the second place is the one on the page: {:?}",
         results.hits
+    );
+    // And the facet column is counted over the whole scan, not over the one
+    // row this page happens to hold: the sefer's row says 2, as the header
+    // does, on every page.
+    assert_eq!(results.facets.total, 2, "the count is over the whole scan");
+    assert_eq!(
+        results.facets.sefer[0].count, 2,
+        "a facet row counts the whole result set, not the page: {:?}",
+        results.facets.sefer
     );
     let _ = std::fs::remove_dir_all(&root);
 }

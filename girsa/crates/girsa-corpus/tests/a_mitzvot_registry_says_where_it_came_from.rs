@@ -173,6 +173,7 @@ fn both_directions_survive_a_corpus_resegmentation() {
         version: None,
         he_sections: Vec::new(),
         commentary_on: Vec::new(),
+        representations: Vec::new(),
     };
     let raw = |path: &[&str], text: &str| RawSegment {
         path: path.iter().map(|p| (*p).to_string()).collect(),

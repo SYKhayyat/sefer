@@ -452,6 +452,36 @@ impl Paging {
         }
         None
     }
+
+    /// The mapped page nearest the place asked for — the *nearest page* a
+    /// reader is told about, never one they are quietly moved to.
+    ///
+    /// [`Self::page_of`] is exact and stays exact. This is the sentence for
+    /// its miss: a scan of Berakhot mapped from daf ב carries 2a to 121b and
+    /// not a daf beyond it, so a reader who jumps to 130a has a nearest page
+    /// and no right one. Naming that page is honest; opening it under the
+    /// header that says 130a is not. `None` when the scan has no map at all or
+    /// the address is not one this scheme can read.
+    #[must_use]
+    pub fn nearest_page(&self, address: &Address, pages: usize) -> Option<usize> {
+        let want = self.scheme.unit_of(address)?;
+        let mut best: Option<(u32, usize)> = None;
+        for page in 1..=pages {
+            let Placed::At { from, .. } = self.at(page) else {
+                continue;
+            };
+            let Some(unit) = self.scheme.unit_of(&from) else {
+                continue;
+            };
+            let distance = want.abs_diff(unit);
+            // A tie keeps the page that comes first: a reader sent to the end
+            // of the run behind rather than the start of the run ahead.
+            if best.is_none_or(|(so_far, _)| distance < so_far) {
+                best = Some((distance, page));
+            }
+        }
+        best.map(|(_, page)| page)
+    }
 }
 
 /// The one piece of arithmetic, used by `at` and by the check in `declare` —

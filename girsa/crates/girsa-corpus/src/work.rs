@@ -143,7 +143,39 @@ pub struct Work {
     /// already names which sefer it is holding.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commentary_on: Vec<BaseText>,
+    /// Other forms of this sefer — a twin (A3).
+    ///
+    /// A representation points at a work by slug and says what form it is
+    /// (`text` or `scan`). It is data, not a title comparison: the same sefer
+    /// in another form is declared in `representations.json` at the corpus
+    /// root ([`crate::representation`]) or, for a scan, by the page mapping
+    /// the reader declared (`girsa_scan::Paging::of`). The permanent segment
+    /// id stays the identity; this only says where else the work can be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub representations: Vec<Representation>,
 }
+
+/// Another form of one work: the shape the relation points at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Representation {
+    /// The slug of the work that is the other form.
+    pub slug: String,
+    /// What kind of form it is.
+    pub form: Form,
+}
+
+/// The kind of a representation. Girsa reads text and scans; a typeset page
+/// for text is deliberately not a form this project makes (C1, L1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Form {
+    Text,
+    Scan,
+}
+
+crate::spelled!(Form {
+    Text => "text",
+    Scan => "scan",
+});
 
 impl Work {
     /// Two seforim, in the order they stand on a shelf.
@@ -685,6 +717,7 @@ fn read_sefaria(root: &Path) -> Result<(Vec<Work>, usize, Vec<Declared>), Catalo
             // knows every title on the shelf and so the first place a declared
             // base text can be turned into a slug.
             commentary_on: Vec::new(),
+            representations: Vec::new(),
         });
         declared.push((
             string_list_at(schema.get("base_text_titles"), "en"),
@@ -886,6 +919,7 @@ fn read_otzaria(library: &Library) -> Result<Vec<Work>, CatalogueError> {
                 // title — the pane beside it is found through the link graph
                 // instead, which is a thing somebody recorded.
                 commentary_on: Vec::new(),
+                representations: Vec::new(),
             });
         }
     }

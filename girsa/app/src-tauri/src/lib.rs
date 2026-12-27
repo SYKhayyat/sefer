@@ -73,8 +73,8 @@ mod adapter_tests;
 use commands::search::open_corpus;
 use commands::shelf::{
     add_mine, book_details, book_note, companions, recent, search, set_book_font, set_book_look,
-    shelf_make, shelf_pin, shelf_put_shelf, shelf_put_work, shelf_rename, shelf_reset, shelf_tree,
-    shelf_works, titles,
+    shelf_make, shelf_pin, shelf_put_shelf, shelf_put_work, shelf_rename, shelf_reset,
+    shelf_series, shelf_tree, shelf_works, titles,
 };
 
 /// Call a migrated command by name — every family on the service registry, in
@@ -462,6 +462,7 @@ pub fn run() {
             commands::settings::set_text_size,
             commands::settings::set_mefarshim_size,
             shelf_tree,
+            shelf_series,
             shelf_works,
             titles,
             book_details,

@@ -1314,6 +1314,7 @@ mod tests {
                 slug: "bavli/berakhot".to_string(),
                 mapping: Mapping::ManyToOne,
             }],
+            representations: Vec::new(),
         };
         girsa_corpus::commentator::Register::of(&[
             work(RASHI, "רש\"י על ברכות", Some("רש״י")),

@@ -58,7 +58,12 @@ pub mod measure;
 pub mod mefarshim;
 pub mod nav;
 pub mod notes;
+// The OCR queue's steering: the reader's order and whether it was paused (G9).
+pub mod ocrqueue;
 pub mod parallels;
+// The weekly sidra and where it opens (H4). A schedule over the same luach
+// arithmetic, with no corpus and no second calendar.
+pub mod parasha;
 pub mod pinned;
 // A sefer to test against, without a corpus on the machine. Off unless asked
 // for; `cargo test -p girsa-app` asks for it by being a test.
@@ -90,6 +95,9 @@ pub mod taxonomy;
 // The window turned an error into a Hebrew sentence by matching 21 regexes
 // against the English prose of Rust's `Display` impls.
 pub mod trouble;
+// Other forms of one sefer (A3): declared twins and paged scans, met in one
+// place.
+pub mod twins;
 // The offline installer (`#21`): a signed release carried on a USB stick,
 // verified against the key compiled into the build, then handed to the
 // platform's own installer. Refuses everything until a key is configured.

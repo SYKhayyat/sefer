@@ -179,12 +179,14 @@ fn main() -> std::process::ExitCode {
     let mut oriented = girsa_link::orient::Orienting::new(&bases);
     eprintln!("  {} works declare a base text", bases.declaring());
 
+    let mut outside = Vec::new();
     let sefaria = import_sefaria(
         &corpus_root,
         &mut resolver,
         &index,
         &mut writer,
         &mut oriented,
+        &mut outside,
     );
     let otzaria = import_otzaria(
         &corpus_root,
@@ -216,7 +218,31 @@ fn main() -> std::process::ExitCode {
         }
     };
 
+    if let Err(e) = write_outside(&corpus_root, &outside) {
+        eprintln!("could not write the off-shelf link provenance: {e}");
+        return std::process::ExitCode::FAILURE;
+    }
+
     report(sefaria, otzaria, resolver.settled(), unsettled)
+}
+
+/// Write the provenance of every kept edge whose far end is not on this shelf
+/// (E6). One row per edge in `corpus/links/outside.jsonl`; the file is always
+/// written, empty or not, so an import that kept none does not leave last
+/// run's records behind.
+fn write_outside(
+    root: &Path,
+    outside: &[girsa_link::sefaria::OutsideRecord],
+) -> Result<(), std::io::Error> {
+    let mut body = String::new();
+    for record in outside {
+        let Ok(line) = serde_json::to_string(record) else {
+            continue;
+        };
+        body.push_str(&line);
+        body.push('\n');
+    }
+    girsa_corpus::beside::write(&root.join("links").join("outside.jsonl"), body)
 }
 
 /// Write every ambiguity nothing settled, worst first.
@@ -306,6 +332,10 @@ fn print_tally(tally: &Tally) {
     println!("   citation unresolved  {:>9}", tally.unresolved_citation);
     println!("   still ambiguous      {:>9}", tally.ambiguous);
     println!("   work not on shelf    {:>9}", tally.work_not_on_shelf);
+    println!(
+        "   kept off-shelf       {:>9}  (below; provenance in links/outside.jsonl)",
+        tally.outside_kept
+    );
     println!("   address not in work  {:>9}", tally.address_not_found);
     println!("   blank type (T5)      {:>9}", tally.untyped);
 }
@@ -346,6 +376,7 @@ fn import_sefaria(
     index: &SegmentIndex,
     writer: &mut store::Writer,
     oriented: &mut girsa_link::orient::Orienting<'_>,
+    outside: &mut Vec<girsa_link::sefaria::OutsideRecord>,
 ) -> Tally {
     let dir = corpus_root.join("sefaria/links");
     let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -366,11 +397,17 @@ fn import_sefaria(
     let mut tally = Tally::default();
     for (i, path) in files.iter().enumerate() {
         eprint!("\r  sefaria links {}/{}", i + 1, files.len());
-        match girsa_link::sefaria::read_file(path, resolver, index, |edge| {
-            let mut edge = edge;
-            oriented.apply(&mut edge);
-            writer.push(&edge);
-        }) {
+        match girsa_link::sefaria::read_file_keeping(
+            path,
+            resolver,
+            index,
+            |edge| {
+                let mut edge = edge;
+                oriented.apply(&mut edge);
+                writer.push(&edge);
+            },
+            |record| outside.push(record),
+        ) {
             Ok(t) => tally.absorb(t),
             Err(e) => eprintln!("\n{}: {e}", path.display()),
         }

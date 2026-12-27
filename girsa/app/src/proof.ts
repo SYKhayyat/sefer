@@ -36,3 +36,14 @@ export function proofMarks(book: ProofBook): { mark: string; title: string } {
     title: fill("proofBadgeTitle", { said: proofSaid(book) }),
   };
 }
+
+/** The proof badge a row beside its own kind badge carries (I1, I8).
+ *
+ * A row holds two independent claims: what kind of reading the words are (OCR
+ * or file text, badged by the row itself) and how far the reader has checked
+ * them. A scan nobody has marked has no proof badge rather than a dash; the
+ * caller draws the kind badge alone. */
+export function proofRow(proof: ProofBook | null | undefined): { mark: string; title: string } | null {
+  if (!proof) return null;
+  return proofMarks(proof);
+}

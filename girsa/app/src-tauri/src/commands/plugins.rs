@@ -110,6 +110,92 @@ pub(crate) fn plugin_store() -> Result<PluginStore, String> {
     })
 }
 
+service! {
+    plugin_run_service, "plugin_run", "plugins",
+    call: plugin_run,
+    required { id: String, command: String }
+    optional { args: String }
+    order { id, command, args }
+}
+
+/// Run one contributed command in the sandboxed WebAssembly runner.
+pub(crate) fn plugin_run(
+    shared: tauri::State<'_, Shared>,
+    id: String,
+    command: String,
+    args: Option<String>,
+) -> Result<girsa_plugin::RunOutcome, String> {
+    let _ = args;
+    let personal = personal(&shared)?;
+    girsa_plugin::runner::run_command(&girsa_plugin::Registry::new(personal), &id, &command, None)
+        .map_err(run_refused)
+}
+
+service! {
+    plugin_store_install_service, "plugin_store_install", "plugins",
+    call: plugin_store_install,
+    required { id: String, version: String }
+    optional { }
+    order { id, version }
+}
+
+/// Download one store release, check its checksum, package, id, version and
+/// compatibility in memory, and only then install it.
+pub(crate) fn plugin_store_install(
+    shared: tauri::State<'_, Shared>,
+    id: String,
+    version: String,
+) -> Result<Vec<girsa_plugin::Installed>, String> {
+    let running = env!("CARGO_PKG_VERSION");
+    let index = girsa_plugin::store::fetch().map_err(store_refused)?;
+    let plugin = index.plugins.iter().find(|p| p.id == id).ok_or_else(|| {
+        girsa_app::trouble::refuse(
+            girsa_app::trouble::Code::NoSuch,
+            format!("the store has no plugin '{id}'"),
+        )
+    })?;
+    let release = plugin
+        .releases
+        .iter()
+        .find(|r| r.version == version)
+        .ok_or_else(|| {
+            girsa_app::trouble::refuse(
+                girsa_app::trouble::Code::NoSuch,
+                format!("plugin '{id}' has no release {version}"),
+            )
+        })?;
+    let bytes = girsa_plugin::store::download(release, &plugin.id).map_err(store_refused)?;
+    let package = girsa_plugin::store::verify_download(plugin, release, &bytes, running)
+        .map_err(store_refused)?;
+    let personal = personal(&shared)?;
+    let registry = girsa_plugin::Registry::new(personal);
+    registry
+        .install_package(package, running)
+        .map_err(refused)?;
+    registry.list().map_err(refused)
+}
+
+fn store_refused(e: girsa_plugin::StoreError) -> String {
+    let code = match e {
+        girsa_plugin::StoreError::Unreachable(_) => girsa_app::trouble::Code::Offline,
+        girsa_plugin::StoreError::Unreadable(_) | girsa_plugin::StoreError::Refused(_) => {
+            girsa_app::trouble::Code::ReadOnly
+        }
+    };
+    girsa_app::trouble::refuse(code, e.to_string())
+}
+
+fn run_refused(e: girsa_plugin::RunError) -> String {
+    let code = match e {
+        girsa_plugin::RunError::NoSuchCommand(_, _) => girsa_app::trouble::Code::NoSuch,
+        girsa_plugin::RunError::Plugin(girsa_plugin::PluginError::NotFound(_)) => {
+            girsa_app::trouble::Code::NoSuch
+        }
+        _ => girsa_app::trouble::Code::ReadOnly,
+    };
+    girsa_app::trouble::refuse(code, e.to_string())
+}
+
 fn personal(shared: &tauri::State<'_, Shared>) -> Result<std::path::PathBuf, String> {
     let state = shared.lock().map_err(|_| State::poisoned())?;
     Ok(state.personal.clone())

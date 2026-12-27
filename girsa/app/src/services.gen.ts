@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "life_event" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "plugin_store_install" | "plugin_run" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "page_suspects" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_queue" | "scan_queue_prioritise" | "scan_queue_pause" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -70,6 +70,7 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "pick", family: "following", params: [{ name: "pane", key: "pane", optional: false, rust: "PaneId" }, { name: "at", key: "at", optional: false, rust: "String" }] },
   { name: "luach", family: "luach", params: [{ name: "year", key: "year", optional: false, rust: "i32" }, { name: "month", key: "month", optional: false, rust: "u32" }, { name: "day", key: "day", optional: false, rust: "u32" }, { name: "hour", key: "hour", optional: false, rust: "u8" }] },
   { name: "convert_date", family: "luach", params: [{ name: "mode", key: "mode", optional: false, rust: "String" }, { name: "year", key: "year", optional: false, rust: "i32" }, { name: "month", key: "month", optional: false, rust: "u32" }, { name: "day", key: "day", optional: false, rust: "u32" }] },
+  { name: "life_event", family: "luach", params: [{ name: "kind", key: "kind", optional: false, rust: "String" }, { name: "mode", key: "mode", optional: false, rust: "String" }, { name: "year", key: "year", optional: false, rust: "i32" }, { name: "month", key: "month", optional: false, rust: "u32" }, { name: "day", key: "day", optional: false, rust: "u32" }, { name: "today_year", key: "todayYear", optional: false, rust: "i32" }, { name: "today_month", key: "todayMonth", optional: false, rust: "u32" }, { name: "today_day", key: "todayDay", optional: false, rust: "u32" }] },
   { name: "set_shemos", family: "luach", params: [{ name: "shemos", key: "shemos", optional: false, rust: "String" }] },
   { name: "set_day_turns_at", family: "luach", params: [{ name: "hour", key: "hour", optional: false, rust: "u8" }] },
   { name: "mefarshim", family: "mefarshim", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
@@ -108,6 +109,8 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "plugin_set_enabled", family: "plugins", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "enabled", key: "enabled", optional: false, rust: "bool" }] },
   { name: "plugin_remove", family: "plugins", params: [{ name: "id", key: "id", optional: false, rust: "String" }] },
   { name: "plugin_store", family: "plugins", params: [] },
+  { name: "plugin_store_install", family: "plugins", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "version", key: "version", optional: false, rust: "String" }] },
+  { name: "plugin_run", family: "plugins", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "command", key: "command", optional: false, rust: "String" }, { name: "args", key: "args", optional: true, rust: "String" }] },
   { name: "proof_page", family: "proof", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "u32" }] },
   { name: "set_proof_level", family: "proof", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "u32" }, { name: "level", key: "level", optional: false, rust: "u8" }] },
   { name: "query_keep", family: "questions", params: [{ name: "name", key: "name", optional: false, rust: "String" }, { name: "typed", key: "typed", optional: false, rust: "String" }] },
@@ -123,11 +126,15 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "suspects", family: "queue", params: [{ name: "limit", key: "limit", optional: false, rust: "usize" }] },
   { name: "suspect_at", family: "queue", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "at", key: "at", optional: false, rust: "String" }] },
   { name: "suspect_decide", family: "queue", params: [{ name: "id", key: "id", optional: false, rust: "String" }, { name: "decision", key: "decision", optional: false, rust: "String" }] },
+  { name: "page_suspects", family: "queue", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "u32" }] },
   { name: "save_report", family: "report", params: [{ name: "content", key: "content", optional: false, rust: "String" }] },
   { name: "scan", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
   { name: "scan_reading", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
   { name: "scan_read_page", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "usize" }, { name: "width", key: "width", optional: false, rust: "f32" }, { name: "height", key: "height", optional: false, rust: "f32" }, { name: "glyphs", key: "glyphs", optional: false, rust: "Vec<DrawnRow>" }] },
   { name: "scan_ocr_page", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "usize" }, { name: "width", key: "width", optional: false, rust: "u32" }, { name: "height", key: "height", optional: false, rust: "u32" }, { name: "png", key: "png", optional: false, rust: "String" }] },
+  { name: "scan_queue", family: "scans", params: [] },
+  { name: "scan_queue_prioritise", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
+  { name: "scan_queue_pause", family: "scans", params: [{ name: "paused", key: "paused", optional: false, rust: "bool" }] },
   { name: "scan_words", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "usize" }] },
   { name: "scan_fix", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "usize" }, { name: "word", key: "word", optional: false, rust: "usize" }, { name: "says", key: "says", optional: false, rust: "String" }] },
   { name: "scan_mark", family: "scans", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "page", key: "page", optional: false, rust: "usize" }, { name: "from_word", key: "fromWord", optional: false, rust: "usize" }, { name: "to_word", key: "toWord", optional: false, rust: "usize" }, { name: "label", key: "label", optional: true, rust: "String" }, { name: "colour", key: "colour", optional: true, rust: "String" }] },
@@ -309,6 +316,16 @@ export interface ServiceArgs {
     month: number;
     day: number;
   };
+  "life_event": {
+    kind: string;
+    mode: string;
+    year: number;
+    month: number;
+    day: number;
+    todayYear: number;
+    todayMonth: number;
+    todayDay: number;
+  };
   "set_shemos": {
     shemos: string;
   };
@@ -434,6 +451,15 @@ export interface ServiceArgs {
     id: string;
   };
   "plugin_store": {};
+  "plugin_store_install": {
+    id: string;
+    version: string;
+  };
+  "plugin_run": {
+    id: string;
+    command: string;
+    args?: string | null;
+  };
   "proof_page": {
     slug: string;
     page: number;
@@ -484,6 +510,10 @@ export interface ServiceArgs {
     id: string;
     decision: string;
   };
+  "page_suspects": {
+    slug: string;
+    page: number;
+  };
   "save_report": {
     content: string;
   };
@@ -506,6 +536,13 @@ export interface ServiceArgs {
     width: number;
     height: number;
     png: string;
+  };
+  "scan_queue": {};
+  "scan_queue_prioritise": {
+    slug: string;
+  };
+  "scan_queue_pause": {
+    paused: boolean;
   };
   "scan_words": {
     slug: string;
@@ -649,6 +686,7 @@ export const svc = {
   pick: (args: ServiceArgs["pick"]): ServiceRequest => ({ name: "pick", args: args as unknown as Record<string, unknown> }),
   luach: (args: ServiceArgs["luach"]): ServiceRequest => ({ name: "luach", args: args as unknown as Record<string, unknown> }),
   convert_date: (args: ServiceArgs["convert_date"]): ServiceRequest => ({ name: "convert_date", args: args as unknown as Record<string, unknown> }),
+  life_event: (args: ServiceArgs["life_event"]): ServiceRequest => ({ name: "life_event", args: args as unknown as Record<string, unknown> }),
   set_shemos: (args: ServiceArgs["set_shemos"]): ServiceRequest => ({ name: "set_shemos", args: args as unknown as Record<string, unknown> }),
   set_day_turns_at: (args: ServiceArgs["set_day_turns_at"]): ServiceRequest => ({ name: "set_day_turns_at", args: args as unknown as Record<string, unknown> }),
   mefarshim: (args: ServiceArgs["mefarshim"]): ServiceRequest => ({ name: "mefarshim", args: args as unknown as Record<string, unknown> }),
@@ -687,6 +725,8 @@ export const svc = {
   plugin_set_enabled: (args: ServiceArgs["plugin_set_enabled"]): ServiceRequest => ({ name: "plugin_set_enabled", args: args as unknown as Record<string, unknown> }),
   plugin_remove: (args: ServiceArgs["plugin_remove"]): ServiceRequest => ({ name: "plugin_remove", args: args as unknown as Record<string, unknown> }),
   plugin_store: (): ServiceRequest => ({ name: "plugin_store", args: {} as Record<string, unknown> }),
+  plugin_store_install: (args: ServiceArgs["plugin_store_install"]): ServiceRequest => ({ name: "plugin_store_install", args: args as unknown as Record<string, unknown> }),
+  plugin_run: (args: ServiceArgs["plugin_run"]): ServiceRequest => ({ name: "plugin_run", args: args as unknown as Record<string, unknown> }),
   proof_page: (args: ServiceArgs["proof_page"]): ServiceRequest => ({ name: "proof_page", args: args as unknown as Record<string, unknown> }),
   set_proof_level: (args: ServiceArgs["set_proof_level"]): ServiceRequest => ({ name: "set_proof_level", args: args as unknown as Record<string, unknown> }),
   query_keep: (args: ServiceArgs["query_keep"]): ServiceRequest => ({ name: "query_keep", args: args as unknown as Record<string, unknown> }),
@@ -702,11 +742,15 @@ export const svc = {
   suspects: (args: ServiceArgs["suspects"]): ServiceRequest => ({ name: "suspects", args: args as unknown as Record<string, unknown> }),
   suspect_at: (args: ServiceArgs["suspect_at"]): ServiceRequest => ({ name: "suspect_at", args: args as unknown as Record<string, unknown> }),
   suspect_decide: (args: ServiceArgs["suspect_decide"]): ServiceRequest => ({ name: "suspect_decide", args: args as unknown as Record<string, unknown> }),
+  page_suspects: (args: ServiceArgs["page_suspects"]): ServiceRequest => ({ name: "page_suspects", args: args as unknown as Record<string, unknown> }),
   save_report: (args: ServiceArgs["save_report"]): ServiceRequest => ({ name: "save_report", args: args as unknown as Record<string, unknown> }),
   scan: (args: ServiceArgs["scan"]): ServiceRequest => ({ name: "scan", args: args as unknown as Record<string, unknown> }),
   scan_reading: (args: ServiceArgs["scan_reading"]): ServiceRequest => ({ name: "scan_reading", args: args as unknown as Record<string, unknown> }),
   scan_read_page: (args: ServiceArgs["scan_read_page"]): ServiceRequest => ({ name: "scan_read_page", args: args as unknown as Record<string, unknown> }),
   scan_ocr_page: (args: ServiceArgs["scan_ocr_page"]): ServiceRequest => ({ name: "scan_ocr_page", args: args as unknown as Record<string, unknown> }),
+  scan_queue: (): ServiceRequest => ({ name: "scan_queue", args: {} as Record<string, unknown> }),
+  scan_queue_prioritise: (args: ServiceArgs["scan_queue_prioritise"]): ServiceRequest => ({ name: "scan_queue_prioritise", args: args as unknown as Record<string, unknown> }),
+  scan_queue_pause: (args: ServiceArgs["scan_queue_pause"]): ServiceRequest => ({ name: "scan_queue_pause", args: args as unknown as Record<string, unknown> }),
   scan_words: (args: ServiceArgs["scan_words"]): ServiceRequest => ({ name: "scan_words", args: args as unknown as Record<string, unknown> }),
   scan_fix: (args: ServiceArgs["scan_fix"]): ServiceRequest => ({ name: "scan_fix", args: args as unknown as Record<string, unknown> }),
   scan_mark: (args: ServiceArgs["scan_mark"]): ServiceRequest => ({ name: "scan_mark", args: args as unknown as Record<string, unknown> }),

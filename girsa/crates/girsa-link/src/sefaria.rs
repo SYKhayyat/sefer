@@ -34,6 +34,7 @@ use std::path::Path;
 
 use girsa_corpus::csv::{fields, link_columns};
 use girsa_corpus::index::SegmentIndex;
+use girsa_corpus::segment::{Ordinal, SegmentId};
 use girsa_ref::{Lexicon, Ref, Resolution};
 
 use crate::{Anchor, Edge, EdgeType, Method};
@@ -66,6 +67,10 @@ pub struct Tally {
     /// The work is on the shelf and the address is not in it — a siman that
     /// does not exist, or a citation one level deeper than the text goes.
     pub address_not_found: usize,
+    /// Edges kept although one end is a work the shelf does not hold (E6).
+    /// Counted apart from `work_not_on_shelf`, which now only counts a row
+    /// that could not be anchored at all.
+    pub outside_kept: usize,
     /// Rows with a blank `Conection Type`. Expected — T5 — and counted so the
     /// 74% stays visible rather than becoming folklore.
     pub untyped: usize,
@@ -79,6 +84,7 @@ impl Tally {
         self.ambiguous += other.ambiguous;
         self.work_not_on_shelf += other.work_not_on_shelf;
         self.address_not_found += other.address_not_found;
+        self.outside_kept += other.outside_kept;
         self.untyped += other.untyped;
     }
 
@@ -375,6 +381,27 @@ impl<'a> Resolver<'a> {
     }
 }
 
+/// Where an edge to a work off this shelf came from (E6).
+///
+/// One row per kept edge, written beside the graph as `links/outside.jsonl`:
+/// the two citations as the source wrote them, the two `Text N` columns, the
+/// two category columns, and the edge's own anchor names. The edge alone says
+/// "this line points at that work"; this says who said so and in what words,
+/// which is the provenance a target the reader cannot open has to carry.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct OutsideRecord {
+    pub from: String,
+    pub to: String,
+    pub off_shelf: Vec<String>,
+    pub citation_1: String,
+    pub citation_2: String,
+    pub text_1: String,
+    pub text_2: String,
+    pub category_1: String,
+    pub category_2: String,
+    pub label: String,
+}
+
 /// What a citation turned out to be, once the row's own columns and the shelf
 /// were used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,7 +426,29 @@ pub fn read_file(
     path: &Path,
     resolver: &mut Resolver<'_>,
     index: &SegmentIndex,
+    emit: impl FnMut(Edge),
+) -> Result<Tally, std::io::Error> {
+    read_file_keeping(path, resolver, index, emit, |_| {})
+}
+
+/// Read one `links*.csv` into edges, and report the edges whose far end is a
+/// work the shelf does not hold (E6).
+///
+/// Such an edge is kept rather than dropped: a citation into a sefer the
+/// reader has not imported is still a fact about the line, and the panel can
+/// show it with the badge that says it cannot be opened. It is anchored to
+/// the ref's own address (ordinal 1, since no text here can know better), and
+/// handed to `outside` as a [`OutsideRecord`] for the provenance file.
+///
+/// # Errors
+///
+/// If the file cannot be read.
+pub fn read_file_keeping(
+    path: &Path,
+    resolver: &mut Resolver<'_>,
+    index: &SegmentIndex,
     mut emit: impl FnMut(Edge),
+    mut outside: impl FnMut(OutsideRecord),
 ) -> Result<Tally, std::io::Error> {
     let body = fs::read_to_string(path)?;
     let mut tally = Tally::default();
@@ -457,6 +506,14 @@ pub fn read_file(
             .get(link_columns::TEXT_2)
             .map(String::as_str)
             .unwrap_or("");
+        let category_1 = row
+            .get(link_columns::CATEGORY_1)
+            .map(String::as_str)
+            .unwrap_or("");
+        let category_2 = row
+            .get(link_columns::CATEGORY_2)
+            .map(String::as_str)
+            .unwrap_or("");
 
         let from = resolver.resolve_citation(citation_1, text_1, index);
         let to = resolver.resolve_citation(citation_2, text_2, index);
@@ -476,22 +533,39 @@ pub fn read_file(
             continue;
         };
 
-        let (Some(from_run), Some(to_run)) = (index.resolve(from), index.resolve(to)) else {
-            // Two different facts, and lumping them together hides which one
-            // this is: a work Sefaria catalogues and has no Hebrew text for is
-            // not the same defect as an address that is not in a work we have.
-            if !index.has_work(&from.work_slug()) || !index.has_work(&to.work_slug()) {
-                tally.work_not_on_shelf += 1;
-            } else {
-                tally.address_not_found += 1;
+        let from_run = index.resolve(from);
+        let to_run = index.resolve(to);
+        let from_off = from_run.is_none() && !index.has_work(&from.work_slug());
+        let to_off = to_run.is_none() && !index.has_work(&to.work_slug());
+        let (from_anchor, to_anchor) = match (from_run, to_run) {
+            (Some(from_run), Some(to_run)) => (to_anchor(from_run), to_anchor(to_run)),
+            (from_run, to_run) if from_off || to_off => (
+                match from_run {
+                    Some(run) => to_anchor(run),
+                    None => anchor_of_ref(from),
+                },
+                match to_run {
+                    Some(run) => to_anchor(run),
+                    None => anchor_of_ref(to),
+                },
+            ),
+            _ => {
+                // Two different facts, and lumping them together hides which
+                // one this is: a work Sefaria catalogues and has no Hebrew text
+                // for is not the same defect as an address that is not in a
+                // work we have.
+                if !index.has_work(&from.work_slug()) || !index.has_work(&to.work_slug()) {
+                    tally.work_not_on_shelf += 1;
+                } else {
+                    tally.address_not_found += 1;
+                }
+                continue;
             }
-            continue;
         };
 
-        tally.imported += 1;
-        emit(Edge {
-            from: to_anchor(from_run),
-            to: to_anchor(to_run),
+        let edge = Edge {
+            from: from_anchor,
+            to: to_anchor,
             edge_type: EdgeType::from_sefaria(label),
             method: Method::SefariaSeed,
             // Not known here — this reader has two citations and a label, and
@@ -499,7 +573,31 @@ pub fn read_file(
             // orienting pass stamps it.
             direction: crate::Direction::NotRecorded,
             source_label: label.trim().to_string(),
-        });
+        };
+        if from_off || to_off {
+            let mut off_shelf = Vec::new();
+            if from_off {
+                off_shelf.push(from.work_slug());
+            }
+            if to_off {
+                off_shelf.push(to.work_slug());
+            }
+            outside(OutsideRecord {
+                from: edge.from.to_string(),
+                to: edge.to.to_string(),
+                off_shelf,
+                citation_1: citation_1.to_string(),
+                citation_2: citation_2.to_string(),
+                text_1: text_1.to_string(),
+                text_2: text_2.to_string(),
+                category_1: category_1.to_string(),
+                category_2: category_2.to_string(),
+                label: label.trim().to_string(),
+            });
+            tally.outside_kept += 1;
+        }
+        tally.imported += 1;
+        emit(edge);
     }
     Ok(tally)
 }
@@ -508,6 +606,27 @@ fn to_anchor(run: girsa_corpus::index::Run) -> Anchor {
     match run.last {
         Some(last) => Anchor::span(run.first, last),
         None => Anchor::point(run.first),
+    }
+}
+
+/// An anchor for a work the shelf does not hold (E6).
+///
+/// The ref's own address is the only address there is, and its ordinal is 1:
+/// there is no `segments.jsonl` here to know a reading order from, and a
+/// made-up ordinal would sort against nothing.
+fn anchor_of_ref(reference: &Ref) -> Anchor {
+    let slug = reference.work_slug();
+    let point = |address: &girsa_ref::Address| {
+        let levels = address
+            .levels()
+            .iter()
+            .map(|level| level.as_str().to_string())
+            .collect();
+        SegmentId::new(slug.clone(), levels, Ordinal::root(1))
+    };
+    match reference.to() {
+        Some(to) => Anchor::span(point(reference.from()), point(to)),
+        None => Anchor::point(point(reference.from())),
     }
 }
 
@@ -794,6 +913,66 @@ mod tests {
         fs::write(&path, format!("\u{FEFF}{}\n", link_columns::HEADER)).unwrap();
         let tally = read_file(&path, &mut resolver, &index, |_| {}).expect("reads");
         assert_eq!(tally.rows, 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edge_into_a_work_not_on_the_shelf_is_kept_with_its_provenance() {
+        // E6. A citation into a sefer the reader has not imported is still a
+        // fact about the line. Kept, anchored to its own address, and recorded
+        // with the citation and category it came with — never silently dropped.
+        let mut lexicon = Lexicon::default();
+        lexicon.add(
+            Work {
+                slug: "shulchan-arukh/orach-chayim".into(),
+                he_title: "שולחן ערוך, אורח חיים".into(),
+                en_title: "Shulchan Arukh, Orach Chayim".into(),
+            },
+            &["Shulchan Arukh, Orach Chayim"],
+        );
+        lexicon.add(
+            Work {
+                slug: "ketzot".into(),
+                he_title: "קצות".into(),
+                en_title: "Ketzot".into(),
+            },
+            &["Ketzot"],
+        );
+        let index = shelf(&[("shulchan-arukh/orach-chayim", 2)]);
+        let mut resolver = Resolver::new(&lexicon);
+        let dir = std::env::temp_dir().join("girsa-sefaria-outside");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("links0.csv");
+        fs::write(
+            &path,
+            format!(
+                "{}
+\"Shulchan Arukh, Orach Chayim 1\",\"Ketzot 1\",quotation,x,y,Commentary,Ketzot
+",
+                link_columns::HEADER
+            ),
+        )
+        .unwrap();
+        let mut edges = Vec::new();
+        let mut outside = Vec::new();
+        let tally = read_file_keeping(
+            &path,
+            &mut resolver,
+            &index,
+            |edge| edges.push(edge),
+            |record| outside.push(record),
+        )
+        .expect("reads");
+        assert_eq!(tally.outside_kept, 1);
+        assert_eq!(tally.imported, 1);
+        assert_eq!(edges.len(), 1);
+        assert_eq!(edges[0].to.from.work(), "ketzot");
+        assert_eq!(edges[0].to.from.address(), "1");
+        assert_eq!(outside.len(), 1);
+        assert_eq!(outside[0].off_shelf, ["ketzot"]);
+        assert_eq!(outside[0].citation_2, "Ketzot 1");
+        assert_eq!(outside[0].category_2, "Ketzot");
         let _ = fs::remove_dir_all(&dir);
     }
 }

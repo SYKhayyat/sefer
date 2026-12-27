@@ -61,6 +61,7 @@ fn commentary(slug: &str, author: &str, on: &str) -> Work {
             slug: on.to_string(),
             mapping: Mapping::ManyToOne,
         }],
+        representations: Vec::new(),
     }
 }
 
