@@ -3461,13 +3461,28 @@ fn shelf_series_answers_the_suggestions_and_a_shelf_is_still_required() {
     let json = serde_json::to_value(&series).expect("the suggestions serialize");
     let rows = json.as_array().expect("an array");
     for row in rows {
-        assert!(row["title"].as_str().is_some_and(|title| !title.is_empty()), "{row}");
+        assert!(
+            row["title"].as_str().is_some_and(|title| !title.is_empty()),
+            "{row}"
+        );
         let members = row["members"].as_array().expect("members");
-        assert!(members.len() >= 2, "a series is at least two volumes: {row}");
-        assert!(row["key"].as_str().is_some_and(|key| !key.is_empty()), "{row}");
+        assert!(
+            members.len() >= 2,
+            "a series is at least two volumes: {row}"
+        );
+        assert!(
+            row["key"].as_str().is_some_and(|key| !key.is_empty()),
+            "{row}"
+        );
         for member in members {
-            assert!(member["slug"].as_str().is_some_and(|slug| !slug.is_empty()), "{row}");
-            assert!(member["volume"].as_str().is_some_and(|v| !v.is_empty()), "{row}");
+            assert!(
+                member["slug"].as_str().is_some_and(|slug| !slug.is_empty()),
+                "{row}"
+            );
+            assert!(
+                member["volume"].as_str().is_some_and(|v| !v.is_empty()),
+                "{row}"
+            );
         }
     }
 }
