@@ -363,18 +363,32 @@ impl Paging {
         let mut checked: Vec<Anchor> = Vec::with_capacity(anchors.len());
         for anchor in anchors {
             if let (Some(at), Some(behind)) = (anchor.at.as_ref(), anchor.page.checked_sub(1)) {
-                if let Placed::At { from, to } = placed_in(&checked, scheme, behind) {
-                    let was = to.unwrap_or(from);
-                    let (Some(now), Some(then)) = (scheme.unit_of(at), scheme.unit_of(&was)) else {
-                        continue;
-                    };
-                    if now <= then {
-                        return Err(Refused::Backwards {
-                            page: anchor.page,
-                            at: at.to_string(),
-                            behind,
-                            was: was.to_string(),
-                        });
+                // The address of the last page that actually carries anything,
+                // not simply `behind`: an unpaged run immediately before this
+                // anchor made `behind` unpaged, and the old check then skipped
+                // the comparison so two pages could be declared the same daf.
+                let last_paged_anchor = checked.iter().rposition(|a| a.at.is_some());
+                if let Some(index) = last_paged_anchor {
+                    let mut last_paged = behind;
+                    for unpaged in checked[index + 1..].iter().filter(|a| a.at.is_none()) {
+                        last_paged = last_paged.min(unpaged.page.saturating_sub(1));
+                    }
+                    if let Placed::At { from, to } =
+                        placed_in(&checked[..=index], scheme, last_paged)
+                    {
+                        let was = to.unwrap_or(from);
+                        let (Some(now), Some(then)) = (scheme.unit_of(at), scheme.unit_of(&was))
+                        else {
+                            continue;
+                        };
+                        if now <= then {
+                            return Err(Refused::Backwards {
+                                page: anchor.page,
+                                at: at.to_string(),
+                                behind,
+                                was: was.to_string(),
+                            });
+                        }
                     }
                 }
             }
@@ -623,6 +637,38 @@ mod tests {
         assert!(
             matches!(gone, Refused::NotInTheSefer { .. }),
             "{gone}: the refusal names the anchor"
+        );
+    }
+
+    #[test]
+    fn an_unpaged_run_does_not_let_a_later_anchor_duplicate_an_earlier_one() {
+        // A plate between two pages is ordinary, and so is resuming on the
+        // other side of it with a later amud. Going back to the amud already
+        // carried before the plate is not: two pages would have one address
+        // and `page_of` could only ever return the first.
+        let duplicate = vec![
+            Anchor::written(1, "ב.").expect("an anchor"),
+            Anchor::unpaged(2),
+            Anchor::written(3, "ב.").expect("an anchor"),
+        ];
+        let refused = Paging::declare(None, Scheme::Amud, duplicate)
+            .expect_err("a duplicate across a plate is refused");
+        assert!(matches!(refused, Refused::Backwards { .. }), "{refused}");
+
+        let allowed = Paging::declare(
+            None,
+            Scheme::Amud,
+            vec![
+                Anchor::written(1, "ב.").expect("an anchor"),
+                Anchor::unpaged(2),
+                Anchor::written(3, "ב ע\"ב").expect("an anchor"),
+            ],
+        )
+        .expect("a later amud across a plate declares");
+        assert_ne!(allowed.at(1), allowed.at(3));
+        assert_eq!(
+            allowed.page_of(&allowed.at(3).address().expect("paged").clone(), 3),
+            Some(3)
         );
     }
 
