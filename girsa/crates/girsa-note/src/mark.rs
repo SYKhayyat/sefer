@@ -323,6 +323,21 @@ impl Mark {
             return Placed::Whole;
         };
         let letters: Vec<char> = text.chars().collect();
+        if self.was.is_empty() {
+            // A highlight written before the words were recorded has only its
+            // offsets. `locate` refuses empty words, which would make every
+            // such mark permanently stale; trust the offsets it was made with
+            // (clamped to the text) as Girsa did before the field existed.
+            let end = span.end.min(letters.len());
+            return if span.start < end {
+                Placed::At {
+                    span: span.start..end,
+                    moved: false,
+                }
+            } else {
+                Placed::Stale
+            };
+        }
         match girsa_corpus::span::locate(&letters, span, &self.was) {
             Some(found) => Placed::At {
                 span: found.span,
@@ -598,6 +613,21 @@ mod tests {
             vec!["1".to_string(), "1".to_string()],
             Ordinal::root(1),
         )
+    }
+
+    #[test]
+    fn a_highlight_written_before_the_words_were_recorded_still_lands_on_its_span() {
+        let old_json: &str = r#"{"id":"m","at":"girsa:shulchan-arukh/orach-chayim/1:1#1","kind":"highlight","from_char":6,"to_char":10,"who":"me","when":1}"#;
+        let mark: Mark = serde_json::from_str(old_json).expect("an old mark reads");
+        assert!(mark.was.is_empty(), "the old file had no words field");
+        assert_eq!(
+            mark.place(LINE),
+            Placed::At {
+                span: 6..10,
+                moved: false
+            },
+            "an old mark is not stale merely because it predates the words field"
+        );
     }
 
     #[test]
