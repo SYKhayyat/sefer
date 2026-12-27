@@ -762,28 +762,40 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
   readonly hasMachine = true;
   readonly isDesktop = false;
   /**
-   * Until this time (ms, `Date.now()`) the server is not asked again.
+   * When the next probe of a server that could not be reached may go out (ms,
+   * `Date.now()`), or 0 while the server has been answering.
    *
    * Set when the engine cannot be reached — the request failed on the network,
    * or the server answered 404, which is what a static host with no engine
    * answers every service with. A static build's `createBackend` knock fails and
    * hands over a backend already waiting, so nothing is posted to a server that
    * is not there; a server that comes up is found again by the first request
-   * after the wait.
+   * after the wait. A probe in flight blocks the next one, because a request
+   * that hangs (a server that never answers) would otherwise be started again
+   * on every keystroke before it failed.
    */
-  private downUntil = 0;
+  private probeAt = 0;
+  private probing = false;
   constructor(private base = "", wait = 0) {
     super();
-    if (wait > 0) this.downUntil = Date.now() + wait;
+    if (wait > 0) this.probeAt = Date.now() + wait;
   }
 
   protected willAsk(): boolean {
-    return Date.now() >= this.downUntil;
+    if (this.probing) return false;
+    return this.probeAt === 0 || Date.now() >= this.probeAt;
+  }
+
+  /** The server answered: it is there, whatever this one request said. */
+  private answered(): void {
+    this.probeAt = 0;
+    this.probing = false;
   }
 
   /** The engine was not there: do not encode another document for a while. */
   private down(): void {
-    this.downUntil = Date.now() + UNREACHABLE_WAIT_MS;
+    this.probeAt = Date.now() + UNREACHABLE_WAIT_MS;
+    this.probing = false;
   }
 
   /**
@@ -822,6 +834,8 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
   }
 
   protected async call(service: ServiceName, input = "", opts: CallOpts = {}): Promise<string> {
+    const probe = this.probeAt !== 0;
+    if (probe) this.probing = true;
     let res: Response;
     try {
       res = await this.fetchService(service, input, opts.signal);
@@ -829,10 +843,14 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
       this.down();
       throw e;
     }
+    if (res.status === 404) {
+      this.down();
+      throw new Error(`${service} ${res.status}`);
+    }
+    if (probe) this.answered();
     // A refusal is an error here rather than a parsed empty answer, which is
     // what lets `inbox()` above swallow one deliberately and everything else
     // report it.
-    if (res.status === 404) this.down();
     if (!res.ok) throw new Error(`${service} ${res.status}`);
     return res.text();
   }
@@ -840,6 +858,8 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
   async compile(body: string, cfg: DocConfig, assets = NO_ASSETS, opts: CompileOpts = {}): Promise<CompileResult> {
     return this.cache.compile(async (extra) => {
       if (!this.willAsk()) throw new Error("compile unreachable");
+      const probe = this.probeAt !== 0;
+      if (probe) this.probing = true;
       let res: Response;
       try {
         res = await this.fetchService("compile", JSON.stringify({ body, ...cfg, ...extra }), opts.signal);
@@ -847,7 +867,11 @@ export class HttpBackend extends SourcesClient implements Backend, Sources {
         this.down();
         throw e;
       }
-      if (res.status === 404) this.down();
+      if (res.status === 404) {
+        this.down();
+        throw new Error(`compile ${res.status}`);
+      }
+      if (probe) this.answered();
       if (!res.ok) throw new Error(`compile ${res.status}`);
       return res.json();
     }, assets);
