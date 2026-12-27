@@ -192,9 +192,21 @@ of their own, even though Typst will approximate or refuse them:
 - **Balanced foot series**: a channel option on the existing `Placement::Foot`
   (e.g. `מאוזן: true`). LaTeX: a reledmac series; Typst: today's fixed slots or
   end-of-section, with a sentence.
-- **Line numbers** and **lemmata** (`#למה[text][note]`): critical-edition
+  **Done (step 6):** the word is `מאוזן` on a channel, and it is asked of the
+  engine as a tri-state — LaTeX sets it as a reledmac series, which runs on
+  and splits across the page break by itself; Typst has one such series, the
+  default channel's own footnotes, and a channel of its own degrades to the
+  fixed slots it already had, with a sentence in the report; ConTeXt sets the
+  channel as a note class of its own and is not asked to balance yet.
+- **Line numbers and lemmata** (`#למה[text][note]`): critical-edition
   features. LaTeX native; Typst refuses until #184's "line numbers are a
   question about Ksav's engine" is answered.
+  **Done:** both engines answer them. The model's `line_numbers` setting and a
+  channel whose `ראש` leaves out `"מספר"` are the spelling: reledmac's numbered
+  text and critical series in LaTeX (`\edtext`, `\lemma`), `par.line` numbering
+  and the `שורה` head in Typst. The compatibility table now says when a head
+  part cannot be printed — a numbered entry at the page foot is headed by its
+  number only in LaTeX — instead of dropping it in silence.
 - **Parallel texts in sync**: chunk markers pairing two flows (FRONTENDS.md Q11
   already makes them separate documents). LaTeX: reledpar; Typst: side-by-side
   streams, unsynced.
@@ -370,6 +382,9 @@ Each step is its own PR, and the earlier ones are useful alone.
    then for writers' custom commands.
 6. **The §5 vocabulary** (balanced series first, then line numbers/lemmata,
    then parallel texts), each with Typst's approximation or refusal.
+   *Done:* line numbers and lemmata in reledmac's numbered text (6b), parallel
+   texts through reledpar (6c), and the balanced foot series `מאוזן` — which
+   Typst degrades to its fixed slots with a sentence in the report.
 7. **The install buttons.**
    **Done for LaTeX:** `tex::detect` looks for Ksav's own TeX Live first
    (`<data dir>/ksav/tex`, or `KSAV_TEX_HOME`), then `lualatex` on PATH, and
