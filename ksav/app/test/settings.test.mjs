@@ -435,6 +435,58 @@ export async function run() {
       /live:\s*now,/.test(mainSrc) && /write:\s*setSetting,/.test(mainSrc),
     );
   }
+
+  // -------------------------------------- a newer change racing an older answer
+  //
+  // The Rust answer describes the snapshot as it was when the request left.
+  // `adopt` copied that answer straight over the live object, so a second
+  // change made while the first save was in flight was overwritten by the
+  // older answer — and the queued save then sent the reverted object. The
+  // second toggle disappeared from the screen and from the store.
+  {
+    const realFetch = globalThis.fetch;
+    const saved = settings.settings.zoom;
+    localStorage.setItem(ipc.SETTINGS_KEY, JSON.stringify(settings.settings));
+    let finishFirst = null;
+    let saves = 0;
+    try {
+      // Boot through the service so `remoteRules` is true (the browser/wasm
+      // path the static bundle uses).
+      globalThis.fetch = async () => ({
+        ok: true,
+        text: async () => JSON.stringify({ settings: { ...settings.settings }, rules: settings.rules }),
+      });
+      await ipc.bootSettings();
+      globalThis.fetch = (_url, init) => {
+        const body = JSON.parse(init.body);
+        const answer = { ok: true, settings: { ...body.settings } };
+        saves += 1;
+        if (saves === 1) {
+          return new Promise((resolve) => {
+            finishFirst = () => resolve({ ok: true, text: async () => JSON.stringify(answer) });
+          });
+        }
+        return Promise.resolve({ ok: true, text: async () => JSON.stringify(answer) });
+      };
+      settings.settings.zoom = 1.5;
+      settings.saveSettings();
+      settings.settings.zoom = 1.75;
+      settings.saveSettings();
+      finishFirst();
+      await new Promise((r) => setTimeout(r, 40));
+      check(
+        "a change made while a save is in flight is not reverted by the older answer",
+        settings.settings.zoom,
+        1.75,
+      );
+      check("the queued save carried the newer value", saves, 2);
+    } finally {
+      settings.settings.zoom = saved;
+      settings.saveSettings();
+      await new Promise((r) => setTimeout(r, 20));
+      globalThis.fetch = realFetch;
+    }
+  }
 }
 
 // ---------------------------------------------------------------- reachable
