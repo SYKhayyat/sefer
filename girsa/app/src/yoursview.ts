@@ -392,7 +392,8 @@ export class YoursView {
     return box;
   }
 
-  private async drawMarks(): Promise<void> {    const marks = await api.bookmarks();
+  private async drawMarks(): Promise<void> {
+    const marks = await api.marks();
     this.tell(
       marks.length === 0 ? say("yoursNoMarks") : `${marks.length} ${say("countMarks")}`,
     );
@@ -566,7 +567,7 @@ export class YoursView {
   private async drawTagged(tag: string): Promise<void> {
     const [notes, marks, queries, folders] = await Promise.all([
       api.notes(),
-      api.bookmarks(),
+      api.marks(),
       api.queries(),
       api.folders(),
     ]);

@@ -1896,6 +1896,11 @@
       ]
     },
     {
+      "name": "marks",
+      "family": "yours",
+      "params": []
+    },
+    {
       "name": "bookmarks",
       "family": "yours",
       "params": []

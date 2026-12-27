@@ -510,15 +510,24 @@ impl Marks {
         self.all().filter(|mark| mark.has_tag(tag)).collect()
     }
 
+    /// Every mark — highlights and bookmarks together — most recent first.
+    ///
+    /// The list the own-layer drawer draws: a highlight is as much a mark as
+    /// a bookmark is, and the drawer's row already says what words it was on.
+    #[must_use]
+    pub fn newest_first(&self) -> Vec<&Mark> {
+        let mut found: Vec<&Mark> = self.all().collect();
+        found.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.at.cmp(&b.at)));
+        found
+    }
+
     /// Every bookmark, most recent first — the *take me back* list.
     #[must_use]
     pub fn bookmarks(&self) -> Vec<&Mark> {
-        let mut found: Vec<&Mark> = self
-            .all()
+        self.newest_first()
+            .into_iter()
             .filter(|mark| mark.kind == Kind::Bookmark)
-            .collect();
-        found.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.at.cmp(&b.at)));
-        found
+            .collect()
     }
 
     /// Take a mark, and write it down.
@@ -681,6 +690,28 @@ mod tests {
             1,
             "named by what it marks, not by who or when"
         );
+    }
+
+    #[test]
+    fn the_list_of_every_mark_holds_highlights_as_well_as_bookmarks() {
+        // The own-layer drawer's *Marks* list read `bookmarks()`, which is the
+        // bookmark-only list the *take me back* rows are made of — a highlight
+        // made on a page never appeared in it.
+        let mut marks = Marks::nowhere();
+        marks
+            .add(Mark::highlight(at(), 6..10, "כארי", "me").made_at(1))
+            .expect("takes");
+        marks
+            .add(Mark::bookmark(at(), "me").made_at(2))
+            .expect("takes");
+        assert_eq!(
+            marks.bookmarks().len(),
+            1,
+            "bookmarks are the bookmark list"
+        );
+        let all = marks.newest_first();
+        assert_eq!(all.len(), 2, "every mark, both kinds, most recent first");
+        assert_eq!(all[0].kind, Kind::Bookmark);
     }
 
     #[test]

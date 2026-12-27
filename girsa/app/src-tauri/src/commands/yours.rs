@@ -496,6 +496,36 @@ pub(crate) fn marks_in(
 }
 
 service! {
+    marks_service, "marks", "yours",
+    call: marks,
+    required { }
+    optional { }
+    order {  }
+}
+
+/// Every mark you have — highlights and bookmarks together, most recent first.
+///
+/// The own-layer drawer's *Marks* list used to ask for `bookmarks`, which is
+/// the bookmark-only list the *take me back* rows are made of, so a highlight
+/// made on a page never appeared in it — while the row renderer handled both
+/// kinds and the tag tally counted both.
+pub(crate) fn marks(shared: tauri::State<'_, Shared>) -> Result<Vec<MarkRow>, String> {
+    let state = shared.lock().map_err(|_| State::poisoned())?;
+    let shelf = state.shelf()?;
+    Ok(shelf
+        .marks()
+        .newest_first()
+        .into_iter()
+        .map(|mark| {
+            MarkRow::of(&girsa_app::Marked {
+                mark: mark.clone(),
+                placed: girsa_note::mark::Placed::Whole,
+            })
+        })
+        .collect())
+}
+
+service! {
     bookmarks_service, "bookmarks", "yours",
     call: bookmarks,
     required { }
