@@ -164,6 +164,9 @@ export class OcrView {
 
       const count = document.createElement("span");
       count.className = "ocr-row-count";
+      // A bare `0 / 90` has no strong character to settle its direction, and in
+      // the right-to-left window it was laid out `90 / 0`.
+      count.setAttribute("dir", "ltr");
       count.textContent = `${row.read} / ${row.pages}`;
       count.title = fill("ocrProgress", { read: row.read, pages: row.pages });
 

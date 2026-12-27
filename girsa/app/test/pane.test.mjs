@@ -570,6 +570,23 @@ export async function run() {
   ok("pane's goToId is where this guard looks", goTo.length > 0);
   ok("the jump awaits the load it needs and does not retry three times", goTo.includes("await this.load(") && !goTo.includes("tries < 3"));
 
+  // --- a linked move with no place to go still cancels the older jump -------
+  //
+  // `goToId` takes a ticket for a placed move. A later move that answers
+  // `no_place` — the reader moved to a line this commentary does not speak on —
+  // drew nothing and took no ticket, so an older lookup still in flight landed
+  // afterwards and scrolled the column to the place the reader had already left.
+  const moveAt = pane.indexOf("goTo(place: Place, relation: Relation): void {");
+  const moveEnd = pane.indexOf("   * Go to a segment, loading it first", moveAt);
+  const move = moveAt >= 0 && moveEnd > moveAt ? pane.slice(moveAt, moveEnd) : "";
+  ok("pane's goTo is where this guard looks", move.length > 0);
+  const began = move.indexOf("this.navigation.begin();");
+  const branch = move.indexOf("if (place.kind ===");
+  ok(
+    "a move that has nowhere to go still supersedes an earlier jump in flight",
+    began >= 0 && branch > began,
+  );
+
   // --- two moves in a row stay quiet for the whole of the second ------------
   //
   // Both `scrollTo` and `markWord` armed an independent 120ms timer. A second

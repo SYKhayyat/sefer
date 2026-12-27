@@ -1682,6 +1682,11 @@ export class PaneView {
 
   /** Move this pane because the pane it follows moved. */
   goTo(place: Place, relation: Relation): void {
+    // Every move supersedes one still in flight, including the two below that
+    // have nowhere to go. A `no_place` answer took no ticket, so an older
+    // `goToId` lookup landed afterwards and scrolled the column to the place
+    // the reader had already left.
+    this.navigation.begin();
     this.note.className = "pane-note";
     // **Greyed in place** (#44). The column stays exactly where it was — see
     // below for why it does not slide to the nearest comment — and that left

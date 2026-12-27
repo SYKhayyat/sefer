@@ -21,6 +21,8 @@
 /** Only the parts of a `KeyboardEvent` a binding is made of. */
 export interface Pressed {
   key: string;
+  /** The physical key, which is the same on every keyboard layout. */
+  code?: string;
   ctrlKey?: boolean;
   metaKey?: boolean;
   shiftKey?: boolean;
@@ -67,8 +69,22 @@ export function whatKey(bindings: Record<string, string>, event: Pressed): strin
  * about.
  */
 export function pressOf(event: Pressed): Pressed {
-  if (event.key !== "+") return event;
-  return { ...event, key: "=", shiftKey: false };
+  if (event.key === "+") return { ...event, key: "=", shiftKey: false };
+  // A shortcut is about a key's position, not the letter printed on it. On a
+  // Hebrew layout Ctrl+B arrives as `ב` with `code: "KeyB"`, and taking `key`
+  // literally left every shortcut in the window unbound on the layout this
+  // application is for. Only a modified press is resolved this way: a bare
+  // letter is somebody typing text, not asking for a command.
+  if (
+    (event.ctrlKey || event.metaKey || event.altKey) &&
+    event.code !== undefined &&
+    /^Key[A-Z]$/u.test(event.code) &&
+    /^\p{L}$/u.test(event.key) &&
+    !/^[A-Za-z]$/u.test(event.key)
+  ) {
+    return { ...event, key: event.code.slice(3).toLowerCase() };
+  }
+  return event;
 }
 
 /**
