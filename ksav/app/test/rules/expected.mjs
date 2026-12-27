@@ -51,17 +51,14 @@ export const EXPECTED = [
   // ---- doors.mjs (#430, #431) ----
   // ---- linegaps.mjs (#424) ----
   // ---- marksprint.mjs (#425 is fixed: the PDF's ToUnicode maps a split cluster once) ----
-  // ---- interference.mjs (#452: needs verification; #453 is fixed and its line is gone) ----
-  {
-    id: "interference · a second window · the edit lands in the first window",
-    issue: 452,
-    why: "the same scenario's insert arrived truncated (15 of 33 characters, three runs); in isolation it lands whole, so the measurement is not yet trustworthy enough to call it a bug",
-  },
-  {
-    id: "interference · a second window · a window opened afterwards shows the edit",
-    issue: 452,
-    why: "there is nothing to hand over while the insert is truncated — the same measurement as the row above",
-  },
+  // ---- interference.mjs (#453 is fixed and its line is gone) ----
+  //
+  // The two second-window rows used to carry #452, a number from the old Ksav
+  // tracker that was not carried into this repository (it is not in
+  // docs/issue-map.md). The truncated insert they reported (15 of 33 characters)
+  // was the fence reading the document before the insert had finished landing;
+  // it polls for the claim now, and `until` says why. With no issue to point at
+  // and no bug left to defer, the rows are gone.
   // ---- owners.mjs (#446) ----
   //
   // The seven model modules that no question named now have questions (#446);
