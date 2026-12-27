@@ -1177,6 +1177,7 @@ fn collect_footnotes(
     tag: &str,
     kind: &str,
     styles: &Styles,
+    numbering: &HashMap<String, NumberingEntry>,
 ) -> Result<HashMap<String, String>, String> {
     let mut out: HashMap<String, String> = HashMap::new();
     if xml.is_empty() {
@@ -1201,6 +1202,7 @@ fn collect_footnotes(
         key: &str,
         raw: &HashMap<String, &Node>,
         styles: &Styles,
+        numbering: &HashMap<String, NumberingEntry>,
         out: &mut HashMap<String, String>,
         stack: &mut Vec<String>,
     ) {
@@ -1215,10 +1217,16 @@ fn collect_footnotes(
         ] {
             for r in find_all(note, reference) {
                 let id = r.attr("w:id").unwrap_or("");
-                resolve(&format!("{prefix}{id}"), raw, styles, out, stack);
+                resolve(&format!("{prefix}{id}"), raw, styles, numbering, out, stack);
             }
         }
         let mut parts: Vec<String> = Vec::new();
+        let mut list = ListState {
+            num_id: None,
+            items: Vec::new(),
+            kind: ListKind::Bullet,
+            start: None,
+        };
         // A note may hold more than paragraphs: a table inside a footnote is
         // written by our own Word export (and by Word itself), and reading
         // only the direct `w:p` children of the note dropped every cell of it
@@ -1226,17 +1234,48 @@ fn collect_footnotes(
         // as a table cell's own paragraphs already are in `convert_table`.
         for child in &note.children {
             let Child::Node(n) = child else { continue };
-            let text = if n.tag == "w:p" {
-                paragraph_text(n, out, styles)
-            } else if n.tag == "w:tbl" {
-                convert_table(n, out, styles)
-            } else {
-                String::new()
-            };
-            if !text.trim().is_empty() {
-                parts.push(text);
+            if n.tag == "w:p" {
+                // A list inside a note is a list: reading the note's
+                // paragraphs as prose turned `#רשימה(…)` into its items' words
+                // in a sentence.
+                let num_pr = kids(n, "w:pPr")
+                    .into_iter()
+                    .next()
+                    .and_then(|p| kids(p, "w:numPr").into_iter().next());
+                if let Some(num_pr) = num_pr {
+                    let num_id =
+                        val(kids(num_pr, "w:numId").into_iter().next()).unwrap_or_default();
+                    if !num_id.is_empty() && num_id != "0" {
+                        if list.num_id.is_none() {
+                            list.num_id = Some(num_id.clone());
+                            if let Some(entry) = numbering.get(&num_id) {
+                                list.kind = entry.kind;
+                                list.start = entry.start;
+                            }
+                        }
+                        let text = paragraph_text(n, out, styles);
+                        if !text.is_empty() {
+                            list.items.push(text);
+                        }
+                        continue;
+                    }
+                }
+                flush_list(&mut list, &mut parts);
+                let text = paragraph_text(n, out, styles);
+                if !text.trim().is_empty() {
+                    parts.push(text);
+                }
+                continue;
+            }
+            flush_list(&mut list, &mut parts);
+            if n.tag == "w:tbl" {
+                let text = convert_table(n, out, styles);
+                if !text.trim().is_empty() {
+                    parts.push(text);
+                }
             }
         }
+        flush_list(&mut list, &mut parts);
         let text = parts.join(" ");
         stack.pop();
         if !text.is_empty() {
@@ -1248,7 +1287,7 @@ fn collect_footnotes(
     keys.sort();
     for key in keys {
         let mut stack = Vec::new();
-        resolve(&key, &raw, styles, &mut out, &mut stack);
+        resolve(&key, &raw, styles, numbering, &mut out, &mut stack);
     }
     Ok(out)
 }
@@ -1529,15 +1568,15 @@ pub(crate) fn convert_document(
     // endnotes were always read that way, and moving the reader did not change
     // what it reads.
     let empty = Styles::new();
-    let mut notes = collect_footnotes(footnotes_xml, "w:footnote", "footnote", &empty)?;
-    for (id, text) in collect_footnotes(endnotes_xml, "w:endnote", "endnote", &empty)? {
+    let numbering = read_numbering(numbering_xml)?;
+    let mut notes = collect_footnotes(footnotes_xml, "w:footnote", "footnote", &empty, &numbering)?;
+    for (id, text) in collect_footnotes(endnotes_xml, "w:endnote", "endnote", &empty, &numbering)? {
         notes.insert(id, text);
     }
     // Ksav has one kind of note; an endnote becomes one where it stands.
     if notes.keys().any(|k| k.starts_with("endnote:")) {
         note_dropped(&mut dropped, DROPPED_ENDNOTES);
     }
-    let numbering = read_numbering(numbering_xml)?;
     let document = kids(&doc, "w:document").into_iter().next().unwrap_or(&doc);
     let body_el = find(document, "w:body").unwrap_or(document);
 
@@ -2285,6 +2324,35 @@ pub(crate) mod tests {
         assert!(out.contains("לפני"), "{out}");
         assert!(out.contains("תא1"), "{out}");
         assert!(out.contains("תא2"), "{out}");
+    }
+
+    /// A list inside a footnote is a list. The note reader walked the note's
+    /// paragraphs as prose, so `#ממוספרת(פריט[…])` came back as its items'
+    /// words in a sentence, with nothing in `dropped` to say so.
+    #[test]
+    fn a_list_inside_a_footnote_keeps_its_items() {
+        let numbering = r#"<w:numbering xmlns:w="w">
+          <w:abstractNum w:abstractNumId="7"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:start w:val="1"/></w:lvl></w:abstractNum>
+          <w:num w:numId="3"><w:abstractNumId w:val="7"/></w:num>
+        </w:numbering>"#;
+        let item = |t: &str| {
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"3\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"
+            )
+        };
+        let footnotes = format!(
+            "<w:footnotes xmlns:w=\"w\"><w:footnote w:id=\"2\"><w:p><w:r><w:t>יש</w:t></w:r></w:p>{}{}</w:footnote></w:footnotes>",
+            item("אחד"),
+            item("שנים")
+        );
+        let p =
+            "<w:p><w:r><w:t>בראשית</w:t></w:r><w:r><w:footnoteReference w:id=\"2\"/></w:r></w:p>";
+        let out = convert_document(&doc(p), &footnotes, numbering, "", "")
+            .unwrap()
+            .body;
+        assert!(out.contains("#ממוספרת("), "{out}");
+        assert!(out.contains("פריט[אחד]"), "{out}");
+        assert!(out.contains("פריט[שנים]"), "{out}");
     }
 
     #[test]
