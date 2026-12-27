@@ -160,3 +160,141 @@ export function crossed(index: number, direction: 1 | -1, count: number): number
   return next >= 0 && next < count ? next : null;
 }
 
+// --------------------------------------------------------- the live list
+
+/** What a row's editor is to the list: enough to make, feed and destroy it. */
+export interface RowEditor {
+  /** Replace the shown text wholesale (a reset, or a re-projection). */
+  setText(text: string): void;
+  /** Take the keyboard, at the start or the end of the row. */
+  focus(edge: "start" | "end"): void;
+  destroy(): void;
+}
+
+/** The factory a renderer supplies: one single-range editor for one row. */
+export type RowEditorFactory = (row: NoteRow, text: string) => RowEditor;
+
+/** What happened to the list when the primary changed. */
+export interface PrimaryResult {
+  /** Rows whose note was deleted outside the list. */
+  gone: string[];
+  /** Rows whose range or text moved. */
+  changed: NoteRow[];
+}
+
+/**
+ * The live list: rows, the window, and the editors for the rows in it.
+ *
+ * The list owns no document. A row's editor is created when the row enters the
+ * window and destroyed when it leaves, so what exists is the viewport plus the
+ * overscan (`windowOf`) and never the whole sefer. Edits go one way through
+ * `forwardRow`; the primary's changes come back through `followPrimary` and
+ * reset or drop the affected rows. A state of no editors at all is valid (an
+ * empty scope, an unmeasured viewport).
+ */
+export class NoteList {
+  rows: NoteRow[];
+  heights: number[];
+  readonly live = new Map<string, RowEditor>();
+  window: RowWindow = { start: 0, end: 0, top: 0, bottom: 0 };
+
+  constructor(
+    rows: NoteRow[],
+    private readonly makeEditor: RowEditorFactory,
+    estimate: (row: NoteRow) => number = () => 48,
+    private readonly overscan = 1,
+  ) {
+    this.rows = rows;
+    this.heights = rows.map(estimate);
+  }
+
+  /**
+   * Make the live editors the rows in this viewport, and drop the rest.
+   * Returns the window so the renderer can place its spacers.
+   */
+  setViewport(scrollTop: number, viewHeight: number): RowWindow {
+    const w = windowOf(this.heights, scrollTop, viewHeight, this.overscan);
+    const keep = new Set(this.rows.slice(w.start, w.end).map((r) => r.id));
+    for (const [id, ed] of [...this.live]) {
+      if (!keep.has(id)) {
+        ed.destroy();
+        this.live.delete(id);
+      }
+    }
+    for (const row of this.rows.slice(w.start, w.end)) {
+      if (!this.live.has(row.id)) this.live.set(row.id, this.makeEditor(row, row.text));
+    }
+    this.window = w;
+    return w;
+  }
+
+  /** The line a row's editor takes, once it has been measured on screen. */
+  measure(id: string, height: number): void {
+    const at = this.rows.findIndex((r) => r.id === id);
+    if (at < 0) return;
+    this.heights[at] = Math.max(1, height);
+  }
+
+  /** A row's own change, as primary changes (the caller dispatches them). */
+  edit(id: string, changes: ChangeSet) {
+    const row = this.rows.find((r) => r.id === id);
+    return row ? forwardRow(row, changes) : [];
+  }
+
+  /**
+   * Carry the list through a change made to the primary (by any box).
+   *
+   * A row whose range survives keeps its editor and only its range moves; one
+   * whose text was reset gets the new text pushed into the editor; one whose
+   * note was deleted is removed along with its editor. Never throws for a
+   * change of the wrong length: the range rule answers `gone` before any text
+   * is moved.
+   */
+  primaryChanged(changes: ChangeSet, after: Text): PrimaryResult {
+    const follows = followPrimary(this.rows, changes, after);
+    const gone: string[] = [];
+    const changed: NoteRow[] = [];
+    const next: NoteRow[] = [];
+    const nextHeights: number[] = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      const row = this.rows[i];
+      const f = follows[i];
+      if (f.gone || !f.range) {
+        gone.push(row.id);
+        this.live.get(row.id)?.destroy();
+        this.live.delete(row.id);
+        continue;
+      }
+      const moved: NoteRow = { ...row, range: f.range, text: f.text ?? after.sliceString(f.range.from, f.range.to) };
+      next.push(moved);
+      nextHeights.push(this.heights[i]);
+      changed.push(moved);
+      if (f.text !== undefined) this.live.get(row.id)?.setText(f.text);
+    }
+    this.rows = next;
+    this.heights = nextHeights;
+    return { gone, changed };
+  }
+
+  /** Move the keyboard from a row at its edge to the row before or after it. */
+  cross(id: string, direction: 1 | -1): boolean {
+    const at = this.rows.findIndex((r) => r.id === id);
+    if (at < 0) return false;
+    const to = crossed(at, direction, this.rows.length);
+    if (to === null) return false;
+    const target = this.rows[to];
+    // The target row may be out of the window: bring it in and focus it.
+    if (!this.live.has(target.id)) {
+      this.live.set(target.id, this.makeEditor(target, target.text));
+    }
+    this.live.get(target.id)!.focus(direction > 0 ? "start" : "end");
+    return true;
+  }
+
+  /** Destroy every live editor (the box closed or was rebuilt). */
+  destroy(): void {
+    for (const ed of this.live.values()) ed.destroy();
+    this.live.clear();
+  }
+}
+

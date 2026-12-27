@@ -122,4 +122,65 @@ export async function run() {
     check("ArrowDown crosses to the next", list.crossed(1, 1, 3), 2);
     check("ArrowUp crosses to the previous", list.crossed(1, -1, 3), 0);
   }
+
+  // ---------------------------------------------------------- the live list
+
+  {
+    const mk = (n) => ({
+      id: "r" + n,
+      range: { from: n * 10 + 1, to: n * 10 + 7 },
+      marker: n * 10,
+      label: String(n + 1),
+      series: "הערה",
+      depth: 0,
+      text: "note" + n,
+    });
+    const rows = [mk(0), mk(1), mk(2), mk(3), mk(4)];
+    const made = [];
+    const editors = new Map();
+    const make = (row, text) => {
+      const ed = { row: row.id, text, destroyed: false, focused: null, setText(t) { this.text = t; }, focus(edge) { this.focused = edge; }, destroy() { this.destroyed = true; } };
+      made.push(ed.row);
+      editors.set(row.id, ed);
+      return ed;
+    };
+    const live = new list.NoteList(rows, make, () => 10, 0);
+    live.setViewport(0, 20);
+    check("only the rows in the viewport have live editors", [...live.live.keys()], ["r0", "r1"]);
+    live.setViewport(20, 20);
+    check("scrolling brings the next rows in and drops the old ones", [...live.live.keys()], ["r2", "r3"]);
+    ok("…and the dropped rows' editors are destroyed", editors.get("r0").destroyed && editors.get("r1").destroyed);
+    live.setViewport(0, 20);
+    check("scrolling back makes the earlier rows live again", [...live.live.keys()], ["r0", "r1"]);
+
+    // A row's edit forwarded to the primary.
+    const fwd = live.edit("r0", ChangeSet.of([{ from: 1, to: 2, insert: "X" }], 6));
+    check("an edit in a live row is forwarded in primary coordinates", [fwd[0].from, fwd[0].to, String(fwd[0].insert)], [2, 3, "X"]);
+
+    // The primary changes: a row inside the change is reset with new text.
+    const before = Text.of("0123456789".repeat(5).split("\n"));
+    const ch = ChangeSet.of([{ from: 1, to: 3, insert: "Z" }], 50);
+    const after = ch.apply(before);
+    const res = live.primaryChanged(ch, after);
+    const r0 = live.rows.find((r) => r.id === "r0");
+    check("a row whose body changed gets its new text", r0?.text, after.sliceString(r0.range.from, r0.range.to));
+    check("…and no row is reported gone", res.gone, []);
+
+    // The primary deletes a row's whole range: gone, editor destroyed.
+    const ch2 = ChangeSet.of([{ from: 0, to: 12, insert: "" }], after.length);
+    const after2 = ch2.apply(after);
+    const res2 = live.primaryChanged(ch2, after2);
+    ok("a row swallowed by a primary change is dropped", res2.gone.includes("r0"));
+    notOk("…and no longer a row", live.rows.some((r) => r.id === "r0"));
+
+    // Arrow crossing focuses the next row, bringing it live if needed.
+    const target = live.rows[0].id;
+    live.setViewport(0, 10);
+    ok("ArrowDown at a row's edge crosses to the next row", live.cross(target, 1));
+    check("…and moves the keyboard to its start", editors.get(live.rows[1].id)?.focused, "start");
+    check("ArrowUp at the first row stays put", live.cross(live.rows[0].id, -1), false);
+
+    live.destroy();
+    check("destroying the list destroys every live editor", live.live.size, 0);
+  }
 }
