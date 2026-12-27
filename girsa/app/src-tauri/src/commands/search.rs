@@ -77,14 +77,12 @@ fn with_row_facts(
     levels: &girsa_app::proof::ProofLevels,
     index: Option<&Path>,
 ) -> Vec<HitRow> {
-    let mut seen: std::collections::HashMap<
-        String,
-        (
-            Option<girsa_app::view::ProofBook>,
-            Option<girsa_app::view::BookStatus>,
-            Vec<girsa_app::view::RepresentationRow>,
-        ),
-    > = std::collections::HashMap::new();
+    type RowFacts = (
+        Option<girsa_app::view::ProofBook>,
+        Option<girsa_app::view::BookStatus>,
+        Vec<girsa_app::view::RepresentationRow>,
+    );
+    let mut seen: std::collections::HashMap<String, RowFacts> = std::collections::HashMap::new();
     for hit in &mut hits {
         let slug = hit.at.work.clone();
         let facts = seen
