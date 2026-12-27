@@ -1123,7 +1123,7 @@ impl<'a> Walk<'a> {
                 let len = ch.len_utf8();
                 if ch == '\\' && i + 1 < end {
                     let next = self.text[i + 1..].chars().next().unwrap();
-                    if crate::escape::MARKUP.contains(&next) || next == '(' {
+                    if crate::escape::MARKUP.contains(&next) || next == '(' || next == '/' {
                         out.push_str(&self.prose(&out, i + 1, next));
                         i += 1 + next.len_utf8();
                         continue;
@@ -1183,7 +1183,7 @@ impl<'a> Walk<'a> {
                         // escape is the Org reader's own (#378).
                         if i + 1 < to {
                             let next = self.text[i + 1..].chars().next().unwrap();
-                            if crate::escape::MARKUP.contains(&next) || next == '(' {
+                            if crate::escape::MARKUP.contains(&next) || next == '(' || next == '/' {
                                 let text = self.prose(&out, i + 1, next);
                                 out.push_str(&text);
                                 i += 1 + next.len_utf8();
@@ -3267,6 +3267,29 @@ mod tests {
         assert!(!out.contains("[fn:1] הערה אחת"), "{out}");
         assert!(out.contains("[fn:1]"), "{out}");
         assert!(out.contains("[fn:1] הערה שתיים"), "{out}");
+    }
+
+    /// A slash the importer escaped to keep it from opening a comment is read
+    /// back as a slash. Left as written, every save and reopen added another
+    /// layer of backslashes.
+    #[test]
+    fn an_escaped_comment_opener_survives_repeated_round_trips() {
+        let mut text = "א \\/\\*ב\\*\\/ ג".to_string();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            let org = convert("ksav", "org", &text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            text = convert("org", "ksav", &org)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            seen.push(text.clone());
+        }
+        assert_eq!(seen[1], seen[0]);
+        assert_eq!(seen[2], seen[0]);
+        assert!(!seen[0].contains("\\\\"), "{}", seen[0]);
     }
 
     /// Deeply nested commands must not recurse until the process stack is

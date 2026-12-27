@@ -679,6 +679,19 @@ pub struct Writer {
     /// the same question and still read ([`Writer::body_home`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note_body_home: Option<NoteBodyHome>,
+    /// How a sorted commentary's own notes are numbered: `reserve` or `append`.
+    /// This and the three below are what the sort dialog was last answered with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_interweave: Option<String>,
+    /// Whether a sort also copies the base text's headings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_headings: Option<bool>,
+    /// Which heading levels that copy takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_heading_levels: Option<String>,
+    /// How far down the copied headings are demoted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked_heading_shift: Option<i64>,
     /// The two-answer spelling of `note_body_home`, still written and still read.
     pub defer_note_bodies: bool,
     /// Per destination, where that kind of note's prose is written.
@@ -771,6 +784,10 @@ impl Default for Writer {
             snippets: String::new(),
             reviewer: String::new(),
             note_body_home: None,
+            linked_interweave: None,
+            linked_headings: None,
+            linked_heading_levels: None,
+            linked_heading_shift: None,
             defer_note_bodies: false,
             note_body_placement: BTreeMap::new(),
             hydra_keys: BTreeMap::new(),
@@ -1349,6 +1366,16 @@ impl Writer {
                 .map(str::to_string)
                 .unwrap_or_default(),
             note_body_home: text(raw, "noteBodyHome").and_then(NoteBodyHome::named),
+            linked_interweave: text(raw, "linkedInterweave")
+                .filter(|v| matches!(*v, "reserve" | "append"))
+                .map(str::to_string),
+            linked_headings: raw
+                .get("linkedHeadings")
+                .and_then(serde_json::Value::as_bool),
+            linked_heading_levels: text(raw, "linkedHeadingLevels").map(str::to_string),
+            linked_heading_shift: raw
+                .get("linkedHeadingShift")
+                .and_then(serde_json::Value::as_i64),
             defer_note_bodies: boolean(raw, "deferNoteBodies").unwrap_or(d.defer_note_bodies),
             note_body_placement: placement_map(raw.get("noteBodyPlacement")),
             hydra_keys: key_map(raw.get("hydraKeys")),
@@ -2401,5 +2428,17 @@ mod boot_tests {
         }"#;
         let read = read_ksav_blob(blob).expect("wrong types are not an unreadable blob");
         assert_eq!(read, Snapshot::default());
+    }
+
+    #[test]
+    fn what_the_sort_dialog_was_answered_with_survives_a_reload() {
+        let blob = r#"{"linkedInterweave":"append","linkedHeadings":true,
+            "linkedHeadingLevels":"1","linkedHeadingShift":-2}"#;
+        let read = read_ksav_blob(blob).expect("a blob Ksav wrote reads");
+        let written = serde_json::to_value(&read).expect("a snapshot serializes");
+        assert_eq!(written["linkedInterweave"], "append");
+        assert_eq!(written["linkedHeadings"], true);
+        assert_eq!(written["linkedHeadingLevels"], "1");
+        assert_eq!(written["linkedHeadingShift"], -2);
     }
 }
