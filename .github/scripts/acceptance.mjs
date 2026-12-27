@@ -1401,6 +1401,64 @@ async function main() {
   });
   await act("typing in the first bullet", () => type("סעיף אלף"));
 
+  // ----------------------------------- 3b. the list workflow, from the keys (#13)
+
+  step("3b", "a list, nested, and out of it again");
+  current = "list workflow";
+  const listSource = () =>
+    page.evaluate(() => document.querySelector(".source-pane .cm-content")?.textContent ?? "");
+  {
+    // Fresh list: step 3 made it from the Insert menu, and the writer is in its
+    // first item. Enter makes the next item, typing fills it.
+    check("the menu made a real list with the first item in it", (await listSource()).includes("סעיף אלף"));
+    await act("Enter makes the next item and the second is typed", async () => {
+      await press("Enter");
+      await type("סעיף בית");
+    });
+    check("…and both items are in the document", (await listSource()).includes("סעיף בית"));
+
+    // Nested list: Tab on the second item nests it under the first.
+    await act("Tab nests the second item under the first", () => press("Tab"));
+    const nested = await listSource();
+    check(
+      "…making a real list inside the item, in the document's language",
+      (nested.match(/#רשימה\(/gu) ?? []).length >= 2 && nested.includes("סעיף בית"),
+      nested.slice(-180),
+    );
+    // Narrow window: the contextual list strip is still on the screen and fits.
+    await page.setViewportSize({ width: 620, height: 768 });
+    await page.waitForTimeout(500);
+    await visible("the list's context strip in a narrow window", "#context-bar");
+    const stripOverflow = await page.evaluate(() => {
+      const bar = document.getElementById("context-bar");
+      return bar ? Math.max(0, Math.round(bar.scrollWidth - bar.clientWidth)) : -1;
+    });
+    check("…without its controls spilling out sideways", stripOverflow <= 1, String(stripOverflow));
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await page.waitForTimeout(500);
+
+    // Outdenting, then leaving: Enter on an empty last item ends the list into
+    // a paragraph after it.
+    await act("Shift+Tab brings the item back out", () => press("Shift+Tab"));
+    const flat = await listSource();
+    check(
+      "…so there is one list again, with both items",
+      (flat.match(/#רשימה\(/gu) ?? []).length === 1 && flat.includes("סעיף בית"),
+      flat.slice(-180),
+    );
+    await act("Enter makes an empty item at the end", () => press("Enter"));
+    await act("Enter on the empty item leaves the list into a paragraph", async () => {
+      await press("Enter");
+      await type("אחרי הרשימה");
+    });
+    const after = await listSource();
+    check(
+      "…and the paragraph is after the list's closing parenthesis",
+      after.includes("אחרי הרשימה") && after.indexOf("אחרי הרשימה") > after.lastIndexOf(")"),
+      after.slice(-200),
+    );
+  }
+
   // ----------------------------------------------------------- 4. a table row
 
   step(4, "a table, and then a row in it");

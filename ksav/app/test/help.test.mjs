@@ -118,6 +118,15 @@ export async function run() {
   for (const want of ["structure.list", "structure.table", "structure.heading", "helpHydras"]) {
     ok(`${want} has a section`, titles.includes(want));
   }
+  // #13: the list section says how the keys behave, in both languages.
+  check(
+    "the list section carries the workflow lede",
+    helpSections(base).find((s) => s.title === "structure.list")?.lede,
+    "helpStructureListLede",
+  );
+  for (const lang of ["he", "en"]) {
+    ok(`…and the lede is written in ${lang}`, !!DICTS[lang].helpStructureListLede);
+  }
   notOk("an empty section is not shown", titles.includes("macros"));
 }
 

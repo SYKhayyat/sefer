@@ -251,6 +251,10 @@ export const DEFAULT_KEYS: Record<string, string> = {
   // combination stays here because writers already have it; see `pageBreak` for
   // what that cost and why it was still the choice.
   "list.paraInItem": "Mod-Enter",
+  // At the start of an item, out or back a level; elsewhere Backspace is the
+  // editor's own. The action declines where it cannot step out, so the key
+  // falls through to deleting a character.
+  "list.backspace": "Backspace",
   "list.indent": "Tab",
   "list.outdent": "Shift-Tab",
   // The same two keys, on the other structure — and this is the one place in

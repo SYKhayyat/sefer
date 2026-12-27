@@ -75,6 +75,7 @@ rather than leaving two actions on one key.
 | `Enter` | Split the item | פיצול הפריט |
 | `Shift+Enter` | New line inside this item | שורה חדשה בתוך הפריט |
 | `Ctrl+Enter` | New paragraph in this item | פסקה חדשה באותו פריט |
+| `Backspace` | Step out of the list (Backspace) | יציאה מהרשימה (Backspace) |
 | `Tab` | Indent (make a sub-item) | הזחה פנימה (תת־פריט) |
 | `Shift+Tab` | Outdent | הזחה החוצה |
 | `Ctrl+Alt+ArrowUp` | The cell above | לתא שמעל |
