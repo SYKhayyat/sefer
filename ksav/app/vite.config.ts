@@ -138,16 +138,34 @@ const META_ONLY_CSP = metaPolicy(CSP);
 // in words, in both languages.
 //
 // `deploy.yml` sets it to the Pages URL it is publishing to, which is also
-// where `base` below has to point: a project Pages site lives under `/ksav/`,
+// where `base` below has to point: a project Pages site lives under `/sefer/`,
 // so every asset URL in the built HTML needs that prefix or the page loads a
 // blank body and a fistful of 404s.
 const publicBase = (process.env.VITE_PUBLIC_BASE ?? "").trim();
 // Through `assetBaseOf`, which is where the trailing slash is put back on.
-// `configure-pages` hands out `https://user.github.io/ksav` with no slash, so
-// this used to resolve to `/ksav` — harmless for every asset URL, because Vite
+// `configure-pages` hands out `https://user.github.io/sefer` with no slash, so
+// this used to resolve to `/sefer` — harmless for every asset URL, because Vite
 // joins those itself, and fatal for the one the application joins by hand:
-// `${import.meta.env.BASE_URL}sw.js` became `/ksavsw.js`. See the note there.
+// `${import.meta.env.BASE_URL}sw.js` became `/sefersw.js`. See the note there.
 const assetBase = assetBaseOf(publicBase);
+
+/**
+ * Where the hosted copy of the offline application lives.
+ *
+ * **Separate from `publicBase`, and that separation is the fix.** The desktop
+ * build has no URL of its own — `tauri://localhost` works on one machine — so a
+ * share link has to name the hosted copy, but the desktop's *assets* must stay
+ * at the site root (`base` must be `/`), not under the Pages path. Setting one
+ * env for both meant the deploy build could point at Pages and no desktop build
+ * could: an installed Ksav produced **no share link at all**, only the refusal
+ * for a build with no host, while a real host was sitting there the whole time.
+ *
+ * The URL is the one `deploy.yml` publishes to after the move to `sefer`. A build
+ * may still override it through `VITE_PUBLIC_BASE`, which is what the deploy job
+ * does from `actions/configure-pages`.
+ */
+const HOSTED_SHARE_BASE = "https://sykhayyat.github.io/sefer/";
+const shareBase = publicBase || HOSTED_SHARE_BASE;
 
 export default defineConfig({
   base: assetBase,
@@ -161,9 +179,10 @@ export default defineConfig({
     // which *release* a reader is on, and only the fingerprint knows whether the
     // app under them changed since.
     __BUILD_ID__: JSON.stringify(buildId),
-    // The absolute URL a share link should name, or "" when nothing hosts this
-    // build. See `copyShareLink`.
-    __PUBLIC_BASE__: JSON.stringify(publicBase),
+    // The absolute URL a share link should name. Empty only when a build is
+    // deliberately made hostless; an ordinary build names the hosted copy. See
+    // `copyShareLink`.
+    __PUBLIC_BASE__: JSON.stringify(shareBase),
   },
   plugins: [
     {

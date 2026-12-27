@@ -7,7 +7,7 @@
 // somebody who was trying to read a sefer.
 
 import { check, ok, notOk } from "./harness.mjs";
-import { encodeShare, decodeShare, shareLink, TOO_LONG } from "../.tmp-test/share.mjs";
+import { encodeShare, decodeShare, shareLink, isLocalOrigin, TOO_LONG } from "../.tmp-test/share.mjs";
 import { APP, SRC, assetBaseOf } from "../tools/paths.mjs";
 
 export function run() {
@@ -69,6 +69,24 @@ export function run() {
       const back = await decodeShare("#" + (await encodeShare({ title: "t", body: "ב" })));
       check("a plain document carries no commands", back.customCommands, undefined);
       check("…and no page setup", back.config, undefined);
+      check("…and no assets", back.assets, undefined);
+    }
+    {
+      // The document's images and fonts. The link claimed to carry what a
+      // `.ksav` file carries and left these behind, so a sefer with one logo
+      // copied as "Link copied ✓" and failed to compile at the other end.
+      const assets = [
+        { name: "logo.png", kind: "image", data: "aGk=" },
+        { name: "font.otf", kind: "font", data: "Zm9udA==" },
+      ];
+      const back = await decodeShare("#" + (await encodeShare({ title: "t", body: "ב", assets })));
+      check("the document's images and fonts travel too", back.assets, assets);
+      // A stranger's fragment cannot make one bad row take the text down with it.
+      const bad = await decodeShare(
+        "#" + (await encodeShare({ title: "t", body: "ב", assets: [{ name: "", kind: "image", data: "" }] })),
+      );
+      check("a malformed asset row is dropped and the text survives", bad.body, "ב");
+      check("…with no asset list invented for it", bad.assets, undefined);
     }
     {
       // And they cost nothing when they are not there — the length limit is what
@@ -179,6 +197,22 @@ export function run() {
       // And it is the *same* value the assets are built against, or a link can
       // point at a copy of the app that is not there.
       ok("the asset base is derived from it", vite.includes("assetBaseOf(publicBase)"));
+      // The desktop build's assets belong at `/`, but its share link has to name
+      // a host a reader can open. One env for both meant the released desktop
+      // build had no share link at all while a real host existed.
+      ok(
+        "an ordinary build names the hosted sefer copy in a share link",
+        vite.includes("https://sykhayyat.github.io/sefer/"),
+      );
+      ok("and the share base is not the asset base", /__PUBLIC_BASE__: JSON\.stringify\(shareBase\)/.test(vite));
+
+      // A `ksav serve` on loopback had the same bug as the desktop build: the
+      // link it handed over pointed at the sender's own machine.
+      check("a loopback page is not a shareable origin", isLocalOrigin("http://127.0.0.1:7878/"), true);
+      check("nor is localhost", isLocalOrigin("http://localhost:5173/"), true);
+      check("nor is a file: page", isLocalOrigin("file:///home/writer/ksav/index.html"), true);
+      check("the published site is one", isLocalOrigin("https://sykhayyat.github.io/sefer/"), false);
+      check("a LAN address is one too", isLocalOrigin("http://192.168.1.20:7878/"), false);
 
       // ------------------------------------------------ the trailing slash
       //

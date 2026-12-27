@@ -637,7 +637,7 @@ export async function openSharedIfLinked() {
   const doc = await docs.createDoc(
     shared.title || t("untitled"),
     shared.body,
-    [],
+    shared.assets ?? [],
     shared.customCommands,
     setup,
   );
@@ -665,12 +665,15 @@ export async function copyShareLink(forReview: boolean) {
   // no DNS, nothing. Every reviewer link a desktop build ever produced pointed
   // at a host that has never existed, under a status line saying "Link copied".
   //
-  // `__PUBLIC_BASE__` is what `deploy.yml` actually published to, or empty.
-  // Empty is a refusal, not a fallback: a link that nearly works is the failure
-  // mode this whole feature was written to avoid (see `share.TOO_LONG`), and a
-  // link to a dead host does not even nearly work.
+  // `__PUBLIC_BASE__` is the hosted copy this build was told about, or the
+  // default the deployed site lives at. It is empty only for a deliberately
+  // hostless build, and empty is still a refusal rather than a guess: a link
+  // that nearly works is the failure mode this whole feature avoids (see
+  // `share.TOO_LONG`).
   const hosted = __PUBLIC_BASE__;
-  const local = !!runtime.backend?.isDesktop || location.protocol === "file:";
+  // Loopback as well as desktop and `file:`. A link made from `ksav serve` on
+  // 127.0.0.1 handed the reader *their own* machine, which is not a share.
+  const local = !!runtime.backend?.isDesktop || share.isLocalOrigin(location.href);
   if (local && !hosted) {
     setStatus(t("shareNoHost"), "err");
     return;
@@ -682,10 +685,12 @@ export async function copyShareLink(forReview: boolean) {
     dir: docConfig().dir,
     review: forReview,
     // Everything a `.ksav` file carries, because a link is a document and the
-    // two had drifted: a `#let` of the writer's own, and the page setup this
-    // document was written on rather than whatever the reader's settings say.
+    // two had drifted: a `#let` of the writer's own, the page setup this
+    // document was written on rather than whatever the reader's settings say,
+    // and the images and fonts it uses.
     customCommands: runtime.currentDoc?.customCommands ?? settings.customCommands,
     config: ownPageSetup(runtime.currentDoc?.config),
+    assets: runtime.currentDoc?.assets ?? [],
   });
   if (link.tooLong) {
     setStatus(tf("shareTooLong", Math.round(link.length / 1000)), "err");

@@ -53,6 +53,16 @@ export interface SharedDoc {
    */
   customCommands?: string;
   config?: Record<string, unknown>;
+  /**
+   * The document's images and fonts, when they fit in a link.
+   *
+   * A `.ksav` file carries these and the link claimed to carry "everything a
+   * `.ksav` file carries" while dropping them: a document with one logo
+   * produced **"Link copied ✓"** at this end and a compile error about a
+   * missing file at the other. The link is still refused past `TOO_LONG`, so a
+   * large image is told to be sent as a file rather than quietly dropped.
+   */
+  assets?: { name: string; kind: "image" | "font"; data: string }[];
 }
 
 /** base64url — the URL-safe alphabet, and no padding to waste characters. */
@@ -117,6 +127,11 @@ export async function encodeShare(doc: SharedDoc): Promise<string> {
     r: doc.review ? 1 : undefined,
     c: doc.customCommands?.trim() ? doc.customCommands : undefined,
     s: doc.config && Object.keys(doc.config).length ? doc.config : undefined,
+    // Short keys again: every byte is a character of URL a chat may wrap, and
+    // base64 image data is expensive enough without spelling the field names.
+    a: doc.assets?.length
+      ? doc.assets.map((a) => ({ n: a.name, k: a.kind, d: a.data }))
+      : undefined,
   });
   return "ksav=" + toBase64Url(await deflate(json));
 }
@@ -140,8 +155,18 @@ export async function decodeShare(fragment: string): Promise<SharedDoc | null> {
       r?: number;
       c?: string;
       s?: Record<string, unknown>;
+      a?: Array<{ n?: unknown; k?: unknown; d?: unknown }>;
     };
     if (typeof value?.b !== "string") return null;
+    // A malformed asset row is dropped rather than allowed to take the whole
+    // document with it: a link is a stranger's paste, and it owes the reader
+    // the text first.
+    const assets = Array.isArray(value.a)
+      ? value.a.flatMap((a) => {
+          if (!a || typeof a.n !== "string" || !a.n || typeof a.d !== "string" || !a.d) return [];
+          return [{ name: a.n, kind: a.k === "font" ? ("font" as const) : ("image" as const), data: a.d }];
+        })
+      : [];
     return {
       title: typeof value.t === "string" ? value.t : "",
       body: value.b,
@@ -152,11 +177,30 @@ export async function decodeShare(fragment: string): Promise<SharedDoc | null> {
       // them — `""` and "none" are different instructions to the assembler.
       ...(typeof value.c === "string" && value.c ? { customCommands: value.c } : {}),
       ...(value.s && typeof value.s === "object" ? { config: value.s } : {}),
+      ...(assets.length ? { assets } : {}),
     };
   } catch {
     // silent: a fragment this build cannot read is not a link. The document opens
     // as an ordinary one, which is what a broken link has to mean.
     return null;
+  }
+}
+
+/**
+ * Whether a page's own URL is one a reader elsewhere could use.
+ *
+ * A desktop shell and a `file:` page have no useful address, and neither does a
+ * loopback one: `http://127.0.0.1:7878/` opened in somebody else's browser is
+ * their own machine, not this sefer. So a share link made from there has to
+ * name the hosted copy, not `location.href`.
+ */
+export function isLocalOrigin(pageUrl: string): boolean {
+  try {
+    const url = new URL(pageUrl);
+    if (url.protocol === "file:") return true;
+    return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(url.hostname.toLowerCase());
+  } catch {
+    return false;
   }
 }
 
