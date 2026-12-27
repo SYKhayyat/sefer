@@ -477,7 +477,23 @@ fn rewrite_metadata(root: &Path, sefaria: &Path, catalogue: &Catalogue) -> (usiz
             continue;
         };
         let mut work = work.clone();
-        if let Ok(on_disk) = serde_json::from_str::<Work>(&existing) {
+        let on_disk = match serde_json::from_str::<Work>(&existing) {
+            Ok(on_disk) => on_disk,
+            // A file that will not parse is left where it is. It is rewritten
+            // from the catalogue without what only the text knows (the printed
+            // edition), and a rewritten `work.json` that is not on the shelf
+            // is a sefer taken off the shelf by a pass whose job was metadata.
+            Err(e) => {
+                eprintln!(
+                    "could not read {}: {e} — left as it is, and {},
+                     not re-catalogued",
+                    path.display(),
+                    work.slug
+                );
+                continue;
+            }
+        };
+        {
             // **Which of the two knows the edition depends on the source.**
             //
             // Sefaria's is read out of the text file during a full import and
@@ -802,6 +818,45 @@ mod tests {
     /// their absence after a completed run — and a second run replacing the
     /// first cleanly rather than appending to it — is the contract the
     /// beside-and-rename doctrine promises.
+    /// A `work.json` that will not parse is not overwritten or dropped from the
+    /// index by a `--metadata-only` pass. The pass has no edition to keep for
+    /// it, so rewriting it would lose what only the text file knew.
+    #[test]
+    fn a_damaged_work_file_is_left_as_it_is_by_a_metadata_pass() {
+        let dir = scratch("metadata-damaged");
+        let sefaria = dir.join("sefaria");
+        std::fs::create_dir_all(sefaria.join("schemas")).unwrap();
+        std::fs::create_dir_all(sefaria.join("json/Tanakh/Hebrew")).unwrap();
+        std::fs::write(
+            sefaria.join("schemas/Tanakh.json"),
+            r#"{"title": "Tanakh", "heTitle": "תנ\"ך", "categories": ["Tanakh"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            sefaria.join("json/Tanakh/Hebrew/merged.json"),
+            "{\"text\":[]}",
+        )
+        .unwrap();
+        let (catalogue, _) = Catalogue::build(&sefaria, &[]).unwrap();
+        let slug = catalogue.works()[0].slug.clone();
+        let corpus = dir.join("corpus");
+        let at = import::work_dir(&corpus, &slug).join("work.json");
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(&at, "{ not json").unwrap();
+
+        let (rewritten, missing) = rewrite_metadata(&corpus, &sefaria, &catalogue);
+        assert_eq!(
+            rewritten, 0,
+            "a work whose file will not parse is not rewritten"
+        );
+        assert_eq!(missing, 0, "the file is there");
+        assert_eq!(
+            std::fs::read_to_string(&at).unwrap(),
+            "{ not json",
+            "the damaged file is left for its reader"
+        );
+    }
+
     #[test]
     fn the_work_index_is_written_beside_and_renamed() {
         let dir = scratch("index-atomic");
