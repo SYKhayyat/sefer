@@ -589,7 +589,7 @@ impl Citations {
         let plain = if let Resolution::Exact(one) = &plain {
             let slug = one.work_slug().to_string();
             let titles = self.sections_of(&slug).section_titles();
-            if titles.is_empty() {
+            let plain = if titles.is_empty() {
                 plain
             } else {
                 let read = girsa_ref::resolve::resolve_with_section_names(
@@ -597,6 +597,24 @@ impl Citations {
                     typed,
                     context,
                     &titles,
+                );
+                match &read {
+                    Resolution::Exact(it) if it.work_slug() == slug => read,
+                    _ => plain,
+                }
+            };
+            // The work's level vocabulary settles a gershayim token that can
+            // be both a numeral and a label (#71), and the two-numeral daf
+            // notation on a work whose first level is a daf (F17).
+            let words = self.sections_of(&slug).levels(&[]).to_vec();
+            if words.is_empty() {
+                plain
+            } else {
+                let read = girsa_ref::resolve::resolve_with_level_words(
+                    &self.lexicon,
+                    typed,
+                    context,
+                    &words,
                 );
                 match &read {
                     Resolution::Exact(it) if it.work_slug() == slug => read,
@@ -871,7 +889,7 @@ mod tests {
 
         let mut body = String::new();
         let mut n = 0u32;
-        for siman in 1..=10u32 {
+        for siman in 1..=100u32 {
             for seif in 1..=3u32 {
                 n += 1;
                 let id = SegmentId::new(
@@ -880,13 +898,80 @@ mod tests {
                     Ordinal::root(n),
                 );
                 body.push_str(&format!(
-                    "{{\"id\":\"{id}\",\"kind\":\"text\",\"text\":\"סימן {siman} סעיף {seif}\"}}\n"
+                    "{{\"id\":\"{id}\",\"kind\":\"text\",\"text\":\"סימן {siman} סעיף {seif}\"}}
+"
                 ));
             }
         }
         let dir = import::work_dir(&root, "shulchan-arukh/orach-chayim");
         std::fs::create_dir_all(&dir).expect("a work dir");
         std::fs::write(dir.join("segments.jsonl"), body).expect("segments");
+
+        let schemas = root.join("schemas");
+        std::fs::create_dir_all(&schemas).expect("a schema dir");
+        let write_work = |slug: &str, he: &str, en: &str, levels: &[&str]| {
+            let name = en.replace([' ', ','], "_");
+            let schema_path = schemas.join(format!("{name}.json"));
+            std::fs::write(
+                &schema_path,
+                serde_json::json!({
+                    "title": en,
+                    "heTitle": he,
+                    "schema": { "heSectionNames": levels }
+                })
+                .to_string(),
+            )
+            .expect("a schema");
+            let work = girsa_corpus::work::Work {
+                slug: slug.to_string(),
+                he_title: he.to_string(),
+                en_title: en.to_string(),
+                categories: Vec::new(),
+                order: Vec::new(),
+                source: girsa_corpus::work::Source::Sefaria,
+                origin: PathBuf::new(),
+                schema: Some(schema_path),
+                he_sections: levels.iter().map(|s| (*s).to_string()).collect(),
+                author: None,
+                era: None,
+                comp_date: None,
+                version: None,
+                commentary_on: Vec::new(),
+                representations: Vec::new(),
+            };
+            let work_dir = import::work_dir(&root, slug);
+            std::fs::create_dir_all(&work_dir).expect("a work dir");
+            std::fs::write(
+                work_dir.join("work.json"),
+                serde_json::to_string(&work).expect("work json"),
+            )
+            .expect("work.json");
+        };
+        write_work(
+            "shulchan-arukh/orach-chayim",
+            "שולחן ערוך, אורח חיים",
+            "Shulchan Arukh, Orach Chayim",
+            &["סימן", "סעיף"],
+        );
+
+        let mut dafim = String::new();
+        for (i, amud) in ["2a", "2b"].iter().enumerate() {
+            for line in 1..=3u32 {
+                let id = SegmentId::new(
+                    "bavli/berakhot",
+                    vec![amud.to_string(), line.to_string()],
+                    Ordinal::root(i as u32 * 3 + line),
+                );
+                dafim.push_str(&format!(
+                    "{{\"id\":\"{id}\",\"kind\":\"text\",\"text\":\"דף {amud} שורה {line}\"}}
+"
+                ));
+            }
+        }
+        let bdir = import::work_dir(&root, "bavli/berakhot");
+        std::fs::create_dir_all(&bdir).expect("a work dir");
+        std::fs::write(bdir.join("segments.jsonl"), dafim).expect("segments");
+        write_work("bavli/berakhot", "ברכות", "Berakhot", &["דף", "עמוד"]);
         root
     }
 
@@ -1059,6 +1144,49 @@ mod tests {
             bare.near
         );
         assert!(bare.bare && !marked.bare);
+    }
+
+    #[test]
+    fn a_label_that_is_also_a_numeral_is_settled_by_the_works_levels() {
+        // #71: a siman 89 followed by a halacha token is read as siman 89,
+        // not perek 9, because Orach Chayim's levels are סימן and סעיף.
+        let root = shelf("girsa-citation-levels");
+        let bar = Citations::open(&root, None).expect("a lexicon");
+        for (typed, want) in [
+            ("שוע אוח פ\"ט ה\"א", "girsa:shulchan-arukh/orach-chayim/89:1#265"),
+            ("שוע אוח מ\"ב ה\"א", "girsa:shulchan-arukh/orach-chayim/42:1#124"),
+            ("שוע אוח ס\"א ה\"א", "girsa:shulchan-arukh/orach-chayim/61:1#181"),
+            ("שוע אוח פ\"ד ה\"א", "girsa:shulchan-arukh/orach-chayim/84:1#250"),
+        ] {
+            let found = bar.look_up(typed, &Context::default());
+            assert_eq!(
+                found.only().map(|p| p.run.first.to_string()).as_deref(),
+                Some(want),
+                "{typed}: {:?} {:?}",
+                found.resolution,
+                found.near
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_daf_and_its_amud_as_two_numerals_open_on_the_daf() {
+        // F17: in a work whose first level is a daf, the two numerals are
+        // daf and amud, not two levels.
+        let root = shelf("girsa-citation-daf-amud");
+        let bar = Citations::open(&root, None).expect("a lexicon");
+        for typed in ["ברכות ב ב", "ברכות ב, ב", "ברכות דף ב עמוד ב"] {
+            let found = bar.look_up(typed, &Context::default());
+            assert_eq!(
+                found.only().map(|p| p.run.first.to_string()).as_deref(),
+                Some("girsa:bavli/berakhot/2b:1#4"),
+                "{typed}: {:?} {:?}",
+                found.resolution,
+                found.near
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
