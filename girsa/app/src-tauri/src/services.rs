@@ -88,6 +88,8 @@ pub(crate) const SERVICES: &[Service] = &[
     crate::commands::luach::life_event_service::SERVICE,
     crate::commands::luach::set_shemos_service::SERVICE,
     crate::commands::luach::set_day_turns_at_service::SERVICE,
+    crate::commands::measure::measure_units_service::SERVICE,
+    crate::commands::measure::measure_convert_service::SERVICE,
     crate::commands::mefarshim::mefarshim_service::SERVICE,
     crate::commands::mefarshim::pair_alongside_service::SERVICE,
     crate::commands::mefarshim::choose_mefaresh_service::SERVICE,

@@ -10,7 +10,7 @@
 // throws a runtime `invalid args`.
 
 /** Every command the window reaches through `girsa_call`. */
-export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "life_event" | "set_shemos" | "set_day_turns_at" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "plugin_store_install" | "plugin_run" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "page_suspects" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_queue" | "scan_queue_prioritise" | "scan_queue_pause" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
+export type ServiceName = "lanes_at" | "witnesses_on" | "in_witness" | "translations_on" | "language_choices" | "translation_languages" | "set_side_by_side" | "add_language" | "remove_language" | "hide_language" | "unhide_language" | "beside" | "buffers" | "buffer_open" | "buffer_save" | "buffer_rename" | "buffer_write_to" | "source_markup" | "buffer_to_ksav" | "chain_walk" | "chain_forks" | "who_cites" | "linkify" | "cite_open" | "ksav_presence" | "send_to_ksav" | "set_cite_style" | "fix" | "unfix" | "set_showing" | "fixes" | "desks" | "desk_keep" | "desk_open" | "desk_forget" | "dictionary_lookup" | "export_sefer" | "moved" | "pick" | "luach" | "convert_date" | "life_event" | "set_shemos" | "set_day_turns_at" | "measure_units" | "measure_convert" | "mefarshim" | "pair_alongside" | "choose_mefaresh" | "choose_the_usual" | "mefarshim_at" | "open_sefer" | "sefer_lines" | "sefer_contents" | "sefer_index_of" | "sefer_indices_of" | "open_tab" | "start_page" | "set_start_page" | "keep_mefarshim" | "forget_mefarshim" | "mefarshim_choices" | "mefarshim_profiles" | "choose_mefarshim" | "open_set" | "split" | "move_pane" | "close_pane" | "close_tab" | "focus" | "set_follows" | "set_ratio" | "turn_split" | "swap_split" | "move_tab" | "set_pointing" | "commentators" | "plugins" | "plugin_install" | "plugin_set_enabled" | "plugin_remove" | "plugin_store" | "plugin_store_install" | "plugin_run" | "proof_page" | "set_proof_level" | "query_keep" | "queries" | "query_recall" | "query_forget" | "folders" | "folder_edit" | "folder_hold" | "folder_forget" | "tags" | "export_layer" | "suspects" | "suspect_at" | "suspect_decide" | "page_suspects" | "save_report" | "scan" | "scan_reading" | "scan_read_page" | "scan_ocr_page" | "scan_queue" | "scan_queue_prioritise" | "scan_queue_pause" | "scan_words" | "scan_fix" | "scan_mark" | "scan_marks" | "scan_gap" | "scan_at" | "scan_map" | "scan_forget" | "scan_page_of" | "scan_copy" | "check_for_update" | "open_releases" | "library_update" | "refresh_library" | "yours" | "notes" | "note_write" | "clip_here" | "note_read" | "note_edit" | "note_forget" | "mark_here" | "mark_forget" | "marks_in" | "bookmarks";
 
 export interface ServiceParam {
   /** The Rust parameter name, as `service!` declares it. */
@@ -73,6 +73,8 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "life_event", family: "luach", params: [{ name: "kind", key: "kind", optional: false, rust: "String" }, { name: "mode", key: "mode", optional: false, rust: "String" }, { name: "year", key: "year", optional: false, rust: "i32" }, { name: "month", key: "month", optional: false, rust: "u32" }, { name: "day", key: "day", optional: false, rust: "u32" }, { name: "today_year", key: "todayYear", optional: false, rust: "i32" }, { name: "today_month", key: "todayMonth", optional: false, rust: "u32" }, { name: "today_day", key: "todayDay", optional: false, rust: "u32" }] },
   { name: "set_shemos", family: "luach", params: [{ name: "shemos", key: "shemos", optional: false, rust: "String" }] },
   { name: "set_day_turns_at", family: "luach", params: [{ name: "hour", key: "hour", optional: false, rust: "u8" }] },
+  { name: "measure_units", family: "measure", params: [] },
+  { name: "measure_convert", family: "measure", params: [{ name: "value", key: "value", optional: false, rust: "f64" }, { name: "from", key: "from", optional: false, rust: "String" }, { name: "to", key: "to", optional: true, rust: "String" }] },
   { name: "mefarshim", family: "mefarshim", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }] },
   { name: "pair_alongside", family: "mefarshim", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "work", key: "work", optional: false, rust: "String" }, { name: "on", key: "on", optional: false, rust: "bool" }] },
   { name: "choose_mefaresh", family: "mefarshim", params: [{ name: "slug", key: "slug", optional: false, rust: "String" }, { name: "work", key: "work", optional: false, rust: "String" }, { name: "on", key: "on", optional: false, rust: "bool" }] },
@@ -331,6 +333,12 @@ export interface ServiceArgs {
   };
   "set_day_turns_at": {
     hour: number;
+  };
+  "measure_units": {};
+  "measure_convert": {
+    value: number;
+    from: string;
+    to?: string | null;
   };
   "mefarshim": {
     slug: string;
@@ -689,6 +697,8 @@ export const svc = {
   life_event: (args: ServiceArgs["life_event"]): ServiceRequest => ({ name: "life_event", args: args as unknown as Record<string, unknown> }),
   set_shemos: (args: ServiceArgs["set_shemos"]): ServiceRequest => ({ name: "set_shemos", args: args as unknown as Record<string, unknown> }),
   set_day_turns_at: (args: ServiceArgs["set_day_turns_at"]): ServiceRequest => ({ name: "set_day_turns_at", args: args as unknown as Record<string, unknown> }),
+  measure_units: (): ServiceRequest => ({ name: "measure_units", args: {} as Record<string, unknown> }),
+  measure_convert: (args: ServiceArgs["measure_convert"]): ServiceRequest => ({ name: "measure_convert", args: args as unknown as Record<string, unknown> }),
   mefarshim: (args: ServiceArgs["mefarshim"]): ServiceRequest => ({ name: "mefarshim", args: args as unknown as Record<string, unknown> }),
   pair_alongside: (args: ServiceArgs["pair_alongside"]): ServiceRequest => ({ name: "pair_alongside", args: args as unknown as Record<string, unknown> }),
   choose_mefaresh: (args: ServiceArgs["choose_mefaresh"]): ServiceRequest => ({ name: "choose_mefaresh", args: args as unknown as Record<string, unknown> }),
