@@ -72,6 +72,23 @@ export async function run() {
   );
   ok("a semantic-only answer says the words were not searched", src.includes('say("searchSemanticOnly")'));
 
+  // --- the lane is asked for the newest search, not the last one to finish --
+  //
+  // After the literal answer is drawn, `run` awaits the scope refresh and then
+  // asks the adjacent lane. A newer search can begin during that round trip;
+  // the older run then called `lane.show(oldTyped)` last, took the lane's
+  // newest ticket, and drew the old query's semantic rows under the new hits.
+  const runAt = src.indexOf("private async run(): Promise<void> {");
+  const runBody = runAt >= 0 ? src.slice(runAt, src.indexOf("  private drawChips(", runAt)) : "";
+  ok("the search run is where this guard looks", runBody.length > 0);
+  ok("every run carries a ticket, the clear included", /const mine = \+\+this\.runCount;/.test(runBody));
+  const afterScope = runBody.slice(runBody.indexOf("await this.scope.refresh();"));
+  ok(
+    "a run superseded during the scope refresh does not ask the lane",
+    /if \(mine !== this\.runCount\) return;/.test(afterScope) &&
+      afterScope.indexOf("if (mine !== this.runCount) return;") < afterScope.indexOf("this.lane.show("),
+  );
+
   // --- F1: a group's count is the sefer's hits in the whole result set --------
   //
   // Rust fills `GroupSpan::count` from the answer's per-sefer totals, but the
