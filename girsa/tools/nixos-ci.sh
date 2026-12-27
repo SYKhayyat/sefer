@@ -66,6 +66,15 @@ printf '[safe]\n\tdirectory = /w\n\tdirectory = /w/girsa\n' > "$HOME/.gitconfig"
 nix flake check --no-build
 
 nix develop --command bash -c 'cd app && npm ci && npm test && npm run build'
+
+# Debug info is not read here — this job builds the workspace and opens a window,
+# and nothing inspects a debugger — and it is most of what the cold build spent
+# its 12.5 minutes on (run 52050212122). The three settings are the ones the
+# `dependents` job in ci.yml carries for the same reason, and they also keep the
+# cached target directory smaller.
+export CARGO_PROFILE_DEV_DEBUG=0
+export CARGO_PROFILE_TEST_DEBUG=0
+export CARGO_INCREMENTAL=0
 nix develop --command cargo build --workspace
 
 # ── And the window, which had never been opened here ─────────────────────────
