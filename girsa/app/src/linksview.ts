@@ -137,6 +137,27 @@ export function peekLines(text: string, max = PEEK_LINES): string[] {
 }
 
 /**
+ * The span a pin may be made on, or `null` when the highlight is not on the
+ * line the panel is open on.
+ *
+ * A pin stores words read from **this line** at the offsets the pane reported.
+ * The panel can stay on one line while the reader moves and highlights in
+ * another — that is what the pin itself is for — so using the focused pane's
+ * highlight without checking which line it came from pinned another line's
+ * offsets onto this one. The callback is not even consulted when the lines
+ * differ.
+ */
+export function pinSpan(
+  at: string | null,
+  here: string | null,
+  span: () => readonly [number, number] | null,
+): [number, number] | null {
+  if (!at || here !== at) return null;
+  const chosen = span();
+  return chosen ? [chosen[0], chosen[1]] : null;
+}
+
+/**
  * What a class's *open all* opens: each sefer once, at the first place the
  * class links to, capped so one gesture cannot tile the window with panes (D3).
  */
@@ -403,7 +424,14 @@ export class LinksView {
    * every scroll frame and each one of these is a read of that work's shards.
    */
   follow(at: string | null): void {
-    if (!this.isOpen || this.stay || !at || at === this.at) return;
+    if (!this.isOpen || this.stay || !at) return;
+    // Back on the line the panel already shows: a pending follow to a line the
+    // reader passed through on the way must not fire and move the panel away
+    // from where they actually stopped.
+    if (at === this.at) {
+      this.cancelFollow();
+      return;
+    }
     // **Settled, not every line.** A reader dragging the scrollbar crosses
     // dozens of lines a second; each one used to ask Rust for that line's links
     // and its folders and rebuild the whole panel, so the panel's own work
@@ -1240,7 +1268,10 @@ export class LinksView {
     // the only span the window can name without asking a second question.
     box.append(
       button(say("linksPin"), say("linksPinWhy"), async () => {
-        const span = this.pinTo?.();
+        // The highlight has to be on the line this link is on: a pinned panel
+        // stays on one line while the reader moves to another, and the
+        // focused pane's offsets would then be pinned onto the wrong words.
+        const span = pinSpan(this.at, this.here?.() ?? null, () => this.pinTo?.() ?? null);
         if (!span || !this.at) {
           this.note.textContent = say("linksPinFirst");
           return;

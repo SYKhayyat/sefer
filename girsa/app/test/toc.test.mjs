@@ -203,6 +203,62 @@ export function run() {
   const clears = /if \(changed\) \{[\s\S]*?this\.entries = \[\];[\s\S]*?this\.drawDaf\(\);[\s\S]*?\}/.test(
     show,
   );
+  // --- clearing the filter is newer than a filtered ask still in flight ------
+  //
+  // `drawList`'s empty branch applied the whole list synchronously without
+  // taking a ticket. The filtered request already in flight was still the
+  // newest to `Latest`, so its answer arrived later and replaced the unfiltered
+  // list under an empty box.
+  const listAt = source.indexOf("private async drawList(): Promise<void> {");
+  const listBody = listAt >= 0 ? source.slice(listAt, source.indexOf("private applyShown(", listAt)) : "";
+  const emptyAt = listBody.indexOf("if (!typed.trim()) {");
+  const emptyBody = emptyAt >= 0 ? listBody.slice(emptyAt, listBody.indexOf("}", emptyAt) + 1) : "";
+  ok("the empty-filter branch is where this guard looks", emptyBody.length > 0);
+  ok("clearing the filter burns the ticket of the filtered ask", emptyBody.includes("this.draws.take();"));
+
+  // --- scrolling the list keeps the current entry marked ----------------------
+  //
+  // Windowing rebuilds the rows whenever the viewport moves, and the is-here /
+  // aria-current mark was applied only in `mark()` after the redraw that a line
+  // change asks for. Scrolling the contents list itself redrew rows with no
+  // mark at all, so the reader lost sight of the siman they were in.
+  const renderAt = source.indexOf("private render(): void {");
+  const renderBody = renderAt >= 0 ? source.slice(renderAt, source.indexOf("private mark(", renderAt)) : "";
+  ok("the window render is where this guard looks", renderBody.length > 0);
+  ok("rendering a window puts the current-entry mark on its rows", renderBody.includes("this.paintHere();"));
+  ok(
+    "the scroll listener goes through that same marked render",
+    /this\.list\.addEventListener\("scroll", \(\) => this\.render\(\)\)/.test(source),
+  );
+
+  // --- the shown / total count is a left-to-right pair ----------------------
+  //
+  // In a right-to-left paragraph `12 / 500` is laid out `500 / 12`: the reader
+  // was told the opposite pair. The count is isolated with dir="ltr" and the
+  // sentences and errors that share the note are not, or a Hebrew sentence
+  // would be laid out left to right.
+  const sortedAt = source.indexOf("private applyShown(");
+  const sortedBody = sortedAt >= 0 ? source.slice(sortedAt, source.indexOf("private render(", sortedAt)) : "";
+  ok("the shown count is set through sayNote with ltr", /this\.sayNote\([\s\S]*?true,\s*\)/.test(sortedBody));
+  ok("the note helper sets and clears dir per text", /this\.note\.removeAttribute\("dir"\);\s*if \(ltr\) this\.note\.setAttribute\("dir", "ltr"\);/.test(source));
+
+  // --- clicking into another column brings the open contents with it --------
+  //
+  // `moved` deliberately ignores a report from another sefer, so switching the
+  // focused pane left the contents panel showing the sefer it was opened on.
+  // Focus is the window's news, and a different sefer's contents are read.
+  const followAt = source.indexOf("  follow(slug: string | null, line: number): void {");
+  const followBody = followAt >= 0 ? source.slice(followAt, source.indexOf("  async show(", followAt)) : "";
+  ok("the contents panel has a focus-follow entry point", followBody.length > 0);
+  ok(
+    "a different focused sefer brings its own contents",
+    /if \(slug !== this\.slug\) \{\s*void this\.show\(slug, line\);\s*return;\s*\}/.test(followBody),
+  );
+  const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+  const focusAt = main.indexOf("async function whenFocused(");
+  const focusBody = focusAt >= 0 ? main.slice(focusAt, main.indexOf("function redrawTabs", focusAt)) : "";
+  ok("focusing another pane lets the links panel follow its line", focusBody.includes("linksview.follow(at)"));
+  ok("and the contents panel follow its sefer and line", focusBody.includes("tocview.follow(focused.slug, view.lineIndex())"));
   ok("a changed sefer clears the previous entries and its daf grid", clears);
   check(
     "and it clears them before the contents are asked for",
