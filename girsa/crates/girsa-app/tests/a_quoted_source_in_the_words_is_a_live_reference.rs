@@ -1330,3 +1330,38 @@ fn a_live_cite_follows_the_quoted_seif_that_moved_and_never_opens_the_old_addres
     drop(mefaresh);
     cleared(&root, &personal);
 }
+
+#[test]
+fn the_units_own_anchor_is_not_made_a_quoted_source() {
+    // A commentary's anchor is the place it comments on, not a place it
+    // quotes. Its words may name the anchor's address, and the anchor link
+    // reaches the line through the incoming half; that link must not put the
+    // quoted-source mark on the words (issue #53's distinction).
+    let root = scratch("anchor");
+    let personal = scratch("anchor-personal");
+    catalogue(&root);
+    let siman = the_siman(&root);
+    let third = id_saying(&siman, THIRD);
+    let quoting = the_mefaresh(&root, LINE);
+
+    // The unit's anchor: it comments on the very se'if its words name.
+    let anchored = Edge {
+        from: Anchor::point(quoting.clone()),
+        to: Anchor::point(third.clone()),
+        edge_type: EdgeType::CommentsOn,
+        method: Method::SefariaSeed,
+        direction: girsa_link::Direction::NotRecorded,
+        source_label: "commentary".into(),
+    };
+    let mut writer = girsa_link::store::Writer::default();
+    writer.push(&anchored);
+    writer.flush(&root).expect("the shard writes");
+
+    let shelf = Shelf::open(&root, &personal).expect("the shelf opens");
+    assert!(
+        quoted(&shelf, &quoting).is_empty(),
+        "the anchor is not a quoted source, even when the words name it"
+    );
+
+    cleared(&root, &personal);
+}
