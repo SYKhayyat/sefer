@@ -2708,6 +2708,10 @@ export const api = {
   // Nothing here applies anything: `suspectAt` says where the word is, and the
   // correction goes through `fix` like any other.
   suspects: (limit: number) => call<SuspectRow[]>(svc.suspects({ limit })),
+  // The candidates a proof pane would draw on one page of a scan (I2). The
+  // wrapper is here so the client surface is whole; nothing calls it yet.
+  pageSuspects: (slug: string, page: number) =>
+    call<PageSuspect[]>(svc.page_suspects({ slug, page })),
   suspectAt: (id: string, at: string) => call<Standing>(svc.suspect_at({ id, at })),
   suspectDecide: (id: string, decision: "dismissed" | "fixed") =>
     call<void>(svc.suspect_decide({ id, decision })),
