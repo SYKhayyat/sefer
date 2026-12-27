@@ -36,6 +36,7 @@ import type {
 import { glyphsOf } from "./glyphs.ts";
 import { sayTrouble } from "./trouble.ts";
 import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
+import { Latest } from "./latest.ts";
 import { fill, say } from "./say.ts";
 import { proofMarks } from "./proof.ts";
 import { pageText, regionText, wordsInRegion, type Region } from "./scantext.ts";
@@ -132,6 +133,10 @@ export class ScanView {
   /** The render in flight, so a reader holding the arrow key down does not
    * queue thirty of them onto one canvas. */
   private drawing: Promise<void> = Promise.resolve();
+  /** Which *go to daf* lookup is newest. A lookup is a round trip, and a
+   * second entry — or a page turn — while the first is in flight owns the
+   * screen; the older answer must not turn the page back to its daf. */
+  private readonly places = new Latest();
   /** Set while this pane is being turned by the pane it follows, so its own
    * report does not go back and start the two chasing each other — the same
    * guard `PaneView` has for the same reason. */
@@ -381,6 +386,8 @@ export class ScanView {
 
   private async goTo(page: number): Promise<void> {
     if (!this.open) return;
+    // Any move of this pane supersedes a *go to daf* lookup still in flight.
+    this.places.take();
     const wanted = clamp(page, 1, this.open.pages);
     if (wanted === this.page && this.said) {
       this.paint();
@@ -399,7 +406,18 @@ export class ScanView {
   private async goToPlace(written: string): Promise<void> {
     const asked = written.trim();
     if (!asked) return;
-    const page = await api.scanPageOf(this.slug, asked);
+    const ticket = this.places.take();
+    let page: number | null;
+    try {
+      page = await api.scanPageOf(this.slug, asked);
+    } catch (e) {
+      if (!ticket.current()) return;
+      sayTrouble(this.note, e, "read_page");
+      return;
+    }
+    // A second daf, or a page turn, while the lookup was in flight is newer
+    // than this answer; turning to the old daf here would undo it.
+    if (!ticket.current()) return;
     if (page === null) {
       // Never the nearest page it does have — see `girsa_scan::Paging`.
       this.note.textContent = fill("scanNotInThis", { asked });
