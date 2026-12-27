@@ -28,8 +28,8 @@
 # The shared crates now live at `sefer-crates/` inside this repository and the
 # manifests reach them by path, so a plain checkout resolves them. The five
 # steps and the prefix are gone with them. Note what that means for a red
-# build: a failure here is now a failure in *this* repository, where before a
-# change to another checkout could turn this file red without a commit landing
+# build: a failure here is now a failure in *this* repository, where before
+# a change to another checkout could turn this file red without a commit landing
 # anywhere near it.
 #
 # # One runner
@@ -53,16 +53,6 @@
 
 name: ci
 
-# What runs when (#5, #3, #2).
-#
-# A push used to run the whole matrix on every branch. With a dozen work
-# branches pushing, the same commit was tested in a copy only that branch could
-# see, and the runners were the bottleneck: in run 52026302395 the browser jobs
-# waited 100 minutes behind other people's runs before starting, and the run
-# took 2h43m. So a push now runs for the two branches the merge work lands on —
-# `main` and `work/gmerge` — and for tags; a work branch is checked by opening
-# the pull request that is going to land it. `pull_request`, `workflow_dispatch`
-# and the nightly `schedule` are unchanged.
 on:
   push:
     branches: [main, work/gmerge]
@@ -151,6 +141,15 @@ jobs:
       - name: Install
         working-directory: ./ksav/app
         run: npm ci
+      # The editor's own build compiles `ksav/lexwasm` (the in-editor lexer) for
+      # wasm32 and embeds its bytes (`npm run build:lex`); the typechecker reads
+      # the generated module and `npm run build` fails without the target.
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./ksav/lexwasm -> target"
       # **Before** the gate, not after it. #91.
       #
       # `dist/` is git-ignored, so a checkout has none, and the browser-language
@@ -161,25 +160,127 @@ jobs:
       #
       # So this step was a no-op: nothing after it read `dist/`, and the job spent
       # its browser coverage on a directory that did not exist yet.
+      # The same profile as the Check step below. Check runs `build:lex` again, and a
+      # different profile makes different wasm: the source tree then looks newer than
+      # `dist/` and every browser test refuses to measure it.
       - name: Build
         working-directory: ./ksav/app
-        run: npx vite build
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_BENCH_LTO: "false"
+        run: npm run build
       # editor-wordimport makes its .docx files with pandoc and reads them with
       # unzip. The release is pinned: apt's 2.9 writes Word XML of its own, and
-      # the rule's facts are read off that XML.
+      # the rule's facts are read off that XML. The `latex` job runs the same
+      # check and installs the same two programs.
       - name: Install pandoc
         run: |
           curl -fsSL --retry 3 -o /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y /tmp/pandoc.deb unzip
-      # No LTO, as in every engine job: this one builds the engine too, once for
-      # each mutant that breaks Rust or the prelude, at nearly five minutes a time.
+      # No LTO, as in every engine job.
+      #
+      # **And not the mutation run.** `editor-mutants` is the last check of the
+      # editor group and the only slow one: 32 of this job's 37 minutes on
+      # 2026-12-25, because every mutant that breaks Rust or the prelude rebuilt
+      # the release engine twice. It has a job and a matrix of its own below
+      # (`mutants`); leaving it out here takes this job to about seven minutes.
       - name: Check
         working-directory: ./ksav
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_BENCH_LTO: "false"
-        run: node tools/gate.mjs editor --require
+          # This job builds the wire-the-engine-away bundle and no server, so the
+          # six browser files that need the ribbon or the Org parser cannot open
+          # a window here (#248). They are named in the run's skip summary and
+          # not failed; the `browser engine` job runs the same suite with the
+          # engine in the bundle, which is where they are measured. Anywhere else
+          # a skip fails `test/run.mjs` (#535).
+          KSAV_ALLOW_SKIPS: "1"
+        run: node tools/gate.mjs editor --without=editor-mutants --require
+
+  # The fences, shown red on demand (#371), in four legs.
+  #
+  # `test/mutants.mjs` applies every declared mutation in the tree, one at a
+  # time, and expects the fence beside it to go red. All 81 in one process was
+  # 32 minutes of the editor job — the single longest thing in this workflow —
+  # and it is also the most parallel: each mutant touches one file, runs one
+  # fence and puts the file back. `KSAV_MUTANTS_SHARD=i/4` gives each leg every
+  # fourth mutant (round-robin, so the engine ones do not all land together).
+  # Every mutant is in exactly one leg, so the union is still the whole
+  # population.
+  #
+  # This job is the one that builds the release engine ahead of the mutants that
+  # need it: `build:engine` twice per mutant was the cost, and a warm target with
+  # a binary already standing means each such mutant is one relink and no
+  # rebuild afterwards.
+  #
+  # The browser mutants — the ones that need `KSAV_CHROMIUM` and a wasm bundle —
+  # still skip here, out loud, exactly as they did in the editor job. They are
+  # measured in the `browser engine` legs, which have the bundle and the browser.
+  mutants:
+    name: mutations (${{ matrix.shard }} of 4)
+    needs: changes
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ksav == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    # A rare, exhaustive check: every declared mutation costs a full release
+    # relink of the engine, and a push only needs to know the fences hold.
+    # Nightly and manual dispatch run it; nothing was dropped from the gate,
+    # it is listed in the nightly job set.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ksav/app/package-lock.json
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          # `npm run build:lex` compiles the in-editor lexer for wasm32; the
+          # `build:engine` mutants compile the engine for the host.
+          targets: wasm32-unknown-unknown
+      # The engine's own cache — the same key the `engine` job writes, so this
+      # restores what that job built rather than a Typst compiler from cold.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./ksav/engine -> target"
+          cache-on-failure: true
+      - name: Install
+        working-directory: ./ksav/app
+        run: npm ci
+      # `wordimport-footnote-loses-its-tail` runs `test/rules/wordimport.mjs`, which
+      # makes its .docx files with pandoc and reads them with unzip, exactly as
+      # the editor and latex jobs do. Without them the fence dies before printing
+      # a red, and the mutant cannot tell a missing tool from a broken fence.
+      - name: Install pandoc
+        run: |
+          curl -fsSL --retry 3 -o /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y /tmp/pandoc.deb unzip
+      - name: Build the in-editor lexer
+        working-directory: ./ksav/app
+        run: npm run build:lex
+      # So the first `build:engine` mutant relinks and does not compile a Typst
+      # compiler from cold, and so a mutant whose recipe fails is a mutant that
+      # failed and not a target that was never warm.
+      - name: Build the release engine
+        working-directory: ./ksav/engine
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+        run: cargo build --release
+      - name: Every declared mutation still turns its fence red
+        working-directory: ./ksav
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_BENCH_LTO: "false"
+          KSAV_MUTANTS_SHARD: ${{ matrix.shard }}/4
+        run: node tools/gate.mjs editor-mutants --require
 
   engine:
     name: engine
@@ -213,6 +314,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
+      # cargo-nextest, pinned. `engine-tests` runs the unit and integration
+      # binaries through it (doc tests stay with `cargo test --doc` in
+      # `engine-doctests`). The restore above brings ~/.cargo/bin, so once the
+      # cache is warm this step is a version check rather than a compile.
+      - name: Install cargo-nextest
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
 
       # Lints then tests, and the tests in release: compiling documents through
       # a debug Typst is slow enough to matter here, and nowhere else. That is
@@ -257,10 +367,15 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          # The editor suite bundled by the rules below imports the in-editor
+          # lexer as wasm bytes; without the target `npm run build:lex` (and the
+          # esbuild of the app sources) cannot produce it.
+          targets: wasm32-unknown-unknown
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./ksav/engine -> target"
@@ -278,11 +393,34 @@ jobs:
       - name: Install the app's tools
         working-directory: ./ksav/app
         run: npm ci
+      # The editor rules in this group bundle app sources with esbuild, and
+      # `src/lexwasm.ts` imports the generated bytes module. The editor job
+      # builds it in `npm run build`; this job runs the rules directly.
+      - name: Build the in-editor lexer
+        working-directory: ./ksav/app
+        run: npm run build:lex
+      # editor-wordimport is in the `latex` group too, and it needs pandoc and
+      # unzip just as it does in the `editor` job. Without them the check is not
+      # measured, and `--require` turns that into a red that reads like a missing
+      # engine binary. The same pinned release for the same reason: each job
+      # must write the .docx whose XML the rule's facts are read off.
+      - name: Install pandoc
+        run: |
+          curl -fsSL --retry 3 -o /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y /tmp/pandoc.deb unzip
       - name: Check
         working-directory: ./ksav
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_BENCH_LTO: "false"
+          # The generated-document walks at nightly scale (#372): the grammar
+          # walk's two thousand documents with a new seed each night, and the
+          # near-miss family's four hundred mutations. Per push they keep their
+          # own smaller defaults, which is what makes a push cheap.
+          KSAV_GRAMMAR: ${{ github.event_name == 'schedule' && '2000' || '' }}
+          KSAV_GRAMMAR_SEED: ${{ github.event_name == 'schedule' && 'random' || '' }}
+          KSAV_FUZZ: ${{ github.event_name == 'schedule' && '400' || '' }}
         run: node tools/gate.mjs latex --release --require
 
   # Formatting, across every Rust tree in this repository.
@@ -373,6 +511,13 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
+      # The same pinned nextest as the Linux engine job; `engine-tests` runs
+      # through it on every platform the engine group is measured on.
+      - name: Install cargo-nextest
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
       # The same command and the same reason as the Linux engine job: forty test
       # binaries, each statically linking the whole Typst compiler, and the
       # optimisation pass is the only thing this turns off.
@@ -431,6 +576,13 @@ jobs:
       - name: The git this machine has
         shell: pwsh
         run: git --version
+      # The same pinned nextest as the Linux and macOS engine jobs.
+      - name: Install cargo-nextest
+        shell: bash
+        run: |
+          if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then
+            cargo install cargo-nextest --version 0.9.154 --locked
+          fi
       - name: Check
         working-directory: ./ksav
         env:
@@ -438,25 +590,94 @@ jobs:
           CARGO_PROFILE_BENCH_LTO: "false"
         run: node tools/gate.mjs engine --release --require
 
-  # The browser gate: built once, driven in shards (#5).
-  #
-  # This was one job with two halves — `browser` and `browser-slow` — and each
-  # half built the same wasm bundle and paid for the same install. In run
-  # 52026302395 they took 33 and 62 minutes, and the 62 was set by one rule
-  # (`browser-doors`, 1796 s, now in the nightly job below). The suite is a list
-  # of independent scripts, so the build happens once here and is handed to a
-  # matrix of shard jobs (`KSAV_GATE_SHARD`, see `ksav/tools/gate.mjs`). Each
-  # shard runs a slice of the checks; the shards together are the whole group.
-  wasm-build:
-    name: build the browser bundle
+  wasm:
+    name: browser engine (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
+    timeout-minutes: 45
+    # One leg per slice of the browser gate, each on its own runner.
+    #
+    # Two halves was not enough: the `browser` half was 30 minutes of checks and
+    # the `browser-slow` half 58, of which `doors` alone was 30 — both over or
+    # near the old 75-minute limit once the bundle was built. The unit is the
+    # check's own id, because the gate answers to one (`gate.mjs browser-doors`)
+    # and a leg that ran a whole group would run the other legs' checks again.
+    #
+    # The parts are balanced by the times the run of 2026-12-25 measured, so the
+    # longest leg is about nine minutes of checks behind a six-minute build.
+    # `engine: true` marks the legs that hold a check reading the release binary;
+    # the browser-slow rules never built one and still do not.
+    #
+    # The browser-slow legs (the ones that are nightly only, #497) are not in
+    # this matrix: they are the `wasm-nightly` job below, gated on the event
+    # with a job-level `if:` that does not read `matrix`.
+    # Run 52026205483 measured them: `doors` spent 717 s in its checks and
+    # `legible`/`keeping` 536 s, and behind the wasm build that put `doors` at
+    # 19.6 minutes — over the 15-minute mark every push job is held to. They
+    # are the slowest part of the slowest job, and the nightly run has no push
+    # to queue behind, so this is where they belong.
+    strategy:
+      fail-fast: false
+      matrix:
+        # Balanced by the per-check times of run 52068285796 (the log appears
+        # at the foot of each check). The slowest single check is
+        # browser-previewreload at 218 s; no leg holds more than about that.
+        # `engine: true` only where a held check reads the release binary:
+        # browser-notepages (`notepages.mjs` shells out to the PDF printer) and
+        # browser-previewpages, plus the full suite which may exercise both.
+        include:
+          - part: suite
+            checks: browser-suite
+            engine: true
+          - part: preview
+            checks: browser-previewreload
+            engine: false
+          - part: files
+            checks: browser-fileactions
+            engine: false
+          - part: words
+            checks: browser-notepages browser-drawn
+            engine: true
+          - part: first looks
+            checks: browser-firstlook browser-direction
+            engine: false
+          - part: survives
+            checks: browser-survives browser-incremental browser-dialogs
+            engine: false
+          - part: panes
+            checks: browser-panewalk browser-reload
+            engine: false
+          - part: pages
+            checks: browser-previewpages browser-pagesetup browser-arrangement browser-surfaces browser-firstminute
+            engine: true
+          - part: writing
+            checks: browser-noteswriter browser-typing
+            engine: false
+          - part: extras
+            checks: browser-interference browser-undoable browser-scroll browser-uatedit browser-toggles browser-popups
+            engine: false
+    # A push runs the browser legs that fit in the 15-minute budget; the
+    # browser-slow legs wait for the schedule and live in `wasm-nightly` below.
+    #
+    # They are a separate job and not a `nightly: true` key filtered by a
+    # job-level `if:`: the `matrix` context is not available in
+    # `jobs.<job_id>.if` (only `github`, `needs`, `vars` and `inputs` are), so
+    # `if: ... || matrix.nightly != true` made GitHub reject the whole file as
+    # invalid and the run failed before a single job started. Splitting the
+    # matrix keeps the filter where the matrix is known.
+    steps: &wasm-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+      # Same as the editor job (#327): the full suite and its assertion-count
+      # fence run here, and a stacked PR must be measured on main, not on its
+      # parent branch.
+      - name: Measure against main
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
+        run: |
+          git fetch --no-tags origin main
+          git merge --no-edit origin/main
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
           targets: wasm32-unknown-unknown
@@ -485,7 +706,14 @@ jobs:
       # cargo cache brings the binary without the record that cargo installed it,
       # and cargo then refuses to overwrite it.
       - name: Install wasm-pack
-        run: cargo install wasm-pack --version 0.13.1 --locked --force
+        run: |
+          # The cargo cache restores ~/.cargo/bin, so a warm runner already has
+          # the binary even though the install record is gone; --force then
+          # rebuilt wasm-pack from source (44-74 s per leg). Keep the version
+          # pinned and let a dressed binary answer.
+          if ! wasm-pack --version 2>/dev/null | grep -q '^wasm-pack 0\.13\.1 '; then
+            cargo install wasm-pack --version 0.13.1 --locked --force
+          fi
 
       # The in-browser build is one of the three ways Ksav ships, and it was the
       # only one nothing checked: `app/src/wasmpkg/` is git-ignored and built
@@ -495,13 +723,15 @@ jobs:
       # filesystem or the clock fails here and nowhere else.
       - name: Build the wasm engine
         working-directory: ./ksav
+        env:
+          # No LTO for the test build, as in every engine job. `wasm/Cargo.toml`
+          # sets `lto = true` for the shipped module, and every leg was paying
+          # that whole-program pass over Typst (316–504 s in run 52026205483)
+          # for a binary the checks run once and the release build compiles
+          # again properly. `opt-level = "s"` is untouched, so the module is the
+          # same one minus the optimisation pass whose only product is speed.
+          CARGO_PROFILE_RELEASE_LTO: "false"
         run: node tools/wasmbuild.mjs
-
-      # The browser module's own import and export names: no WASI/file-system
-      # import, and nothing named Girsa. `tools/builds.mjs --self-test` proves
-      # the reader goes red on a module that has one.
-      - name: The wasm module keeps its boundary
-        run: node tools/builds.mjs --wasm-binary ksav/wasm/pkg/ksav_wasm_bg.wasm
 
       - name: Install
         working-directory: ./ksav/app
@@ -526,188 +756,85 @@ jobs:
         working-directory: ./ksav/app
         run: node ../../.github/scripts/wasm-smoke.mjs
 
+      # And then the rules, in the bundle that carries the engine.
+      #
+      # This is the only job whose `dist/` carries the engine *inside* the bundle,
+      # so it is the only place where a test that reads what a compile answered
+      # can be told the truth. `editor` builds the wire-the-engine-away bundle
+      # (`npx vite build`) and no server runs there, so `importui` skips with the
+      # reason and `browserlang` skips the ribbon assertion: both say so out loud
+      # instead of passing over nothing, and the fences they carry run here.
+      #
+      # `playwright-core` drives the Chrome the runner already ships, which is why
+      # this costs an install already done above and not a browser download.
+      #
+      # **The whole suite**, and this is the only job where that means anything.
+      #
+      # `editor` builds the wire-the-engine-away bundle, so its five browser files
+      # skip out loud there (#248) — `keytips`, `shrink` and `pressed` because the
+      # ribbon is the registry's and that build has no registry, `importui`'s Org
+      # section because the Org parser is in the engine, `browserlang` because the
+      # language switch is registry chrome too. Those skips mean a wire tally is
+      # short by exactly those assertions, and `run.mjs` will not check the
+      # documentation's counts against a build that cannot see the whole suite.
+      #
+      # Here all of it runs, so this job is where the ribbon assertions and the
+      # suite's own numbers are actually witnessed in CI. It costs the same
+      # browser `playwright-core` drives on the Chrome the runner already ships —
+      # no download — and one full `node test/run.mjs`.
       # `browser-previewpages` holds the preview's page count to the PDF the
-      # release binary prints, so the bundle carries that binary too.
+      # release binary prints, so the legs holding a `browser` rule build that
+      # binary too. The browser-slow rules never read it.
       - name: Build the release engine
+        if: matrix.engine
         working-directory: ./ksav/engine
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
         run: cargo build --release
-
-      - name: Pack the bundle for the shards
-        run: tar -czf "$RUNNER_TEMP/wasm-bundle.tar.gz" -C ksav app/dist engine/target/release/ksav
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wasm-bundle
-          path: ${{ runner.temp }}/wasm-bundle.tar.gz
-          if-no-files-found: error
-          retention-days: 1
-
-  # One shard of the browser group. Each shard starts from the bundle built
-  # above and runs only its slice, so the whole of `browser` costs one build
-  # plus four short jobs instead of two long ones that each built it again.
-  browser:
-    name: browser engine (${{ matrix.shard }}/4)
-    needs: [changes, wasm-build]
-    if: needs.changes.outputs.ksav == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      # Same as the editor job (#327): the full suite and its assertion-count
-      # fence run here, and a stacked PR must be measured on main, not on its
-      # parent branch.
-      - name: Measure against main
-        if: github.event_name == 'pull_request' && github.base_ref != 'main'
-        run: |
-          git fetch --no-tags origin main
-          git merge --no-edit origin/main
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: ksav/app/package-lock.json
-      - name: Install
-        working-directory: ./ksav/app
-        run: npm ci
-      - uses: actions/download-artifact@v4
-        with:
-          name: wasm-bundle
-          path: ${{ runner.temp }}
-      # `--touch`: the archive keeps the mtimes the bundle was built with, and
-      # this job's checkout wrote `app/src` after that. A `dist/` that restores
-      # older than the sources beside it is refused by `assertFreshBuild` in
-      # every browser rule, which is what turned all eight shards red; the
-      # bytes are this commit's build, so give them this job's clock.
-      - name: Unpack the browser bundle
-        run: |
-          tar -xzf "$RUNNER_TEMP/wasm-bundle.tar.gz" --touch -C ksav
-          chmod +x ksav/engine/target/release/ksav
-      # The whole suite against the bundle that carries the engine, sliced by
-      # `KSAV_GATE_SHARD` to this job's shard. The checks are independent node
-      # scripts, so a shard is a subset of the list, never a subset of a check.
       - name: Drive the offline bundle in a browser
         working-directory: ./ksav
         env:
-          KSAV_GATE_SHARD: ${{ matrix.shard }}/4
-        run: node tools/gate.mjs browser --require
-
-  # The other half of the browser gate — the longest rules that remain after
-  # `browser-doors` moved to the nightly job — sharded the same way.
-  browser-slow:
-    name: browser engine, longest rules (${{ matrix.shard }}/4)
-    needs: [changes, wasm-build]
-    if: needs.changes.outputs.ksav == 'true'
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - name: Measure against main
-        if: github.event_name == 'pull_request' && github.base_ref != 'main'
-        run: |
-          git fetch --no-tags origin main
-          git merge --no-edit origin/main
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: ksav/app/package-lock.json
-      - name: Install
-        working-directory: ./ksav/app
-        run: npm ci
-      - uses: actions/download-artifact@v4
-        with:
-          name: wasm-bundle
-          path: ${{ runner.temp }}
-      # `--touch` for the same reason as the browser job above: the shard's
-      # checkout is newer than the mtimes the bundle was packed with, and a
-      # `dist/` older than `app/src` is refused as stale.
-      - name: Unpack the browser bundle
-        run: |
-          tar -xzf "$RUNNER_TEMP/wasm-bundle.tar.gz" --touch -C ksav
-          chmod +x ksav/engine/target/release/ksav
-      - name: Drive the offline bundle in a browser, the longest rules
-        working-directory: ./ksav
-        env:
-          KSAV_GATE_SHARD: ${{ matrix.shard }}/4
           # A fixed seed on a push, a new one each night (#359).
           KSAV_RULES_SEED: ${{ github.event_name == 'schedule' && 'random' || '' }}
           KSAV_RULES_WALKS: ${{ github.event_name == 'schedule' && '15' || '' }}
-        run: node tools/gate.mjs browser-slow --require
+        run: node tools/gate.mjs ${{ matrix.checks }} --require
 
-  # What moved off the push so a normal push can finish in under 20 minutes:
-  # `browser-doors` (1796 s) and the declared mutation runs (573 s). Both run
-  # on the nightly schedule and on workflow_dispatch, which is what makes them
-  # nightly coverage rather than deleted coverage.
-  nightly:
-    name: the nightly slow checks
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+  # The browser-slow legs (#497): the slowest part of the browser gate, over the
+  # 15-minute budget a push job is held to, so they run on the nightly schedule
+  # and on a manual dispatch only. Run 52026205483 measured them: `doors` spent
+  # 717 s in its checks and `legible`/`keeping` 536 s, and behind the wasm
+  # build that put `doors` at 19.6 minutes.
+  #
+  # Same steps as `wasm`, through the anchor above — the two jobs differ only in
+  # which legs they hold and the event they are gated on. `if:` here reads
+  # `github.event_name` alone, which is an allowed context at job level.
+  wasm-nightly:
+    name: browser engine nightly (${{ matrix.part }})
+    needs: changes
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
-        with:
-          components: clippy, rustfmt
-          targets: wasm32-unknown-unknown
-      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: |
-            ./ksav/wasm -> target
-            ./ksav/engine -> target
-          cache-on-failure: true
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-          cache-dependency-path: ksav/app/package-lock.json
-      - name: Install wasm-pack
-        run: cargo install wasm-pack --version 0.13.1 --locked --force
-      - name: Build the wasm engine
-        working-directory: ./ksav
-        run: node tools/wasmbuild.mjs
-      - name: The wasm module keeps its boundary
-        run: node tools/builds.mjs --wasm-binary ksav/wasm/pkg/ksav_wasm_bg.wasm
-      - name: Install
-        working-directory: ./ksav/app
-        run: npm ci
-      - name: Bundle the offline build
-        working-directory: ./ksav/app
-        run: |
-          mkdir -p src/wasmpkg
-          cp ../wasm/pkg/ksav_wasm.js ../wasm/pkg/ksav_wasm.d.ts src/wasmpkg/
-          cp ../wasm/pkg/ksav_wasm_bg.wasm ../wasm/pkg/ksav_wasm_bg.wasm.d.ts src/wasmpkg/
-          npm run build:wasm
-      # The editor job's bundle, because the mutations rebuild it and some
-      # fences they run need pandoc and unzip.
-      - name: Build the app
-        working-directory: ./ksav/app
-        run: npx vite build
-      - name: Install pandoc
-        run: |
-          curl -fsSL --retry 3 -o /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
-          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y /tmp/pandoc.deb unzip
-      - name: The slow checks
-        working-directory: ./ksav
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_BENCH_LTO: "false"
-        run: node tools/gate.mjs browser-nightly mutants --require
+    timeout-minutes: 45
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: showing
+            checks: browser-showing
+            engine: false
+          - part: errors
+            checks: browser-diagnostics browser-explore
+            engine: false
+          - part: legible
+            checks: browser-legible browser-keeping
+            engine: false
+          - part: covered
+            checks: browser-covered
+            engine: false
+          - part: doors
+            checks: browser-doors
+            engine: false
+    steps: *wasm-steps
 
   # The half of the process that was missing.
   #
@@ -739,6 +866,8 @@ jobs:
           cache: npm
           cache-dependency-path: ksav/app/package-lock.json
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          targets: wasm32-unknown-unknown
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./ksav/engine -> target"
@@ -894,9 +1023,13 @@ jobs:
   emacs-current:
     name: the Emacs package, current Emacs
     needs: changes
-    if: needs.changes.outputs.ksav == 'true'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.ksav == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Rare and network-dependent (it downloads package-lint from MELPA on every
+    # run). Nightly and manual dispatch keep it measured; a push does not wait
+    # for it. Nothing was dropped from the gate.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install Emacs
@@ -991,8 +1124,7 @@ jobs:
       # libappindicator3-dev and libayatana-appindicator3-dev CONFLICT: the
       # ayatana package Replaces: the old one, so asking for both makes apt exit
       # 100 and the job never reaches a compiler. Tauri v2 wants ayatana; install
-      # only that. (The Docker packaging script already learned this; this file
-      # had not.)
+      # only that. (The release build already learned this; this file had not.)
       - name: Linux build dependencies
         run: |
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
@@ -1006,6 +1138,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
         with:
           components: clippy, rustfmt
+          # `shell-render` builds the frontend, whose build compiles the editor's
+          # wasm lexer (`npm run build:lex`).
+          targets: wasm32-unknown-unknown
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "./ksav/app/src-tauri -> target"

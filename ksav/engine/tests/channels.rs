@@ -16,9 +16,7 @@
 //! spellings, and `every_one_of_the_eighteen_expresses_in_the_model` is the
 //! fence that says the model covers them.
 
-mod common;
-
-use common::{render, text};
+use crate::common::{render, text};
 use ksav_engine::probe;
 use ksav_engine::DocConfig;
 
@@ -422,13 +420,47 @@ fn an_unknown_channel_argument_is_refused_by_name() {
 }
 
 #[test]
-fn a_cycle_in_the_source_chain_does_not_hang_the_compile() {
+fn a_cycle_in_the_source_chain_is_refused_and_named() {
     // Two channels each declared as a note on the other. It is a document a
-    // writer can type, and a chain walk without a bound would not return.
+    // writer can type, and a chain walk without a bound would not return — but
+    // a bound that stops quietly prints the note in the wrong tier. #484: the
+    // cycle is refused outright, with both languages and the offending channel.
     let body = "#ערוץ(\"א\", מקור: \"ב\")\n#ערוץ(\"ב\", מקור: \"א\")\n\
                 טקסט#הערה(ערוץ: \"א\")[גוף] סוף.";
-    let s = out(body);
-    assert!(s.contains("גוף"), "{s}");
+    let msg = refuses(body);
+    assert!(
+        msg.contains("מעגל") && msg.to_lowercase().contains("cycle"),
+        "the refusal must say what is wrong in both languages: {msg}"
+    );
+    assert!(
+        msg.contains("א") || msg.contains("ב"),
+        "and name a channel in the cycle: {msg}"
+    );
+}
+
+#[test]
+fn a_source_chain_deeper_than_the_old_cap_of_sixteen_still_works() {
+    // #484: the cap was 16 and it answered a truncated depth without saying
+    // anything, so a note on a deep chain silently landed in the wrong tier.
+    // Twenty-four channels in a chain, each a note on the one before it, with
+    // the deepest one used. The whole chain is walked and the note prints.
+    let mut decl = String::new();
+    for i in 1..=24 {
+        if i == 1 {
+            decl.push_str("#ערוץ(\"c1\", מיקום: \"רגל\")\n");
+        } else {
+            decl.push_str(&format!(
+                "#ערוץ(\"c{i}\", מקור: \"c{}\", מיקום: \"רגל\")\n",
+                i - 1
+            ));
+        }
+    }
+    let body = format!("{decl}טקסט#הערה(ערוץ: \"c24\")[בעומק] סוף.");
+    let s = out(&body);
+    assert!(
+        s.contains("בעומק"),
+        "the deep channel's note never printed: {s}"
+    );
 }
 
 #[test]
@@ -703,5 +735,26 @@ fn a_note_into_a_region_alone_still_prints_and_numbers_with_its_peers() {
     assert!(
         printed.contains("ביאור־שני"),
         "the second entry never printed"
+    );
+}
+
+/// A note nested inside a note of the **same** channel does not move the outer
+/// marker's number.
+///
+/// The hidden pre-registration that makes a nested note register runs in the
+/// outer note's own flow. Ranking the outer marker after it counted the nested
+/// note first, so the first note printed marker ב while its entry was numbered
+/// א — a reader sent to the second entry from the first note's call.
+#[test]
+fn a_note_nested_in_its_own_channel_keeps_the_outer_markers_number() {
+    let runs = render("#מדף_א[AAA#מדף_א[BBB]]\n\n#מדף_א[CCC]\n");
+    let body_markers: String = runs
+        .iter()
+        .filter(|r| r.page == 1 && r.y < 200.0 && r.size < 6.0)
+        .map(|r| r.text.trim())
+        .collect();
+    assert_eq!(
+        body_markers, "אג",
+        "the first call carries the nested note's number, not its own: {body_markers:?}"
     );
 }

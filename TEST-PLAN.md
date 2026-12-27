@@ -472,23 +472,28 @@ starts, and each names the fence it lands.
 | 4 (#368) | `boundary` + `grammar` | 82 modules read the grammar, 5 are debt, 1 has no service |
 | 5 (#369) | `editor-uat` | 34 complaints; 8 carried by an issue, 25 nobody watching |
 | 9 (#371) | `editor-mutants` | the offering-list mutant survived until its names were real |
-| 8 (#370), in part | `engines` | Typst, the reference, prints notes a page early by two routes (#386 sticky headings, #387 a relayout); both TeX writers read `numbering` as heading numbers, and LaTeX never empties the page style (#354) |
-| 10 (#372) | `editor-generated` | 400 mutations, nothing refused, nothing thrown |
+| 8 (#370) | `engines` | Typst, the reference, prints notes a page early by two routes (#386 sticky headings, #387 a relayout); both TeX writers read `numbering` as heading numbers, and LaTeX never empties the page style (#354); every note's entry marker reaches the page; an unknown heading knob is refused by both TeX writers, and a height in lines is one height in Typst and refused in so many words by TeX |
+| 10 (#372) | `editor-generated` + `parse_fuzz` | 400 mutations, nothing refused, nothing thrown; the near-miss list L5 names (a dropped bracket, the wrong closer, a note two deep, a note in a list item, a call in an argument list, an empty argument, an unbalanced quote, a `#` with no name, a name from the wrong language, a knob with the wrong value type, a 400-character argument, a tab, a lone RLM, a CRLF) in both the node walk and the Rust parser/compile half, with a refusal required to name a line and no source syntax allowed on the page |
+| 11 (#372) | `editor-grammarwalk` | well-formed documents from the registry's own table, seeded and replayable: every command the capability table says an engine prints occurs, builds, and prints its witness words, and a command the table refuses is refused by `ksav report` with a line — Typst compiles all of them, the TeX engines build the covering prefix |
 
 Step 3's oracle is why step 4 could be written: the boundary's `MODEL` entries can
 be *retired* only when a second implementation is compared and agrees, and that is
 what `scanners.mjs` does.
 
-Step 11's nightly half is `npm run fuzz` (400 mutations) rather than a second
-check — the same rule, a bigger population, and no gate time.
+Step 11 is its own check (`grammarwalk.mjs`) rather than only `npm run fuzz`: the
+near-miss family and the grammar walk are different populations, and the 2000
+document sweep rides `KSAV_GRAMMAR=2000 KSAV_GRAMMAR_SEED=random` on the schedule
+in the latex job beside `KSAV_FUZZ=400`; per push the defaults are 24 and 24.
 
-Step 8 (#370) is in part: a note's page (on its anchor's page or the next),
-that no note is printed twice, that an engine breaks notes across pages where
-Typst does, and what `numbering` means (a built pair per engine, on and off) are
-rules over the corpus in `engines.mjs`, and `pdf.mjs` now reads Typst's
-`ActualText` and each run's position so a page can be read in both directions.
-Still to write: the `lines` knob as a height, an unknown knob name as a
-diagnostic, and the note marker (#331).
+Step 8 (#370) is landed: a note's page (on its anchor's page or the next),
+that no note is printed twice, that every note's entry marker is set smaller
+than the note's own text, that an engine breaks notes across pages where Typst
+does, and what `numbering` means (a built pair per engine, on and off) are rules
+over the corpus in `engines.mjs`; `pdf.mjs` reads Typst's `ActualText` and each
+run's position so a page can be read in both directions. The two knob blocks
+ask the rest: an unknown heading knob is a refusal naming the knob in all three
+engines, and a height in lines (`שורות(2)`/`lines(2)`) is one height in Typst
+and refused in so many words by both TeX writers.
 
 **One more thing landed outside the plan's numbering**: the suite is green end to
 end for the first time (`fac2397`), which is what let the documentation fence

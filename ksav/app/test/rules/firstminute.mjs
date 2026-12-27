@@ -197,10 +197,11 @@ try {
   record("the derived layout has a body and a notes box", derived && box && body, win.panes.map((p) => p.head).join(" | "));
   if (!(derived && box && body)) throw new Error("no derived layout: the rest has nothing to read");
 
-  // #349: one pane follows the other; neither may say the link is missing.
-  const leads = win.panes.filter((p) => /נגלל עם|scrolls with/i.test(p.head));
+  // #349, #460: the notes box names the one box it points at, and no pane
+  // says the link is missing while another follows it.
+  const leads = win.panes.filter((p) => /עוקב אחרי חלון|follows box/i.test(p.head));
   const denies = win.panes.filter((p) => /לא מקושר|not linked/i.test(p.head));
-  record("no pane says 'not linked' while another follows it (#349)", !(leads.length && denies.length), win.panes.map((p) => p.head).join(" | "));
+  record("the box that follows names the one box it points at (#349, #460)", leads.length >= 1 && !(leads.length && denies.length), win.panes.map((p) => p.head).join(" | "));
 
   // #343: every caption is one size, and a note in a heading is not a heading.
   const captions = await page.evaluate(
@@ -256,6 +257,34 @@ try {
     },
     [VIEW.toString(), body.id],
   );
+  /**
+   * The strip as it stands once the engine has answered for this caret.
+   *
+   * What the strip offers is asked of the engine (`structure at`/`near`), so the
+   * strip the writer ends up with arrives a round trip after the caret does. A
+   * fixed wait read whatever was on screen in between — on a loaded runner that
+   * was the strip belonging to the caret's *previous* place (2026-12-25).
+   *
+   * Two equal readings in a row are not a settle either: the stale strip is
+   * stable, so it reads the same twice before the answer lands, and how long
+   * that takes is the machine's business. The strip records which caret it was
+   * drawn for and whether an answer for it is still out (`contextbar.ts`), so
+   * this waits for the app's own settle — a condition, not a stopwatch — and
+   * only a strip that never settles is reported, with the text it was stuck on.
+   */
+  const barSettled = async (at) => {
+    const settled = await until(
+      page,
+      (want) => {
+        const bar = document.getElementById("context-bar");
+        return !!bar && bar.dataset.caret === want && bar.dataset.pending !== "1";
+      },
+      String(at),
+      Math.round(20_000 * load),
+    );
+    const text = await page.evaluate(() => (document.getElementById("context-bar")?.innerText ?? "").replace(/\s+/g, " ").trim());
+    return settled ? text : `${text} (did not settle)`;
+  };
   // where the text stood before the caret went anywhere
   const walk = [
     await page.evaluate((id) => ({ where: "start", top: Math.round(document.querySelector(`[data-pane="${id}"] .cm-content`).getBoundingClientRect().top), bar: "" }), body.id),
@@ -272,16 +301,8 @@ try {
     );
     void seen;
     await page.waitForTimeout(350);
-    walk.push(
-      await page.evaluate(
-        ([where, id]) => ({
-          where,
-          top: Math.round(document.querySelector(`[data-pane="${id}"] .cm-content`).getBoundingClientRect().top),
-          bar: (document.getElementById("context-bar")?.innerText ?? "").replace(/\s+/g, " ").trim(),
-        }),
-        [where, body.id],
-      ),
-    );
+    const top = await page.evaluate((id) => Math.round(document.querySelector(`[data-pane="${id}"] .cm-content`).getBoundingClientRect().top), body.id);
+    walk.push({ where, top, bar: await barSettled(at) });
   }
   const tops = [...new Set(walk.map((w) => w.top))];
   record("the text does not move as the caret moves (#345)", tops.length === 1, walk.map((w) => `${w.where}@${w.top}`).join(" "));

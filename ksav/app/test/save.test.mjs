@@ -28,17 +28,21 @@ import {
   saveNow,
   scheduleSave,
   flushSaves,
+  serialized,
   onUpdateTitleBar,
   reportSaveFailure,
   autosaveToFile,
   saveRoute,
+  wireUnloadGuard,
   FILE_AUTOSAVE_MS,
 } from "../.tmp-test/save.mjs";
-import { canWriteBack, supportsRealFiles, fileStamp, saveTo, saveAs } from "../.tmp-test/files.mjs";
+import { recovery, clearRecovery, clearFor } from "../.tmp-test/crash.mjs";
+import { canWriteBack, supportsRealFiles, fileStamp, saveTo, saveAs, openFile } from "../.tmp-test/files.mjs";
 import { troubleSaid } from "../.tmp-test/diagnostics.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import * as docs from "../.tmp-test/docs.mjs";
 import * as watch from "../.tmp-test/watch.mjs";
+import * as assets from "../.tmp-test/assets.mjs";
 
 const TAURI = { kind: "tauri", name: "kuntres.ksav", path: "/tmp/kuntres.ksav" };
 const DOWNLOAD = { kind: "download", name: "kuntres.ksav" };
@@ -284,6 +288,26 @@ export async function run() {
       notOk("…and the next save clears it", hasUnsavedChanges());
     }
 
+    // A library-only document has no file to be behind. `scheduleSave` marked
+    // it dirty for the dot, and the save never cleared that because the file
+    // write was assumed to be the thing that does. The mark outlived the save
+    // and kept telling the leaving hooks that a saved document was unsaved.
+    {
+      const doc = { id: "library-only", title: "ספרייה", body: "שמור", updated: 1, assets: [] };
+      runtime.setCurrentDoc(doc);
+      runtime.setCurrentBinding(null);
+      runtime.setView({
+        state: { doc: { toString: () => "שמור", length: 4 } },
+        dispatch() {},
+        focus() {},
+      });
+      markFileSaved("library-only");
+      scheduleSave();
+      await saveNow();
+      notOk("a saved library-only document is not a file behind", hasUnsavedFileChanges("library-only"));
+      check("…and it is not left in the dirty set", dirtyDocuments().includes("library-only"), false);
+    }
+
     // The same race on the *bound file*, which had it too: the dot in the title
     // bar was dropped by an autosave that had already read the text when the
     // writer typed again, so a document that was behind its file said it was
@@ -339,6 +363,78 @@ export async function run() {
       ok("the open document reaches storage", !!stored);
       check("with the editor's text, not the stale copy", stored.body, "פתיחה חדשה\n");
       notOk("and nothing is left unsaved", hasUnsavedChanges());
+    }
+
+    {
+      // A document write that is not a save — attaching an asset writes the
+      // document record itself — runs in the save queue, so it cannot land
+      // after a save that carried newer text and put the older body back.
+      const doc = { id: "att", title: "רץ", body: "ישן\n", updated: 1, assets: [] };
+      runtime.setCurrentDoc(doc);
+      runtime.setCurrentBinding(null);
+      runtime.setView({
+        state: { doc: { toString: () => "חדש\n", length: 6 } },
+        dispatch() {},
+        focus() {},
+      });
+      const saving = saveNow();
+      // What `attachAsset` does before queueing its write.
+      doc.body = runtime.docText();
+      const attached = serialized(() => docs.putDoc(doc));
+      await Promise.all([saving, attached]);
+      const back = await docs.getDoc("att");
+      check("a document write queued behind a save keeps the newer text", back.body, "חדש\n");
+    }
+
+    {
+      // Attaching an asset names its document before the file is read and the
+      // write is queued. Both awaits can outlive a switch: reading
+      // `runtime.currentDoc` after them attached the image to the arriving
+      // document and left the one the writer attached it to without it.
+      const a = await docs.createDoc("מקור", "גוף א");
+      const b = await docs.createDoc("אחר", "גוף ב");
+      runtime.setCurrentDoc(a);
+      runtime.setCurrentBinding(null);
+      runtime.setView({
+        state: { doc: { toString: () => "גוף א", length: 5 } },
+        dispatch() {},
+        focus() {},
+      });
+      const RealFileReader = globalThis.FileReader;
+      globalThis.FileReader = class {
+        readAsDataURL() {
+          this.result = "data:image/png;base64,YQ==";
+          queueMicrotask(() => this.onload());
+        }
+      };
+      try {
+        let release;
+        const holding = serialized(() => new Promise((r) => { release = r; }));
+        await new Promise((r) => setTimeout(r, 0));
+        const attaching = assets.attachAsset({ name: "pic.png", size: 4 }, "image");
+        await new Promise((r) => setTimeout(r, 0));
+        // The writer opens another sefer while the attachment waits its turn.
+        runtime.setCurrentDoc(b);
+        runtime.setView({
+          state: { doc: { toString: () => "גוף ב", length: 5 } },
+          dispatch() {},
+          focus() {},
+        });
+        release();
+        await Promise.all([holding, attaching]);
+        const backA = await docs.getDoc(a.id);
+        const backB = await docs.getDoc(b.id);
+        ok(
+          "an asset attached just before a switch lands on the document it was attached to",
+          !!backA && backA.assets.some((x) => x.name === "pic.png"),
+        );
+        ok(
+          "…and not on the document that arrived while it was reading",
+          !backB || !backB.assets.some((x) => x.name === "pic.png"),
+        );
+      } finally {
+        globalThis.FileReader = RealFileReader;
+      }
     }
 
     {
@@ -475,6 +571,85 @@ export async function run() {
       }
     }
 
+    // -------------------------- a document switch during the background write
+    //
+    // The timer fires every thirty seconds and does not wait for a switch. It
+    // captured `runtime.currentBinding` first and read the text after awaiting
+    // permission and the stamp, so a document switch in that window wrote B's
+    // text into A's file and cleared the wrong document's dirty mark.
+    {
+      const writes = [];
+      const handle = {
+        queryPermission: async () => "granted",
+        getFile: async () => ({ lastModified: 5, size: 10 }),
+        createWritable: async () => ({
+          write: async (t) => writes.push(t),
+          close: async () => {},
+        }),
+      };
+      const binding = { kind: "handle", name: "a.ksav", handle };
+      runtime.setCurrentDoc({ id: "auto-a", title: "א", body: "", assets: [] });
+      runtime.setCurrentBinding(binding);
+      watch.markInSync("auto-a", binding);
+      markFileSaved("auto-a");
+      markFileDirty("auto-a");
+      const landed = await autosaveToFile(true, async () => {
+        runtime.setCurrentDoc({ id: "auto-b", title: "ב", body: "", assets: [] });
+        return "הטקסט של א";
+      });
+      check("a switch during the read stops the file autosave", landed, false);
+      check("…so nothing was written to the old binding", writes.length, 0);
+      ok("…and the old document is still unwritten", hasUnsavedFileChanges("auto-a"));
+      watch.forget("auto-a");
+      runtime.setCurrentBinding(null);
+    }
+
+    // ---------------------- removing an asset marks its bound file as behind too
+    //
+    // `attachAsset` records that the bound file has changed; `removeAsset` did
+    // not. `saveNow` wrote the library copy, left the dirty mark clear, and the
+    // file autosave saw nothing to write — so the image the writer removed
+    // stayed in the bound `.ksav` on disk for good.
+    {
+      const doc = await docs.createDoc("מסיר", "שלום", [
+        { name: "pic.png", data: "YQ==", kind: "image" },
+      ]);
+      const live = { ...doc, assets: [{ name: "pic.png", data: "YQ==", kind: "image" }] };
+      runtime.setCurrentDoc(live);
+      let fileText = docs.serializeDoc(live, "");
+      const handle = {
+        queryPermission: async () => "granted",
+        getFile: async () => ({ lastModified: 7, size: fileText.length }),
+        createWritable: async () => ({
+          write: async (t) => {
+            fileText = t;
+          },
+          close: async () => {},
+        }),
+      };
+      const binding = { kind: "handle", name: "m.ksav", handle };
+      runtime.setCurrentBinding(binding);
+      runtime.setView({
+        state: { doc: { toString: () => "שלום", length: 4 } },
+        dispatch() {},
+        focus() {},
+      });
+      watch.markInSync(live.id, binding);
+      markFileSaved(live.id);
+
+      await assets.removeAsset("pic.png");
+      ok("removing an asset marks the bound file behind", hasUnsavedFileChanges(live.id));
+      check("…and the library copy is updated", (await docs.getDoc(live.id)).assets.length, 0);
+      check(
+        "the file autosave writes the removal",
+        await autosaveToFile(true, async () => docs.serializeDoc(runtime.currentDoc, "")),
+        true,
+      );
+      ok("…and the bound file no longer carries the image", !fileText.includes("pic.png"));
+      watch.forget(live.id);
+      runtime.setCurrentBinding(null);
+    }
+
     // --------------- and the browser tier: a dismissed dialog is not a refusal
     //
     // `saveAs` had one `try` around both the picker and the write, so a
@@ -512,6 +687,94 @@ export async function run() {
       } finally {
         delete globalThis.window.showSaveFilePicker;
       }
+    }
+    // ----------------- a picked file that cannot be read is not a dismissal
+    //
+    // On the tier with no File System Access API (Firefox, Safari) Open reads
+    // the chosen file with a FileReader. Its `onerror` resolved `null` — the
+    // same answer a cancelled dialog gives — so a file the browser could not
+    // read (permission gone, removed since it was listed, a disk error) made
+    // Open do nothing at all: no document, no sentence, nothing on screen to
+    // say the file had been picked and not read. That is the rule the pickers
+    // already learned (#398): only `AbortError` is a dismissal, everything
+    // else is a fault the writer must hear about.
+    {
+      const readError = new DOMException("The file could not be read", "NotReadableError");
+      const baseDoc = globalThis.document;
+      const input = {
+        style: {},
+        listeners: {},
+        addEventListener(type, fn) {
+          (this.listeners[type] ??= []).push(fn);
+        },
+        click() {
+          this.files = [{ name: "ספר.ksav" }];
+          for (const fn of this.listeners.change ?? []) fn();
+        },
+        remove() {},
+      };
+      chrome.set("document", { ...baseDoc, createElement: () => input });
+      const RealFileReader = globalThis.FileReader;
+      globalThis.FileReader = class {
+        readAsText() {
+          queueMicrotask(() => {
+            this.error = readError;
+            this.onerror();
+          });
+        }
+      };
+      try {
+        let outcome = "unsettled";
+        try {
+          outcome = await openFile();
+        } catch (e) {
+          outcome = e;
+        }
+        ok(
+          "a chosen file the browser cannot read is an error, not a dismissed open",
+          outcome !== null && typeof outcome === "object" && outcome.message === readError.message,
+          `openFile resolved ${String(outcome)}`,
+        );
+      } finally {
+        globalThis.FileReader = RealFileReader;
+      }
+    }
+
+    // ------------------------- closing a tab with unsaved text leaves a copy
+    //
+    // The flush on the way out starts an IndexedDB transaction the browser may
+    // abandon, so the leaving hooks park the text synchronously as well. This
+    // is the last line of defence for closing a tab inside the 600 ms debounce.
+    {
+      const listeners = new Map();
+      const fakeWindow = {
+        setTimeout: () => 0,
+        addEventListener(type, fn) {
+          listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+        },
+        removeEventListener() {},
+      };
+      chrome.set("window", fakeWindow);
+      chrome.set("document", {
+        addEventListener() {},
+        getElementById: () => null,
+      });
+      wireUnloadGuard();
+      clearRecovery();
+      runtime.setCurrentDoc({ id: "leave-1", title: "עוזב", body: "", assets: [] });
+      runtime.setCurrentBinding(null);
+      runtime.setView({
+        state: { doc: { toString: () => "מה שכתבתי", length: 9 } },
+        dispatch() {},
+        focus() {},
+      });
+      markFileSaved("leave-1");
+      scheduleSave();
+      for (const fn of listeners.get("pagehide") ?? []) fn({});
+      check("closing the tab stashes the unsaved text", recovery()?.body, "מה שכתבתי");
+      check("…with the document's id, so a save can clear it", recovery()?.id, "leave-1");
+      clearFor("leave-1");
+      check("and a landed save clears it", recovery(), null);
     }
   } finally {
     runtime.setSwitching(false);

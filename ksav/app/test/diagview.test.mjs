@@ -8,12 +8,14 @@
 //   1. the preamble's line count is subtracted, and
 //   2. healing does not move any line.
 //
-// The second one is asserted here against the real `analyze`, because it is a
-// property of a module that could change without anybody thinking about this file.
+// The second one is a property of the engine's `brackets analyze` answer now
+// (#444), so it is asserted where the engine can be asked: `test/rules/
+// editrules.mjs`, `brackets · analyze · healing moves no line`, over the same
+// corpus this file used to sweep.
 
 import { check, ok, notOk } from "./harness.mjs";
+import { getLang, setLang } from "../.tmp-test/i18n.mjs";
 import { preambleLines, lineInDocument, show, shown, markedLines, shorten, MAX_MESSAGE_CHARS } from "../.tmp-test/diagview.mjs";
-import { analyze } from "../.tmp-test/brackets.mjs";
 
 const err = (over) => ({ severity: "error", message: "m", raw: "r", line: null, column: null, ...over });
 
@@ -48,6 +50,14 @@ export async function run() {
   const unlocated = show(err({ line: null, message: "משהו" }), 0);
   check("no line, no prefix", unlocated.said, "משהו");
   check("and no line to go to", unlocated.line, null);
+
+  // The prefix is interface text, so an English window must not say `שורה`.
+  {
+    const was = getLang();
+    setLang("en");
+    check("the line prefix follows the interface language", show(err({ line: 7, column: 4, message: "m" }), 0).said, "line 7:4 · m");
+    setLang(was);
+  }
 
   // A line that resolves into the preamble is not shown as a location either.
   const inPreamble = show(err({ line: 1, column: 2, message: "משהו" }), 4);
@@ -100,46 +110,7 @@ export async function run() {
   //
   // The whole location feature rides on this. `runCompile` sends the *healed* copy
   // to the engine, so if healing moved any line the engine's line numbers would be
-  // about text the writer never typed.
-  //
-  // The property is not "the line count is the same" — the unterminated-comment
-  // heal appends `"\n*/"`, which adds a line *after* everything. It is that no
-  // character the writer typed changes the line it is on. That is what a reported
-  // line number depends on, and it is strictly weaker and strictly correct.
-  const documents = [
-    "#הערה[פתוח\nשורה\nשורה",
-    "#רשימה[\n#פריט[א]\n#פריט[ב\n",
-    "#כותרת1[א\n\n#הדגשה[ב",
-    "טקסט ]מיותר[ ועוד",
-    "/* פתוח\nשורה\nשורה",
-    "#טבלה(עמודות: 2)[א][ב",
-    "שורה אחת ללא בעיה\n",
-    "א\nב\n/* פתוח #הערה[\nג",
-  ];
-  const lineOf = (text, at) => text.slice(0, at).split("\n").length;
-  for (const doc of documents) {
-    const { healed, problems, edits } = analyze(doc);
-    // Where each original offset ended up, walking the same edits.
-    let moved = 0;
-    let bad = null;
-    let shift = 0;
-    let cursor = 0;
-    for (const e of [...edits].sort((a, b) => a.from - b.from)) {
-      // Everything before this edit keeps its line, at its shifted offset.
-      for (let at = cursor; at < e.from; at++) {
-        if (lineOf(doc, at) !== lineOf(healed, at + shift)) bad = { doc, at };
-        moved++;
-      }
-      cursor = e.to;
-      shift += e.insert.length - (e.to - e.from);
-    }
-    // `< doc.length`, not `<=`: the end-of-document position itself does move when
-    // the comment heal appends `"\n*/"` after it, and that is exactly the
-    // position no diagnostic is ever reported at.
-    for (let at = cursor; at < doc.length; at++) {
-      if (lineOf(doc, at) !== lineOf(healed, at + shift)) bad = { doc, at };
-      moved++;
-    }
-    check(`healing moves no line (${problems.length} problems, ${moved} offsets)`, bad, null);
-  }
+  // about text the writer never typed. Asserted in `test/rules/editrules.mjs`
+  // (`brackets · analyze · healing moves no line`), where the answer is the
+  // engine's.
 }

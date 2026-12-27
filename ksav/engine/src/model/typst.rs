@@ -29,8 +29,8 @@ use std::collections::HashSet;
 
 use super::vocab;
 use super::{
-    Block, BlockKind, Call, Define, Document, Flow, Gap, Inline, ListEntry, Measure, Opt, Raw,
-    RawShape, Unit, Value,
+    Block, BlockKind, Call, Define, Document, Flow, Gap, IndexKind, Inline, ListEntry, Measure,
+    Opt, Raw, RawShape, Unit, Value,
 };
 use crate::assets::Assets;
 use crate::escape;
@@ -44,7 +44,9 @@ use crate::{compile_parts, Compiled, Wants};
 /// [`Document::assets`].
 #[must_use]
 pub fn compile(doc: &Document, assets: &Assets, wants: Wants) -> Compiled {
-    compile_parts(&emit(&doc.body), &doc.setup, assets, wants, &HashSet::new())
+    let paired = super::parallel::apply_declaration(&doc.body, true);
+    let flow = paired.as_ref().unwrap_or(&doc.body);
+    compile_parts(&emit(flow), &doc.setup, assets, wants, &HashSet::new())
 }
 
 /// Write a body as Typst markup, for the prelude this engine compiles against.
@@ -91,8 +93,9 @@ pub(crate) fn measured_alike(a: &str, b: &str) -> bool {
             .map(|b| {
                 (
                     b.name.clone(),
+                    b.side,
                     b.share.map(f64::to_bits),
-                    b.width_cm.to_bits(),
+                    b.size_cm.to_bits(),
                 )
             })
             .collect::<Vec<_>>()),
@@ -252,6 +255,28 @@ impl Writer {
                 self.bracketed(|w| w.inlines(&h.body, false));
                 self.after = After::Call;
             }
+            BlockKind::Contents(c) => {
+                if c.bare && c.options.is_empty() {
+                    self.hash();
+                    self.push("תוכן");
+                    self.after = After::Bare;
+                } else {
+                    self.call("תוכן", Vec::new(), &c.options, false);
+                }
+            }
+            BlockKind::Index(i) => {
+                let mut args = Vec::new();
+                let name = match &i.kind {
+                    IndexKind::Topics => "מפתח_ענינים",
+                    IndexKind::Sources => "מפתח_מקורות",
+                    IndexKind::Places => "מראה_מקומות",
+                    IndexKind::Marks(class) => {
+                        args.push(escape::string_literal(class));
+                        "רשימת_סימונים"
+                    }
+                };
+                self.call(name, args, &i.options, false);
+            }
             BlockKind::List(list) => {
                 self.push("#");
                 self.push(list.kind.command());
@@ -361,6 +386,30 @@ impl Writer {
                     false,
                 );
             }
+            BlockKind::Anchor(a) => {
+                self.call("עוגן", vec![escape::string_literal(&a.name)], &[], false);
+            }
+            BlockKind::Parallel(p) => {
+                let mut args = Vec::new();
+                if let Some(other) = &p.other {
+                    args.push(escape::string_literal(other));
+                }
+                args.push(format!(
+                    "{}: {}",
+                    vocab::LAYOUT,
+                    escape::string_literal(p.layout.hebrew())
+                ));
+                args.push(format!(
+                    "{}: {}",
+                    vocab::ANCHORING,
+                    escape::string_literal(p.anchoring.hebrew())
+                ));
+                self.call("מקביל", args, &p.options, false);
+                if let (Some(left), Some(right)) = (&p.left, &p.right) {
+                    self.bracketed(|w| w.flow(left));
+                    self.bracketed(|w| w.flow(right));
+                }
+            }
             BlockKind::Raw(raw) => self.raw(raw),
             // Written where statements are, in `flow`.
             BlockKind::Define(d) => {
@@ -450,6 +499,18 @@ impl Writer {
                 },
                 Inline::Note(n) => {
                     let mut args = Vec::new();
+                    // A bare tier (`#הערה_בדרגה(n)`) has no channel or region:
+                    // it is written back as the tier command, which is what
+                    // the tier aliases are definitions of.
+                    let tiered = n.tier.is_some() && n.channel.is_none() && n.region.is_none();
+                    let command = if tiered {
+                        "הערה_בדרגה"
+                    } else {
+                        "הערה"
+                    };
+                    if let Some(tier) = n.tier.filter(|_| tiered) {
+                        args.push(tier.to_string());
+                    }
                     for (param, value) in [
                         (vocab::CHANNEL, &n.channel),
                         (vocab::REGION, &n.region),
@@ -459,7 +520,7 @@ impl Writer {
                             args.push(format!("{param}: {}", escape::string_literal(value)));
                         }
                     }
-                    self.call("הערה", args, &n.options, true);
+                    self.call(command, args, &n.options, true);
                     self.bracketed(|w| w.flow(&n.body));
                     self.after = After::Call;
                 }

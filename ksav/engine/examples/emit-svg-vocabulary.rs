@@ -3,11 +3,12 @@
 //! The client builds every page of every preview out of this string, and
 //! `app/src/svgsafe.ts` filters it through an allow-list before anything reaches
 //! the DOM. A hand-written allow-list is the wrong shape for the same reason
-//! `emit-containers.rs` exists: **nobody can write down what an exporter emits.**
+//! `src/containers.rs` measures its list instead of writing it down: **nobody
+//! can write down what an exporter emits.**
 //! Typst decides it, and the answer changes with Typst.
 //
 //!   cargo run --example emit-svg-vocabulary      # rewrite the fixture
-//!   cargo test --test svg_output                 # fail if it is stale
+//!   cargo test --test main -- svg_output::                 # fail if it is stale
 //!
 //! Then regenerate the client's copy of the list:
 //!

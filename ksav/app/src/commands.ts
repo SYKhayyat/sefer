@@ -25,6 +25,7 @@
 import type { CommandDef } from "./api";
 import * as runtime from "./runtime";
 import { settings } from "./settings";
+import { preambleDefinitions } from "./spans";
 
 /** One command a writer can type, from wherever it came from. */
 export interface Available {
@@ -70,20 +71,63 @@ export function preambleInForce(): Preamble {
  * a writer reasonably writes either. Hebrew letters are in the identifier class,
  * which is the whole point of the language.
  */
+interface OwnDefinition {
+  name: string;
+  insert: string;
+}
+
+/** Every top-level definition in a preamble, with the snippet that calls it. */
+function definitionsIn(preamble: string): OwnDefinition[] {
+  // The lexical work lives with the scanner: a definition in a comment, a raw
+  // block or a string is not a definition, and a `#let` inside another
+  // definition's body is local to it (#304). The keyword rule and the call-shape
+  // reading stay here.
+  const { defs, closes } = preambleDefinitions(preamble);
+  return defs.map(({ name, after }) => ({
+    name,
+    insert: insertionFor(preamble, name, after, closes),
+  }));
+}
+
+/**
+ * How to call one user-defined command when it is picked.
+ *
+ * A function that takes a positional parameter is called with a content body,
+ * `#name[|]`, the shape every registry command has. A command that takes no
+ * parameters is a value — `#let סימן = [בס"ד]` — and `#name[|]` is a compile
+ * error ("expects a command, and was given content in [brackets]"); it is
+ * called as `#name`, and a function of named-only parameters as `#name(|)`.
+ */
+function insertionFor(
+  preamble: string,
+  name: string,
+  afterName: number,
+  closes: ReadonlyMap<number, number>,
+): string {
+  let i = afterName;
+  while (i < preamble.length && /\s/.test(preamble[i])) i++;
+  if (preamble[i] !== "(") return `#${name}`;
+  const close = closes.get(i);
+  const params = close === undefined ? "" : preamble.slice(i + 1, close).trim();
+  if (!params) return `#${name}(|)`;
+  // The first parameter is named when its colon comes before the first comma:
+  // `גודל: 2` is named, `x, ב: 2` is positional. Typst has no positional
+  // parameter with a colon before it, so the first punctuation decides.
+  const comma = params.indexOf(",");
+  const colon = params.indexOf(":");
+  const firstNamed = colon >= 0 && (comma < 0 || colon < comma);
+  return firstNamed ? `#${name}(|)` : `#${name}[|]`;
+}
+
+/** The names a `#let` preamble defines, in declaration order. */
 export function definedIn(preamble: string): string[] {
-  return [...preamble.matchAll(/#?let\s+([A-Za-z֐-׿_][\w֐-׿]*)/gu)].map((m) => m[1]);
+  return definitionsIn(preamble).map((d) => d.name);
 }
 
 /** The writer's own commands, from a preamble and where it came from. */
 function ownCommands(own: Preamble = preambleInForce()): Available[] {
   const { text, from } = own;
-  return definedIn(text).map((name) => ({
-    name,
-    // `#name[|]` is the shape every command in the registry has, so a
-    // user-defined one behaves the same way when it is picked.
-    insert: `#${name}[|]`,
-    from,
-  }));
+  return definitionsIn(text).map(({ name, insert }) => ({ name, insert, from }));
 }
 
 /**

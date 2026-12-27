@@ -222,6 +222,94 @@ try {
     record("…and one undo takes the whole of it away", back === "ראשון שני", JSON.stringify(back));
   }
   {
+    // A Word paragraph pasted into an empty document: CRLF is normalized to
+    // LF on the way in, and the caret must be measured on what was inserted.
+    // It used to be measured on the clipboard's length, putting it past the end
+    // of a short document and losing the whole paste.
+    await put("", 0);
+    await paste("שורה ראשונה\r\nשורה שנייה");
+    const d = await doc();
+    record("a Windows-line-end paste into an empty document lands whole", d === "שורה ראשונה\nשורה שנייה", JSON.stringify(d));
+    await page.keyboard.type("X");
+    const after = await doc();
+    record("…and the next letter follows what was pasted", after === "שורה ראשונה\nשורה שנייהX", JSON.stringify(after));
+  }
+  {
+    // A Girsa source packet arrives through the engine's clipboard reader.
+    // The plain text Girsa puts beside it can carry Windows line ends too;
+    // the packet must still replace that text with the quote.
+    let packet = null;
+    let hits = 0;
+    const clip = (route) => {
+      hits++;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ markup: packet }) });
+    };
+    await page.route("**/clipboard-source", clip);
+    packet = "#ציטוט[מקור] ";
+    await put("ראשון שני", 6);
+    await paste("שורה ראשונה\r\nשורה שנייה");
+    await page.waitForTimeout(500);
+    const d = await doc();
+    if (hits > 0) {
+      record("a source packet with Windows line ends replaces the plain text", d === "ראשון #ציטוט[מקור] שני", JSON.stringify(d));
+      await page.keyboard.press("Control+z");
+      const back = await doc();
+      record("…and one undo removes the whole packet paste", back === "ראשון שני", JSON.stringify(back));
+    }
+    packet = null;
+    await page.unroute("**/clipboard-source", clip);
+  }
+  {
+    // A packet that answers after the writer switched documents cannot be put
+    // into the new document, and the loss must be said rather than silent.
+    //
+    // Measured only where the app can ask for a packet at all. The editor reads
+    // one through the backend's Girsa half (`sourcesOf(runtime.backend)`), and
+    // the offline bundle has none: `WasmBackend.hasSources` is false, so the
+    // paste handler returns before asking, no `/clipboard-source` request is
+    // ever made, and the notice below cannot be reached however the test is
+    // timed. That is what the browser-engine job saw (CI 2026-12-26: the
+    // status was the compile report of the new document, `✓ 1 page · 6ms`).
+    // The wire build has the half — `KSAV_ENGINE_URL=http://127.0.0.1:8153`
+    // against a running `ksav serve` — and there the notice is what is checked.
+    // In this bundle the case asserts what is true instead: nothing was asked
+    // for, and nothing was claimed.
+    let release;
+    const arrived = new Promise((r) => {
+      release = r;
+    });
+    let asked = 0;
+    const delayed = async (route) => {
+      asked++;
+      await arrived;
+      return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ markup: "#ציטוט[מקור] " }) });
+    };
+    await page.route("**/clipboard-source", delayed);
+    await put("ראשון שני", 6);
+    await paste("שורה ראשונה");
+    await page.keyboard.press("Control+Alt+Shift+T");
+    await page.waitForTimeout(1200);
+    release();
+    await page.waitForTimeout(500);
+    const status = await page.locator("#status").textContent();
+    const notice = /המסמך הפעיל התחלף|active document changed/u.test(status ?? "");
+    if (asked > 0) {
+      record("a source packet answering after a document switch says it was not applied", notice, JSON.stringify(status));
+    } else {
+      console.log(
+        "  - not measured here: this bundle has no Girsa clipboard reader, so no source packet is ever asked for " +
+          "(the notice is measured where the backend has the Girsa half, e.g. KSAV_ENGINE_URL=http://127.0.0.1:8153 " +
+          "pointing at a running `ksav serve`)",
+      );
+      record("a source packet answering after a document switch says it was not applied", !notice, JSON.stringify(status));
+    }
+    await page.locator("#tabstrip .tab .tab-main").first().click();
+    await page.waitForTimeout(1000);
+    const back = await doc();
+    record("…while the original paste stayed plain text", back === "ראשון שורה ראשונהשני", JSON.stringify(back));
+    await page.unroute("**/clipboard-source", delayed);
+  }
+  {
     // A clipboard with HTML and no plain text: whatever goes in, no markup
     // of the page's goes with it.
     await put("ראשון שני", 6);

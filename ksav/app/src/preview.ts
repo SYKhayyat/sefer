@@ -28,6 +28,7 @@ import { tf } from "./i18n";
 import { docConfig, settings } from "./settings";
 import { sanitizeSvg, setSafeSvg } from "./svgsafe";
 import { keyedReconciler, type KeyedReconciler } from "./reconcile";
+import { clamp as clampZoom } from "./zoom";
 
 /**
  * The stretch of a document a narrowed preview is following, in lines.
@@ -135,7 +136,10 @@ export function previewGeometry(o: GeometryInput): Geometry {
   const inner = Math.max(0, o.paneWidth - pad * 2);
 
   const { pageWidthCss, direction } = previewStyle(o);
-  const pageWidth = o.fitWidth ? Math.min(inner, pagePx * MAX_FIT) : pagePx * o.zoom;
+  // The zoom row is a plain number input, so a typed `0`, `9` or a stored
+  // string can reach this even though the keyboard commands clamp. The bounds
+  // belong to what a zoom means (`zoom.ts`), not to which control set it.
+  const pageWidth = o.fitWidth ? Math.min(inner, pagePx * MAX_FIT) : pagePx * clampZoom(o.zoom);
 
   const contentWidth = pageWidth + pad * 2;
   return {
@@ -173,12 +177,13 @@ export function previewStyle(o: {
   pagePx?: number;
 }): { pageWidthCss: string; direction: "rtl" | "ltr" } {
   const pagePx = o.pagePx ?? PAGE_PX;
+  const zoom = clampZoom(o.zoom);
   return {
     // `100%` rather than a pixel count, so dragging the splitter reflows without
     // anything having to notice — which is also why no measurement is needed.
     pageWidthCss: o.fitWidth
       ? `min(100%, ${pagePx * MAX_FIT}px)`
-      : `calc(${pagePx}px * ${o.zoom})`,
+      : `calc(${pagePx}px * ${zoom})`,
     direction: o.dir,
   };
 }
@@ -254,7 +259,8 @@ export function lineStartVisible(
 // pane they were reading:
 //
 //   • One page of this document is **358 KB of SVG containing 2,254 `<use>`
-//     elements** over 150 glyph `<symbol>`s. Every `<use>` instantiates a shadow
+//     elements** over 150 glyph `<symbol>`s as Typst writes it. Every `<use>`
+//     instantiates a shadow
 //     subtree, so writing one page into the DOM costs **335 ms** — and only
 //     28 ms of that is the HTML parser. The rest is layout of the instances.
 //   • That 335 ms ran **inside the IntersectionObserver callback**, which is to
@@ -309,26 +315,6 @@ export const KEEP_PAGES = 40;
 interface Windowed {
   pages: string[];
   hashes: string[];
-  /**
-   * Pages already flattened, by the name the engine gave them.
-   *
-   * `fill` used to call `flattenGlyphs` every time a page was drawn, and
-   * `evictIfCrowded` empties pages beyond `KEEP_PAGES` — so scrolling back and
-   * forth across a long document re-flattened the *same* SVG over and over: two
-   * global regex passes and a rebuild of a multi-hundred-kilobyte string, in
-   * idle time, but paid every time. The result is a pure function of the page,
-   * and every page already has a stable name in `hashes[i]` — the key `fill`
-   * compares against to decide whether to draw at all.
-   *
-   * On the window and **not** on the module, which is not a detail. A hash is
-   * only meaningful inside the draw that produced it: `pagecache.test.mjs` draws
-   * a document with no names, then draws different pages under the names an
-   * earlier draw used, and asserts — correctly — that names from before a blind
-   * fallback are not trusted. A module-global map would have shown the reader
-   * the previous document's page. Scoped here, the cache lives exactly as long
-   * as the pages it describes, which is the whole of the case it was added for.
-   */
-  flattened: Map<string, string>;
   /** The page boxes, in order — the nodes this pane is known to own. */
   nodes: HTMLElement[];
   /** What each node is currently showing — the empty string for an empty box. */
@@ -580,7 +566,7 @@ export function drawRemembered(docId: string): boolean {
 export function clearPages(): void {
   drawPagesEverywhere([], []);
   for (const host of previewHosts()) {
-    host.innerHTML = "";
+    for (const node of pageChildren(host)) node.remove();
     windows.delete(host);
   }
 }
@@ -653,121 +639,6 @@ export function pageAspect(svg: string): number {
   return box ? box.width / box.height : 210 / 297;
 }
 
-/**
- * A `<symbol>` holding exactly one plain `<path d="…"/>`, which is what every
- * glyph Typst emits looks like. Anything else is left alone — see `flattenGlyphs`.
- */
-const GLYPH_SYMBOL = /<symbol id="([^"]+)"[^>]*>\s*<path d="([^"]*)"\s*\/?>(?:<\/path>)?\s*<\/symbol>/g;
-
-/** A `<use>` of one, in either spelling. */
-const GLYPH_USE = /<use\s+xlink:href="#([^"]+)"([^>]*?)\s*(?:\/>|><\/use>)/g;
-
-/**
- * Draw every glyph directly, instead of pointing at one.
- *
- * # Why this exists
- *
- * Typst writes a page as a glyph table plus references to it: 150 `<symbol>`s
- * holding the letterforms, and one `<use>` per letter on the page — 2,254 of
- * them on a page of this document. That is exactly the right way to write an SVG
- * file and very close to the worst way to put one in a browser. Measured, one
- * page:
- *
- *     as the engine sends it (2,254 `<use>`)     496 ms
- *     each `<use>` swapped for its `<path>`       21 ms
- *
- * A factor of **nineteen**, and it is the whole reason the preview stuttered:
- * that 496 ms was being spent in the frame the reader was scrolling, at every
- * page boundary, in both directions.
- *
- * # The one thing that was tried and is wrong
- *
- * `<use>` is *defined* as generating a `<g>` holding the referenced content, so
- * the obviously-correct substitution is a `<g transform="translate(x y)">`. That
- * spelling measures **384 ms** — barely better than the `<use>` it replaces. The
- * cost is not the number of elements (5,830 nodes against 3,618) and it is not
- * the shadow tree: it is *a container element carrying a transform*. The same
- * translate on the `<path>` itself is free. So the substitution has to flatten to
- * a leaf or it buys nothing, which is why this function refuses any symbol that
- * is not a single bare path rather than wrapping the general case.
- *
- * # What it refuses
- *
- * A symbol holding anything but one `<path d="…"/>` — no transform of its own, no
- * second element, no other attributes to merge. Those keep their `<use>`, and the
- * `<defs>` is kept whenever even one did, so nothing is ever left pointing at a
- * definition that has been deleted. On the documents this was measured against
- * nothing is refused; the branch is there because a glyph table is the engine's
- * business and not this file's, and a preview that silently drops a letterform
- * would be a far worse defect than a slow one.
- */
-export function flattenGlyphs(svg: string): string {
-  const paths = new Map<string, string>();
-  let simple = 0;
-  GLYPH_SYMBOL.lastIndex = 0;
-  for (let m = GLYPH_SYMBOL.exec(svg); m; m = GLYPH_SYMBOL.exec(svg)) {
-    paths.set(m[1], m[2]);
-    simple++;
-  }
-  if (!simple) return svg;
-
-  let missed = 0;
-  GLYPH_USE.lastIndex = 0;
-  const out = svg.replace(GLYPH_USE, (all, id: string, rest: string) => {
-    const d = paths.get(id);
-    if (d === undefined) {
-      missed++;
-      return all;
-    }
-    const x = /\sx="([^"]*)"/.exec(rest)?.[1] ?? "0";
-    const y = /\sy="([^"]*)"/.exec(rest)?.[1] ?? "0";
-    // Everything the `<use>` carried except its position, which becomes the
-    // transform. `d` comes first so that a symbol that somehow named the same
-    // attribute wins: HTML keeps the first of a repeated attribute, and the
-    // referenced content is what should override the reference.
-    const keep = rest.replace(/\s(?:x|y)="[^"]*"/g, "");
-    const move = x !== "0" || y !== "0" ? ` transform="translate(${x} ${y})"` : "";
-    return `<path d="${d}"${move}${keep}/>`;
-  });
-
-  // Nothing points at the table any more, so the table can go — a third of the
-  // bytes, and 120 elements the browser would otherwise build and never draw.
-  // Kept in full the moment even one `<use>` survived, because a definition that
-  // is still referenced must still be there.
-  return missed ? out : out.replace(/<defs>.*?<\/defs>/gs, "");
-}
-
-/**
- * How many flattened pages one window keeps.
- *
- * The values are the expensive thing — a flattened page is rendered SVG — so
- * this is bounded even though a window's own page count bounds it already: a
- * four-hundred-page sefer scrolled end to end would otherwise hold every page it
- * had ever drawn. Least-recently-used by re-insertion, the same way `partMemo`
- * is, and comfortably above `KEEP_PAGES` so the pages actually on screen are
- * never the ones evicted.
- */
-const FLATTENED_MAX = 48;
-
-function flattenedPage(w: Windowed, i: number): string {
-  const hash = w.hashes[i];
-  if (!hash) return flattenGlyphs(w.pages[i]);
-  const had = w.flattened.get(hash);
-  if (had !== undefined) {
-    w.flattened.delete(hash);
-    w.flattened.set(hash, had);
-    return had;
-  }
-  const out = flattenGlyphs(w.pages[i]);
-  w.flattened.set(hash, out);
-  while (w.flattened.size > FLATTENED_MAX) {
-    const oldest = w.flattened.keys().next();
-    if (oldest.done) break;
-    w.flattened.delete(oldest.value);
-  }
-  return out;
-}
-
 /** A page box the reader is at, and how far below the pane's top edge it starts. */
 interface Place {
   node: HTMLElement;
@@ -802,6 +673,23 @@ function placeOf(host: HTMLElement, nodes: readonly HTMLElement[]): Place | null
   return null;
 }
 
+/**
+ * The page boxes this host owns, in order.
+ *
+ * A preview host is not only pages: the stale-preview banner is its first
+ * child, and any future affordance that lives on the page belongs there too.
+ * `host.children` is therefore not the page list — reading it as one counted
+ * the banner as page 0, made the identity check below fail and wipe the banner
+ * (and every page box) on the first draw, and moved the reader's restored place
+ * off by one page.
+ */
+function pageChildren(host: HTMLElement): HTMLElement[] {
+  return Array.from(host.children).filter((node) => {
+    const el = node as HTMLElement;
+    return el.classList?.contains("page") || el.className === "page";
+  }) as HTMLElement[];
+}
+
 /** A reader's place in a preview: a page, and how far down it as a share of its height. */
 export interface PagePlace {
   page: number;
@@ -821,8 +709,9 @@ export interface PagePlace {
 export function pagePlace(host: HTMLElement): PagePlace | null {
   if (typeof host.getBoundingClientRect !== "function") return null;
   const top = host.getBoundingClientRect().top;
-  for (let page = 0; page < host.children.length; page++) {
-    const node = host.children[page] as HTMLElement;
+  const nodes = pageChildren(host);
+  for (let page = 0; page < nodes.length; page++) {
+    const node = nodes[page];
     if (node.hidden) continue;
     const box = node.getBoundingClientRect();
     if (!Number.isFinite(box.bottom)) return null;
@@ -833,7 +722,7 @@ export function pagePlace(host: HTMLElement): PagePlace | null {
 
 /** Put a preview's reader back at a place `pagePlace` gave. `false` when that page is not there to go to. */
 export function putPagePlace(host: HTMLElement, place: PagePlace): boolean {
-  const node = host.children[place.page] as HTMLElement | undefined;
+  const node = pageChildren(host)[place.page];
   if (!node || node.hidden || typeof node.getBoundingClientRect !== "function") return false;
   const box = node.getBoundingClientRect();
   if (!Number.isFinite(box.bottom)) return false;
@@ -926,7 +815,7 @@ function fill(w: Windowed, node: HTMLElement, i: number) {
   // attribute on it is a decision this application has to get right; see
   // `svgsafe.ts` for the measurement of what actually arrives and why the two
   // obvious payload routes are already closed.
-  setSafeSvg(node, flattenedPage(w, i));
+  setSafeSvg(node, w.pages[i]);
   w.showing[i] = w.hashes[i];
 }
 
@@ -1102,6 +991,18 @@ export function drawCurrentInto(host: HTMLElement) {
 }
 
 /**
+ * Draw a page set of its own into `host` (#273).
+ *
+ * The `printed` box shows the document's own engine's PDF, whose pages are not
+ * the Typst preview's and must not replace `currentPages` — that record is what
+ * Print and click-to-jump read. The renderer, the windowing and the page
+ * reconciler are the same ones the preview uses, keyed by host.
+ */
+export function drawPagesIn(host: HTMLElement, pages: string[], hashes?: string[]) {
+  render(host, pages, hashes);
+}
+
+/**
  * Every element the pages should be drawn into.
  *
  * The pane tree's preview panes, plus the full-screen overlay. Several previews
@@ -1212,11 +1113,13 @@ export function currentPageText(): readonly (readonly PrintedLine[])[] {
 export function carryPages(from: HTMLElement, to: HTMLElement): boolean {
   const w = windows.get(from);
   if (!w || from === to) return false;
-  if (w.nodes.length !== from.children.length || w.nodes.some((n, i) => n !== from.children[i])) return false;
+  const pages = pageChildren(from);
+  if (w.nodes.length !== pages.length || w.nodes.some((n, i) => n !== pages[i])) return false;
   windows.delete(from);
   keptPlaces.delete(from);
   w.observer?.disconnect();
-  to.replaceChildren(...w.nodes);
+  const keep = Array.from(to.children).filter((n) => !pageChildren(to).includes(n as HTMLElement));
+  to.replaceChildren(...keep, ...w.nodes);
   w.observer = watchPages(to);
   for (const node of w.nodes) w.observer.observe(node);
   windows.set(to, w);
@@ -1284,12 +1187,6 @@ function render(host: HTMLElement, pages: string[], hashes?: string[]) {
   // No names, or no observer to tell us what is on screen (a very old webview):
   // draw the lot, exactly as this did before either mechanism existed.
   if (!hashes || hashes.length !== pages.length || typeof IntersectionObserver === "undefined") {
-    // **Not** through `flattenedPage`. This branch is reached precisely when the
-    // names cannot be trusted — no `hashes` at all, or a list whose length
-    // disagrees with the pages — so `hashes[i]` is either absent or naming a
-    // different page, and caching under it would hand that page's SVG to this
-    // one on the next draw. The cache is keyed on a name; a branch that exists
-    // because there is no reliable name does not get to use it.
     // Composed as a string, through the host, and **not** with
     // `document.createElement` — `test/harness.mjs` says why in so many words: a
     // `document` on `globalThis` is enough to convince `@codemirror/view` it is
@@ -1297,9 +1194,15 @@ function render(host: HTMLElement, pages: string[], hashes?: string[]) {
     // nodes through the host element instead. The wrapper here is *our* markup;
     // what goes inside it has been through the allow-list, which is the part that
     // came from the engine.
+    const keep = Array.from(host.children).filter((n) => !pageChildren(host).includes(n as HTMLElement));
     host.innerHTML = pages
-      .map((s) => `<div class="page">${sanitizeSvg(flattenGlyphs(s)).safe}</div>`)
+      .map((s) => `<div class="page">${sanitizeSvg(s).safe}</div>`)
       .join("");
+    // `innerHTML` replaces every child, including the stale-preview banner.
+    // Put back what this renderer does not own.
+    for (let i = keep.length - 1; i >= 0; i--) {
+      host.insertBefore(keep[i] as HTMLElement, host.children[0] ?? null);
+    }
     windows.delete(host);
     // Hidden afterwards rather than written into the markup, so both paths
     // through this function narrow by setting the same property on the same
@@ -1310,8 +1213,9 @@ function render(host: HTMLElement, pages: string[], hashes?: string[]) {
     // and are visible by construction, so an un-narrowed host has nothing to
     // clear and this does not have to walk it.
     if (only) {
-      for (let i = 0; i < host.children.length; i++) {
-        (host.children[i] as HTMLElement).hidden = !shown(i);
+      const nodes = pageChildren(host);
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].hidden = !shown(i);
       }
     }
     sayWindow(host, only);
@@ -1349,7 +1253,6 @@ function render(host: HTMLElement, pages: string[], hashes?: string[]) {
     w = {
       pages,
       hashes,
-      flattened: new Map(),
       nodes: [],
       showing: [],
       keys: [],
@@ -1372,10 +1275,11 @@ function render(host: HTMLElement, pages: string[], hashes?: string[]) {
   // caller that clears the pane. Believing stale bookkeeping shows the reader a
   // row of empty boxes, so the check is by identity and the answer is to start
   // again rather than to guess which half is still true.
-  if (w.nodes.length !== host.children.length || w.nodes.some((n, i) => n !== host.children[i])) {
+  const onScreen = pageChildren(host);
+  if (w.nodes.length !== onScreen.length || w.nodes.some((n, i) => n !== onScreen[i])) {
     w.observer?.disconnect();
     w.pagesReconciler.reset();
-    host.replaceChildren();
+    for (const node of onScreen) node.remove();
     w.nodes = [];
     w.showing = [];
     w.layout = [];
@@ -1384,21 +1288,6 @@ function render(host: HTMLElement, pages: string[], hashes?: string[]) {
     // page, which is the one thing the identity check exists to prevent.
     w.wanted.clear();
     w.near.clear();
-  }
-  // The flattened pages named by the *previous* list, dropped whenever that list
-  // is not this one.
-  //
-  // A page's name is only meaningful inside the draw that produced it. The blind
-  // full-redraw path above hands out no names at all, so a draw after it can
-  // legitimately reuse a name for different content — which is exactly what
-  // `pagecache.test.mjs` does, and what it is right to insist on. Cleared here
-  // rather than per page, because the question is about the list.
-  //
-  // Nothing is lost by it: the repeated work this cache exists to remove is
-  // `fill` re-flattening the same page as the reader scrolls back and forth
-  // *between* draws, and that all happens after this line.
-  if (w.hashes.length !== hashes.length || w.hashes.some((h, i) => h !== hashes[i])) {
-    w.flattened.clear();
   }
   const oldShowing = new Map<HTMLElement, string>();
   for (let i = 0; i < w.nodes.length; i++) oldShowing.set(w.nodes[i], w.showing[i] ?? "");
@@ -1503,7 +1392,10 @@ export function applyPreview() {
   // margin comment that asked for several previews of one document asked for
   // exactly this: *"multiple previews or sources open at one time, meaning all
   // of the same doc, so you can look in one place as you type."*
-  for (const pane of previewHosts()) {
+  const modal = document.getElementById("preview-modal-body");
+  const hosts = [...document.querySelectorAll<HTMLElement>(".preview-host, .printed-host")];
+  if (modal) hosts.push(modal);
+  for (const pane of hosts) {
     pane.style.direction = s.direction;
     pane.dataset.fit = fitWidth ? "width" : "zoom";
     pane.style.setProperty("--page-width", s.pageWidthCss);

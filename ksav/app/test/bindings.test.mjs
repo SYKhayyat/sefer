@@ -9,9 +9,10 @@
 // action already holds a combination.
 
 import { check, ok, notOk } from "./harness.mjs";
-import { readFileSync } from "node:fs";
 import {
   eventToKey,
+  actionOnChord,
+  shortcutOutsideEditor,
   DEFAULT_KEYS,
   KEY_ALIASES,
   RENAMED_ACTIONS,
@@ -24,8 +25,9 @@ import {
 } from "../.tmp-test/bindings.mjs";
 import { DICTS } from "../.tmp-test/i18n.mjs";
 import { actionById, isEnabled, STRUCTURE_ACTIONS } from "../.tmp-test/structure.mjs";
+import { stubEdits, settledEdits } from "./fakeedits.mjs";
 
-export function run() {
+export async function run() {
 
   // ------------------------------------------------------------ the shipped table
   ok("there are bindings", Object.keys(DEFAULT_KEYS).length > 20);
@@ -84,16 +86,135 @@ export function run() {
       "#רשימה(\n  פריט[חיצוני #הערה[בפנים],],\n  פריט[אחרון],\n)\n",
       "סתם טקסט בלי מבנה.\n",
     ];
-    const both = [];
-    for (const [key, ids] of byKey) {
-      if (ids.length < 2) continue;
-      for (const doc of docs) {
-        for (let pos = 0; pos <= doc.length; pos++) {
-          const live = ids.filter((id) => isEnabled(actionById(id), doc, pos));
-          if (live.length > 1) both.push(`${key} @${pos}: ${live.join(" + ")}`);
+    // Whether an operation applies is the engine's answer now (#444): `structure`,
+    // `listedit`, `tableedit`, `noteflow` — read synchronously off the shelf.
+    // With no backend every structure action answers "no", and the sweep below
+    // would hold over a corpus where nothing was ever enabled. So the stub
+    // answers for these documents, and each caret is asked twice with the
+    // answer landing in between.
+    const callSpan = (text, head) => {
+      const from = text.indexOf(head);
+      if (from < 0) return null;
+      const open = text.indexOf("(", from);
+      let depth = 0;
+      for (let i = open; i < text.length; i++) {
+        if (text[i] === "(") depth++;
+        else if (text[i] === ")") {
+          depth--;
+          if (depth === 0) return { from, to: i + 1 };
         }
       }
+      return { from, to: text.length };
+    };
+    const itemSpans = (text, head, lead) => {
+      const call = callSpan(text, head);
+      if (!call) return [];
+      const out = [];
+      let at = text.indexOf(lead, call.from);
+      while (at >= 0 && at < call.to) {
+        const bodyFrom = at + lead.length;
+        const bodyTo = text.indexOf("]", bodyFrom);
+        out.push({ from: at, to: bodyTo + 1, bodyFrom, bodyTo });
+        at = text.indexOf(lead, bodyTo + 1);
+      }
+      return out;
+    };
+    const noteSpans = (text) => {
+      const out = [];
+      for (const m of text.matchAll(/#הערה\[|#גוף_הערה\([^)]*\)\[/gu)) {
+        const open = text.indexOf("[", m.index);
+        const close = text.indexOf("]", open);
+        if (open >= 0 && close > open) out.push({ from: m.index, to: close + 1 });
+      }
+      return out;
+    };
+    const listAnswer = (text, pos) => {
+      const call = callSpan(text, "#רשימה(");
+      if (!call || pos < call.from || pos > call.to) return null;
+      const items = itemSpans(text, "#רשימה(", "פריט[");
+      const index = items.findIndex((it) => pos >= it.bodyFrom && pos <= it.bodyTo);
+      return {
+        list: { from: call.from, to: call.to, argsFrom: call.from, argsTo: call.to, kind: "bullets", name: "רשימה", lang: "he", depth: 0, indent: "  ", items },
+        item: index < 0 ? null : { item: items[index], index },
+      };
+    };
+    const tableAnswer = (text, pos) => {
+      const call = callSpan(text, "#טבלה(");
+      if (!call || pos < call.from || pos > call.to) return null;
+      const cells = itemSpans(text, "#טבלה(", "תא[");
+      return {
+        table: { from: call.from, to: call.to, argsFrom: call.from, argsTo: call.to, cols: 2, rows: 1, widths: null, options: [], names: {}, cells },
+        cellIndex: 0,
+        row: 1,
+        col: 1,
+      };
+    };
+    /** The innermost of the three structures whose span holds `pos`. */
+    const innerAt = (text, pos) => {
+      const inside = (s) => s && pos >= s.from && pos <= s.to;
+      const found = [];
+      const list = callSpan(text, "#רשימה(");
+      if (inside(list)) found.push({ structure: "list", span: list });
+      const table = callSpan(text, "#טבלה(");
+      if (inside(table)) found.push({ structure: "table", span: table });
+      for (const note of noteSpans(text)) {
+        if (inside(note)) found.push({ structure: "note", span: note });
+      }
+      found.sort((a, b) => a.span.to - a.span.from - (b.span.to - b.span.from));
+      return found[0]?.structure ?? null;
+    };
+    const stub = stubEdits({
+      structure: (text, _op, args) => {
+        const s = innerAt(text, args.pos);
+        return s
+          ? { structure: s, where: { structure: s, row: 1, rows: 1, col: 1, cols: 1 } }
+          : { structure: null, where: null };
+      },
+      listEdit: (text, op, args) => {
+        const inside = innerAt(text, args.pos) === "list";
+        if (op === "at") return inside ? listAnswer(text, args.pos) : { list: null, item: null };
+        if (op === "can") return { enabled: inside };
+        return { edit: null };
+      },
+      tableEdit: (text, op, args) => {
+        const inside = innerAt(text, args.pos) === "table";
+        if (op === "at") return inside ? tableAnswer(text, args.pos) : { table: null };
+        if (op === "can") return { enabled: inside };
+        if (op === "caret-in") return { caret: args.pos };
+        return { edit: null };
+      },
+      noteFlow: (text, op, args) => {
+        if (op === "para-in-note") return { enabled: innerAt(text, args.pos) === "note", edit: null };
+        return { note: null, edit: null };
+      },
+      headingEdit: () => ({ headings: [] }),
+    });
+    const both = [];
+    let liveSides = 0;
+    try {
+      for (const doc of docs) {
+        for (let pos = 0; pos <= doc.length; pos++) {
+          // First pass asks; the shelf answers the conservative "not enabled"
+          // until the engine's answer lands. Settle, then read.
+          for (const [, ids] of byKey) {
+            if (ids.length < 2) continue;
+            for (const id of ids) isEnabled(actionById(id), doc, pos);
+          }
+          await settledEdits();
+          for (const [key, ids] of byKey) {
+            if (ids.length < 2) continue;
+            const live = ids.filter((id) => isEnabled(actionById(id), doc, pos));
+            liveSides += live.length;
+            if (live.length > 1) both.push(`${key} @${pos}: ${live.join(" + ")}`);
+          }
+        }
+      }
+    } finally {
+      stub.restore();
     }
+    // Without this the sweep holds over a corpus where no operation was ever
+    // enabled, which is what it did before the rules moved to the engine.
+    ok("some sharer was live at some caret, so the sweep is not a void", liveSides > 0, liveSides);
     check("no caret makes two sharers of one key both apply", both.slice(0, 6), []);
   }
 
@@ -161,6 +282,34 @@ export function run() {
   {
     const moved = aliasesInForce(keybindingsFrom({ redo: "F4" }));
     ok("moving an action keeps its alias", moved.redo?.includes("Mod-Shift-z"));
+  }
+
+  // Clearing an action's key is not moving it: the alias must go with it, or
+  // the row's `×` in the keys drawer leaves a key on the action that answers
+  // to a chord the writer just removed.
+  {
+    const bound = keybindingsFrom({ redo: "", footnote: "" });
+    notOk("clearing redo's own key clears its alias too", aliasesInForce(bound).redo);
+    notOk("clearing footnote's own key clears its alias too", aliasesInForce(bound).footnote);
+    check("and the alias chord runs nothing", actionOnChord(bound, "Mod-Shift-z"), undefined);
+    check("…for either action", actionOnChord(bound, "Mod-Alt-f"), undefined);
+  }
+
+  // --------------------------------------------------- shortcuts away from the editor
+  //
+  // F1, Shift+F1, F3, F4, F6 and F9 are application shortcuts too, but the
+  // outside-the-editor resolver only admitted Ctrl/Alt/Meta chords, so they did
+  // nothing after clicking a toolbar button or a panel. They are function keys,
+  // not bare Enter/Tab/arrows, so they can safely be answered from outside.
+  {
+    const noMods = { ctrlKey: false, metaKey: false, altKey: false };
+    ok("F1 is an application shortcut outside the editor", shortcutOutsideEditor("F1", noMods));
+    ok("Shift+F1 too", shortcutOutsideEditor("Shift-F1", noMods));
+    ok("…and F9", shortcutOutsideEditor("F9", noMods));
+    ok("a modified chord stays one", shortcutOutsideEditor("Mod-k", { ctrlKey: true, metaKey: false, altKey: false }));
+    notOk("a bare letter is not", shortcutOutsideEditor("a", noMods));
+    notOk("a bare Enter is not", shortcutOutsideEditor("Enter", noMods));
+    notOk("a bare Tab is not", shortcutOutsideEditor("Tab", noMods));
   }
 
   // ------------------------------------------------------------ who holds a key

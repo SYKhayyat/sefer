@@ -45,7 +45,7 @@ Everything structural works the way a word processor works:
 | a line *inside* a bullet | **Shift+Enter** |
 | a second *paragraph* under one number | **Ctrl+Enter** |
 | a sub-bullet | **Tab** (and **Shift+Tab** to come back out) |
-| a heading | the paragraph-style dropdown in the toolbar — nine levels, or type the number in the box beside it |
+| a heading | the paragraph-style dropdown in the toolbar — nine<!--=headingLevels--> levels, or type the number in the box beside it |
 | a style of your own | the same dropdown ▸ **New style…** |
 | a highlight in a particular colour | the swatch beside the 🖍 button |
 | a paragraph break with no blank line | **Ctrl+Alt+Enter** |
@@ -120,7 +120,7 @@ the pane or in the text) to convert it, delete it with its marker, or hang
 another note off it.
 
 Underneath, writing a note is **one pick: where should it print.** The **Notes**
-button asks that and nothing else, and it offers all six destinations — the foot
+button asks that and nothing else, and it offers all six<!--=noteDestinations--> destinations — the foot
 of the page, the back of the sefer, the end of the section, the side column, a
 companion volume, and a named region you made in the page layout. The
 destination *is* the stream, so its numbering, its size and the rest belong to it
@@ -247,7 +247,7 @@ because that is the job the list is taking over.
 
 ### Styles of your own
 
-The paragraph-style dropdown lists body text, nine heading levels, and — once
+The paragraph-style dropdown lists body text, nine<!--=headingLevels--> heading levels, and — once
 you have made any — **your own styles**. **New style…** asks for a name and what
 it looks like, makes it, and puts it on the paragraph in one act. The pencil
 beside the dropdown opens whatever is applied here for editing: for a heading
@@ -421,15 +421,19 @@ is not something anyone would type. `_en` renames named arguments through one
 table in the prelude and still accepts the Hebrew ones, so a document can be
 converted a command at a time without hitting a cliff halfway through.
 
-The engine hands Typst a two-line document — `#import "ksav.typ": *`, then a
+The engine hands Typst a two-line document — `#import "@ksav/he:1.0.0": *`, then a
 `#show: מסמך.with(...)` wrapper driven by editor settings (font / size / margins /
 direction / numbering / columns / line-spacing) — with the writer's text after
-it, and compiles with real Typst. **The prelude is a resolved file**, not a
-prefix concatenated onto the front of every compile. That buys two things: Typst
-does not re-parse 111 KB of unchanged Hebrew on every keystroke (3.7 ms of it,
-measurable with `cargo run --release --example bench-prelude`), and a diagnostic's
-line number is a line number rather than a prefix length subtracted from a byte
-offset, because a span carries which file it came from.
+it, and compiles with real Typst. **The prelude is a Typst package**, `@ksav/he`,
+served from the engine's own virtual file system (see
+[`engine/src/lang/prelude.rs`](engine/src/lang/prelude.rs)) — not a prefix
+concatenated onto the front of every compile, and not a file the document has to
+find beside itself. That buys three things: Typst does not re-parse ten thousand
+lines of unchanged Hebrew on every keystroke (measurable with `cargo run --release
+--example bench-prelude`), a diagnostic's line number is a line number rather
+than a prefix length subtracted from a byte offset, because a span carries which
+file it came from, and the language has a name and a version of its own rather
+than existing only inside a Ksav compile.
 
 "Export .typ" comes in two arrangements, and the menu names which is which
 (#130). **Self-contained** inlines the prelude, because a file that compiles
@@ -437,9 +441,11 @@ anywhere — on a machine with no Ksav on it — is the whole point of a file th
 going to somebody else; the status line says so and puts the size on the end,
 since a five-word note leaves as roughly 550 KB and a writer deserves to know
 that is the price rather than a bug. **Compact** writes the arrangement a compile
-already uses: a `.typ` that `#import`s `ksav.typ`, plus `ksav.typ` itself, both
-handed over in one response so the pair cannot come apart. All three
-arrangements — compiled, self-contained, compact — come off the same
+already uses, minus the engine: a `.typ` that `#import`s `ksav.typ`, plus
+`ksav.typ` itself, both handed over in one response so the pair cannot come
+apart. Its import names the file and not the package, because the writer's own
+Typst has no `@ksav/he` installed; the pair in one folder compiles anywhere. All
+three arrangements — compiled, self-contained, compact — come off the same
 `prelude_text` and the same `show_rule`; `tests/assemble.rs` compiles the
 self-contained one through an engine with no file resolver on it to prove it
 stands alone, and the compact pair through an engine whose only sibling file is
@@ -471,7 +477,7 @@ page and 5.6 s at 170; `typst::syntax::Source::detached` parses with no world,
 no fonts and no layout. So the scanner stays exactly as it is at runtime — and
 offline, **`engine/tests/scan_oracle.rs`** sweeps every document in the
 repository and asks Typst's own parser whether the scanner was right about it:
-the twelve templates, both starter documents, every note layout and structural
+the twelve<!--=templates--> templates, both starter documents, every note layout and structural
 edit the app produces, and the whole insertion grid, in both languages.
 
 It is the only check here that does not depend on somebody thinking of the case,
@@ -480,6 +486,15 @@ own unit tests are all written by whoever holds the rule, so they agree with eac
 other whether or not the rule is right. `app/tools/emit-scan-oracle.mjs` writes
 what the scanner believes and `npm test` fails if it is stale, which is what
 makes changing the scanner force the comparison.
+
+The rule about what the scanner is, stated so a new consumer does not have to
+guess: **`app/src/spans.ts` is the one lexer on the TypeScript side, and
+`engine/src/scan.rs` is its oracle-checked mirror for the engine's own
+consumers.** No third lexer is written — a new consumer reads one of the two.
+And a command name is read through `app/src/spans.ts` (`commandAt`, `nameEnd`,
+`isNameCh`), never through a character class spelled in the caller: a regex
+there is a second opinion about what a name is, and `app/test/spans.test.mjs`
+sweeps for one (#304).
 
 The second oracle is about the **file format**. A `.ksav` is plain text when it
 can be and JSON when it cannot — the wrapper appears the moment a document
@@ -506,14 +521,14 @@ the reasoning, not the reference, and this file is long enough.
 
 ## Features (engine)
 
-- **169 commands**, each bilingual (Hebrew + English), across styles, headings,
+- **171<!--=commands--> commands**, each bilingual (Hebrew + English), across styles, headings,
   alignment, direction (RTL/LTR runs), lists, definition lists, tables, the whole
   note apparatus, blocks (quote / callout / warning / success / framed box),
   layout, images, cross-references, **review** (`הוספה`, `מחיקה`, `הערת_עורך`),
   **mathematics** (`נוסחה`), per-section page setup (`מקטע_עמוד`), and a
   dedicated **Torah/yeshiva layer**: `סימן`, `סעיף`, `פסוק`, `מראה_מקום`
   (mekoros footnotes), `ציון`, `גמרא`, `דיבור_המתחיל`.
-- **12 document templates**: letter, article, sefer, divrei-torah, gemara, peirush, siddur,
+- **12<!--=templates--> document templates**: letter, article, sefer, divrei-torah, gemara, peirush, siddur,
   bentcher, kesubah, get — real Hebrew content with nikud and authentic mekoros —
   plus an English letter and an English article, written as documents of their
   own rather than translations. Each carries its `lang`, so loading one puts the
@@ -539,10 +554,10 @@ the reasoning, not the reference, and this file is long enough.
   atomic, so the caret steps over it; to edit the markup itself, open a source
   box beside it on the same document.
 - **Live preview** — real Typst SVG, ~20-90ms round-trip.
-- **Word-like toolbar**, **command palette** (Ctrl+K, searches all 166 commands
+- **Word-like toolbar**, **command palette** (Ctrl+K, searches all 168<!--=offered--> commands
   in Hebrew or English), **templates** menu, **export** menu (PDF / **Word** /
-  HTML / Markdown / text / Typst / print).
-- **Bracket healing** (`app/src/brackets.ts`) — Typst can only report an unclosed
+  ODT / EPUB / HTML / Markdown / text / Typst / print).
+- **Bracket healing** (`app/src/bracket-lint.ts`) — Typst can only report an unclosed
   `[` once it reaches end of file, thousands of characters from the mistake, and
   the preview goes blank. Instead: a live lint marks the opener that never closes
   and names its command, a one-click fix inserts the closer where it belongs, and
@@ -550,20 +565,22 @@ the reasoning, not the reference, and this file is long enough.
   page. One pure scan feeds all three, so they cannot disagree. Held by
   `app/test/brackets.test.mjs` (`npm test`), including the invariant that healed
   text is always balanced and healing is idempotent.
-- **Word handoff** — `.docx` from Typst is not feasible, but that was never the
-  requirement: what matters is that the rebbi or kovetz editor you send it to can
-  *edit* it. Typst's reflowable HTML export wrapped in Word's own HTML envelope
-  (mso namespaces, `@page` size and margins, RTL) opens in Word as a real
-  editable document, either as a `.doc` file or straight off the clipboard.
-  Prose, headings, emphasis, lists, tables and plain footnotes carry across; the
-  multi-stream apparatus flattens, and the app says so rather than letting you
-  find out.
-  This is a **stated contract** rather than a private one (#131): the menu item
-  is `Word (.doc)`, the file is `.doc`, the MIME type is `application/msword`,
-  and the status line says the rest — that the file is HTML Word converts, and
-  that `File → Save As → Word Document (*.docx)` inside Word is where a real
-  `.docx` comes from. Before that sentence existed the fidelity note *replaced*
-  the filename, so a writer learned neither the name of the file nor its kind.
+- **Word export** — `Word (.docx)` writes a real OOXML package from the document
+  model through `/docx` (#482): paragraphs, headings, marks, lists, tables, real
+  Word footnotes, images, and RTL/Hebrew properties (`w:bidi`, `w:rtl`,
+  complex-script fonts). A construct Word has no equivalent for keeps its text
+  and the service names it in `warnings`; the status line counts them and its
+  tooltip lists each with its source line.
+  The menu item is `Word (.docx)`, the file is `.docx`, and the MIME type is
+  `application/vnd.openxmlformats-officedocument.wordprocessingml.document`.
+  **Copy for Word** is the remaining HTML route: it pastes Typst's reflowable
+  HTML into an open Word document and says that is what it copied.
+- **ODT and EPUB export** — the same document model written as an OpenDocument
+  text (`.odt`) and an EPUB 3 book (`.epub`) through `/odt` and `/epub`, with the
+  same warnings list for constructs their format has no equivalent for. The ODT
+  package keeps real footnotes, tables, lists, images and RTL direction; the
+  EPUB splits chapters at top-level headings and writes footnotes as linked
+  `aside` elements.
 - **Review panel** — every tracked change and editorial comment in the document,
   accepted or rejected one at a time (which rewrites the source, so the decision
   is in the file), plus a switch between reading the markup, the document as if
@@ -601,7 +618,7 @@ the reasoning, not the reference, and this file is long enough.
     break is Markdown's trailing spaces and Org's `\\`, and **plain text gets
     neither** — a rule, a page break and a fill are all just the paragraph break,
     because those three spellings are other formats' syntax and a text file is
-    meant to be only the words. The table is at the top of `app/src/markdown.ts`.
+    meant to be only the words. The table is in the engine's `format` dialect (`engine/src/docformat.rs`), where the conversion lives.
   - **Org mode, both directions** (Export ▸ Org mode, File ▸ Import from Org).
     Of the interchange formats this is the one whose structure is closest to a
     sefer's — a tree of headings with footnotes hanging off it — and it has no
@@ -612,7 +629,7 @@ the reasoning, not the reference, and this file is long enough.
     has no word for — property drawers, TODO keywords, tags, `#+` keywords
     nobody reads — is dropped and **named** in the sentence that follows the
     import, because an import that quietly loses the drawers is the kind of
-    thing somebody finds a month later. See `app/src/org.ts`.
+    thing somebody finds a month later. See the engine's `format` service (`engine/src/docformat.rs`).
 
 ## Runs in the browser (WASM)
 
@@ -657,11 +674,13 @@ you edit the sefer and not its container. The container travels through whole �
 including any field a later version of the format adds — because a writer must
 not be able to strip a document by opening and saving it in Emacs.
 
-It is a client: no elisp here decides what a command means or renders anything.
-It does read some things for itself — the `.ksav` wrapper (so a file opens as its
-text), a regex pass for font-lock, and the names a document's `#let` lines bind.
-Asking the engine for everything else is the only arrangement in which an
-Emacs user gets *Ksav* rather than a mode that approximates it and drifts, and
+It is a client: no elisp here decides what a command means, parses the `.ksav`
+container, or renders anything. The wrapper, the names a document's `#let` lines
+bind, and every other question go to the engine through the same services the
+desktop application and the browser build ask; the one thing it reads for itself
+is a regex pass for font-lock. Asking the engine for everything else is the only
+arrangement in which an Emacs user gets *Ksav* rather than a mode that
+approximates it and drifts, and
 it is why the service table there is generated from the same registry the other
 four builds are generated from.
 
@@ -673,7 +692,7 @@ One is Emacs inside Ksav; this is Ksav inside Emacs.
 
 - [x] Real Typst 0.15 compilation (embedded via `typst-as-lib`)
 - [x] Bilingual command layer + Torah/yeshiva commands
-- [x] 12 templates (all compile)
+- [x] 12<!--=templates--> templates (all compile)
 - [x] Command + template registries (JSON)
 - [x] PDF / SVG / Typst-source export, live diagnostics
 - [x] **Full SPA** — CodeMirror 6, command palette, writer boxes, bilingual UI,
@@ -681,7 +700,7 @@ One is Emacs inside Ksav; this is Ksav inside Emacs.
 - [x] **WASM** — real Typst in the browser, no server; auto backend selection (M3)
 - [x] Cross-platform (Linux / macOS / Windows), fonts embedded
 - [x] **Tauri desktop app** — native window, engine in-process via `invoke` (M4)
-- [x] **The full note apparatus** — the chooser offers all six destinations and
+- [x] **The full note apparatus** — the chooser offers all six<!--=noteDestinations--> destinations and
       each one renders (footnotes, endnotes, per-section endnotes, fixed
       page-foot regions in centimetres or in percent of the page, any number of
       parallel streams each in its own region, true sidenotes down either
@@ -748,8 +767,8 @@ One is Emacs inside Ksav; this is Ksav inside Emacs.
 - [x] **Licensed** — MIT OR Apache-2.0, with the bundled fonts' OFL/GUST notices
       shipped in the installers *and* rendered in the app. See [Licence](#licence).
 - [x] **CI, running and green** — `ci.yml` runs on every push and is green across
-      all 24 jobs: the typechecker and more than 16,000 editor assertions across
-      more than 200 files, more than 1,300 tests in the engine, formatting and
+      all thirteen<!--=ciJobs--> jobs: the typechecker and the editor's test suite, the
+      engine's own test suite, formatting and
       `clippy -D warnings`, the engine
       again on macOS **and on Windows**, a build-and-run check of the browser (wasm)
       engine, the assembled application in a real browser, the Emacs package
@@ -822,19 +841,17 @@ node tools/gate.mjs engine                  # or one part of it
 cd app && npm test -- panels spans          # the inner loop: those files, by substring
 ```
 
-The gate runs 73 checks. A name selects them on either of two axes — the
+The gate runs 80<!--=gateChecks--> checks. A name selects them on either of two axes — the
 **kind** of check, which is what CI splits jobs on, or the **tree** the check is
 about:
 
 | name | kind | what it runs |
 |---|---|---|
 | `fmt` | kind | `rustfmt`, over all three Rust trees |
-| `editor` | both | the typechecker, the linter, then more than 16,000 assertions across more than 200 files |
+| `editor` | both | the typechecker, the linter, then the editor test suite |
 | `browser` | both | the same suite where the engine is inside the bundle, so its five browser halves run |
-| `browser-slow` | kind | the longest browser rules (showing, keeping, covered, explore), sharded across a CI matrix |
-| `browser-nightly` | both | the one browser rule too slow for a push (`browser-doors`), run on the nightly schedule |
-| `mutants` | both | the declared mutations, each shown to turn its fence red — on the nightly schedule, because it rebuilds the engine per mutant |
-| `engine` | both | formatting, lints, then more than 1,300 tests across more than 100 binaries |
+| `browser-slow` | kind | the longest browser rules (showing, keeping, covered, explore), in a second CI job |
+| `engine` | both | formatting, lints, then the engine's test suite |
 | `shell` | both | the desktop shell: formatting, lints, the path allowlist and the Girsa desk |
 | `emacs` | both | the Emacs package: a byte-compile, then its own ERT suite offline and live |
 | `latex` | kind | the engine's TeX builds, through LuaLaTeX and through ConTeXt, which is the `tex` dev shell |
@@ -845,7 +862,7 @@ with kind as the only axis, `fmt` and `engine` are siblings, and asking for
 `engine` runs clippy and the engine tests while skipping a one-second
 `cargo fmt -- --check` **on the same crate**.
 
-**A partial run says so.** Selecting a name is normal — CI does it in nine jobs —
+**A partial run says so.** Selecting a name is normal — that is how CI runs it —
 but the run ends by naming every check it did not run, because "the gate is green
 — 2 checks" is a two-check answer wearing the sentence for the whole gate.
 
@@ -919,7 +936,7 @@ bar is where most of this product's bugs are visible.
 
 Everything above this line reads. It reads extremely well — an insertion grid
 that compiles every legal insertion the UI can produce, an oracle that checks the
-editor's scanner against Typst's own parser over **4,451**<!--=oracleDocuments--> documents, a fence that
+editor's scanner against Typst's own parser over **4,503**<!--=oracleDocuments--> documents, a fence that
 fails when a number in this file stops being true. All of it is *about parts*.
 
 The bugs a reader meets are the ones in the seams — a button wired to nothing, a
@@ -1129,23 +1146,14 @@ server on a port, then for almost everyone the software does not exist.
 | Platform | Artifacts | How |
 | --- | --- | --- |
 | Windows | `.msi` (WiX), `.exe` (NSIS) | `cd app && npm run tauri build` |
-| Linux | `.deb`, `.AppImage` | `ksav/packaging/build-linux.sh` (needs Docker) |
+| Linux | `.deb`, `.AppImage` | `release.yml` on Ubuntu 22.04, or `cd app && npm run tauri build` on Linux |
 | macOS | `.dmg` (arm64 + x86_64) | CI only — see below |
 
-**Linux builds through Docker** rather than natively, because a `.deb` cannot be
-cross-built from Windows and Docker over WSL is a real Linux userland on the same
-machine. The image pins **Ubuntu 22.04 on purpose**: glibc is backward but not
-forward compatible, so a binary linked there runs on 22.04 and everything newer,
-where one built on 24.04 would silently exclude older distros. `node_modules` and
-the cargo target directory live in named volumes, so the Linux build never
-overwrites the host's Windows-native `node_modules` and never recompiles Typst
-from cold twice. Installers are copied out to `ksav/packaging/out/`.
-
-Only this repository is mounted into the container, at `/work`, which is why the
-shared crates have to be reachable without a sibling checkout: a dependency
-resolved through `../../../` is a directory that is not in the image, and cargo
-fails inside `cargo metadata` before a compiler runs. See
-[The shared crates](#the-shared-crates).
+**The Linux installers are built on Ubuntu 22.04 on purpose**: glibc is backward
+but not forward compatible, so a binary linked there runs on 22.04 and everything
+newer, where one built on 24.04 would silently exclude older distros. A `.deb`
+cannot be cross-built from Windows, so the shipped ones come from the `ubuntu-22.04`
+runner in `release.yml`.
 
 **macOS cannot be cross-built at all** — a `.dmg` only comes from a macOS
 machine, which is the whole reason `release.yml` exists. On a tag it builds all
@@ -1187,13 +1195,38 @@ registry**, `engine/src/services.rs`, and none of them keeps a list of its own:
 | `settings` | `POST /settings` | `{op, …}` — the writer's settings over the one `ksav-settings` schema: `boot` (`{op, stored?}` → the clamped snapshot, its rules and any report of an unreadable blob), `save` (`{op, settings}` → the same settings after `Writer::sane`'s one clamp) and `ribbon` (`{op, text}` → the ribbon made whole, or `null`). Nothing here touches the disk: the desktop shell's own `ksav_settings_boot` / `ksav_settings_save` add the session file |
 | `build` | `POST /build` | `{body, parts, format?, …DocConfig}` → `{ok, engine, unprintable, report[], pdf_base64?, files[]?, errors[]?, install?, missing[]?, passes?, cancelled?}` — the document printed by **its own engine** (`engine`: Typst or LuaLaTeX), or with `format: "source"` the files that engine is handed. `report` is the capability gaps, there whether or not the build succeeded: under `unprintable: "stop"` it is why it stopped. `/build` answers Typst and every engine's source everywhere, but refuses to start TeX: that is `build-tex`'s door, loopback-only |
 | `build-tex` | `POST /build-tex` | the same request and answer as `build`, and the only door that runs LuaLaTeX or ConTeXt. Native only, so only a loopback caller reaches it |
+| `report` | `POST /report` | `{body, parts?, …DocConfig}` → `{portable[], engines}` — the compatibility report (`BACKENDS.md` §2): `portable` names the engines that refuse nothing, and `engines` (`typst`, `latex`, `context`) carries each one's gaps in the same row shape as `build`'s `report`. No engine runs and nothing is laid out, so every target answers it |
+| `docx` | `POST /docx` | `{body \| text, parts?, …DocConfig, assets?, fonts?}` → `{ok, mime, docx_base64, warnings[]}` — the document as a real OOXML (`.docx`) package, written from the document model (#482): paragraphs, headings, marks, lists, tables, real Word footnotes, images, RTL/Hebrew properties (`w:bidi`, `w:rtl`, complex-script fonts). A construct Word has no equivalent for keeps its text and is named in `warnings` |
+| `odt` | `POST /odt` | the same request → `{ok, mime, odt_base64, warnings[]}` — an OpenDocument text package (`.odt`) from the same model: `content.xml`, `styles.xml`, `meta.xml`, `META-INF/manifest.xml` and `Pictures/`, with headings, marks, lists, tables, real footnotes, images and RTL direction. Constructs ODF has no equivalent for keep their text and are named in `warnings` |
+| `epub` | `POST /epub` | the same request → `{ok, mime, epub_base64, warnings[]}` — an EPUB 3 book (`.epub`) from the same model: `content.opf`, a navigation document, one XHTML chapter per top-level heading, the stylesheet and images, with footnotes as `aside epub:type="footnote"`. Constructs EPUB has no equivalent for keep their text and are named in `warnings` |
 | `jump` | `POST /jump` | inverse search: `{body, page, x_pt, y_pt, …DocConfig}` → `{line, column}`, or `{}` for a point the writer did not type (a margin, a running head, a note-band rule) |
 | `reveal` | `POST /reveal` | forward search: `{body, line, column, …DocConfig}` → `{points: [{page, x_pt, y_pt}]}`, empty when it printed nowhere and several when it printed more than once |
 | `places` | `POST /places` | every place a line was printed, in reading order: `{body, line, column, …DocConfig}` → `{places: [line], first: line \| null}` — the list `reveal` uses only the first of, for a part included more than once. `first` is `reveal`'s own answer rather than `places[0]`, so a client does not reimplement *"first is reading order"* across the wire; `null` means the line is in no part, which is a different answer from one that is the main body |
 | `spell` | `POST /spell` | `{text, user_words, suggest}` → `{misspellings[], lexicon_sizes}` |
 | `suggest` | `POST /suggest` | `{word, user_words}` → `{suggestions[]}` |
 | `scan` | `POST /scan` | `{text}` → `{version, text_length, delims[], comments[]}` with JavaScript UTF-16 offsets |
+| `docfile` | `POST /docfile` | `{op: "read", text}` → `{wrapped, body, raw?, customCommands?, config?, assets?, preambleNames?, preambleLines?}`; `{op: "write", original, body}` → `{text}`. The engine's reader and writer for the `.ksav` container, so a client does not keep a copy of the format |
 | `notes` | `POST /notes` | `{doc, text?, rules?, edit?: {from, to, insert}, close?}` → `{length, notes[], reparsed?}`: the notes in a document the engine keeps open, edit by edit, read off Typst's syntax tree, with JavaScript UTF-16 offsets; without `rules` it reads by the app's own (#238) |
+| `words` | `POST /words` | `{text, from?, to?}` → `{words}`: the words the range prints, with the markup taken out — one space per comment, call, argument list and content-group bracket, whitespace collapsed, native heading markers gone; the range is UTF-16 and the whole text when absent (#373) |
+| `direction` | `POST /direction` | `{text}` → `{dir}`: `rtl` when the writer's own letters are mostly Hebrew, `ltr` otherwise, ignoring ksav's own command names (#442) |
+| `outline` | `POST /outline` | `{text}` → `{rows: [{level, title, from, section}]}`: the headings that open a line, in order (#442) |
+| `marks` | `POST /marks` | `{text}` → `{marks: [{cls, command, from, to, text}]}`: the collected mark classes and each mark's own words (#442) |
+| `numbering` | `POST /numbering` | `{text}` → `{sequence: [{name, from, to, written, wanted}]}`: how the siman and seif series count, with restarts and `#המשך_מספור` (#442) |
+| `deferred` | `POST /deferred` | `{text, op, pos?, name?}` → the deferred note's marker and body halves: `jump`, `anchor`, `body` or `scan` (#442) |
+| `tags` | `POST /tags` | `{text, pos, op}` → `{tag}`: the `[…]` tag at the opener or innermost around the caret (#442) |
+| `validity` | `POST /validity` | `{setup}` → `{valid, refusals[], spec_refusals[]}`: which page-setup values the engine refuses and what it uses instead (#442) |
+| `brackets` | `POST /brackets` | `{text, op, pos?, mode?}` → the groups around a caret, where move-out lands, or the unbalanced-delimiter analysis and its heal (#444) |
+| `headingedit` | `POST /headingedit` | `{text, pos?, op, …}` → every heading rule: promote, demote, set the level, move or delete a section with its subsections, unwrap or make a heading, the level a new heading takes, the contents call's depth, whether a heading enters the contents, and which of these the caret can run (#444) |
+| `narrowing` | `POST /narrowing` | `{text, op, scope?, caret?, id?}` → the span of the notes a scope takes, or the note pinned with an id (#442) |
+| `styles` | `POST /styles` | `{text, op, pos?, name?, taken?}` → the custom styles a document defines, the one a caret is in, or whether a name may be used for one (#442) |
+| `format` | `POST /format` | `{from, to, text}` → the document in another dialect — `ksav` out to `markdown`, `plaintext` or `org`, and `org` back in (#442) |
+| `listedit` | `POST /listedit` | `{text, op, pos?, …}` → what Enter, Tab and Backspace mean in a list: add, split, break, indent, outdent, move, set the kind, delete, make a list (#444) |
+| `tableedit` | `POST /tableedit` | `{text, op, pos?, …}` → the table around a caret, its grid, every structural row and column edit, and which of them the caret can run (#444) |
+| `structure` | `POST /structure` | `{text, pos, op}` → which structure the caret is in and where it stands: `at` or `near` (#444) |
+| `commandedit` | `POST /commandedit` | `{text, op, from?, to?}` → the document commands a key may run over a range: fold, hide, contents, entity select/unwrap/remove (#444) |
+| `noteflow` | `POST /noteflow` | `{text, op, pos?, …}` → the note the caret is inside and where it goes, a paragraph break inside one, and what deleting one takes with it (#444) |
+| `insertedit` | `POST /insertedit` | `{text, op, …}` → what a command or snippet becomes at the caret: `plan`, `command-of`, `tiered-note`, `doc-lang` (#444) |
+| `linked` | `POST /linked` | linked commentary (#64, #68), one service carrying an `op`: `base-order` (`{base}`) and `explicit-order` (`{titles}`) answer `{references[], notes[], headings[]}`; `sort` (`{commentary, base, options?}`) answers `{text, moved, units[], unlinked[], order}`; `note-plan` (`{base, commentary, options?}`) answers `{interweave, channel, base[], commentary[], declarations[]}`; `write-declaration` (`{text, channel, declaration?}`) answers `{text, declared}`; `transfer-headings` (`{commentary, base, options?}`) answers `{text, inserted[], skipped}`. `base` is the base text or a list of titles; `options` takes `scope`, `level`, `linkers`, `levels`, `shift`, `interweave`, `channel` and `lang`. A reference inside a deferred footnote's body ranks at its `#הערה_בשם` marker. Offsets are UTF-16 throughout |
 | `commands` | `GET /commands` | the command registry (JSON) |
 | `templates` | `GET /templates` | the template registry (JSON, includes each body) |
 | `sefarim` | `GET /sefarim` | the sefer catalogue, for citation autocomplete |
@@ -1201,6 +1234,7 @@ registry**, `engine/src/services.rs`, and none of them keeps a list of its own:
 | `mekoros` | `POST /mekoros` | `{phrase, except, search}` → where the phrase is from, or `{opened:true}` when asked to open Girsa's search instead |
 | `linkify` | `POST /linkify` | `{text}` → `{text}` with the certain citations made live |
 | `refresh` | `POST /refresh` | `{markup, style, nikud}` → one row per citation in the document, as the library has it now |
+| `quote` | `POST /quote` | `{query, style}` → the shelf's text for a free-form reference — `berachos 2a`, `ברכות ב א`, `rambam hilchos teshuva 3:4` — as `{form, places[], unread[], ask, forms}`. `places` is what the preview shows, `forms` is the markup for each amount the writer may insert (quote and citation, words only, citation only), `ask` is *which masechet?* for `2a` alone, and `unread` names the pieces that were not a place. Smart navigation, #66 |
 | `clipboard-source` | `POST /clipboard-source` | `{}` → `{markup}`, the Source Packet Girsa put on the clipboard, already rendered — or `{markup: null}`, which is the ordinary answer and means *paste as text* |
 | `saved-here` | `POST /saved-here` | `{path, name, forget}` → `{told}`, telling Girsa where a document is so *where did I use this* can find it. `told: false` means the library is not open, which is not an error |
 | `git` | `POST /git` | `{path, op, …}` → version control for the document at `path`, on the git already installed. One service carrying an operation name; the operations are `engine/src/git.rs`'s `OPERATIONS`, generated into the client as `GitOp` |
@@ -1244,9 +1278,16 @@ It is also the errand that pays for the loopback. Everything Girsa *hands* Ksav
 could travel on the clipboard — push, one direction, Ctrl+V. A question sized by
 the document, whose answer has to come back into the document, cannot.
 
-The last four need the loopback to Girsa, so they exist in the browser build as
-a stated refusal rather than as a hole — `nativeOnly` in the generated table is
-why `WasmBackend` implements `Backend` and not `Sources`.
+The services that talk to Girsa need the loopback, so they exist in the browser
+build as a stated refusal rather than as a hole — `nativeOnly` in the generated
+table is why `WasmBackend` implements `Backend` and not `Sources`.
+
+`quote` is smart navigation (#66): one box where a writer types what they mean
+in any notation and the library's text comes back before anything goes in. The
+parser and the names it reads live in the engine (`engine/src/nav.rs`); the
+words are asked of Girsa's own `/quote` errand, and the three amounts the writer
+chooses between are rendered there too, by the one renderer a source handed over
+by Girsa goes through. Where the library has no such place, the box says so.
 
 Both jump directions lay the document out to answer, so they cost what a compile
 costs and go through the same deadline and concurrency cap — which is `Cost` on

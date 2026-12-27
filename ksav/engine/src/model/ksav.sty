@@ -47,6 +47,8 @@
 \tcbuselibrary{skins}
 \ExpandArgs{e}\PassOptionsToPackage{series={\g__ksav_series_str},noend}{reledmac}
 \RequirePackage{reledmac}
+% Parallel texts in sync on facing pages or columns (#277).
+\RequirePackage{reledpar}
 
 % --- Refusals -------------------------------------------------------------
 % \ksavrefused{what}{why}: a feature the model holds and LaTeX cannot print.
@@ -188,11 +190,83 @@
 % no mark in the text), and the arrangement is that kind's.
 \NewDocumentCommand\ksavchannel{mmmmm}{
   \str_case:nnF {#3}
-    { {foot}{} {section}{} {end}{} {file}{} }
+    { {foot}{} {section}{} {end}{} {file}{}
+      {outside}{} {inside}{} {right}{} {left}{} }
     { \PackageWarning{ksav}{channel~#2:~placement~#3~is~set~at~the~foot~for~now} }
   \str_if_eq:nnTF {#5} {critical}
     { \Xarrangement[#1]{#4} }
     { \arrangementX[#1]{#4} }
+}
+
+% --- Side notes -------------------------------------------------------------
+% \ksavside{series}{edge}{text}: a note in a channel placed beside the text.
+% Its mark is the series' own count and its text stands in the margin on the
+% edge asked for: outside/inside follow the binding, right/left are physical.
+% In reledmac's numbered text \marginpar is refused, so its own side notes
+% carry the text there; outside it \marginpar is the margin note itself.
+\bool_new:N \l__ksav_margin_reverse_bool
+\cs_new_protected:Npn \__ksav_margin_reverse:n #1 {
+  \bool_set_false:N \l__ksav_margin_reverse_bool
+  \str_case:nn {#1}
+    {
+      {outside} { }
+      {inside} { \bool_set_true:N \l__ksav_margin_reverse_bool }
+      {right}
+        {
+          \cs_if_exist:NT \if@twoside
+            {
+              \if@twoside
+                \ifodd\value{page}\else
+                  \bool_set_true:N \l__ksav_margin_reverse_bool
+                \fi
+              \fi
+            }
+        }
+      {left}
+        {
+          \bool_set_true:N \l__ksav_margin_reverse_bool
+          \cs_if_exist:NT \if@twoside
+            {
+              \if@twoside
+                \ifodd\value{page}
+                  \bool_set_false:N \l__ksav_margin_reverse_bool
+                \fi
+              \fi
+            }
+        }
+    }
+}
+\cs_new_protected:Npn \__ksav_side_note:nnn #1#2#3 {
+  \group_begin:
+    \bool_if:NTF \l__ksav_margin_reverse_bool
+      { \reversemarginpar } { \normalmarginpar }
+    \marginpar{\footnotesize #3}
+  \group_end:
+}
+\cs_new_protected:Npn \__ksav_side_numbered:nnn #1#2#3 {
+  \str_case:nn {#2}
+    {
+      {left}  { \ledleftnote{#3} }
+      {right} { \ledrightnote{#3} }
+      {inside} { \ledinnernote{#3} }
+      {outside} { \ledouternote{#3} }
+    }
+}
+\NewDocumentCommand\ksavside{mmm}{
+  \int_if_exist:cF {g__ksav_side_#1_int} { \int_new:c {g__ksav_side_#1_int} }
+  \int_gincr:c {g__ksav_side_#1_int}
+  \bool_if:NTF \l__ksav_hebnum_bool
+    { \tl_set:Ne \l_tmpa_tl { \ksavhebrew{\int_use:c {g__ksav_side_#1_int}} } }
+    { \tl_set:Ne \l_tmpa_tl { \int_use:c {g__ksav_side_#1_int} } }
+  \textsuperscript{\l_tmpa_tl}
+  \tl_set:Nn \l_tmpb_tl { \textsuperscript{\l_tmpa_tl}\nobreakspace }
+  \tl_put_right:Nn \l_tmpb_tl {#3}
+  \__ksav_margin_reverse:n {#2}
+  \ifnumberedpar@
+    \__ksav_side_numbered:nnn{\l_tmpa_tl}{#2}{\l_tmpb_tl}
+  \else
+    \__ksav_side_note:nnn{\l_tmpa_tl}{#2}{\l_tmpb_tl}
+  \fi
 }
 
 % Numbered text whose line numbers are not printed in the margin: what a
@@ -243,6 +317,10 @@
 \NewDocumentCommand\ksavregiontitle{+m}{
   \par\medskip\noindent{\small\bfseries #1}\par\nobreak\smallskip
 }
+% A collected channel's own title, above the entries it heads.
+\NewDocumentCommand\ksavchanneltitle{+m}{
+  \par\noindent{\bfseries #1}\par\nobreak
+}
 
 % --- Quotation marks, by language ------------------------------------------
 \NewDocumentCommand\ksavlqq{}{\iflanguage{hebrew}{\symbol{"22}}{\textquotedblleft}}
@@ -262,7 +340,35 @@
 % the capability table calls native: a line starting \ksavdefine is the whole
 % of declaring it. A document may define one again, in a #לטך block, and its
 % body wins: that is how a writer replaces how LaTeX prints a Ksav command.
-\NewDocumentCommand\ksavdefine{mm+m}{ \exp_args:Nc \DeclareDocumentCommand{ksav~cmd~#1}{#2}{#3} }
+% A body spec may say `l` for a list argument and `k` for a key-value map
+% argument; both are handed to xparse as a mandatory argument, the list as a
+% group sequence inside it and the map as l3keys' nested `key={value}` list.
+\tl_new:N \l__ksav_spec_tl
+\cs_new_protected:Npn \__ksav_xparse_spec:n #1
+  {
+    \tl_clear:N \l__ksav_spec_tl
+    \tl_map_inline:nn {#1}
+      {
+        \tl_if_single_token:nTF {##1}
+          {
+            \str_case:nnF {##1}
+              {
+                {l}{ \tl_put_right:Nn \l__ksav_spec_tl {m} }
+                {L}{ \tl_put_right:Nn \l__ksav_spec_tl {m} }
+                {k}{ \tl_put_right:Nn \l__ksav_spec_tl {m} }
+                {K}{ \tl_put_right:Nn \l__ksav_spec_tl {m} }
+              }
+              { \tl_put_right:Nn \l__ksav_spec_tl {##1} }
+          }
+          { \tl_put_right:Nn \l__ksav_spec_tl {{##1}} }
+      }
+  }
+\cs_new_protected:Npn \__ksav_declare:nnn #1#2#3
+  { \DeclareDocumentCommand {#1} {#2} {#3} }
+\NewDocumentCommand\ksavdefine{mm+m}{
+  \__ksav_xparse_spec:n {#2}
+  \exp_args:NcV \__ksav_declare:nnn {ksav~cmd~#1} \l__ksav_spec_tl {#3}
+}
 \NewDocumentCommand\ksavcall{m}{
   \cs_if_exist_use:cF {ksav~cmd~#1} { \ksavrefused{#1}{no~LaTeX~body} }
 }
@@ -595,8 +701,11 @@
   \ksavmark{פסוק}{#1}{#3}~{\__ksav_size:n {0.82em} \color[gray]{0.373}(#2)} }
 \ksavdefine{מרכז}{+m}{ \par{\centering #1\par} }
 \ksavdefine{שמאל}{+m}{ \par{\__ksav_flush_left: #1\par} }
+\ksavdefine{ימין}{+m}{ \par{\__ksav_flush_right: #1\par} }
 \ksavdefine{משמאל_לימין}{+m}{ {\textdir TLT #1} }
+\ksavdefine{מימין_לשמאל}{+m}{ {\textdir TRT #1} }
 \ksavdefine{גדול}{+m}{ {\__ksav_size:n {1.4em} #1} }
+\ksavdefine{קטן}{+m}{ {\__ksav_size:n {0.85em} #1} }
 % Typst's pad(right: 1.5em) is the physical right: the start of a
 % right-to-left paragraph, which babel's basic bidi calls \leftskip.
 \ksavdefine{הזחה}{+m}{
@@ -629,29 +738,43 @@
   \group_end: }
 \ksavdefine{מעבר_פסקה}{}{ \par }
 \newcommand{\ksavpar}{\par}
-\ksavdefine{מעבר_שורה}{}{ \newline }
+% A line break on a line of its own starts in vertical mode, where `\newline`
+% has no line to end; `\leavevmode` opens the line first and changes nothing
+% when the command stands inside one.
+\ksavdefine{מעבר_שורה}{}{ \leavevmode\newline }
 \ksavdefine{נוסחה_בשורה}{m}{ #1 }
 \ksavdefine{נוסחה}{m}{ \par #1 \par }
 % Typst's colbreak: the next column, or in one column the next page.
 \ksavdefine{מעבר_טור}{}{ \newpage }
+\ksavdefine{מעבר_עמוד}{}{ \newpage }
 % A knee (ברך): the text runs beside its neighbour, רוחב wide, and on at full
 % width under it. Typst measures the prefix that fits; wrapfig wraps line by
 % line, which is the same page. Its sides are physical and babel's bidi
 % mirrors them, so under right-to-left {r} is the left, where Typst's grid
 % puts the neighbour. A text shorter than the neighbour still clears it:
 % the lines wrapfig has left to wrap are skipped, as Typst's grid row is.
+%
+% `מיקום` names where the neighbour sits. Only the far edge is set here: a
+% central block needs a window cut in the paragraph (cutwin's \opencutcenter,
+% verified in the backend spike), which ksav.sty does not load. The emitter
+% refuses a central knee for LaTeX, and a hand-written call refuses here rather
+% than print the edge knee under the wrong name (#65).
 \tl_new:N \l__ksav_knee_width_tl
 \tl_new:N \l__ksav_knee_gap_tl
 \tl_new:N \l__ksav_knee_height_tl
+\tl_new:N \l__ksav_knee_place_tl
 \keys_define:nn {ksav/knee}
   {
     רוחב .tl_set:N = \l__ksav_knee_width_tl,
     מרווח .tl_set:N = \l__ksav_knee_gap_tl,
     גובה .tl_set:N = \l__ksav_knee_height_tl,
+    מיקום .tl_set:N = \l__ksav_knee_place_tl,
   }
 \ksavdefine{ברך}{O{}+m+m}{
   \par \group_begin:
-    \keys_set:nn {ksav/knee} {רוחב=0.4\linewidth, מרווח=8bp, גובה=, #1}
+    \keys_set:nn {ksav/knee} {רוחב=0.4\linewidth, מרווח=8bp, גובה=, מיקום=צד, #1}
+    \str_if_eq:VnT \l__ksav_knee_place_tl {מרכז}
+      { \ksavrefused{ברך, מיקום מרכז}{a central block is not set in LaTeX (\#65)} }
     \dim_set:Nn \l_tmpa_dim
       { \linewidth - (\l__ksav_knee_width_tl) - (\l__ksav_knee_gap_tl) }
     \setlength\columnsep{\l__ksav_knee_gap_tl}
@@ -763,7 +886,12 @@
 \tl_new:N \g__ksav_hd_once_tl
 \int_step_inline:nn {6} { \tl_new:c {g__ksav_hd_#1_tl} }
 \NewDocumentCommand\ksavheading{mm}
-  { \@bsphack \tl_gset:cn {g__ksav_hd_#1_tl} {#2} \@esphack }
+  {
+    \@bsphack
+    \tl_if_exist:cF {g__ksav_hd_#1_tl} { \tl_new:c {g__ksav_hd_#1_tl} }
+    \tl_gset:cn {g__ksav_hd_#1_tl} {#2}
+    \@esphack
+  }
 \NewDocumentCommand\ksavheadingwith{m+m}
   { \tl_gset:Nn \g__ksav_hd_once_tl {#1} #2 \tl_gclear:N \g__ksav_hd_once_tl }
 \clist_const:Nn \c__ksav_hd_clist
@@ -903,6 +1031,21 @@
       }
     \bool_gset_false:N \g__ksav_hd_bool
     \__ksav_afterheading:
+  }
+% The level itself for a heading deeper than the six named commands (#484).
+% Its look is passed by \ksavheadingwith, so nothing is clamped to the sixth.
+\NewDocumentCommand\ksavdeepheading{m+m}
+  {
+    \par
+    \__ksav_hd_load:n {#1}
+    \__ksav_hd_space:VVV
+      \g__ksav_hd_size_tl \g__ksav_hd_above_tl \g__ksav_hd_below_tl
+    \group_begin:
+      \__ksav_hd_style:
+      \noindent {#2}
+      \par
+    \group_end:
+    \@afterheading
   }
 % LaTeX's own commands stop at the fifth level; the ramp has a sixth (#472).
 \newcommand\subsubparagraph

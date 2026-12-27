@@ -8,7 +8,6 @@
 
 import { check, ok } from "./harness.mjs";
 import { readFileSync } from "node:fs";
-import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { minimapExtension, configFor, clampPlacement, defaultPlacement, KEEP_ONSCREEN } from "../.tmp-test/minimap.mjs";
 import { MINIMAP_WIDTH, minimapIsOpen, wireMinimapPanel } from "../.tmp-test/minimapstrip.mjs";
@@ -173,7 +172,8 @@ export async function run() {
     const main =
       readFileSync(new URL("../src/editorstate.ts", import.meta.url), "utf8") +
       readFileSync(new URL("../src/main.ts", import.meta.url), "utf8") +
-      readFileSync(new URL("../src/actionsurface.ts", import.meta.url), "utf8");
+      readFileSync(new URL("../src/actionsurface.ts", import.meta.url), "utf8") +
+      readFileSync(new URL("../src/boot.ts", import.meta.url), "utf8");
     ok("the key has an action behind it",
       /id: "minimap", run:/u.test(main),
       "a chord in DEFAULT_KEYS with no action is a chord that silently does nothing");

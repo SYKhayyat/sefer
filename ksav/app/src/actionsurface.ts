@@ -27,7 +27,7 @@ import * as zoom from "./zoom";
 import { ACTION_COMMAND, BREAK_COMMAND, PLACED_COMMANDS, runRegisteredAction } from "./actions";
 import { syncSettingsDrawer } from "./settingsdrawer";
 import { EditorView } from "@codemirror/view";
-import { LIST_DEPTHS } from "./lists";
+import { isolateHistory } from "@codemirror/commands";
 import { applyCustomStyle } from "./customstyles";
 import { compileNow } from "./compile";
 import { cyclePaneZoom } from "./panehost";
@@ -35,16 +35,25 @@ import { docTextNow, editStyleHere } from "./ribbon";
 import { docTextOf } from "./spans";
 import { foldAll, unfoldAll } from "@codemirror/language";
 import { healAll } from "./bracket-lint";
-import { insertFold, hideBlockHere, hideLineHere, hiddenBreak, makeListHere, addContentsHere, foldToLevel, foldListsToDepth, runStructureAction, entityAct } from "./editorcommands";
-import { insertSnippet, insertCommand, tieredNoteHere, docLang } from "./insert";
+import { insertFold, hideBlockHere, hideLineHere, hiddenBreak, makeListHere, addContentsHere, foldToLevel, foldListsToDepth, runStructureAction, runStructureActionWhenReady, entityAct, selectTagAtCaret } from "./editoracts";
+import { insertSnippet, insertCommand, docLang } from "./insertion";
 import { jumpDeferred, deferHere, recallHere, deferAll, inlineAll, sortDeferredBodies } from "./deferred-editor";
+import { openSortCommentary, openTransferHeadings } from "./linked";
 import { linkifySelection, refreshSources, askForMekor } from "./girsa";
+import { openSmartNav } from "./smartnav";
 import { markReview, addComment } from "./reviewpanel";
-import { moveOutTarget } from "./brackets";
+import { brackets } from "./edits";
+
+/**
+ * The list depths the lists feature offers — shared by the ribbon's list row and
+ * main's action-command door builder. Presentation: how many nested lists a
+ * fold is offered for, not a rule about the document (#444).
+ */
+const LIST_DEPTHS = [1, 2, 3] as const;
 import { narrowHere, widenHere, undoHere, redoHere } from "./paneview";
 import * as macros from "./macros";
 import { noteAction, toggleRecording, savedMacros, playMacro } from "./macros";
-import { canTierNoteAt } from "./notes";
+import { canTierNoteAt, tieredNoteAt } from "./notes";
 import { openCommands } from "./commandsdrawer";
 import { openFile, saveFile } from "./fileui";
 import { openGit } from "./gitui";
@@ -55,6 +64,7 @@ import { openMinimap, closeMinimap, minimapIsOpen } from "./minimapstrip";
 import { openPalette } from "./palette";
 import { openPanel, isPanelOpen } from "./panels";
 import { openSearchPanel } from "@codemirror/search";
+import { applySearchDefaults } from "./boxsearch";
 import { openSpellMenu } from "./spellcheck";
 import { openSwitcher, goToLastDoc, closeOpenDoc, newDoc, renameDoc, duplicateDoc } from "./docswitch";
 import { renderAllNotes } from "./apparatus-lint";
@@ -72,6 +82,7 @@ import { takeSnapshot } from "./snapshots";
 import { toggleIsolate } from "./bidi";
 import type { Placement } from "./minimap";
 import { voidAction } from "./asyncaction";
+import { beginEdit } from "./editgate";
 import { EXPORTS } from "./header";
 import { openNotesChooser } from "./noteschooser";
 import { openFormula } from "./formulas";
@@ -96,6 +107,11 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   // **no action behind it** is a chord that silently does nothing, which is how
   // `Ctrl-Alt-Shift-M` appeared to be a dead key rather than a missing one.
   { id: "minimap", run: () => (toggleMinimap(), true) },
+  // #499 — the two tag selections shipped in `DEFAULT_KEYS` and appeared in Help
+  // and the shortcut card, but had no entry here, so they could be neither
+  // rebound nor run from their Help rows. Same body the keymap calls.
+  { id: "selectTagWhole", run: (v) => selectTagAtCaret(v, "whole") },
+  { id: "selectTagBody", run: (v) => selectTagAtCaret(v, "body") },
   {
     id: "tieredNote",
     run: () => {
@@ -109,7 +125,14 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
         setStatus(t("whyNoteOnNoteNeedsANote"), "warn");
         return false;
       }
-      insertSnippet(tieredNoteHere(doc, at));
+      // The tiered note's command is written from the caret's depth now, not
+      // after a round trip: the writer presses the key and types the note's
+      // words, and an answer awaited first let those words arrive before the
+      // marker did. `tieredNoteAt` is the same pure rule the toolbar and the
+      // menu use, and `insertSnippet` then writes the marker through the one
+      // note producer, which puts the caret inside the new note's brackets.
+      const snippet = tieredNoteAt(doc, at, docLang());
+      void insertSnippet(snippet);
       return true;
     },
   },
@@ -120,16 +143,18 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
     // reachable here, and what a repair that only exists inside a lint is not.
     id: "renumber",
     run: (v) => {
-      const n = renumberAll(v);
-      setStatus(n ? tf("renumbered", n) : t("renumberedNothing"), n ? "ok" : "");
+      voidAction("general", async () => {
+        const n = await renumberAll(v);
+        setStatus(n ? tf("renumbered", n) : t("renumberedNothing"), n ? "ok" : "");
+      });
       return true;
     },
   },
   // The verb the product had no word for: take what is written and make it a
   // list, reading the numbers the writer typed by hand and throwing them away.
   { id: "makeList", run: () => makeListHere() },
-  // Selecting a whole construct, and taking one off. See `entity.ts` for why
-  // all three are generic over `Node` rather than a list of command names.
+  // Selecting a whole construct, and taking one off. All three are generic over
+  // `Node` rather than a list of command names.
   //
   // `entitySelect` widens on every press, which is why it is the one bound
   // nearest to hand: *see the extent before you act on it* is the whole answer
@@ -194,7 +219,7 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   // focused pane and nowhere else — `v` is `runtime.view`, which is the pane the
   // writer is typing in, and narrowing every pane at once would destroy the one
   // arrangement the feature exists for.
-  { id: "narrow", run: (v) => (narrowHere(v), true) },
+  { id: "narrow", run: (v) => (voidAction("general", () => narrowHere(v)), true) },
   { id: "widen", run: (v) => (widenHere(v), true) },
   // Move the caret past the closing bracket of the current bracket pair.
   { id: "moveOutOfBracket", run: (v) => moveOutOfBracket(v, false) },
@@ -238,7 +263,17 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   // same mistake the ribbon used to make: a second place to forget one.
   ...structure.STRUCTURE_ACTIONS.map((a) => ({
     id: a.id,
-    run: () => runStructureAction(a),
+    // A palette row is one press like a ribbon button: when the answer for
+    // this caret is not on the shelf yet, ask for it instead of dropping the
+    // action. A key bound to the same action (Enter for a list item) must not
+    // be claimed outside the structure it acts on — prose Enter still makes a
+    // newline — so the fallback asks only when the scan says the caret is in
+    // it, the same guard the structure keymap uses.
+    run: (v: EditorView) =>
+      runStructureAction(a) ||
+      (a.resolve && structure.likelyStructure(docTextOf(v.state.doc), v.state.selection.main.head, a.structure)
+        ? runStructureActionWhenReady(a)
+        : false),
   })),
   {
     id: "help",
@@ -290,6 +325,13 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
     run: () => (void linkifySelection(), true),
   },
   {
+    // Smart navigation (#66): type what you mean, see the library's text, and
+    // choose how much of it goes in. An action like the three above it, so it
+    // is findable in the palette, bindable, and listed in Settings.
+    id: "smartNav",
+    run: () => (openSmartNav(), true),
+  },
+  {
     // The hydra for whatever the caret is in.
     id: "hydra",
     run: () => (openHydra(), true),
@@ -308,8 +350,12 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   {
     id: "healBrackets",
     run: (v) => {
-      const n = healAll(v);
-      setStatus(n ? tf("healedCount", n) : t("healedNothing"), n ? "ok" : "");
+      // The repairs are the engine's `brackets analyze` answer now (#444), so
+      // the command claims the key and says what it closed when the answer
+      // lands. `healAll` never rejects: a dropped ask repairs nothing.
+      void healAll(v).then((n) =>
+        setStatus(n ? tf("healedCount", n) : t("healedNothing"), n ? "ok" : ""),
+      );
       return true;
     },
   },
@@ -370,7 +416,7 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   // keyboard's split. `⊞` in the pane strip stays, and is the same function.
   { id: "splitBeside", run: () => openBoxBesideActive() },
   { id: "newDocTab", run: () => (voidAction("save_file", () => newDocTab()), true) },
-  { id: "closeTab", run: () => (closeTab(tabs.activeIndex()), true) },
+  { id: "closeTab", run: () => (voidAction("save_file", () => closeTab(tabs.activeIndex())), true) },
   // Round, in both directions. Round because a key that stops at the end is a
   // key you have to look at the screen to use; **both** directions because
   // round motion in one direction is only an answer for a writer who knows how
@@ -383,7 +429,7 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
     id,
     run: () => {
       const n = tabs.count();
-      if (n > 1) selectTab((tabs.activeIndex() + step + n) % n);
+      if (n > 1) voidAction("save_file", () => selectTab((tabs.activeIndex() + step + n) % n));
       return true;
     },
   })),
@@ -405,6 +451,13 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   { id: "deferAll", run: (v) => (deferAll(v), true) },
   { id: "deferRecallAll", run: (v) => (inlineAll(v), true) },
   { id: "deferSort", run: (v) => (sortDeferredBodies(v), true) },
+  // #64 — ordering a peirush by its base text. A dialog rather than a bare
+  // action because the base text is picked at sort time, not inferred.
+  { id: "linkedSort", run: () => (openSortCommentary(), true) },
+  // #68 — the headings of the base text mirrored into the sorted commentary.
+  // Its own door, opened on the same dialog with the transfer ticked, because
+  // regenerating after the base text changed is not sorting again.
+  { id: "linkedHeadings", run: () => (openTransferHeadings(), true) },
   // Zoom, on the surface the writer is standing in. `zoom.surfaceOf` is where
   // that rule is written down; this is the three doors to it.
   { id: "zoomIn", run: () => stepZoom(1) },
@@ -528,13 +581,17 @@ export function styleActions(): { id: string; run: (v: EditorView) => boolean }[
 }
 
 export function startFind(view: EditorView): boolean {
-  if ((settings.searchScope ?? "source") === "source") return openSearchPanel(view);
+  if ((settings.searchScope ?? "source") === "source") {
+    applySearchDefaults(view);
+    return openSearchPanel(view);
+  }
   openPanel("find-drawer");
   return true;
 }
 
 /** Find, with the replace field focused: the search panel is both. */
 function startReplace(view: EditorView): boolean {
+  applySearchDefaults(view);
   if (!openSearchPanel(view)) return false;
   view.dom.querySelector<HTMLInputElement>(".cm-search input[name=replace]")?.focus();
   return true;
@@ -551,7 +608,9 @@ function clipboardOut(view: EditorView, how: "cut" | "copy"): boolean {
   const sel = view.state.selection.main;
   if (sel.empty) return false;
   void navigator.clipboard?.writeText(view.state.sliceDoc(sel.from, sel.to));
-  if (how === "cut") view.dispatch(view.state.replaceSelection(""));
+  if (how === "cut") {
+    view.dispatch({ ...view.state.replaceSelection(""), annotations: isolateHistory.of("full") });
+  }
   return true;
 }
 
@@ -580,7 +639,9 @@ async function pasteInto(view: EditorView): Promise<void> {
     data.setData("text/plain", text);
   }
   const ev = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
-  if (view.contentDOM.dispatchEvent(ev)) view.dispatch(view.state.replaceSelection(data.getData("text/plain")));
+  if (view.contentDOM.dispatchEvent(ev)) {
+    view.dispatch({ ...view.state.replaceSelection(data.getData("text/plain")), annotations: isolateHistory.of("full") });
+  }
 }
 
 export function toggleMinimap(): void {
@@ -625,6 +686,7 @@ function toggleIsolateSelection(v: EditorView): boolean {
     // Keep the writer's own text selected, not the marks around it — the
     // selection is what they chose, and a second press must undo the first.
     selection: { anchor: range.from, head: range.from + next.length },
+    annotations: isolateHistory.of("full"),
   });
   setStatus(next.length < text.length ? t("isolateRemoved") : t("isolateAdded"), "ok");
   return true;
@@ -633,16 +695,28 @@ function toggleIsolateSelection(v: EditorView): boolean {
 export function moveOutOfBracket(v: EditorView, toNextLine: boolean, all = false): boolean {
   const doc = docTextOf(v.state.doc);
   const pos = v.state.selection.main.head;
-  const nextPos = moveOutTarget(doc, pos, all ? "outermost" : "innermost");
-  if (nextPos === null) return false;
-  let target = nextPos;
-  if (toNextLine) {
-    const line = v.state.doc.lineAt(nextPos);
-    if (line.number < v.state.doc.lines) {
-      target = v.state.doc.line(line.number + 1).from;
-    }
-  }
-  if (target !== pos) v.dispatch({ selection: { anchor: target } });
+  // Where the caret leaves the group is the engine's `brackets move-out` now
+  // (#444). A command has no editor default to fall through to, so it claims
+  // the key and moves the caret when the answer lands; a caret with nothing
+  // around it stays where it is.
+  const end = beginEdit();
+  brackets(doc, "move-out", pos, all ? "outermost" : "innermost")
+    .then(
+      (answer) => {
+        const nextPos = answer.target ?? null;
+        if (nextPos === null) return;
+        let target = nextPos;
+        if (toNextLine) {
+          const line = v.state.doc.lineAt(nextPos);
+          if (line.number < v.state.doc.lines) {
+            target = v.state.doc.line(line.number + 1).from;
+          }
+        }
+        if (target !== pos) v.dispatch({ selection: { anchor: target } });
+      },
+      (e: unknown) => console.warn("ksav: the bracket move did not answer", e),
+    )
+    .finally(end);
   return true;
 }
 

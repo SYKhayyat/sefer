@@ -6,7 +6,7 @@
 // and silently stopped every save after it. Saving lives in `save.ts` now and
 // the two never touch. A render is a convenience; a save is the writer's work.
 
-import { analyze } from "./brackets";
+import { bracketAnalysisNow } from "./edits";
 import { countCompile, exposeCounters } from "./counters";
 import { jobStarted } from "./enginejob";
 import { isPanelOpen } from "./panels";
@@ -25,14 +25,14 @@ import * as runtime from "./runtime";
 import { type AssembledSource, type BuildResult, type CompileResult, type DocConfig, type Engine } from "./api";
 import { scanForBackend } from "./scanmemo";
 import { docTextOf, lexPassCount, scanMissCount } from "./spans";
-import type { Scan as SpanScan } from "./spans";
-import { markupPassCount } from "./plaintext";
 
 // The work counters, registered here because this module already imports both
 // sources of the taller counts and `counters.ts` deliberately imports neither
 // (see its header: the boundary fence counts the modules that import the
-// grammar, and a tally is not a reading of the document).
-exposeCounters({ lex: lexPassCount, scanMiss: scanMissCount, markup: markupPassCount });
+// grammar, and a tally is not a reading of the document). The markup pass was
+// `plaintext.ts`'s; it is the engine's `words` service now (#373), so its count
+// retired with the module.
+exposeCounters({ lex: lexPassCount, scanMiss: scanMissCount });
 
 /** Called after a compile lands, so the shell can refresh what depends on it. */
 let afterCompile: () => void = () => {};
@@ -216,21 +216,24 @@ export async function compileUnfocused(): Promise<number> {
       // The writer came back. Everything still queued is work nobody is waiting
       // for, and the foreground compile is waiting behind it.
       if (generation !== startedAt || opendocs.focusedId() !== focused) break;
-      const stored = await docs.getDoc(entry.id);
+      // One document whose bound file cannot be read must not stop the other
+      // open documents from being laid out behind the writer's back.
+      const stored = await docs.getDoc(entry.id).catch(() => null);
       if (!stored) continue;
       // An open record with no state is one no editor has held — the window
       // opened straight into a preview box (#385) — and its newest text is the
       // stored body, which is the same answer `planFor` would get for a document
       // nobody has typed in.
       const text = entry.state ? docTextOf(entry.state.doc) : stored.body;
-      const { body } = planFor(text);
+      const { body } = await planFor(text);
       const res = await backend.compile(
         body,
         docConfigFor(stored.config),
         { ...docs.requestAssets(stored.assets ?? []), parts: await includedParts(body) },
-        // Background: this lays out a document nobody is looking at, and on the
-        // wasm build it must never sit in front of the foreground compile.
-        { background: true },
+        // Background: this lays out a document nobody is looking at, and on a
+        // build with a background lane it must never sit in front of the
+        // foreground compile.
+        { background: backend.background },
       );
       if (res.pages_svg.length) {
         filePages(entry.id, res.pages_svg, res.pages_hash);
@@ -263,8 +266,13 @@ function withPreamble(body: string): { body: string; offset: number } {
   // app-wide set, so a shared sefer compiled with its own commands and
   // autocompleted with yours (B27).
   const { text } = commands.preambleInForce();
-  const pre = text.trim() ? text + "\n\n" : "";
-  return { body: pre + body, offset: preambleLines(text) };
+  // `preambleLines` measures the trimmed preamble, so the text actually put in
+  // front of the body has to be the same trimmed text. Adding the raw preamble
+  // left trailing or leading blank lines in the compiled body while the line
+  // offset counted only the code, mapping every diagnostic to the wrong line.
+  const trimmed = text.trim();
+  const pre = trimmed ? trimmed + "\n\n" : "";
+  return { body: pre + body, offset: preambleLines(trimmed) };
 }
 
 /**
@@ -318,8 +326,23 @@ export type RenderPlan = {
   healed: number;
 };
 
-function planFor(text: string, scanned?: SpanScan): RenderPlan {
-  const { problems, healed } = analyze(text, scanned && { delims: scanned.delims, comments: scanned.recoveryComments });
+/**
+ * What the engine says the document will compile as, planned for one text.
+ *
+ * The bracket analysis is the engine's `brackets analyze` now (#444): which
+ * delimiters are unbalanced and where the missing closer belongs is a rule the
+ * core owns, so the plan is an **ask** and the compile awaits it. A dropped or
+ * refused ask is not an answer about the document: the writer's own text is
+ * what goes out, unhealed, and `healed` is zero because no repair was made.
+ *
+ * `bracketAnalysisNow` also keeps the answer on the shelf, so a synchronous
+ * reader of the same text — the print banner, the fold chip — answers with the
+ * analysis this compile used rather than asking again.
+ */
+async function planFor(text: string): Promise<RenderPlan> {
+  const answer = await bracketAnalysisNow(text).catch(() => null);
+  const problems = answer?.problems ?? [];
+  const healed = typeof answer?.healed === "string" ? answer.healed : text;
   return { ...withPreamble(problems.length ? healed : text), healed: problems.length };
 }
 
@@ -337,10 +360,30 @@ function planFor(text: string, scanned?: SpanScan): RenderPlan {
  */
 let lastPlan: { docId: string | null; plan: RenderPlan } | null = null;
 
-/** The text the pages on screen came from, its offset, and its repair count. */
-export function bodyOnScreen(): RenderPlan {
+/**
+ * The text the pages on screen came from, its offset, and its repair count.
+ *
+ * Async because the fallback is an ask (#444): before this document's own
+ * compile has landed, the only honest answer for the current text is the one
+ * the engine gives when asked. The landed plan — the answer every click, jump
+ * and reveal is about — is still answered from `lastPlan` without a round trip.
+ */
+export async function bodyOnScreen(): Promise<RenderPlan> {
   if (lastPlan && lastPlan.docId === (runtime.currentDoc?.id ?? null)) return lastPlan.plan;
   return planFor(runtime.docText());
+}
+
+/**
+ * The body an export is built from: the writer's text with the preamble in
+ * front, unhealed.
+ *
+ * An export deliberately does not go through the speculative heal — an
+ * unbalanced document must fail a build rather than quietly write a repair —
+ * which is why the emitted view and the jump from an emitted line read this
+ * rather than `bodyOnScreen`.
+ */
+export function exportBody(): { body: string; offset: number } {
+  return withPreamble(runtime.docText());
 }
 
 export async function runCompile() {
@@ -385,12 +428,12 @@ export async function runCompile() {
     // The Rust scan is the asynchronous half of the lexer seam. Keep the local
     // scanner as a compatibility fallback for an older server or a temporarily
     // unavailable worker; a missing optimisation must not blank the preview.
-    const scanned = await scanForBackend(backend, userDoc, abort.signal);
+    await scanForBackend(backend, userDoc, abort.signal);
     if (mine !== generation || (runtime.currentDoc?.id ?? null) !== forDoc || runtime.docText() !== userDoc) return;
-    plan = planFor(userDoc, scanned);
+    plan = await planFor(userDoc);
   } catch {
     if (abort.signal.aborted || mine !== generation || (runtime.currentDoc?.id ?? null) !== forDoc || runtime.docText() !== userDoc) return;
-    plan = planFor(userDoc);
+    plan = await planFor(userDoc);
   }
   const { body, offset, healed: healedCount } = plan;
   try {
@@ -417,15 +460,24 @@ export async function runCompile() {
     // there and scheduled the layout that belongs to them.
     if ((runtime.currentDoc?.id ?? null) !== forDoc) return;
     runtime.setLastResult(res);
-    // The pages on screen are now this compile's. `bodyOnScreen` answers from
-    // the plan until the next one lands, because a click is a question about
-    // the page that was drawn, not about the document as it stands this instant.
-    lastPlan = { docId: forDoc, plan };
     const ms = Math.round(performance.now() - t0);
-    if (res.pages_svg.length) {
+    // A successful compile is always drawn — even when it produced no pages,
+    // which is how an emptied document stops showing the last page it had.
+    // A failed one is drawn only if it somehow carried pages, and otherwise the
+    // last good page stays on screen as designed.
+    const drew = res.ok || res.pages_svg.length > 0;
+    if (drew) {
       // Every preview pane, from one compile. See `previewHosts`.
       drawPagesEverywhere(res.pages_svg, res.pages_hash, res.pages_lines, res.pages_text);
       applyPreview();
+      // The pages on screen are now this compile's. `bodyOnScreen` answers from
+      // the plan until the next one lands, because a click is a question about
+      // the page that was drawn, not about the document as it stands this
+      // instant. A failed compile leaves the previous pages up and so must
+      // leave the previous plan beside them; replacing it here made every click
+      // on the stale page ask the engine about the document that failed to
+      // lay out.
+      lastPlan = { docId: forDoc, plan };
     }
     const errs = res.diagnostics.filter((d) => d.severity === "error");
     if (res.ok && healedCount && !runtime.statusIsHeld()) {
@@ -496,7 +548,7 @@ const partMemo = new Map<string, { updated: number; body: string }>();
  * being worked on is the one that gets included, which is the only answer that
  * is not surprising.
  */
-async function includedParts(body: string): Promise<{ name: string; body: string }[]> {
+export async function includedParts(body: string): Promise<{ name: string; body: string }[]> {
   // The overwhelmingly common case, and worth not paying for: a document with no
   // inclusions resolves nothing, reads nothing and sends nothing.
   if (!parts.referenced(body).length) return [];
@@ -610,6 +662,8 @@ export async function buildForExport(
   format: "pdf" | "source" = "pdf",
   /** An engine for this export only, over the document's own. */
   engine?: Engine,
+  /** Fields that belong to this export, like `strip_nikud`. */
+  override?: Partial<DocConfig>,
 ): Promise<BuildResult | null> {
   const backend = runtime.backend;
   if (!backend) return null;
@@ -617,9 +671,10 @@ export async function buildForExport(
   const answered = jobStarted(by);
   try {
     const body = withPreamble(runtime.docText()).body;
+    const config = { ...docConfig(), ...override, ...(engine ? { engine } : {}) };
     const res = await backend.build(
       body,
-      engine ? { ...docConfig(), engine } : docConfig(),
+      config,
       {
         ...docs.requestAssets(runtime.currentDoc?.assets ?? []),
         parts: await includedParts(body),
@@ -677,7 +732,9 @@ export async function compileForExport(
  * of page images. A layer that knows how a document failed does not know what
  * its caller will do about it; each caller says what it did.
  */
-export async function reflowableHtml(): Promise<{ html: string | null; why: string }> {
+export async function reflowableHtml(
+  override?: Partial<DocConfig>,
+): Promise<{ html: string | null; why: string }> {
   const backend = runtime.backend;
   if (!backend) return { html: null, why: "" };
   try {
@@ -685,11 +742,18 @@ export async function reflowableHtml(): Promise<{ html: string | null; why: stri
     // No cast: `Backend.compile` already answers `CompileResult`, and writing a
     // smaller one out by hand here made this the one reader of the compile
     // answer that `wire.test.mjs` could not see (`#221`).
-    const res: CompileResult = await backend.compile(body, docConfig(), {
+    const res: CompileResult = await backend.compile(body, { ...docConfig(), ...override }, {
       ...docs.requestAssets(runtime.currentDoc?.assets ?? []),
       parts: await includedParts(body),
       format: "html",
     });
+    // A diagnostic that names a construct the HTML backend *ignored* means the
+    // page is missing content the writer wrote — `grid` covers a parallel text
+    // (`#מקביל`) and a side-note section (`#עם_הערות_צד`), which come out as an
+    // empty body while the response still says ok. Hand back a failure so the
+    // caller falls back to page images instead of saving a file with text missing.
+    const lost = (res.diagnostics ?? []).find((d) => /\bgrid was ignored during HTML export/.test(d.message ?? ""));
+    if (lost) return { html: null, why: lost.message };
     if (res.ok && res.html) return { html: res.html, why: "" };
     return { html: null, why: res.diagnostics?.[0]?.message ?? "" };
   } catch (e) {

@@ -92,6 +92,7 @@ under.
 | `C-c C-g s` | put the phrase in Girsa's own search |
 | `C-c C-g l` | turn the mareh mekomos in the region into live refs |
 | `C-c C-g r` | every citation in this document, as the library has it now |
+| `C-c C-g q` | smart navigation: type a reference, see the text, choose how much to insert |
 
 Saving a `.ksav` file also tells Girsa where it lives, so that standing on a
 passage in the library and asking *which of my sefarim cite this* has an answer.
@@ -125,7 +126,7 @@ it at one you are already running — a desktop Ksav, or another Emacs — with
 
 ### Every service, and where it is
 
-The engine answers twenty-one services and this package reaches all twenty-one. That
+The engine answers forty-seven services and this package reaches all forty-seven. That
 is a claim `ksav/app/test/emacs.test.mjs` holds, with an exemption list that is
 **empty** — because the version before this one reached three of them, and a
 client that quietly cannot do thirteen of the things the product does cannot
@@ -138,6 +139,10 @@ the first as the second, every time.
 | `assemble` | `C-c C-t` |
 | `build` | `C-c C-b` (Typst, and the source of any engine) |
 | `build-tex` | `C-c C-b` for a LuaLaTeX or ConTeXt PDF |
+| `report` | the compatibility report: what each engine prints of the document as written (a library call, no key yet) |
+| `docx` | `ksav-docx` — the document as a real Word package (a library call, no key yet) |
+| `odt` | `ksav-odt` — the document as an OpenDocument text package (a library call, no key yet) |
+| `epub` | `ksav-epub` — the document as an EPUB 3 book (a library call, no key yet) |
 | `tex` | `C-c C-l` |
 | `jump` | clicking a word in `*ksav page*` |
 | `reveal` | `C-c C-r` |
@@ -145,7 +150,28 @@ the first as the second, every time.
 | `spell` | `C-c C-s` |
 | `suggest` | `C-c C-w` |
 | `scan` | `M-x ksav-scan` |
+| `words` | `M-x ksav-count-words` — the words the buffer prints, with the markup taken out |
+| `docfile` | opening and saving a wrapped `.ksav` |
+| `direction` | `M-x ksav-direction` — which way the engine reads this document's prose |
+| `outline` | `M-x ksav-outline` — the headings, the title and a numbered siman, each a button to it |
+| `marks` | `M-x ksav-marks` — the inline marks an export collects, with the words each contributes |
+| `numbering` | `M-x ksav-numbering` — every numbered item and the numeral its series wants |
+| `deferred` | `M-x ksav-deferred` — the deferred-note markers and the bodies they name |
+| `tags` | `M-x ksav-tags` — the command the caret is inside, and where its body runs |
+| `validity` | `M-x ksav-validity` — whether the page setup this document carries is one the engine accepts |
+| `brackets` | `M-x ksav-heal-brackets` — close what this buffer left open |
+| `headingedit` | `M-x ksav-promote-heading`, `M-x ksav-demote-heading` |
+| `narrowing` | `M-x ksav-narrow-to-notes` — narrow the buffer to the notes it holds |
+| `styles` | `M-x ksav-styles` — the paragraph styles this document defines |
+| `format` | `M-x ksav-format-to` — this document as Org, Markdown or plain text |
+| `listedit` | `M-x ksav-list-edit` — what adding, splitting, indenting or deleting a list item does |
+| `tableedit` | `M-x ksav-table-edit` — a row or a column inserted, deleted, or the header row |
+| `structure` | `M-x ksav-structure-at-point` — the list, table, note or heading the caret is in |
+| `commandedit` | `M-x ksav-command-edit` — unwrap, remove, hide, fold or add a table of contents |
+| `noteflow` | `M-x ksav-noteflow` — which note the caret is in, its depth and series |
+| `insertedit` | `M-x ksav-insert-snippet` — put a command at the caret as the engine plans it |
 | `notes` | `M-x ksav-notes` — every note in the buffer, nested under its parent, each a button to it |
+| `linked` | `ksav-linked` — linked commentary: a base text's reference order, a commentary sorted into it, its note plan, and the base's headings mirrored into it |
 | `commands` | `C-c C-i` |
 | `templates` | `C-c C-n` |
 | `sefarim` | `C-c C-f`, and `completion-at-point` |
@@ -154,6 +180,7 @@ the first as the second, every time.
 | `mekoros` | `C-c C-g m`, `C-c C-g s` |
 | `linkify` | `C-c C-g l` |
 | `refresh` | `C-c C-g r` |
+| `quote` | `C-c C-g q` — smart navigation: type any reference, see the preview, choose how much to insert |
 | `saved-here` | saving the file |
 | `git` | `C-c C-v …` |
 
@@ -176,9 +203,10 @@ Set `ksav-executable` if you have an engine somewhere unusual, and
 
 ## What this is
 
-A **client**. Nothing here parses Ksav markup, decides what a command means, or
-renders anything: every one of those questions is answered by the engine over
-HTTP, by the same services the desktop application and the browser build ask.
+A **client**. Nothing here parses Ksav markup beyond a font-lock regex, decides
+what a command means, or renders anything: every one of those questions is
+answered by the engine over HTTP, by the same services the desktop application
+and the browser build ask.
 
 That is not modesty about the elisp. It is the one arrangement in which an
 Emacs user gets *Ksav* — the real Typst compilation, the note apparatus, the

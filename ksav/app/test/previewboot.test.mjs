@@ -125,6 +125,8 @@ async function reloadInto(app, { lang }) {
 export async function run() {
   if (!existsSync(join(DIST, "index.html"))) {
     console.log("SKIPPED previewboot: no dist/ — run `npm run build` first");
+    // A skip is not a pass: say what was absent, and check that is what it is.
+    ok("previewboot: no dist/ — the built application this file measures is absent", !existsSync(join(DIST, "index.html")));
     return;
   }
   if (!assertFreshBuild()) return;
@@ -133,12 +135,27 @@ export async function run() {
   if (!engineInBundle()) {
     const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
     console.log("SKIPPED previewboot (browser): this bundle keeps the engine at the other end of a wire, so there is no ribbon");
-    ok("previewboot: a CI job runs the browser group, where this file has a ribbon", /gate\.mjs browser --require/u.test(ci));
+    // #497 split the browser gate into one leg per check id, so there is no
+    // `gate.mjs browser --require` line any more: the legs name their checks in
+    // the matrix's `checks:` rows. This file runs with the whole suite, so the
+    // leg that gives it a ribbon is the one whose row names `browser-suite`.
+    const legs = ci
+      .split(/\r?\n/u)
+      .flatMap((line) => {
+        const m = /^\s+checks:\s*(.+?)\s*$/u.exec(line);
+        return m ? m[1].split(/\s+/u).filter(Boolean) : [];
+      });
+    ok(
+      "previewboot: a CI job runs the browser group, where this file has a ribbon",
+      legs.includes("browser-suite"),
+      legs.join(" ") || "(no browser checks named in ci.yml)",
+    );
     return;
   }
   const { b, why } = await browser();
   if (!b) {
     console.log(`SKIPPED previewboot: ${why}`);
+    ok("previewboot: no browser — the skip names what was absent", /chrom|browser|playwright/iu.test(why), why);
     return;
   }
   const ran = [];
@@ -152,6 +169,7 @@ export async function run() {
       const app = await openApp({ panes, settings: { lang: "en" }, wait: 0, ribbon: true });
       if (app.skip) {
         console.log(`SKIPPED previewboot: ${app.skip}`);
+        ok("previewboot: the window this file drives needs a built application and a browser — the skip names what was absent", /no dist\/|chrom|browser/iu.test(app.skip), app.skip);
         return;
       }
       try {

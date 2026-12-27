@@ -18,16 +18,18 @@
 // Two things come in from the caller: `deps.structureKeymap`, which resolves
 // keys through `runStructureAction`, and the two compartments a live state owns.
 
-import { followMarker } from "./noteflow";
-import { EditorSelection, EditorState, Prec, Compartment } from "@codemirror/state";
+import { followMarker } from "./notenav";
+import { EditorSelection, EditorState, Prec, Compartment, Transaction } from "@codemirror/state";
 import { EditorView, keymap, drawSelection, highlightActiveLine } from "@codemirror/view";
 import type { KeyBinding } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
 import { bracketMatching, foldGutter } from "@codemirror/language";
 import { closeBrackets } from "@codemirror/autocomplete";
 import { search } from "@codemirror/search";
+import { boxSearchPanel } from "./boxsearch";
 
-import * as hiding from "./hiding";
+import { commandEdit } from "./edits";
+import { beginEdit } from "./editgate";
 import * as spell from "./spell";
 import { sourcesOf } from "./api";
 import { apparatusLint } from "./apparatus-lint";
@@ -61,6 +63,7 @@ import { t, tf } from "./i18n";
 import { DEFAULT_INDENT, indentView } from "./indent";
 import { isPlainClick } from "./jump";
 import { hintFor } from "./keyhint";
+import { FOLD_OPEN } from "./hiding";
 import { ksavFold, ksavFolding, ksavHighlighter } from "./ksav-lang";
 import { minimapExtension } from "./minimap";
 import { narrowing } from "./narrowing";
@@ -143,13 +146,48 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
       const sel = view.state.selection.main;
       if (!sel.empty || from !== sel.from || to !== sel.to) return false;
       const doc = docTextOf(view.state.doc);
-      const closer = hiding.foldCloser(doc, from);
-      if (!closer) return false;
+      // The brace itself is the editor's — let it through — and the closer,
+      // the blank line and the caret are the engine's answer (`commandedit
+      // fold-closer`): applied only while the document is still the one the
+      // question was asked about, so a fast typist is never edited under.
+      //
+      // The question is about the document **with the typed brace in it**: the
+      // engine reads the line the `{` closes and refuses unless it is exactly
+      // `//{`, so asking about the text from before the keystroke saw `//` and
+      // answered `null` every time — the closer was never written.
+      const withBrace = doc.slice(0, from) + "{" + doc.slice(from);
+      // Only a `{` that makes its line a fold opener is ours. The engine's
+      // `fold-closer` refuses unless the line is exactly `//{` with nothing
+      // after it, so for every other `{` we must leave the keystroke alone
+      // and let `closeBrackets` pair it, exactly as before.
+      const lineStart = from === 0 ? 0 : doc.lastIndexOf("\n", from - 1) + 1;
+      const isFoldOpener =
+        withBrace.slice(lineStart, from + 1).trimStart() === FOLD_OPEN &&
+        (from + 1 >= withBrace.length || withBrace[from + 1] === "\n");
+      if (!isFoldOpener) return false;
+      // Claim the keystroke and write the brace ourselves. Returning `false`
+      // let `closeBrackets` see the `{` and answer it with `}`, which prints —
+      // the very thing this handler exists to prevent.
       view.dispatch({
-        changes: { from, to, insert: "{" + closer.insert },
-        selection: { anchor: closer.caret },
+        changes: { from, insert: "{" },
+        selection: { anchor: from + 1 },
         userEvent: "input.type",
       });
+      const end = beginEdit();
+      void commandEdit(withBrace, "fold-closer", { from: from + 1, to: from + 1, pos: from + 1 })
+        .then((answer) => {
+          const edit = answer.edit;
+          if (!edit || !("insert" in edit) || typeof edit.insert !== "string") return;
+          const here = docTextOf(view.state.doc);
+          if (here !== withBrace) return;
+          view.dispatch({
+            changes: { from: from + 1, insert: edit.insert },
+            selection: { anchor: edit.caret },
+            userEvent: "input.type",
+          });
+        })
+        .catch((e: unknown) => console.warn("ksav: the fold closer did not answer", e))
+        .finally(end);
       return true;
     }),
     closeBrackets(),
@@ -157,13 +195,13 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
     // are settings. Typst's `$…$` pairs with the brackets — typstify's
     // `editor/typst.go` does the same, and `$…$` works in a Ksav body because
     // the body *is* Typst. The gershayim ships **off**, for the reason
-    // `brackets.ts` gives at length: `"` is not a delimiter in a Hebrew
+    // `bracket-lint.ts` gives at length: `"` is not a delimiter in a Hebrew
     // document, because רש״י and שו״ע are everywhere and pairing quotes
     // swallows whole tables. Off is a default, not a refusal — see
     // `pairExtension`.
     pairCompartment.of(pairExtension()),
     whitespaceCompartment.of(whitespaceExtension()),
-    search({ top: true }),
+    search({ top: true, createPanel: boxSearchPanel }),
     phraseCompartment.of(EditorState.phrases.of(searchPhrases())),
     // The hydra is *not* here, and that is the fix rather than an omission.
     // It was `Prec.highest(keymap.of(hydraKeymap()))` a dozen lines below,
@@ -276,11 +314,17 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
        * and never waits for a clipboard round-trip.
        */
       paste(e, v) {
-        const plain = e.clipboardData?.getData("text/plain") ?? "";
+        // CodeMirror normalizes the line endings of what it inserts, so the
+        // length used for the caret and for finding the pasted text again must
+        // be the normalized one. A Windows clipboard's `\r\n` made the caret a
+        // few characters too far right, and pasting into a short enough
+        // document put it past the end: the paste was lost with no error shown.
+        const plain = (e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n");
         const sources = sourcesOf(runtime.backend);
         if (!sources || !plain) return false;
         e.preventDefault();
         const at = v.state.selection.main;
+        const pastedDoc = runtime.currentDoc?.id ?? null;
         // Every range, not just the main one.
         //
         // CodeMirror's own paste inserts into all of them; this replaced
@@ -294,28 +338,44 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
         // opposite — *"so an IME, **a paste** and a nikud button all record as
         // the text they produced"*. A macro recorded with a paste in it
         // replayed without it.
+        const pastedAt = Date.now();
         v.dispatch(
           v.state.changeByRange((r) => ({
             changes: { from: r.from, to: r.to, insert: plain },
             range: EditorSelection.cursor(r.from + plain.length),
           })),
-          { userEvent: "input.paste" },
+          { userEvent: "input.paste", annotations: Transaction.time.of(pastedAt) },
         );
         const from = at.from;
         void sources
           .clipboardSource()
           .then((markup) => {
             if (!markup) return;
+            // The captured view now belongs to whichever document is active.
+            // Replacing text in another document is worse than leaving the
+            // plain paste, but the writer must be told the packet was not
+            // applied rather than watching it disappear silently.
+            if ((runtime.currentDoc?.id ?? null) !== pastedDoc) {
+              runtime.holdStatus(t("sourcePastedOtherDoc"), "warn");
+              return;
+            }
             // Only if the text this put in is still there. A reader who kept
             // typing while the clipboard was being read has moved on, and
             // rewriting what is under their caret now would be worse than
             // the plain paste they already have.
             const here = docTextOf(v.state.doc).slice(from, from + plain.length);
             if (here !== plain) return;
+            // The plain text is already one history step; this replacement
+            // belongs to that same paste rather than a second undo. History
+            // joins an adjacent `input.type.*` transaction to the previous
+            // event when its time falls inside the group window, so the
+            // upgrade is dated one millisecond after the plain paste however
+            // long the clipboard round-trip took.
             v.dispatch({
               changes: { from, to: from + plain.length, insert: markup },
               selection: { anchor: from + markup.length },
-              userEvent: "input.paste",
+              userEvent: "input.type.source-paste",
+              annotations: Transaction.time.of(pastedAt + 1),
             });
             setStatus(t("sourcePasted"), "ok");
             scheduleCompile();
@@ -381,8 +441,10 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
         if (e.button !== 0) return false;
         if (!isPlainClick(window.getSelection())) return false;
         const chip = (e.target as Element).closest?.(".pm-fn");
-        if (chip && followMarker(v, chip)) return false;
-        revealFromSourceClick(e);
+        // The engine answers which note the chip is (async): the reveal is the
+        // click's own work only when no note took the caret.
+        if (chip) void followMarker(v, chip).then((went) => went || revealFromSourceClick(e));
+        else revealFromSourceClick(e);
         return false;
       },
     }),

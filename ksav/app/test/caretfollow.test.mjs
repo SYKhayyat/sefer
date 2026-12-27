@@ -79,7 +79,7 @@ export async function run() {
     const pane = followedPreview(tree);
     ok("the default tree has a follow target", !!pane);
     check("…which is the preview", pane && panes.drawn(pane), "preview");
-    check("…and it is linked", pane && panes.partners(tree, pane.id).length > 0, true);
+    check("…and it is linked", pane && panes.leaderOf(tree, pane.id) !== undefined, true);
   }
 
   // ------------------------------------------------- 2. two previews
@@ -100,7 +100,7 @@ export async function run() {
     check("…and it is the linked preview, not the unlinked one", pane && panes.leaderOf(tree, pane.id) !== undefined, true);
     // The reverse: the unlinked preview is the second one in the column, and a
     // follow that ever picked it would be the same bug wearing the other hat.
-    const unlinked = panes.leaves(tree).filter((l) => panes.drawn(l) === "preview" && panes.partners(tree, l.id).length === 0);
+    const unlinked = panes.leaves(tree).filter((l) => panes.drawn(l) === "preview" && panes.leaderOf(tree, l.id) === undefined);
     check("…while the other preview stays unlinked", unlinked.length, 1);
   }
 
@@ -151,6 +151,14 @@ export async function run() {
     const four = box("col", box("row", pa, a), box("row", pb, b));
     check("two sources, two previews: the caret in the first moves its own preview", ids(panescroll.followedPreviews(four, a.id)), [pa.id]);
     check("…and in the second, the second's", ids(panescroll.followedPreviews(four, b.id)), [pb.id]);
+
+    // One preview, and two sources: the preview belongs to the source it
+    // follows, so the caret in the other source must not drag it away.
+    const [x, y] = [panes.leaf("source"), panes.leaf("source")];
+    const px = following(x);
+    const oneEach = box("row", px, box("col", x, y));
+    check("one preview follows the caret only in the source it follows", ids(panescroll.followedPreviews(oneEach, x.id)), [px.id]);
+    check("…and not in the other source", ids(panescroll.followedPreviews(oneEach, y.id)), []);
 
     // An unlinked third preview is nobody's, whoever holds the caret.
     const loose = panes.leaf("preview");
@@ -212,7 +220,7 @@ export async function run() {
       window: globalThis.window,
       document: globalThis.document,
     };
-    globalThis.window = { setTimeout: (fn, ms) => setTimeout(fn, ms) };
+    globalThis.window = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
     globalThis.document = { getElementById: (id) => hosts.find((h) => h.id === id) ?? null };
     try {
       settings.followCaret = true;

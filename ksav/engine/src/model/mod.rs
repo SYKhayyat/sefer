@@ -61,11 +61,17 @@
 pub mod capability;
 mod channels;
 pub mod context;
+pub mod docx;
+pub mod epub;
 pub mod heading;
 pub mod latex;
 mod lower;
+pub mod odt;
+pub mod package;
 mod paint;
+pub mod parallel;
 mod register;
+mod tex;
 pub mod typst;
 pub mod vocab;
 
@@ -83,14 +89,43 @@ pub struct Document {
     /// The files and fonts the document carries, by the name it uses for them.
     pub assets: Vec<AssetRef>,
     pub body: Flow,
+    /// The source the body was lowered from, so a span offset can be named as
+    /// the line the writer wrote (#271).
+    pub source: String,
+    /// The other documents on the request, by name, for a parallel document
+    /// named by `#מקביל("other.ksav", …)` (#277).
+    pub parts: std::collections::BTreeMap<String, String>,
 }
 
 impl Document {
+    /// The 1-based line of the source an offset falls on.
+    #[must_use]
+    pub fn line_of_offset(&self, offset: usize) -> usize {
+        self.source[..offset.min(self.source.len())]
+            .matches('\n')
+            .count()
+            + 1
+    }
+
     /// Model a document from the three things a compile is given.
     #[must_use]
     pub fn read(source: &str, setup: &DocConfig, assets: &Assets) -> Self {
+        Document::read_with_parts(source, setup, assets, &std::collections::HashMap::new())
+    }
+
+    /// [`Document::read`], with the other documents a request carries: a
+    /// parallel declaration names one and needs its body on the right side.
+    #[must_use]
+    pub fn read_with_parts(
+        source: &str,
+        setup: &DocConfig,
+        assets: &Assets,
+        parts: &std::collections::HashMap<String, String>,
+    ) -> Self {
         let files = assets.files.iter().map(|a| (AssetKind::File, a));
         let fonts = assets.fonts.iter().map(|a| (AssetKind::Font, a));
+        let mut body = lower(source);
+        attach_parts(&mut body, parts);
         Document {
             setup: setup.clone(),
             assets: files
@@ -100,7 +135,33 @@ impl Document {
                     kind,
                 })
                 .collect(),
-            body: lower(source),
+            body,
+            source: source.to_string(),
+            parts: parts.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        }
+    }
+}
+
+/// Put each named document on the right side of the parallel declaration that
+/// names it, if the request carried it.
+fn attach_parts(flow: &mut Flow, parts: &std::collections::HashMap<String, String>) {
+    for block in &mut flow.blocks {
+        if let BlockKind::Parallel(p) = &mut block.kind {
+            if let Some(other) = &p.other {
+                if p.right.is_none() {
+                    if let Some(text) = parts.get(other) {
+                        let mut right = lower(text);
+                        attach_parts(&mut right, parts);
+                        p.right = Some(right);
+                    }
+                }
+            }
+            if let Some(left) = &mut p.left {
+                attach_parts(left, parts);
+            }
+            if let Some(right) = &mut p.right {
+                attach_parts(right, parts);
+            }
         }
     }
 }
@@ -123,6 +184,34 @@ pub enum AssetKind {
 pub struct Span {
     pub from: usize,
     pub to: usize,
+}
+
+/// For each emitted line, the source offset it starts from (#271).
+///
+/// `marks` are `(byte in the emitted text, offset in the source)` pairs in
+/// output order; each line takes the last mark at or before its start.
+pub(crate) fn line_map(text: &str, marks: &[(usize, usize)]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut mark = 0usize;
+    let mut at = 0usize;
+    loop {
+        while mark < marks.len() && marks[mark].0 <= start {
+            at = marks[mark].1;
+            mark += 1;
+        }
+        out.push(at);
+        match text[start..].find('\n') {
+            Some(i) => {
+                start += i + 1;
+                if start >= text.len() {
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    out
 }
 
 /// A run of blocks: a document body, a note body, a list item.
@@ -168,6 +257,8 @@ pub enum BlockKind {
     /// Prose. Never starts or ends with [`Inline::Space`]; that is a [`Gap`].
     Paragraph(Vec<Inline>),
     Heading(Heading),
+    Contents(Contents),
+    Index(Index),
     List(List),
     Table(Table),
     Channel(ChannelDecl),
@@ -175,7 +266,87 @@ pub enum BlockKind {
     ShowRegion(ShowRegion),
     /// The document's own command: `#let שלי(א, ב: 1) = …`.
     Define(Define),
+    /// A named chunk boundary for a parallel text (#277).
+    Anchor(Anchor),
+    /// Two flows printed side by side (#277).
+    Parallel(Parallel),
     Raw(Raw),
+}
+
+/// The layout of a parallel pair: facing pages or facing columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ParallelLayout {
+    Pages,
+    Columns,
+}
+
+impl ParallelLayout {
+    pub const ALL: &'static [ParallelLayout] = &[ParallelLayout::Pages, ParallelLayout::Columns];
+
+    #[must_use]
+    pub fn hebrew(self) -> &'static str {
+        match self {
+            ParallelLayout::Pages => "עמודים",
+            ParallelLayout::Columns => "טורים",
+        }
+    }
+
+    #[must_use]
+    pub fn read(written: &str) -> Option<ParallelLayout> {
+        match written.trim() {
+            "עמודים" | "pages" | "page" => Some(ParallelLayout::Pages),
+            "טורים" | "columns" | "column" => Some(ParallelLayout::Columns),
+            _ => None,
+        }
+    }
+}
+
+/// How the two sides of a parallel pair are kept in step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ParallelAnchoring {
+    /// Pair by `#עוגן` names.
+    Anchors,
+    /// Pair by the order of the top-level blocks.
+    Blocks,
+}
+
+impl ParallelAnchoring {
+    pub const ALL: &'static [ParallelAnchoring] =
+        &[ParallelAnchoring::Anchors, ParallelAnchoring::Blocks];
+
+    #[must_use]
+    pub fn hebrew(self) -> &'static str {
+        match self {
+            ParallelAnchoring::Anchors => "עוגנים",
+            ParallelAnchoring::Blocks => "בלוקים",
+        }
+    }
+
+    #[must_use]
+    pub fn read(written: &str) -> Option<ParallelAnchoring> {
+        match written.trim() {
+            "עוגנים" | "anchors" | "anchor" => Some(ParallelAnchoring::Anchors),
+            "בלוקים" | "blocks" | "block" => Some(ParallelAnchoring::Blocks),
+            _ => None,
+        }
+    }
+}
+
+/// A parallel pair: two flows the writer prints side by side (#277).
+///
+/// A two-document parallel is written in the leading document as
+/// `#מקביל("other.ksav", פריסה: "עמודים", עיגון: "עוגנים")` and names its
+/// other side; a one-file parallel carries both sides as the command's two
+/// content bodies. `left` and `right` are `None` on the declaration until the
+/// other document is handed over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parallel {
+    pub other: Option<String>,
+    pub layout: ParallelLayout,
+    pub anchoring: ParallelAnchoring,
+    pub left: Option<Flow>,
+    pub right: Option<Flow>,
+    pub options: Vec<Opt>,
 }
 
 /// A command the document defines for itself, at its top level, with plain
@@ -386,6 +557,43 @@ pub struct Heading {
     pub body: Vec<Inline>,
 }
 
+/// A table of contents: `#תוכן` / `#toc`, the document's own list of its
+/// headings.
+///
+/// The block carries the call's settings so Typst writes back what the writer
+/// wrote; the other engines list every heading level without limit.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contents {
+    pub options: Vec<Opt>,
+    /// Written bare as `#תוכן`, with no parentheses.
+    pub bare: bool,
+}
+
+/// A collected list of marks: a topic index, a source index, the list of one
+/// class of marks, or the list of cited places.
+///
+/// Every one is built from marks placed in the document — the same marks the
+/// Typst prelude queries — and the block carries the call's settings so Typst
+/// writes back what the writer wrote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Index {
+    pub kind: IndexKind,
+    pub options: Vec<Opt>,
+}
+
+/// Which collected list a [`Index`] block is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IndexKind {
+    /// `#מפתח_ענינים` — the topic index, from the `#ערך` marks.
+    Topics,
+    /// `#מפתח_מקורות` — the source index, from the `#ציון_מקור` marks.
+    Sources,
+    /// `#רשימת_סימונים("class")` — every mark of one class.
+    Marks(String),
+    /// `#מראה_מקומות` — the cited places, from the `#מראה_מקום` marks.
+    Places,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ListKind {
     Bullet,
@@ -430,12 +638,34 @@ pub enum ListEntry {
 pub struct Note {
     /// The channel it is numbered in. `None` is the default channel.
     pub channel: Option<String>,
+    /// The built-in tier of a note written by a tier command (`#הערה_בדרגה(n)`):
+    /// where in the apparatus it sits, as against `channel`, which names a
+    /// stream the writer declared. A channel of the prelude's own tier names
+    /// is carried in `channel`, so only the bare tier command uses this.
+    pub tier: Option<u32>,
     /// The named region it is filed into, if the writer named one.
     pub region: Option<String>,
     /// The note's own name, which a reference to the note uses.
     pub name: Option<String>,
     pub options: Vec<Opt>,
     pub body: Flow,
+}
+
+/// The prelude's name for a tier of the built-in apparatus: tier 1 is the
+/// default channel (`None` here), tier 2 is `הערה_ב`, and so on
+/// (`_ch_tier_name` in `ksav.typ`).
+#[must_use]
+pub fn tier_channel_name(tier: u32) -> Option<String> {
+    match tier {
+        0 | 1 => None,
+        2 => Some("הערה_ב".to_string()),
+        3 => Some("הערה_ג".to_string()),
+        4 => Some("הערה_ד".to_string()),
+        5 => Some("הערה_ה".to_string()),
+        6 => Some("הערה_ו".to_string()),
+        7 => Some("הערה_ז".to_string()),
+        n => Some(format!("הערה_{n}")),
+    }
 }
 
 /// Where a channel or a region prints. The names are the prelude's
@@ -682,6 +912,14 @@ impl Census {
                     self.options(&h.options);
                     self.inlines(&h.body);
                 }
+                BlockKind::Contents(c) => {
+                    self.count("contents");
+                    self.options(&c.options);
+                }
+                BlockKind::Index(i) => {
+                    self.count("index");
+                    self.options(&i.options);
+                }
                 BlockKind::List(l) => {
                     self.count("list");
                     self.options(&l.options);
@@ -726,6 +964,17 @@ impl Census {
                         {
                             self.value(v);
                         }
+                    }
+                }
+                BlockKind::Anchor(_) => self.count("chunk anchor"),
+                BlockKind::Parallel(p) => {
+                    self.count("parallel");
+                    self.options(&p.options);
+                    if let Some(left) = &p.left {
+                        self.flow(left);
+                    }
+                    if let Some(right) = &p.right {
+                        self.flow(right);
                     }
                 }
                 BlockKind::Raw(raw) => self.raw(raw),

@@ -48,15 +48,20 @@ import {
   KSAV,
   NEED_FIELD,
   usage,
+  checkArgv,
   howToRun,
   missingNeed,
   needLabel,
   providedByBuild,
+  required,
   select,
   shardOf,
+  SHARD_ENV,
   summarise,
   verdict,
-  SHARD_ENV,
+  without,
+  withoutFlag,
+  quickPlan,
 } from "../../tools/gate.mjs";
 import { ROOT, livingPages, says } from "./docfacts.mjs";
 
@@ -116,14 +121,13 @@ function fencedLines(text) {
 /**
  * The trees the sweep reads, by extension.
  *
- * `ksav/app/tools/`, `ksav/packaging/` and `.github/scripts/` were outside the
- * fence entirely (#115). Each carries a comment marker here so a sentence
- * *about* a command is told from an *instruction* to run one — `emit-engine.mjs`
- * says "`cargo test` in CI" in prose and does not mean it.
+ * `ksav/app/tools/` and `.github/scripts/` were outside the fence entirely
+ * (#115). Each carries a comment marker here so a sentence *about* a command is
+ * told from an *instruction* to run one — `emit-engine.mjs` says "`cargo test`
+ * in CI" in prose and does not mean it.
  */
 const SWEPT_TREES = [
   { dir: "ksav/app/tools", ext: [".mjs", ".js"], comments: ["//", ";;", "*", "/*"] },
-  { dir: "ksav/packaging", ext: [".sh", ".js", ".mjs", ".Dockerfile"], comments: ["#"] },
   { dir: ".github/scripts", ext: [".mjs", ".js"], comments: ["//"] },
 ];
 
@@ -277,7 +281,7 @@ function sweptFiles() {
     if (!existsSync(root)) continue;
     for (const entry of readdirSync(root, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
-      if (!tree.ext.some((e) => entry.name.endsWith(e) || entry.name.endsWith(".Dockerfile"))) continue;
+      if (!tree.ext.some((e) => entry.name.endsWith(e))) continue;
       out.add(`${tree.dir}/${entry.name}`);
     }
   }
@@ -291,25 +295,22 @@ function commentsOf(file) {
 }
 
 /**
- * The Ksav-owned jobs of the root CI workflow.
+ * Every swept line, with the file it came from.
  *
- * The one repository runs Girsa's and sefer-crates' jobs beside Ksav's, and
- * their commands belong to their own gates (`girsa/tools/verify.mjs`, the
- * sefer-crates suite), not to `ksav/tools/gate.mjs`. The backward sweep below
- * is about Ksav's gate being the only place a Ksav check command is written
- * down, so it reads Ksav's jobs and leaves the other trees' jobs alone.
+ * Markdown contributes only its fenced blocks and YAML only its non-comment
+ * lines — the existing rules — while a code file contributes its whole text,
+ * with each line's own comment marker stripped out of the comparison later.
  */
 const KSAV_CI_JOBS = new Set([
   "app",
+  "mutants",
   "engine",
   "latex",
   "fmt",
   "macos",
   "windows",
-  "wasm-build",
-  "browser",
-  "browser-slow",
-  "nightly",
+  "wasm",
+  "wasm-nightly",
   "acceptance",
   "emacs",
   "emacs-current",
@@ -343,11 +344,13 @@ function ksavOnly(file, text) {
 }
 
 /**
- * Every swept line, with the file it came from.
+ * The Ksav-owned jobs of the root CI workflow.
  *
- * Markdown contributes only its fenced blocks and YAML only its non-comment
- * lines — the existing rules — while a code file contributes its whole text,
- * with each line's own comment marker stripped out of the comparison later.
+ * The one repository runs Girsa's and sefer-crates' jobs beside Ksav's, and
+ * their commands belong to their own gates (`girsa/tools/verify.mjs`, the
+ * sefer-crates suite), not to `ksav/tools/gate.mjs`. The backward sweep below
+ * is about Ksav's gate being the only place a Ksav check command is written
+ * down, so it reads Ksav's jobs and leaves the other trees' jobs alone.
  */
 function sweptLines() {
   const out = [];
@@ -379,7 +382,7 @@ function permitted(line) {
   if (/npm test --\s+\S/.test(line)) return true;
   // A run that **writes** rather than checks.
   //
-  // `KSAV_BLESS=1 cargo test --test facts` regenerates
+  // `KSAV_BLESS=1 cargo test --test main -- facts::` regenerates
   // `engine/facts.gen.json`; the gate's engine check runs the same test in its
   // verifying mode. So this is not a second copy of a check — it is the only
   // way to perform a different operation, and it is by construction not the
@@ -437,24 +440,8 @@ export async function run() {
   {
     const missed = [];
     for (const c of CHECKS) {
-      // A nightly check is reached by its group and never borrowed by its tree:
-      // `gate.mjs editor` is the editor job, and the nightly checks are not in it.
-      if (c.nightly) continue;
       if (!select([c.tree]).includes(c)) missed.push(`${c.id} is about ${c.tree} and \`gate.mjs ${c.tree}\` does not run it`);
     }
-    // The other direction: a check marked nightly must not be dragged back into
-    // a push job by the tree axis, which is exactly what kept the editor job at
-    // 14 minutes after `editor-mutants` had moved to the nightly group.
-    check(
-      "a nightly check is selected by its group, not by the tree it is about",
-      CHECKS.filter((c) => c.nightly && select([c.tree]).includes(c)).map((c) => c.id),
-      [],
-    );
-    check(
-      "a nightly check names its own group explicitly",
-      CHECKS.filter((c) => c.nightly && !select([c.group]).includes(c)).map((c) => c.id),
-      [],
-    );
     ok(
       "naming a tree runs every check about that tree" +
         (missed.length
@@ -500,6 +487,49 @@ export async function run() {
       }),
     );
     ok("the shard variable has a name the workflow can set", SHARD_ENV === "KSAV_GATE_SHARD", SHARD_ENV);
+
+    // ------------------------------------------- one check, by its own id
+    //
+    // CI fans the browser rules out over a matrix and each leg runs one rule.
+    // Selecting by group would run all of them on every leg — the same checks
+    // six times over, which is the cost this arrangement exists to remove.
+    // So an id is a name: it selects that check and nothing else.
+    for (const c of CHECKS) {
+      const one = select([c.id]);
+      ok(`${c.id} selects itself and nothing else`, one.length === 1 && one[0] === c, one.map((x) => x.id).join(", "));
+    }
+    // `required` follows the same names: a matrix leg that names one rule and
+    // passes `--require` is a requiring run of that rule, or a browser leg that
+    // could not open its browser would report "not measured" and exit 0.
+    const needing = CHECKS.filter((c) => c.needs);
+    ok("there are checks with a need to ask about", needing.length > 0);
+    ok(
+      "a check's own id is a name that requires it",
+      needing.every((c) => required(c, [c.id])) && needing.every((c) => !required(c, ["not-a-check"])),
+    );
+    ok("naming nothing still requires everything", CHECKS.every((c) => required(c, [])));
+
+    // ------------------------------------------- `--without=`, and its typos
+    //
+    // The editor job runs the whole editor group except the mutation run, which
+    // has a job (and a matrix) of its own. `--without=` is how it says so, and a
+    // name it does not know is an error rather than a quiet no-op: a typo that
+    // silently left the long check in would be a red about the job's own length.
+    const all = select(["editor"]);
+    const mutants = CHECKS.find((c) => c.id === "editor-mutants");
+    ok("the editor group has a mutation check to leave out", !!mutants && all.includes(mutants));
+    const cut = without(all, ["editor-mutants"]);
+    ok(
+      "--without= takes one check out of the selection",
+      cut.unknown.length === 0 && cut.outer.length === 0 && !cut.kept.includes(mutants) && cut.kept.length === all.length - 1,
+      `${cut.kept.map((c) => c.id).join(" ")}`,
+    );
+    ok("…and a name no check has is an error", without(all, ["no-such-check"]).unknown.join() === "no-such-check");
+    ok(
+      "…and so is a check the run never chose",
+      without(select(["fmt"]), ["editor-mutants"]).outer.join() === "editor-mutants",
+    );
+    ok("--without= is read off the command line", withoutFlag(["editor", "--without=a,b", "--require"]).length === 2);
   }
 
   // ------------------------------------ a partial run says what it did not run
@@ -712,6 +742,35 @@ export async function run() {
       needLabel({ pkg: "gdk-3.0", shell: "desktop" }),
     );
 
+    // A check can need a program **and** a build product. editor-wordimport
+    // does (pandoc and the release engine), and the `–` line named the engine
+    // as the thing that was not built when the absent piece was the program —
+    // the engine was there, and every other check in the group had used it.
+    // So `missingNeed` reports only the part that is actually missing.
+    const both = { id: "t", group: "t", needs: { bin: "pandoc", built: "tools/gate.mjs" } };
+    const noPandoc = missingNeed(both, () => true, "linux", () => false);
+    ok(
+      "a missing program beside a built product is reported as the program",
+      !!noPandoc && needLabel(noPandoc).includes("pandoc") && needLabel(noPandoc).includes("search path"),
+      needLabel(noPandoc),
+    );
+    const noEngine = missingNeed(
+      { ...both, needs: { bin: "pandoc", built: "engine/target/never-built-here/ksav" } },
+      () => true,
+      "linux",
+      () => true,
+    );
+    ok(
+      "…and an unbuilt product beside the program is reported as unbuilt",
+      !!noEngine && needLabel(noEngine).includes("not built here"),
+      needLabel(noEngine),
+    );
+    ok(
+      "…and a check that has both is not skipped when both are here",
+      missingNeed(both, () => true, "linux", () => true) === null,
+      String(missingNeed(both, () => true, "linux", () => true)),
+    );
+
     // A build product answers for its own name, so `built` alone is not a second
     // thing to have on the search path.
     ok(
@@ -855,6 +914,74 @@ export async function run() {
     // stops a push, and it was silently droppable.
     ok("the flags that change a verdict are declared", ["--require", "--release"].every((f) => FLAGS.includes(f)), FLAGS.join(" "));
 
+    // `--release` is a cargo flag. In a check filtered through `--`, appending
+    // it handed it to the test binary, which refused it: `error: Unrecognized
+    // option: 'release'` (run 52060238230). It belongs before the separator.
+    {
+      const filtered = CHECKS.filter((c) => c.command[0] === "cargo" && c.command.includes("--"));
+      const late = filtered.filter((c) => {
+        const argv = checkArgv(c, true);
+        const sep = argv.indexOf("--");
+        return argv.includes("--release") && argv.indexOf("--release") > sep;
+      });
+      check("no check hands --release to the test binary", late.map((c) => c.id), []);
+      const latex = CHECKS.find((c) => c.id === "engine-latex");
+      check(
+        "a filtered release check puts --release before the separator",
+        checkArgv(latex, true),
+        ["cargo", "test", "--test", "main", "--release", "--", "latex::"],
+      );
+      const unfiltered = CHECKS.find((c) => c.id === "engine-tests");
+      ok(
+        "…and an unfiltered release check still carries it",
+        checkArgv(unfiltered, true).includes("--release"),
+        checkArgv(unfiltered, true).join(" "),
+      );
+      const context = CHECKS.find((c) => c.id === "engine-context");
+      check(
+        "…and the ConTeXt check filters the main test binary",
+        checkArgv(context, true),
+        ["cargo", "test", "--test", "main", "--release", "--", "context::"],
+      );
+      ok(
+        "…and it is left alone without --release",
+        !checkArgv(latex, false).includes("--release"),
+        checkArgv(latex, false).join(" "),
+      );
+    }
+
+    // A `--test <name>` in a check command must name a real `[[test]]` target.
+    // `autotests = false` in the engine's Cargo.toml keeps the other files in
+    // `tests/` from being targets of their own, and the ConTeXt check still ran
+    // `--test context` after `context.rs` was merged into `main`: CI failed in
+    // 0.2s, before a compiler ran (run 52063274332).
+    {
+      const manifest = readFileSync(path.join(KSAV, "engine/Cargo.toml"), "utf8");
+      const targets = new Set();
+      let inTest = false;
+      for (const line of manifest.split(String.fromCharCode(10))) {
+        const t = line.trim();
+        if (t.startsWith("[")) inTest = t === "[[test]]";
+        else if (inTest) {
+          const m = /^name\s*=\s*"([^"]+)"/u.exec(t);
+          if (m) {
+            targets.add(m[1]);
+            inTest = false;
+          }
+        }
+      }
+      ok("the engine declares its integration test targets", targets.has("main"), [...targets].join(", "));
+      const wrong = [];
+      for (const c of CHECKS) {
+        c.command.forEach((arg, i) => {
+          if (arg !== "--test") return;
+          const name = c.command[i + 1];
+          if (!targets.has(name)) wrong.push(`${c.id}: --test ${name}`);
+        });
+      }
+      check("every check names a real [[test]] target", wrong, []);
+    }
+
     const bogus = spawnSync(process.execPath, [path.join(KSAV, "tools/gate.mjs"), "--requird"], {
       encoding: "utf8",
     });
@@ -862,6 +989,32 @@ export async function run() {
     ok("…and says where the flags are", (bogus.stderr ?? "").includes("--help"), (bogus.stderr ?? "").slice(0, 60));
     const helped = spawnSync(process.execPath, [path.join(KSAV, "tools/gate.mjs"), "--help"], { encoding: "utf8" });
     check("…and --help runs nothing", helped.status, 0);
+
+    // ------------------------------------------- `quick`, from the diff
+    //
+    // `gate.mjs quick` reads the files a diff touches and runs only the bodies
+    // of code that can be affected (#497). The mapping is the one thing that
+    // can be wrong quietly — a wrong map is a fast green run over the wrong
+    // files — so it is stated here per class of path.
+    check("an engine change selects the engine", quickPlan(["ksav/engine/src/lib.rs"]), {
+      names: ["engine"],
+      filters: [],
+    });
+    check("an app source change selects the editor", quickPlan(["ksav/app/src/main.ts"]), {
+      names: ["editor"],
+      filters: [],
+    });
+    check("a workflow change selects the two files that read workflows", quickPlan([".github/workflows/ci.yml"]), {
+      names: [],
+      filters: ["gate", "workflows"],
+    });
+    check(
+      "…and the gate's own test by name",
+      quickPlan(["ksav/app/test/gate.test.mjs"]),
+      { names: [], filters: ["gate"] },
+    );
+    check("a path no check is about selects nothing", quickPlan(["flake.nix"]), { names: [], filters: [] });
+    ok("`quick` is a mode and not a group name", !NAMES.includes("quick") && usage().some((l) => l.includes("gate.mjs quick")));
   }
 
   // ------------------------------------------------------- forward: CI runs them
@@ -871,15 +1024,27 @@ export async function run() {
   const workflow = readFileSync(workflowPath, "utf8");
   const wLines = codeLines(workflow);
 
+  // Every name a matrix key can take, read off the workflow's own `include:`
+  // rows: `            checks: browser-showing browser-covered`.
+  const matrixValues = (text, key) =>
+    text
+      .split(/\r?\n/)
+      .flatMap((line) => {
+        const m = new RegExp(`^ {12}${key}:\\s*(.+?)\\s*$`, "u").exec(line);
+        return m ? m[1].split(/\s+/).filter(Boolean) : [];
+      });
+
   // Every group named on a runner invocation in the workflow. An invocation
   // with no group runs everything, so it covers all of them.
   const invoked = new Set();
   let invocations = 0;
   const unrequired = [];
   const excused = [];
-  // Groups some invocation names with `--require`: `--require` holds a run only
-  // to the groups it names, so a check with a need is required somewhere only
-  // if its group is named on a requiring line.
+  // Names some invocation gives with `--require`: `--require` holds a run only
+  // to the names it was given — a group, a tree or one check's id — so a check
+  // with a need is required somewhere only if one of its names is on a
+  // requiring line. A check id counts: the browser rules are fanned out over a
+  // matrix by id, and each leg is a requiring run of that one rule.
   const requiredGroups = new Set();
   for (const [, line] of wLines) {
     if (!line.includes(RUNNER)) continue;
@@ -888,7 +1053,15 @@ export async function run() {
     // The metal, not the comment beside it: one job says *in words* which check
     // it cannot measure, and its words are not names of groups.
     const bare = after.replace(/#.*$/, "").trim();
-    const named = bare.split(/\s+/).filter((w) => w && !w.startsWith("-"));
+    // A line that names its checks from a matrix (`gate.mjs ${{ matrix.checks }}`)
+    // is asking for whatever the matrix's `checks:` rows hold. Those rows are in
+    // this same file, so the sweep reads them rather than waving the line
+    // through: every name a leg runs is still held to the runner's own list, and
+    // a needing check is still required by a leg that asks for it by id.
+    const named = bare
+      .replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/gu, (all, key) => matrixValues(workflow, key).join(" ") || all)
+      .split(/\s+/)
+      .filter((w) => w && !w.startsWith("-"));
     if (!named.length) for (const g of NAMES) invoked.add(g);
     for (const w of named) invoked.add(w);
     // A runner cannot answer "is this machine able to build the shell?" honestly
@@ -932,7 +1105,13 @@ export async function run() {
   // it, and that one now lets it go.
   check(
     "every check with a need is required by a job that names its group",
-    CHECKS.filter((c) => c.needs && !requiredGroups.has(c.group) && !excused.some(([, n]) => n.includes(c))).map((c) => c.id),
+    CHECKS.filter(
+      (c) =>
+        c.needs &&
+        !requiredGroups.has(c.group) &&
+        !requiredGroups.has(c.id) &&
+        !excused.some(([, n]) => n.includes(c)),
+    ).map((c) => c.id),
     [],
   );
 
@@ -1031,6 +1210,81 @@ export async function run() {
     );
   }
 
+  // ------------------------------------------ a job installs the programs it needs
+  //
+  // The sweep above holds a job to the rustup components and targets its checks
+  // name. A `needs.bin` is the same promise one level down: the gate says
+  // `pandoc` is not on this machine, and it is the job's step that was meant to
+  // put it there. `editor-wordimport` belongs to the `latex` group as well as
+  // `editor`, and the `latex` job had no step installing pandoc — only the
+  // `editor` job had one. The check was not measured there on every run, and
+  // `--require` turned that into a red whose `–` line named the engine binary
+  // instead of the absent program.
+  //
+  // Per job, over the checks that job selects, with the same step split the LTO
+  // sweep uses. An install step has to both do something (apt, nix, curl, …)
+  // and name the program: a comment that mentions pandoc installs nothing.
+  {
+    const PROGRAMS = [
+      ["lualatex", /\btexlive\b/i],
+      ["context", /\btexlive\b/i],
+      ["pandoc", /\bpandoc\b/i],
+      ["emacs", /\bemacs\b/i],
+    ];
+    const INSTALLS = /\b(apt-get|apt|brew|choco|winget|nix)\b|curl|install/i;
+    const missing = [];
+    let jobsSweeping = 0;
+    for (const file of workflows()) {
+      const text = readFileSync(path.join(ROOT, file), "utf8");
+      const after = text.slice(text.indexOf("\njobs:"));
+      for (const block of after.split(/^ {2}(?=[A-Za-z][\w-]*:$)/m).slice(1)) {
+        const job = block.split(":")[0];
+        // Only the checks the invocation **requires**: a check reached through
+        // its tree (engine-latex in the engine job) is allowed to go unmeasured
+        // there, and a job is not asked to install LuaLaTeX for the sake of a
+        // check its own group does not name. This is `required` in the gate.
+        const requiredNames = [];
+        let requiresAll = false;
+        for (const line of block.split(/\r?\n/)) {
+          if (!line.includes(RUNNER) || line.trim().startsWith("#")) continue;
+          const rest = line.slice(line.indexOf(RUNNER) + RUNNER.length).trim();
+          const bare = rest.replace(/#.*$/, "").trim();
+          const words = bare.split(/\s+/).filter(Boolean);
+          if (!words.includes("--require")) continue;
+          const said = words.filter((w) => w && !w.startsWith("-"));
+          if (!said.length) requiresAll = true;
+          for (const n of said) requiredNames.push(n);
+        }
+        if (!requiresAll && !requiredNames.length) continue;
+        jobsSweeping += 1;
+        const bins = new Set(
+          select(requiresAll ? [] : requiredNames)
+            .filter((c) => requiresAll || requiredNames.includes(c.group))
+            .flatMap((c) => (c.needs?.bin ? [].concat(c.needs.bin) : [])),
+        );
+        if (!bins.size) continue;
+        const steps = block
+          .split(/^ {6}- /m)
+          .slice(1)
+          .filter((s) => !s.includes(RUNNER));
+        for (const bin of bins) {
+          const pattern = PROGRAMS.find(([name]) => name === bin)?.[1] ?? new RegExp(`\\b${bin}\\b`, "i");
+          const installed = steps.some((s) => INSTALLS.test(s) && pattern.test(s));
+          if (!installed) missing.push(`${file} · ${job}: runs a check that needs ${bin}, and has no step installing it`);
+        }
+      }
+    }
+    ok(`there are gate jobs to sweep for programs (${jobsSweeping})`, jobsSweeping >= 4);
+    ok(
+      "every job installs the programs its checks need" +
+        (missing.length
+          ? `\n    ${missing.join("\n    ")}\n    A check the job cannot measure is not a verdict on the tree; on CI,` +
+            " where the invocation passes --require, it is a red about the job's install."
+          : ""),
+      missing.length === 0,
+    );
+  }
+
   // ------------------------------------ a retired runner image is a silent cancel
   //
   // GitHub retires images on a date, and the failure is not an error anyone
@@ -1089,10 +1343,11 @@ export async function run() {
   // # What the sweep looks at (#115)
   //
   // It used to look at exactly two classes — the workflows and the living pages
-  // — which left `ksav/app/tools/`, `ksav/packaging/` and `.github/scripts/`
-  // structurally exempt. `ksav/packaging/entrypoint.sh` re-spelled `npm test`,
-  // a verb the list already held, in a directory nothing opened; the container
-  // build ran a second copy of a check and no fence could notice it drift.
+  // — which left `ksav/app/tools/` and `.github/scripts/` structurally exempt.
+  // An entrypoint script in a packaging directory that has since been deleted
+  // re-spelled `npm test`, a verb the list already held, in a directory nothing
+  // opened; a second build recipe ran a second copy of a check and no fence
+  // could notice it drift.
   //
   // So the classes are named here as *populations with a comment syntax* rather
   // than as two filenames, and a directory added tomorrow is covered by adding
@@ -1136,8 +1391,8 @@ export async function run() {
 
   // ------------------------------------- the release engine check is not an hour
   //
-  // `--release` brings `lto = "thin"` with it, and `ksav/engine/tests/` is forty
-  // files, so cargo links forty binaries and each one is a whole-program
+  // `--release` brings `lto = "thin"` with it, and `ksav/engine/tests/` used to be 124
+  // files, each its own test binary and each one is a whole-program
   // optimisation pass over the whole Typst compiler. Measured on the runner:
   // seventy-five minutes, of which clippy is 31 seconds and the tests are
   // eleven. `CARGO_PROFILE_RELEASE_LTO` on the step is what takes it off.
@@ -1661,7 +1916,7 @@ jobs:
       const [file, [, line]] = entry;
       // `facts.mjs` is the one file allowed to state it: that is the definition.
       const source = file === "ksav/app/tools/facts.mjs";
-      return !source && file.startsWith("ksav/app/tools/") && /cargo test --test facts/u.test(line);
+      return !source && file.startsWith("ksav/app/tools/") && /cargo test --test main -- facts::/u.test(line);
     });
     ok(
       "the regenerate command has one spelling" +

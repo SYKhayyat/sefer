@@ -13,7 +13,7 @@
 // is a skip or a failure; this file only says which one it is.
 
 import { createServer } from "node:http";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { extname, join, dirname, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,24 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 export const APP = resolve(HERE, "..");
 export const DIST = join(APP, "dist");
 export const SRC = join(APP, "src");
+
+/**
+ * Suites whose window was not opened, with the reason, in this process (#535).
+ *
+ * `openApp` was returning `{ skip }` and each caller printed a `SKIPPED` line
+ * and passed an assertion about the wording. A suite that measured nothing was
+ * therefore a green tick beside a name, and a regression in the browser edit
+ * suite passed the local gate and was only seen in CI. The reasons are
+ * collected here now, so `test/run.mjs` can say how many suites skipped and
+ * fail on them unless the run was told they cannot run here.
+ */
+export const skips = [];
+
+/** A `{ skip }` answer, recorded so the runner can count it. */
+function skipped(reason) {
+  skips.push(reason);
+  return { skip: reason };
+}
 
 /**
  * Does the bundle in `dist/` carry the engine, or does it expect a server?
@@ -153,6 +171,9 @@ export function baseOf(html) {
  * "the page asked for an asset", and only the first wants the app.
  */
 export async function serve(base = "/") {
+  // `KSAV_ENGINE_URL` names a running `ksav serve`: what `dist/` does not hold
+  // is asked of it, so the files that need an engine can run here too.
+  const engine = process.env.KSAV_ENGINE_URL;
   const TYPES = {
     ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
     ".json": "application/json", ".wasm": "application/wasm",
@@ -170,6 +191,22 @@ export async function serve(base = "/") {
         return res.end(body);
       } catch {
         /* try the next candidate */
+      }
+    }
+    if (engine) {
+      try {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const answer = await fetch(new URL(rel + new URL(req.url, "http://x").search, engine), {
+          method: req.method,
+          headers: { "content-type": req.headers["content-type"] ?? "application/json" },
+          body: chunks.length ? Buffer.concat(chunks) : undefined,
+        });
+        res.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/octet-stream" });
+        return res.end(Buffer.from(await answer.arrayBuffer()));
+      } catch (e) {
+        res.writeHead(502);
+        return res.end(String(e));
       }
     }
     res.writeHead(404);
@@ -271,8 +308,8 @@ export async function settingsBootFixture() {
   return JSON.parse(await readFile(join(HERE, "settings-boot.json"), "utf8"));
 }
 
-export async function openApp({ wait = 2500, ribbon = false, panes = null, settings = null } = {}) {
-  if (!existsSync(join(DIST, "index.html"))) return { skip: "no dist/ — run `npm run build` first" };
+export async function openApp({ wait = 2500, ribbon = false, engine = false, panes = null, settings = null, init = [] } = {}) {
+  if (!existsSync(join(DIST, "index.html"))) return skipped("no dist/ — run `npm run build` first");
   // One browser run at a time on this machine (`rules/budget.mjs`, the heavy
   // lock): five corpus documents went red inside a run that overlapped an engine
   // rebuild on 2026-12-15, every one of them green alone. Held until `close()`.
@@ -288,20 +325,19 @@ export async function openApp({ wait = 2500, ribbon = false, panes = null, setti
   // timeouts in CI's `editor` job (*ci.yml* had already written down that these
   // files "say so out loud instead of passing over nothing"; this is that
   // sentence, said by the thing that knows).
-  if (ribbon && !engineInBundle()) {
-    return {
-      skip:
-        "this bundle keeps the engine at the other end of a wire and nothing is serving it here, " +
-        "so there are no commands and therefore no ribbon — needs `npm run build:wasm` " +
+  if ((ribbon || engine) && !engineInBundle() && !process.env.KSAV_ENGINE_URL) {
+    return skipped(
+      "this bundle keeps the engine at the other end of a wire and nothing is serving it here, " +
+        "so there are no commands, no ribbon and no notes box — needs `npm run build:wasm` " +
         "(CI runs this file in the `browser engine` job, where one exists)",
-    };
+    );
   }
   // Before the browser and before anything is measured, spelled the way the
   // fence in `visibility.test.mjs` reads it: a guard that runs after the window
   // has been read has already let the measurement happen.
-  if (!assertFreshBuild()) return { skip: "the build is stale" };
+  if (!assertFreshBuild()) return skipped("the build is stale");
   const { b, why } = await browser();
-  if (!b) return { skip: why };
+  if (!b) return skipped(why);
   const { base, offenders } = baseOf(await readFile(join(DIST, "index.html"), "utf8"));
   const { server, origin } = await serve(base);
   const page = await b.newPage();
@@ -312,6 +348,11 @@ export async function openApp({ wait = 2500, ribbon = false, panes = null, setti
   await page.addInitScript((snapshot) => {
     if (!window.__ksavSettings) window.__ksavSettings = snapshot;
   }, boot);
+  // Scripts a check needs in the page before the app's own run — the same
+  // option a rules check gets from `openWindow`. `editgate` uses it to make the
+  // offline bundle's worker fail or stall an editing call, which a network
+  // route cannot do when the engine travels by `postMessage`.
+  for (const script of init) await page.addInitScript(script);
   // **`panes`, for the files whose subject is a box and not the window.** The
   // window a document opens in is derived from it (`layouts.ts`); a file about
   // opening one box beside another starts from a window it names instead, so

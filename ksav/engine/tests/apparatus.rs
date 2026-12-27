@@ -363,6 +363,21 @@ fn two_sided_notes_go_to_opposite_gutters() {
 }
 
 #[test]
+fn an_orphan_sidenote_prints_one_marker() {
+    // An orphan sidenote falls back to a real footnote, whose own series prints
+    // its own marker. Printing the sidenote's marker beside it gave the reader
+    // two numbers for one note — א and 1 — on the line the note annotates.
+    let runs = render("טקסט#הערת_גיליון[הערת גיליון] ועוד.");
+    let lines = visual_lines(&runs);
+    let line = line_with(&lines, "ועוד");
+    let text = line.text();
+    assert!(
+        !(text.contains('א') && text.contains('1')),
+        "the orphan sidenote printed two markers on one line: {text:?}"
+    );
+}
+
+#[test]
 fn a_sidenote_outside_a_side_column_falls_back_to_a_footnote() {
     // With no column open there is nowhere to place the note; it must become a
     // real footnote rather than being laid out past the edge of the paper.
@@ -730,5 +745,91 @@ fn streams_collected_to_the_back_print_side_by_side() {
         "the streams share a column ({} vs {})",
         content.x,
         source.x
+    );
+}
+
+// ── Tiers past the named family (#484) ───────────────────────────────────────
+
+#[test]
+fn notes_nest_past_the_seven_named_tiers() {
+    // There is no tier ceiling: a note inside seven notes is tier 8 and prints.
+    // The old cap clamped the writer at tier 7, so the next note became a
+    // sibling of its parent instead of a note on it.
+    let mut body = "בעומק".to_string();
+    for n in (1..=8).rev() {
+        body = format!("#הערה_בדרגה({n})[{body}]");
+    }
+    let runs = render(&format!("טקסט{body} סוף."));
+    let printed: Vec<&str> = runs.iter().map(|r| r.text.as_str()).collect();
+    assert!(
+        printed.iter().any(|t| t.contains("בעומק")),
+        "the tier-8 note never printed: {printed:?}"
+    );
+}
+
+/// A note nested inside an endnote of the same stream is printed as an entry.
+///
+/// An endnote body is stored in metadata and laid out only when its stream is
+/// dumped, so a nested `#הערתסיום` inside one never registered in the document:
+/// the section query did not see it, and its prose appeared on no page at all.
+#[test]
+fn a_nested_endnote_is_printed_as_its_own_entry() {
+    let runs = render("#הערתסיום[OUTER#הערתסיום[INNER]]\n#הערתסיום[SECOND]\n\n#הערות_בסוף()\n");
+    let all: String = runs.iter().map(|r| r.text.as_str()).collect();
+    assert!(
+        all.contains("INNER"),
+        "the nested endnote's prose was never printed. What printed: {all:?}"
+    );
+    let lines = visual_lines(&runs);
+    let inner = line_with(&lines, "INNER");
+    assert!(
+        inner.text().starts_with("2.INNER") || inner.text().contains("2."),
+        "the nested endnote is not numbered as the second entry: {:?}",
+        inner.text()
+    );
+    let second = line_with(&lines, "SECOND");
+    assert!(
+        second.text().contains("3."),
+        "the following endnote is not numbered third: {:?}",
+        second.text()
+    );
+}
+
+/// An endnote holding a page-foot note still prints that footnote once.
+#[test]
+fn a_footnote_inside_an_endnote_prints_once() {
+    let runs = render("#הערתסיום[OUTER#הערה[INNER]]\n\n#הערות_בסוף()\n");
+    let inners = runs.iter().filter(|r| r.text.contains("INNER")).count();
+    assert_eq!(
+        inners, 1,
+        "the footnote inside the endnote printed {inners} times"
+    );
+}
+
+/// A nested endnote's in-body marker is numbered from the entry it is inside.
+///
+/// The printer re-displays the outer body, and a re-display runs the nested
+/// `#הערתסיום` again; ranking its marker against the whole section counted the
+/// entries after the outer one too, so the nested markers printed the last
+/// number in the section rather than their own.
+#[test]
+fn a_nested_endnote_marker_is_numbered_from_its_own_entry() {
+    let runs = render("#הערתסיום[A#הערתסיום[B#הערתסיום[C]]] #הערתסיום[D]\n\n#הערות_בסוף()\n");
+    let lines = visual_lines(&runs);
+    let a = line_with(&lines, "A").text();
+    let b = line_with(&lines, "B").text();
+    let d = line_with(&lines, "D").text();
+    assert!(
+        a.contains('1') && a.contains('2'),
+        "the first entry or its nested marker is misnumbered: {a:?}"
+    );
+    assert!(
+        b.contains('2') && b.contains('3'),
+        "the second entry or its nested marker is misnumbered: {b:?}"
+    );
+    assert!(d.contains('4'), "the last entry is misnumbered: {d:?}");
+    assert!(
+        !a.contains('4') && !b.contains('4'),
+        "a nested marker took the last entry's number: A={a:?} B={b:?}"
     );
 }

@@ -7,6 +7,8 @@
 // exists, so adding a test is adding a file.
 
 import { build } from "esbuild";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { readdir, rm, readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
@@ -14,7 +16,8 @@ import { buildableModules } from "./modules.mjs";
 import { APP, TEST as HERE, SRC, TMP_TEST as OUT } from "../tools/paths.mjs";
 import { staleOutputs } from "../tools/generated.mjs";
 import { publicRoot } from "../tools/publicroot.mjs";
-import { engineInBundle } from "./pageserve.mjs";
+import { engineInBundle, skips } from "./pageserve.mjs";
+import { engineBinary } from "./rules/engine.mjs";
 
 // The stylesheets reference fonts and icons root-absolute (`/fonts/…`), which
 // Vite resolves against `public/`. esbuild resolves it against the filesystem
@@ -53,12 +56,15 @@ const GENERATORS = [
   ["services", "emit-services.mjs"],
   ["engine facts", "emit-engine.mjs"],
   ["note fixtures", "emit-note-fixtures.mjs"],
-  ["structure fixtures", "emit-structure-fixtures.mjs"],
-  ["insertion fixtures", "emit-insertion-fixtures.mjs"],
-  ["note insertion fixtures", "emit-note-insertion-fixtures.mjs"],
+  // The structure, insertion and note-insertion fixtures were emitted from the
+  // TypeScript editing rules until #444. Those rules are the engine's now and
+  // the modules are deleted, so nothing in the view can regenerate them: the
+  // checked-in JSON under engine/tests/fixtures is a fixed corpus the engine's
+  // own tests compile.
   ["scan oracle", "emit-scan-oracle.mjs"],
-  // What `notes.ts` believes, for the engine's note index to match (#238).
-  // After the scan oracle, whose documents it reads.
+  // The frozen answers the retired TypeScript note walk was recorded giving,
+  // and the app's note rules the engine reads by (#238, #443). After the scan
+  // oracle, whose documents they are.
   ["note oracle", "emit-note-oracle.mjs"],
   // What a `.ksav` file *is*, for the engine's second reader of it to be held
   // to. Both sides of that format now have an implementation, and the CLI
@@ -95,6 +101,30 @@ const GENERATORS = [
  * of them against reality.
  */
 const MODULES = buildableModules(SRC);
+
+// The in-editor lexer's bytes are build output (`ksav/tools/lexwasmbuild.mjs`),
+// git-ignored, so a clean checkout does not have them. esbuild then died on
+// `src/lexwasm.ts`'s import of `./lexpkg/ksav_lex_wasm_bytes` with a resolver
+// error before a single test ran — and in a sibling worktree that reads as
+// "the gate cannot start". Build them here when they are missing; if the build
+// cannot run, say which command to run instead of an esbuild stack trace.
+{
+  const bytes = path.join(APP, "src", "lexpkg", "ksav_lex_wasm_bytes.ts");
+  if (!existsSync(bytes)) {
+    const script = path.join(APP, "..", "tools", "lexwasmbuild.mjs");
+    console.log("→ the in-editor lexer bytes are missing; building them (node ../tools/lexwasmbuild.mjs)");
+    const r = spawnSync(process.execPath, [script], { cwd: APP, stdio: "inherit" });
+    if (r.status !== 0 || !existsSync(bytes)) {
+      console.error(
+        "✗ the in-editor lexer bytes could not be built.\n" +
+          "  Run `npm run build:lex` in ksav/app (needs Rust with the wasm32-unknown-unknown target), then rerun this command.",
+      );
+      process.exit(1);
+    }
+  }
+}
+
+// (Above the generator imports: they load app modules, which import lexwasm.)
 
 // Before anything else, because a stale generated file makes every downstream
 // failure a mystery: the suite is testing a copy of the engine's facts that the
@@ -137,7 +167,18 @@ await build({
   // test of a data module depend on the whole editor.
   external: ["@codemirror/*", "@lezer/*", "@tauri-apps/*"],
   logLevel: "warning",
+}).catch((err) => {
+  console.error(
+    "✗ the test build failed. If a generated module is missing, run `npm run build:lex` in ksav/app for the lexer bytes.\n" +
+      (err?.message ?? String(err)),
+  );
+  process.exit(1);
 });
+
+// Imported after the build: `fakeedits.mjs` imports `.tmp-test/runtime.mjs`,
+// which this build writes. A static import here ran before the build and
+// crashed the whole suite with ERR_MODULE_NOT_FOUND on a clean tree.
+const { restoreStubs } = await import("./fakeedits.mjs");
 
 const all = (await readdir(HERE)).filter((f) => f.endsWith(".test.mjs")).sort();
 const files = FILTER.length ? all.filter((f) => FILTER.some((q) => f.includes(q))) : all;
@@ -176,13 +217,81 @@ process.env.KSAV_HEAVY_WAIT_MS ??= String(25 * 60_000);
 
 const silent = [];
 
+// The engine, when one is built and none was named (#535).
+//
+// `node test/run.mjs` without `KSAV_ENGINE_URL` reported success while the
+// engine-backed files skipped: a regression that failed eight of the edit
+// suite's checks passed the local gate and was only seen in CI. A built release
+// binary is enough to start one, so the run starts it here and points the
+// suites at it. No binary is not a reason to pass quietly — the skip count is
+// reported below and fails the run unless `KSAV_ALLOW_SKIPS=1` says this run
+// legitimately cannot open those windows (the wire-bundle CI job does).
+let engine = null;
+// The wasm bundle carries its own engine, so nothing has to be started for it.
+if (!process.env.KSAV_ENGINE_URL && !engineInBundle()) {
+  const bin = engineBinary();
+  if (bin) {
+    const port = 8000 + (process.pid % 900);
+    const url = `http://127.0.0.1:${port}`;
+    const child = spawn(bin, ["serve", `127.0.0.1:${port}`], { stdio: "ignore" });
+    for (let i = 0; i < 240; i += 1) {
+      try {
+        const r = await fetch(`${url}/commands`, { signal: AbortSignal.timeout(1000) });
+        if (r.ok) {
+          engine = { child, url };
+          break;
+        }
+      } catch {
+        /* the server has not bound its port yet */
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (engine) {
+      process.env.KSAV_ENGINE_URL = url;
+      process.env.KSAV_SCAN_URL ??= url;
+      console.log(`engine: started ${bin} at ${url}`);
+    } else {
+      child.kill();
+      console.log(`engine: ${bin} did not answer on ${url} — engine-backed suites will be reported as skipped`);
+    }
+  } else {
+    console.log("engine: no release binary built (engine/target/release/ksav) — engine-backed suites will be reported as skipped");
+  }
+}
+
+/** Suites that returned without opening their window: file -> reason. */
+const skipped = new Map();
+
+// #495: a runner that dies must say which file it was in. On Windows the
+// process occasionally vanished with exit 127 and no summary, leaving the last
+// printed result as the only clue — which named the *previous* file. Each file
+// is announced before it starts and a non-zero exit while one is running is
+// reported with its name, so a silent death still names the file that was
+// under test.
+let running = null;
+let finished = false;
+process.on("exit", (code) => {
+  if (!finished && running) {
+    console.log(`\n✗ the test runner stopped while in ${running} (exit ${code})`);
+  }
+});
+for (const sig of ["SIGINT", "SIGTERM"]) {
+  process.on(sig, () => {
+    if (running) console.log(`\n✗ the test runner was interrupted while in ${running} (${sig})`);
+    process.exit(1);
+  });
+}
+
 for (const f of files) {
+  running = f;
+  console.log(`▶ ${f}`);
   const mod = await import(pathToFileURL(path.join(HERE, f)).href);
   if (typeof mod.run !== "function") {
     console.log(`FAIL ${f} exports no run()`);
     process.exit(1);
   }
   const before = counts();
+  const skippedBefore = skips.length;
   await resetStorage();
   // Contained.
   //
@@ -203,11 +312,16 @@ for (const f of files) {
   } catch (e) {
     threw = e;
     thrown.push(f);
+  } finally {
+    // A file that threw while a stub was installed must not hand its stand-in
+    // to the next file (#547).
+    restoreStubs();
   }
   const after = counts();
   const failed = after.fail - before.fail + (threw ? 1 : 0);
   const said = after.pass - before.pass + (after.fail - before.fail);
   if (!threw && said === 0) silent.push(f);
+  if (skips.length > skippedBefore) skipped.set(f, skips[skips.length - 1]);
   console.log(
     `${failed || (!threw && said === 0) ? "✗" : "✓"} ${f.padEnd(24)} ${after.pass - before.pass} passed` +
       (failed ? `, ${failed} FAILED` : "") +
@@ -215,6 +329,8 @@ for (const f of files) {
   );
   if (threw) console.log(`  threw: ${threw?.stack ?? threw}`);
 }
+running = null;
+finished = true;
 
 const { pass, fail } = counts();
 const broke = thrown.length;
@@ -236,82 +352,33 @@ if (silent.length) {
   console.log("  is false on this machine. Say what was absent, and fail on it.");
 }
 
-// ------------------------------------------- the two numbers only this knows
-//
-// `ksav/README.md` tells a developer what to expect from `npm test`, and told
-// them "389 assertions across 9 files" for as long as there were 2,723 across
-// 44. Every other counted claim is fenced by `documentation.test.mjs`, which
-// cannot fence these two: how many assertions the suite runs is knowable only
-// once it has run, and that file runs *inside* it. So the check lives where the
-// answer is, after the tally — and deliberately outside it, because an assertion
-// that counts itself is a number that can never settle.
-//
-// Skipped when something already failed: a red suite has a better thing to say.
-// Skipped on a filtered run too, and this is not a convenience — the numbers
-// describe *the whole suite*, and checking a partial tally against the
-// documentation would fail every single-file run and teach everybody to ignore
-// the one fence that catches a stale count.
-// **And not on a build with no engine in it.** Those five browser halves skip out
-// loud there — the ribbon is the registry's, and a wire bundle has no registry —
-// so the tally is short by exactly those assertions and *this* run cannot say what
-// the suite's size is. The same reason the filtered run one paragraph up is
-// exempt, one level down: the numbers describe the whole suite, and a partial
-// tally checked against the documentation fails on every build that is honestly
-// partial. `ci.yml`'s `editor` job builds `npx vite build` — the engine at the
-// other end of a wire, and no Rust toolchain in the job to put it inside the
-// bundle — so this is the ordinary case in CI, not an edge. The check happens in
-// `browser engine`, the one job whose `dist/` has an engine in it (#248).
-if (!fail && !broke && !silent.length && !FILTER.length && !engineInBundle()) {
-  const { group } = await import(pathToFileURL(path.join(HERE, "docfacts.mjs")).href);
-  console.log(
-    `\n(no engine in app/dist, so the browser halves skipped: ${group(pass + fail)} assertions ` +
-      `across ${files.length} files ran. The README's test counts are floors (#427); the browser ` +
-      "engine job checks them against the whole suite.)",
-  );
-} else if (!fail && !broke && !silent.length && !FILTER.length) {
-  const { CLAIMS, RUNTIME, claimNumber, claimHolds, group, livingPages, numericClaimsIn, says, ROOT } = await import(
-    pathToFileURL(path.join(HERE, "docfacts.mjs")).href
-  );
-  const measured = { appAssertions: pass + fail, appTestFiles: files.length };
-  const wrong = [];
-  // Forward: each declared claim must be spelled with the number (or floor)
-  // this run measures.
-  for (const [file, factName, text] of CLAIMS) {
-    if (!RUNTIME.includes(factName)) continue;
-    const n = measured[factName];
-    const at = claimNumber(factName, n);
-    if (!claimHolds(factName, at, n)) wrong.push(`${factName} is ${group(n)}, below ${group(at)}`);
-    const want = text(at);
-    const body = await readFile(path.join(ROOT, file), "utf8");
-    if (!says(body, want)) wrong.push(`${file} does not say "${want}"`);
-  }
-  // Backward: and no living page may state a *different* one somewhere else.
-  // `documentation.test.mjs`'s sweep has to wave these two through — it cannot
-  // know what the right answer is — so the second sentence in `ksav/README.md`
-  // that quotes an assertion count is checked here or nowhere.
-  for (const file of livingPages()) {
-    const body = await readFile(path.join(ROOT, file), "utf8");
-    for (const c of numericClaimsIn(body)) {
-      // A noun can name more than one fact; only the runtime ones are this
-      // run's business, and a claim about any of them has to hold.
-      for (const f of c.facts) {
-        if (!RUNTIME.includes(f)) continue;
-        if (!claimHolds(f, c.number, measured[f])) {
-          wrong.push(`${file}: "${c.said}" — it was ${group(measured[f])}`);
-        }
-      }
-    }
-  }
-  if (wrong.length) {
-    console.log(`\n✗ the documentation disagrees with this run:`);
-    for (const w of wrong) console.log(`  ${w}`);
-    console.log(`  (${group(measured.appAssertions)} assertions across ${measured.appTestFiles} files)`);
-    process.exit(1);
-  }
-}
+// The tally is printed above by the runner itself; the documentation no longer
+// quotes a test count (#315), so there is no longer a number here to check
+// against prose.
 
 if (FILTER.length) {
   console.log(`(filtered to ${FILTER.join(" ")} — the documentation fence needs a full run)`);
 }
 
-process.exit(fail || broke || silent.length ? 1 : 0);
+// Skips are counted and named, never a silent green (#535). A run that opened
+// no window for three suites has not measured them, and saying so is the
+// difference between a local pass and a local pass that means something.
+const allowSkips = process.env.KSAV_ALLOW_SKIPS === "1";
+// The suite that skipped because its engine was not there is the one #535 is
+// about: a wire bundle with nothing serving it. A missing dist/ or a missing
+// browser is a machine fact and stays loud without turning a filtered run red.
+const engineSkips = [...skipped].filter(([, why]) => /engine|wire|serving/iu.test(why));
+if (skipped.size) {
+  console.log(`\n${engineSkips.length && !allowSkips ? "✗" : "–"} ${skipped.size} suite(s) skipped and measured nothing:`);
+  for (const [file, why] of skipped) console.log(`  ${file}: ${why}`);
+  if (engineSkips.length && !allowSkips) {
+    console.log(
+      "  A skip is not a pass. Build the engine (engine/target/release/ksav) or point\n" +
+        "  KSAV_ENGINE_URL at a running `ksav serve`; a job that legitimately cannot open\n" +
+        "  these windows sets KSAV_ALLOW_SKIPS=1.",
+    );
+  }
+}
+
+engine?.child.kill();
+process.exit(fail || broke || silent.length || (engineSkips.length && !allowSkips) ? 1 : 0);

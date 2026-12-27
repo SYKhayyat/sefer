@@ -37,9 +37,10 @@
 
 import { channelNotesIn, channelsIn, regionsShownIn, showRegionLine } from "./channels";
 import { scan as scanDeferred } from "./deferred";
-import { docLang, nameIn, paramIn } from "./mode";
+import { nameIn, paramIn } from "./mode";
+import { docLangAt } from "./insertion";
 import { BAND_FAMILY } from "./note-commands";
-import { langOf, nodesNamed, scan as scanSpans, type Node } from "./spans";
+import { commandAt, langOf, nodesNamed, scan as scanSpans, type Node } from "./spans";
 
 /** A collecting command, and the call that renders what it collected. */
 interface Rule {
@@ -182,7 +183,7 @@ const DEFAULT_STREAM = "הערות";
  * by any matching dump that comes after it — which is also what makes the
  * per-section arrangement work.
  */
-export function unrendered(doc: string, whenSilent: "he" | "en" = "he"): Unrendered[] {
+export function unrendered(doc: string, _whenSilent: "he" | "en" = "he"): Unrendered[] {
   const out: Unrendered[] = [];
   // Once, at the top, and carried on every problem. Detection here reads both
   // languages and always has; the repair read one, so an English document was
@@ -194,7 +195,7 @@ export function unrendered(doc: string, whenSilent: "he" | "en" = "he"): Unrende
   // document is written in is a count over every call in it, and a document
   // with nothing wrong was paying for it on every pause to say so.
   let spelt: "he" | "en" | null = null;
-  const lang = () => (spelt ??= docLang(doc, doc.length, whenSilent));
+  const lang = () => (spelt ??= docLangAt(doc, doc.length));
   // Channels first, because they are the same failure under the new spelling
   // and the sweep is the point: a channel placed at the end of a section or of
   // the document collects its notes and prints nothing until `#הצג_אזור` is
@@ -259,7 +260,7 @@ export function addDump(doc: string, p: Unrendered): { text: string; caret: numb
   // called "מקורות" into "Sources" and pointed the dump at a stream nobody
   // collects into, which is the same silent-empty-block failure this module
   // exists to end, arriving through the fix for it.
-  const named = /^#([A-Za-z0-9֐-׿_]+)/u.exec(p.fix)?.[1] ?? "";
+  const named = commandAt(p.fix)?.name ?? "";
   const stream = paramIn(named, "זרם", langOf(named));
   const call =
     // A channel's fix already names its region — `#הצג_אזור("ביאור")` — so there

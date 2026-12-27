@@ -181,7 +181,28 @@ impl DocFile {
 /// which is the app's own reason and it is as good a one.
 fn defined_let_names(preamble: &str) -> Vec<String> {
     let chars: Vec<char> = preamble.chars().collect();
-    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let offsets: Vec<usize> = preamble.char_indices().map(|(at, _)| at).collect();
+    let byte_of = |i: usize| offsets.get(i).copied().unwrap_or(preamble.len());
+    // The same lexical facts the editor's `definedIn` reads: a definition in a
+    // comment, a string or a raw block is not one, and a `let` inside another
+    // definition's brackets is local to that definition.
+    let facts = ksav_lex::scan_bytes(preamble, false);
+    let ignored: Vec<(usize, usize)> = facts
+        .comments
+        .iter()
+        .chain(facts.raws.iter())
+        .chain(facts.strings.iter())
+        .map(|r| (r.from, r.to))
+        .collect();
+    let in_quiet = |from: usize, to: usize| ignored.iter().any(|&(a, b)| from < b && to > a);
+    let nested = |from: usize, to: usize| {
+        facts.frames.iter().any(|f| {
+            matches!(preamble.as_bytes().get(f.open), Some(b'[' | b'(' | b'{'))
+                && f.open < from
+                && to <= f.close
+        })
+    };
+    let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -200,7 +221,7 @@ fn defined_let_names(preamble: &str) -> Vec<String> {
             continue;
         }
         let word: String = chars[start.min(chars.len())..].iter().take(3).collect();
-        if !word.eq_ignore_ascii_case("let") {
+        if word != "let" {
             i += 1;
             continue;
         }
@@ -219,7 +240,16 @@ fn defined_let_names(preamble: &str) -> Vec<String> {
         }
         let name: String = chars[j..].iter().take_while(|c| ident(**c)).collect();
         if !name.is_empty() {
-            out.push(name);
+            let name_end = j + name.chars().count();
+            let from = byte_of(i);
+            let to = byte_of(name_end);
+            if !in_quiet(from, to) && !nested(from, to) {
+                // A later definition of the same name is the one left bound.
+                if let Some(prior) = out.iter().position(|n| n == &name) {
+                    out.remove(prior);
+                }
+                out.push(name);
+            }
         }
         i = j.max(i + 1);
     }
@@ -294,6 +324,206 @@ pub fn read(text: &str) -> DocFile {
         custom,
         refused_assets: refused.names,
     }
+}
+
+/// The `docfile` service: reading a container for an editor, and putting an
+/// edited body back into the container it came from.
+///
+/// The elisp package used to carry its own `json-parse-string` copy of this
+/// format, including the false-versus-null distinction that had already cost a
+/// round trip once. One reader in the engine serves every client.
+pub fn request(input_json: &str) -> crate::services::Reply {
+    use crate::services::Reply;
+    use serde_json::{json, Value};
+
+    let Ok(v) = serde_json::from_str::<Value>(input_json) else {
+        return Reply::fail("the docfile request could not be read");
+    };
+    let text_field = |name: &str| v.get(name).and_then(Value::as_str).unwrap_or_default();
+    match v.get("op").and_then(Value::as_str) {
+        Some("read") => {
+            let text = text_field("text");
+            Reply::ok(view(text))
+        }
+        Some("write") => {
+            let original = text_field("original");
+            let body = text_field("body");
+            match write_back(original, body) {
+                Ok(text) => Reply::ok(json!({ "text": text })),
+                Err(why) => Reply::fail(why),
+            }
+        }
+        _ => Reply::fail("the docfile request names no operation (read or write)"),
+    }
+}
+
+/// What an editor needs from a `.ksav`: the body, whether there was a wrapper,
+/// and the wrapper fields it builds compile requests with.
+fn view(text: &str) -> serde_json::Value {
+    use serde_json::{json, Map, Value};
+
+    let clean = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let wrapped = clean
+        .trim_start()
+        .starts_with('{')
+        .then(|| serde_json::from_str::<Value>(clean).ok())
+        .flatten()
+        .filter(|v| v.get("format").and_then(Value::as_str) == Some(FILE_MAGIC));
+    let Some(v) = wrapped else {
+        return json!({ "wrapped": false, "body": text });
+    };
+    let body = v
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let custom = v
+        .get("customCommands")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let trimmed = custom.trim();
+    let lines = if trimmed.is_empty() {
+        0
+    } else {
+        trimmed.lines().count()
+    };
+    let mut out = Map::new();
+    out.insert("wrapped".into(), Value::Bool(true));
+    out.insert("body".into(), Value::String(body));
+    out.insert("raw".into(), Value::String(text.to_string()));
+    for key in ["title", "customCommands", "config", "assets"] {
+        if let Some(value) = v.get(key) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    out.insert("preambleNames".into(), json!(defined_let_names(trimmed)));
+    out.insert("preambleLines".into(), json!(lines));
+    Value::Object(out)
+}
+
+/// A JSON value that remembers the order of an object's keys.
+///
+/// `serde_json::Value`'s object is a `BTreeMap` unless the crate is built with
+/// `preserve_order`, and that feature is workspace-wide: turning it on swaps
+/// the map under every `json!` reply this engine sends and every generated
+/// file, when the only thing that has to keep its order is the `.ksav` a writer
+/// is saving. So the order is carried here instead — read by the same
+/// `serde_json` parser, written out in the order it was read, at every depth,
+/// because `config` and each `assets` entry are objects too.
+#[derive(Clone)]
+enum OrderedValue {
+    Object(Vec<(String, OrderedValue)>),
+    Array(Vec<OrderedValue>),
+    Scalar(serde_json::Value),
+}
+
+impl<'de> serde::Deserialize<'de> for OrderedValue {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::{MapAccess, SeqAccess, Visitor};
+
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = OrderedValue;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("any JSON value")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<OrderedValue, A::Error> {
+                let mut entries = Vec::new();
+                while let Some((key, value)) = map.next_entry::<String, OrderedValue>()? {
+                    entries.push((key, value));
+                }
+                Ok(OrderedValue::Object(entries))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<OrderedValue, A::Error> {
+                let mut items = Vec::new();
+                while let Some(value) = seq.next_element::<OrderedValue>()? {
+                    items.push(value);
+                }
+                Ok(OrderedValue::Array(items))
+            }
+            fn visit_bool<E>(self, v: bool) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(v.into()))
+            }
+            fn visit_i64<E>(self, v: i64) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(v.into()))
+            }
+            fn visit_u64<E>(self, v: u64) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(v.into()))
+            }
+            fn visit_f64<E>(self, v: f64) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(v.into()))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(v.into()))
+            }
+            fn visit_string<E>(self, v: String) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(v.into()))
+            }
+            fn visit_unit<E>(self) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(serde_json::Value::Null))
+            }
+            fn visit_none<E>(self) -> Result<OrderedValue, E> {
+                Ok(OrderedValue::Scalar(serde_json::Value::Null))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl serde::Serialize for OrderedValue {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        match self {
+            OrderedValue::Object(entries) => {
+                let mut map = s.serialize_map(Some(entries.len()))?;
+                for (key, value) in entries {
+                    map.serialize_entry(key, value)?;
+                }
+                map.end()
+            }
+            OrderedValue::Array(items) => {
+                let mut seq = s.serialize_seq(Some(items.len()))?;
+                for value in items {
+                    seq.serialize_element(value)?;
+                }
+                seq.end()
+            }
+            OrderedValue::Scalar(value) => value.serialize(s),
+        }
+    }
+}
+
+/// Put `body` back inside the wrapper `original` was, keeping every field this
+/// build does not know about and the order the file had them in.
+///
+/// The order is not decoration: `serializeDoc` writes the keys in one fixed
+/// order, the file is meant to stay diffable, and re-serialising through a
+/// sorted map made a one-line edit in the editor look like a rewrite of every
+/// key in the file.
+fn write_back(original: &str, body: &str) -> Result<String, String> {
+    let clean = original.strip_prefix('\u{feff}').unwrap_or(original);
+    let mut v: OrderedValue =
+        serde_json::from_str(clean).map_err(|e| format!("the wrapper is not JSON: {e}"))?;
+    let OrderedValue::Object(entries) = &mut v else {
+        return Err("the wrapper is not a JSON object".into());
+    };
+    let format_field = entries.iter().rev().find(|(key, _)| key == "format");
+    if !matches!(format_field, Some((_, OrderedValue::Scalar(serde_json::Value::String(s)))) if s == FILE_MAGIC)
+    {
+        return Err("the wrapper does not carry the ksav-document format".into());
+    }
+    let new_body = OrderedValue::Scalar(serde_json::Value::String(body.to_string()));
+    let mut replaced = false;
+    for (key, slot) in entries.iter_mut() {
+        if key == "body" {
+            *slot = new_body.clone();
+            replaced = true;
+        }
+    }
+    if !replaced {
+        entries.push(("body".into(), new_body));
+    }
+    serde_json::to_string(&v).map_err(|e| e.to_string())
 }
 
 /// A file that is its own body.
@@ -396,6 +626,38 @@ mod tests {
             read(r#"{"format":"ksav-document","body":"x"}"#).preamble_lines(),
             0
         );
+    }
+
+    #[test]
+    fn a_hyphenated_command_is_one_name() {
+        let d = read(
+            r##"{"format":"ksav-document","body":"x","customCommands":"#let my-cmd(x) = [X #x X]"}"##,
+        );
+        let advice = d.advisories().join("\n");
+        assert!(advice.contains("my-cmd"), "{advice}");
+    }
+
+    #[test]
+    fn a_command_defined_twice_is_one_command() {
+        let d = read(
+            r##"{"format":"ksav-document","body":"x","customCommands":"#let א = 1\n#let א = 2"}"##,
+        );
+        let advice = d.advisories().join("\n");
+        assert!(advice.contains("1 command"), "{advice}");
+        assert!(advice.ends_with("א"), "{advice}");
+    }
+
+    #[test]
+    fn the_advisory_names_only_the_commands_the_preamble_binds() {
+        let d = read(
+            r##"{"format":"ksav-document","body":"x","customCommands":"#let א = 1\n// #let ישן = 2\n#let הודעה = \"let מזויף = 1\"\n#let outer(x) = [#let inner = 1]"}"##,
+        );
+        let advice = d.advisories().join("\n");
+        assert!(advice.contains("3 commands"), "{advice}");
+        assert!(advice.ends_with("א, הודעה, outer"), "{advice}");
+        for ghost in ["ישן", "מזויף", "inner"] {
+            assert!(!advice.contains(ghost), "{ghost} was named: {advice}");
+        }
     }
 
     /// Whitespace-only custom commands are no preamble at all — otherwise every
@@ -619,5 +881,81 @@ mod refused_asset_tests {
             d.assets.files.len()
         );
         assert!(d.advisories().is_empty(), "{:?}", d.advisories());
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+
+    #[test]
+    fn the_service_reads_a_wrapper_without_the_elisp_parsing_it() {
+        let text = r##"{"format":"ksav-document","version":1,"title":"kuntres","body":"שלום","customCommands":"#let דגש(x) = strong(x)\nlet bare = 1","config":{"size_pt":13.5,"two_sided":false,"keywords":[]},"assets":[{"name":"logo.png","data":"aGk=","kind":"image"}]}"##;
+        let reply = request(&serde_json::json!({ "op": "read", "text": text }).to_string());
+        let answer: serde_json::Value =
+            serde_json::from_str(&reply.json()).expect("the service answers JSON");
+        assert_eq!(answer["wrapped"], true);
+        assert_eq!(answer["body"], "שלום");
+        assert_eq!(
+            answer["customCommands"],
+            "#let דגש(x) = strong(x)\nlet bare = 1"
+        );
+        assert_eq!(answer["preambleNames"], serde_json::json!(["דגש", "bare"]));
+        assert_eq!(answer["preambleLines"], 2);
+        assert_eq!(answer["config"]["two_sided"], false);
+        assert_eq!(answer["config"]["keywords"], serde_json::json!([]));
+        assert_eq!(answer["assets"][0]["kind"], "image");
+        assert!(answer["raw"].as_str().is_some());
+    }
+
+    #[test]
+    fn the_service_leaves_plain_prose_alone() {
+        let text = "פתיחה { שהיא פרוזה\n";
+        let reply = request(&serde_json::json!({ "op": "read", "text": text }).to_string());
+        let answer: serde_json::Value =
+            serde_json::from_str(&reply.json()).expect("the service answers JSON");
+        assert_eq!(answer["wrapped"], false);
+        assert_eq!(answer["body"], text);
+    }
+
+    #[test]
+    fn writing_a_body_keeps_the_wrapper_fields_and_false() {
+        let original = r#"{"format":"ksav-document","version":1,"title":"kuntres","body":"old","somethingNew":{"a":[1,2]},"config":{"two_sided":false,"keywords":[]}}"#;
+        let reply = request(
+            &serde_json::json!({ "op": "write", "original": original, "body": "new\n" })
+                .to_string(),
+        );
+        let answer: serde_json::Value =
+            serde_json::from_str(&reply.json()).expect("the service answers JSON");
+        assert_eq!(answer["ok"], true);
+        let written: serde_json::Value =
+            serde_json::from_str(answer["text"].as_str().expect("text")).unwrap();
+        assert_eq!(written["body"], "new\n");
+        assert_eq!(written["title"], "kuntres");
+        assert_eq!(written["somethingNew"], serde_json::json!({"a": [1, 2]}));
+        assert_eq!(written["config"]["two_sided"], false);
+        assert_eq!(written["config"]["keywords"], serde_json::json!([]));
+    }
+
+    /// Saving a document must not shuffle the keys of the file it came from.
+    ///
+    /// `serializeDoc` writes `format, version, title, body, assets,
+    /// customCommands, config` in that order, and `write_back` used to
+    /// re-serialise through `serde_json::Value`, whose map is sorted: a
+    /// one-line edit in Emacs rewrote the key order of the file, at the top
+    /// level and inside `config` and each asset entry.
+    #[test]
+    fn writing_a_body_keeps_the_files_key_order() {
+        let original = r##"{"format":"ksav-document","version":1,"title":"kuntres","body":"old","assets":[{"name":"logo.png","data":"aGk=","kind":"image"}],"customCommands":"#let a(x) = x","config":{"size_pt":13.5,"two_sided":false,"keywords":[]},"zebra":0,"alpha":1}"##;
+        let reply = request(
+            &serde_json::json!({ "op": "write", "original": original, "body": "new\n" })
+                .to_string(),
+        );
+        let answer: serde_json::Value =
+            serde_json::from_str(&reply.json()).expect("the service answers JSON");
+        assert_eq!(answer["ok"], true, "{answer}");
+        let text = answer["text"].as_str().expect("text");
+        let expected = r##"{"format":"ksav-document","version":1,"title":"kuntres","body":"new\n","assets":[{"name":"logo.png","data":"aGk=","kind":"image"}],"customCommands":"#let a(x) = x","config":{"size_pt":13.5,"two_sided":false,"keywords":[]},"zebra":0,"alpha":1}"##;
+        assert_eq!(text, expected);
     }
 }

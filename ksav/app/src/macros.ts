@@ -84,8 +84,11 @@ export function describe(macro: Macro, nameOf: (id: string) => string): string {
  * would not recognise in a list of steps.
  */
 function commandIn(snippet: string): string {
-  const m = /^#?([A-Za-z0-9֐-׿_]+)/u.exec(snippet.trim());
-  return m ? "#" + m[1] : JSON.stringify(snippet.slice(0, 12));
+  // The same reader an insertion asks (`insert.commandOf`), which allows a bare
+  // name by putting the `#` in front of it (#304).
+  const s = snippet.trim();
+  const name = commandOf(s.startsWith("#") ? s : "#" + s);
+  return name ? "#" + name : JSON.stringify(snippet.slice(0, 12));
 }
 
 /**
@@ -183,7 +186,7 @@ import { makeWiring } from "./wiring";
 import { settings, saveSettings } from "./settings";
 import { t, tf } from "./i18n";
 import { setStatus, rerenderChrome, view } from "./runtime";
-import { insertSnippet } from "./insert";
+import { commandOf, insertSnippet } from "./insertion";
 import { scheduleCompile } from "./compile";
 import { voidAction } from "./asyncaction";
 import { actionName } from "./actions";
@@ -324,7 +327,7 @@ export function playMacro(macro: Macro, times = 1) {
           selection: { anchor: sel.from + step.text.length },
         });
       } else if (step.kind === "snippet") {
-        insertSnippet(step.snippet);
+        void insertSnippet(step.snippet);
       } else {
         // `run` rather than the wiring's runner: replaying a macro must not
         // record its own steps if the writer is recording a macro that plays

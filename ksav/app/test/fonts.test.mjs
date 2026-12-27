@@ -11,7 +11,8 @@
 // still resolve when somebody else opens the sefer*. That is what a writer
 // sending a kovetz to a printer needs, and the text box could not even be asked.
 
-import { check, ok } from "./harness.mjs";
+import { readFileSync } from "node:fs";
+import { check, ok, installChrome } from "./harness.mjs";
 import * as fonts from "../.tmp-test/fonts.mjs";
 import { BUNDLED_FONTS, BUNDLED_NOTICES } from "../.tmp-test/engine.gen.mjs";
 import { DICTS } from "../.tmp-test/i18n.mjs";
@@ -37,9 +38,25 @@ export async function run() {
 // ---------------------------------------------------------------- a document's own
 
 {
-  check("a font asset is offered by its family, not its filename", fonts.documentFonts(ASSETS), ["Vilna"]);
+  check("a font asset without bytes is offered by its stem", fonts.documentFonts(ASSETS), ["Vilna"]);
   check("an image is not a font", fonts.documentFonts([{ name: "a.png", kind: "image" }]), []);
   check("no assets, no fonts", fonts.documentFonts(), []);
+
+  // The family Typst resolves is the one in the file's `name` table, not the
+  // file's own name. `DavidLibre-Regular.ttf` is `David Libre`; offering the
+  // stem put a family in the picker that no font book contains, so choosing it
+  // warned and fell back to a face nobody chose.
+  const bytes = readFileSync(new URL("../../engine/assets/fonts/DavidLibre-Regular.ttf", import.meta.url));
+  const attached = { name: "Vilna.ttf", kind: "font", data: "data:font/ttf;base64," + bytes.toString("base64") };
+  check("a font file is offered by its own family, not its filename", fonts.documentFonts([attached]), ["David Libre"]);
+  check("and its source is this document", fonts.sourceOf("David Libre", [], [attached]), "document");
+  // Two weights of one family are one row in the list, not two copies.
+  const bold = readFileSync(new URL("../../engine/assets/fonts/DavidLibre-Bold.ttf", import.meta.url));
+  check(
+    "two faces of one family are one row",
+    fonts.documentFonts([attached, { name: "DavidLibre-Bold.ttf", kind: "font", data: bold.toString("base64") }]),
+    ["David Libre"],
+  );
 }
 
 // ---------------------------------------------------------------- where one came from
@@ -118,6 +135,26 @@ export async function run() {
   ok("the maths font is notified", !!maths);
   check("and is not offered as a body face", BUNDLED_FONTS.includes(maths.name), false);
   ok("there is something to choose", BUNDLED_FONTS.length > 0);
+}
+
+// ---------------------------------------------------------------- the ribbon's list
+
+{
+  // #506 — the ribbon's font box looped over `BUNDLED_FONTS` alone, so a font
+  // attached to the document was pickable in Settings and missing here.
+  const chrome = installChrome();
+  try {
+    const runtime = await import("../.tmp-test/runtime.mjs");
+    const { fontBoxes } = await import("../.tmp-test/ribbon.mjs");
+    runtime.setCurrentDoc({ id: "font-ribbon", title: "t", body: "", updated: 1, assets: ASSETS });
+    const boxes = fontBoxes();
+    const select = boxes.children[0];
+    const values = select.children.map((o) => o.value);
+    ok("the ribbon font box offers a font attached to the document", values.includes("Vilna"), values.join(","));
+    ok("and still offers the bundled ones", BUNDLED_FONTS.every((f) => values.includes(f)));
+  } finally {
+    chrome.restore();
+  }
 }
 
 }

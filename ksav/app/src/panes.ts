@@ -17,8 +17,8 @@
 //
 // # What a pane owns, and what it does not
 //
-// Owns: its view (a scope in a mode), its caret, its scroll, its zoom, its fold
-// state, and which box its scroll follows.
+// Owns: its view (a scope in a mode), its caret, its scroll, its fold state, and
+// which box its scroll follows.
 //
 // Does not own: the text. Typing in one pane appears in every pane showing that
 // document, because they are views of one document and not copies of it. The
@@ -58,12 +58,13 @@ import { linkRefusal, notesList, onePinned, viewRefusal, UNLINKED, type Link, ty
  * other panes open, because now it covers source"*. A drawer that covers the
  * source is a drawer you close to read what it is telling you about.
  */
-export type Renderer = "source" | "preview" | "outline" | "notes" | "marks" | "emitted";
+export type Renderer = "source" | "preview" | "printed" | "outline" | "notes" | "marks" | "emitted";
 
 /** The view each renderer draws, as a view — the five boxes the window had. */
 export const VIEW: Readonly<Record<Renderer, View>> = {
   source: { scope: { part: "file" }, mode: "source" },
   preview: { scope: { part: "body" }, mode: "preview" },
+  printed: { scope: { part: "body" }, mode: "printed" },
   outline: { scope: { part: "body" }, mode: "outline" },
   notes: { scope: { part: "notes" }, mode: "outline" },
   marks: { scope: { part: "body" }, mode: "marks" },
@@ -90,6 +91,7 @@ export function rendererOf(view: View): Renderer | null {
   // history, a different drawing (`compartments.proseOrRaw("writer")`).
   if (view.mode === "writer") return part === "body" || note ? "source" : null;
   if (view.mode === "preview") return part === "body" ? "preview" : null;
+  if (view.mode === "printed") return part === "body" ? "printed" : null;
   if (view.mode === "marks") return part === "body" ? "marks" : null;
   if (view.mode === "emitted") return part === "body" ? "emitted" : null;
   if (view.mode === "outline") return part === "body" ? "outline" : part === "notes" ? "notes" : null;
@@ -147,8 +149,6 @@ export interface Leaf {
   link: Link;
   /** Where this box is scrolled to. Per box; that is most of the point. */
   scrollTop: number;
-  /** 1 is unscaled. */
-  zoom?: number;
 }
 
 // The link refusals read the registry, and a tree is a thing tests build
@@ -195,21 +195,6 @@ export function leaf(what: View | Renderer, doc: string | null = null, extra: Pa
 /** Every pane in the tree, left to right and top to bottom. */
 export function leaves(node: PaneNode): Leaf[] {
   return node.kind === "leaf" ? [node] : [...leaves(node.a), ...leaves(node.b)];
-}
-
-/**
- * Any node with this id — a pane **or** a split.
- *
- * `find` answers leaves only, which was right while every id anybody held was a
- * pane's. Zooming holds a *region*, and a region is usually a split: *"there
- * should be an easier way to zoom in on a window — it should be with its split
- * etc"*. A writer reading a sefer in two columns wants both columns big, not one
- * of them alone, and the node that means "both columns" is their parent.
- */
-export function nodeById(node: PaneNode, id: string): PaneNode | undefined {
-  if (node.id === id) return node;
-  if (node.kind === "leaf") return undefined;
-  return nodeById(node.a, id) ?? nodeById(node.b, id);
 }
 
 /** The split holding this node, or undefined at the root. */
@@ -660,9 +645,11 @@ export function neighbor(
 
 // ---------------------------------------------------------------- links
 //
-// A link is a box's own: `{leader, mode}`. What a box scrolls with is its
-// leader and the boxes following it — not a split sibling, which is what it
-// was while there were only ever two boxes and they were always side by side.
+// A link is a box's own point: `{leader, mode}` names **one** box this one
+// follows, or none. Following is one-way: the leader's scrolling moves the
+// boxes that point at it, not the other way round, and a box with no leader
+// simply follows nothing (#460). What a box's scroll moves is its followers,
+// directly and down the chain; nothing here treats a leader as a follower.
 
 /** The box this one follows, when it follows one that is here. */
 export function leaderOf(tree: PaneNode, id: string): Leaf | undefined {
@@ -676,10 +663,30 @@ export function followers(tree: PaneNode, id: string): Leaf[] {
   return leaves(tree).filter((l) => l.id !== id && l.link.mode !== "unlinked" && l.link.leader === id);
 }
 
-/** Everything this box scrolls with: its leader and its followers. */
-export function partners(tree: PaneNode, id: string): Leaf[] {
-  const lead = leaderOf(tree, id);
-  return [...(lead ? [lead] : []), ...followers(tree, id)];
+/** The chain this box points up, nearest leader first. */
+export function leaders(tree: PaneNode, id: string): Leaf[] {
+  const out: Leaf[] = [];
+  const seen = new Set([id]);
+  for (let at = leaderOf(tree, id); at && !seen.has(at.id); at = leaderOf(tree, at.id)) {
+    seen.add(at.id);
+    out.push(at);
+  }
+  return out;
+}
+
+/** Every box that follows this one, directly or through a chain of followers. */
+export function followersDeep(tree: PaneNode, id: string): Leaf[] {
+  const out: Leaf[] = [];
+  const seen = new Set([id]);
+  const queue = followers(tree, id);
+  while (queue.length) {
+    const leaf = queue.shift()!;
+    if (seen.has(leaf.id)) continue;
+    seen.add(leaf.id);
+    out.push(leaf);
+    queue.push(...followers(tree, leaf.id));
+  }
+  return out;
 }
 
 /**
@@ -716,13 +723,34 @@ export function follow(
  * renders nothing. Null asks the caller for its default rather than drawing
  * a broken window; a tree from before boxes held views is such a tree.
  */
+// A saved layout is a tree from disk, and nothing promises how deep it goes.
+// A hand-edited or hostile file with tens of thousands of nested splits used
+// to overflow the JavaScript stack inside the recursive validation below —
+// the open failed instead of opening with the derived layout. Sixty-four
+// nested splits is already impossible to draw; past that the file is not a
+// layout this version can draw.
+const MAX_LAYOUT_DEPTH = 64;
+
 export function validTree(raw: unknown): PaneNode | null {
-  const ok = (n: unknown): n is PaneNode => {
+  const ok = (n: unknown, depth = 0): n is PaneNode => {
+    if (depth > MAX_LAYOUT_DEPTH) return false;
     if (!n || typeof n !== "object") return false;
     const x = n as Record<string, unknown>;
     if (typeof x.id !== "string") return false;
     if (x.kind === "split") {
-      return (x.dir === "row" || x.dir === "col") && typeof x.frac === "number" && ok(x.a) && ok(x.b);
+      return (
+        (x.dir === "row" || x.dir === "col") &&
+        // A split with no finite share inside (0, 1) cannot be drawn: zero or
+        // one hides one of the two boxes, and a fraction past either edge
+        // puts a box off the window. A hand-edited or older layout can hold
+        // one, and accepting it would silently lose a pane.
+        typeof x.frac === "number" &&
+        Number.isFinite(x.frac) &&
+        x.frac > 0 &&
+        x.frac < 1 &&
+        ok(x.a, depth + 1) &&
+        ok(x.b, depth + 1)
+      );
     }
     if (x.kind !== "leaf") return false;
     const v = x.view as View | undefined;

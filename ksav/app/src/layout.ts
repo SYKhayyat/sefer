@@ -51,6 +51,7 @@ import { buildCommandsDrawer } from "./commandsdrawer";
 import { tellGirsaWhereItIs, attachRefToNote } from "./girsa";
 import { warnForeignCode } from "./codeNotice";
 import { paletteKey, renderPaletteList } from "./palette";
+import { windowOpened } from "./docswitch";
 import type { Settings } from "./settings";
 
 export function applyTheme() {
@@ -135,7 +136,12 @@ export function render() {
     el("div", { class: "statusbar", role: "status", "aria-live": "polite" }, [
       el("span", { id: "status", class: "ok" }, [t("ready")]),
       el("span", { id: "wordcount", class: "wordcount" }),
-      el("span", { id: "engine-badge", class: "engine-badge", title: "compute engine" }),
+      el("span", {
+        id: "engine-badge",
+        class: "engine-badge",
+        title: t("computeEngineTitle"),
+        "data-i18n-title": "computeEngineTitle",
+      }),
       el("span", { class: "spacer" }),
       // The controls that show a state — language, surface, recorder, nikud,
       // theme, version control — where Word keeps its view toggles (#233, §4).
@@ -211,7 +217,7 @@ export function render() {
               // the drawer would say the preview is unavailable until the next
               // keystroke happened to trigger one.
               if (settings.searchScope !== "source") compileNow();
-              renderFindPane();
+              void renderFindPane();
             },
           },
           [
@@ -329,8 +335,15 @@ export function render() {
   // they built is worth less than no arrangement at all.
   if (!tabs.restore(settings.tabs)) {
     tabs.reset();
-    tabs.add(panes.validTree(settings.panes) ?? layouts.layoutOf(runtime.currentDoc));
+    const kept = panes.validTree(settings.panes);
+    tabs.add(kept ?? layouts.layoutOf(runtime.currentDoc));
   }
+  // Boot draws the window without going through `openDoc`: remember it, so the
+  // note index landing after this first draw can derive it again. A restored tab
+  // counts too — a reload just after opening restores the window as it was before
+  // the index landed (#480). `windowOpened` records nothing for a document that
+  // carries a saved window of its own.
+  windowOpened(runtime.currentDoc, tabs.current()!.tree);
   setPaneTree(tabs.current()!.tree);
   setFocusedPane(tabs.current()!.focusedPane);
   // A reload comes back to the places the last session left (#433): the saved
@@ -428,7 +441,25 @@ export function rerenderChrome() {
   applyUiDir();
   nameGutterMarks();
   const app = document.getElementById("app")!;
-  app.querySelector("header")?.replaceWith(buildHeader());
+  // **A redraw does not fold the bar or close an open menu.** The header is
+  // replaced wholesale, and the replacement starts folded with every menu
+  // closed. A writer who had ☰ open — or a menu down — while the registries
+  // arrived, or while a setting was being applied, watched the whole bar fold
+  // and the menu vanish under the pointer; `fileMenu`'s retry was what papered
+  // over it (#459). Capture the two states before the swap and replay them on
+  // the new header, with non-bubbling clicks so the shell's outside-click sweep
+  // does not close the very panels the redraw is keeping.
+  const was = app.querySelector("header");
+  const barWasOpen = was?.querySelector("#shell-menubar")?.getAttribute("data-folded") === "open";
+  const openMenu = was?.querySelector(".menu-list.open")?.closest(".menu")?.getAttribute("data-menu") ?? null;
+  was?.replaceWith(buildHeader());
+  const press = (node: Element | null | undefined) =>
+    node?.dispatchEvent(new MouseEvent("click", { bubbles: false, cancelable: true }));
+  if (barWasOpen) press(app.querySelector(".shell-menu-btn"));
+  if (openMenu) {
+    const menu = [...app.querySelectorAll(".menu[data-menu]")].find((m) => m.getAttribute("data-menu") === openMenu);
+    press(menu?.querySelector(".menu-btn"));
+  }
   document.getElementById("status-tools")?.replaceWith(buildStatusTools());
   // settings drawer keeps open state
   const drawerOpen = isPanelOpen("settings-drawer");

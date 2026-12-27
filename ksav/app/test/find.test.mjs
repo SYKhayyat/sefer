@@ -29,6 +29,7 @@ import * as panelrows from "../.tmp-test/panelrows.mjs";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
+import { stubWords } from "./fakewords.mjs";
 
 const SRC = path.join(dirOf(import.meta.url), "..", "src");
 const ROWLISTS = readFileSync(path.join(SRC, "rowlists.ts"), "utf8");
@@ -53,6 +54,9 @@ function traced(text, line, y = 100) {
 }
 
 export async function run() {
+  // The find rows are named by the engine's words now (#373).
+  const words = stubWords();
+  try {
   // --------------------------------------------------------- the source half
 
   {
@@ -118,6 +122,53 @@ export async function run() {
     const hit = find.findIn("", pages, "בית", { scope: "preview" }).hits[0];
     check("a printed hit that traces to the source says which line", hit.line, 4);
     ok("...and can be gone to", find.isEditable(hit));
+  }
+
+  {
+    // The row's action needs an offset, not only a line number: clicking a
+    // printed hit whose words are the writer's own moves the caret to the line
+    // they typed, and `at` is what the shell jumps to.
+    const body = "שורה ראשונה\nשורה שניה\nשורה שלישית";
+    const pages = [[{ y: 100, text: "שורה שניה", file: null, line: 2 }]];
+    const hit = find.findIn(body, pages, "שניה", { scope: "preview" }).hits[0];
+    check("...and the offset of the line it traces to", hit.at, body.indexOf("שורה שניה"));
+    const included = find.findIn(
+      body,
+      [[{ y: 100, text: "שורה שניה", file: "פרק ב.ksv", line: 2 }]],
+      "שניה",
+      { scope: "preview" },
+    ).hits[0];
+    check("a line from an included chapter has no offset in this document", included.at, undefined);
+    const untraced = find.findIn(body, [page("שורה שניה")], "שניה", { scope: "preview" }).hits[0];
+    check("ink that was never typed has no offset either", untraced.at, undefined);
+  }
+
+  {
+    // The engine lays out the body the client sends it, which carries the
+    // custom-command preamble in front of the writer's first line. A printed
+    // line's number is in that body, not in what the writer has open: the
+    // drawer must report and jump to the writer's own line.
+    const body = "שורה ראשונה\nשורה שניה\nשורה שלישית";
+    const preamble = 4;
+    const pages = [[{ y: 100, text: "שורה שניה", file: null, line: 2 + preamble }]];
+    const hit = find.findIn(body, pages, "שניה", { scope: "preview", lineOffset: preamble }).hits[0];
+    check("a printed line reports the writer's own line", hit.line, 2);
+    check("…and the offset of that line in the document", hit.at, body.indexOf("שורה שניה"));
+    const inPreamble = find.findIn(
+      body,
+      [[{ y: 100, text: "#let x = 1", file: null, line: 3 }]],
+      "#let",
+      { scope: "preview", lineOffset: preamble },
+    ).hits[0];
+    check("a preamble line is not offered as a line of the document", inPreamble.line, undefined);
+    check("…and has no offset either", inPreamble.at, undefined);
+    const included = find.findIn(
+      body,
+      [[{ y: 100, text: "שורה שניה", file: "פרק.ksv", line: 2 }]],
+      "שניה",
+      { scope: "preview", lineOffset: preamble },
+    ).hits[0];
+    check("an included chapter's own line number is not shifted", included.line, 2);
   }
 
   {
@@ -200,6 +251,50 @@ export async function run() {
   // ------------------------------------------------------- the small print
 
   {
+    // Hebrew is searched in its normal form, as the corpus normalizer reads
+    // it: points away, final letters to the medial shape, gershayim and geresh
+    // to one spelling, and a word-breaking mark acting as a space. The hit
+    // still reports the writer's own offsets on the unpointed line.
+    const pointed = find.findIn("שָׁלוֹם עוֹלָם", null, "שלום", { scope: "source" });
+    check("a word typed without niqqud finds the pointed word", pointed.hits.length, 1);
+    check("...and starts at the letter the writer sees", pointed.hits[0].from, 0);
+    check("...and ends after its last pointed letter", pointed.hits[0].to, 7);
+    // A trailing point belongs to the letter it points, not to the gap after it.
+    const dagesh = find.findIn("אַתְּבָּא", null, "את", { scope: "source" }).hits[0];
+    check("a match ending on a pointed letter includes the point after it", dagesh.to, 5);
+    // Which final or medial shape a letter takes is decided by where it sits,
+    // so the word is the same word for searching as it is for the indexer.
+    const finalHit = find.findIn("מלכים רבים", null, "מלך", { scope: "source" }).hits[0];
+    check("a final letter in the query finds the medial letter inside the word", finalHit.from, 0);
+    check("...and the match ends at the folded letter, not the whole word", finalHit.to, 3);
+    check(
+      "...and a medial letter in the query finds the final letter in the text",
+      find.findIn("מלך", null, "מלכ", { scope: "source" }).hits.length,
+      1,
+    );
+    check(
+      "a gershayim typed as a quote finds the Hebrew mark",
+      find.findIn("שו״ע", null, 'שו"ע', { scope: "source" }).hits.length,
+      1,
+    );
+    check(
+      "a space finds the maqaf that divides the same words",
+      find.findIn("ראש־השנה", null, "ראש השנה", { scope: "source" }).hits.length,
+      1,
+    );
+    // An astral character is two UTF-16 units; a table with one entry per code
+    // point puts every offset after it one place early and reads past its end.
+    const astral = find.findIn("😀 אלף בית", null, "אלף", { scope: "source" });
+    check("a hit after an astral character is found", astral.hits.length, 1);
+    check("...at its own offset after the pair", astral.hits[0].from, 3);
+    check("...with an end as well", astral.hits[0].to, 6);
+    check("...and the document offset", astral.hits[0].at, 3);
+    const astralQuery = find.findIn("אלף 😀 בית", null, "😀", { scope: "source" }).hits[0];
+    check("an astral query is matched whole", astralQuery.from, 4);
+    check("...with both of its units", astralQuery.to, 6);
+  }
+
+  {
     check("an empty query finds nothing", find.findIn("אלף", [page("אלף")], "", { scope: "both" }).hits.length, 0);
     // Non-overlapping, which is what a reader means by "how many times does
     // this appear": `אאא` holds one `אא` and a leftover, not two.
@@ -228,7 +323,7 @@ export async function run() {
   // ------------------------------------------------------------- the rows
 
   {
-    const rows = panelrows.findList(
+    const rows = await panelrows.findList(
       find.findIn("אלף", [page("אלף")], "אלף", { scope: "both" }),
       "אלף",
       "both",
@@ -241,7 +336,7 @@ export async function run() {
   {
     // A "0 in the source" heading under a preview-only scope would be a count
     // of something nobody counted.
-    const rows = panelrows.findList(
+    const rows = await panelrows.findList(
       find.findIn("אלף", [page("אלף")], "אלף", { scope: "preview" }),
       "אלף",
       "preview",
@@ -253,7 +348,7 @@ export async function run() {
   {
     // The empty half is still named. A list that silently omits it reads as
     // though the search never looked there — the marks pane's complaint again.
-    const rows = panelrows.findList(
+    const rows = await panelrows.findList(
       find.findIn("אלף", [page("בית")], "אלף", { scope: "both" }),
       "אלף",
       "both",
@@ -265,7 +360,7 @@ export async function run() {
   }
 
   {
-    const rows = panelrows.findList(
+    const rows = await panelrows.findList(
       find.findIn("אלף", null, "אלף", { scope: "both" }),
       "אלף",
       "both",
@@ -281,17 +376,46 @@ export async function run() {
   }
 
   {
-    const rows = panelrows.findList(find.findIn("אלף", null, "", { scope: "both" }), "", "both");
+    const rows = await panelrows.findList(find.findIn("אלף", null, "", { scope: "both" }), "", "both");
     check("nothing asked is its own empty state", rows.empty, "findNothingAsked");
   }
 
   {
-    const hit = panelrows
-      .findList(find.findIn("", [[traced("אלף בית", 4, 260)]], "אלף", { scope: "preview" }), "אלף", "preview")
+    const hit = (await panelrows
+      .findList(find.findIn("", [[traced("אלף בית", 4, 260)]], "אלף", { scope: "preview" }), "אלף", "preview"))
       .rows.find((r) => r.does.kind === "hit" && r.does.page !== undefined);
     check("a printed row carries the page", hit.does.page, 1);
     check("...and the point on it", hit.does.y, 260);
     check("...and the place in the source, when there is one", hit.does.at, undefined);
+  }
+
+  {
+    // Two untraced lines on one page can say the same words at the same offset
+    // (two notes beginning alike, a repeated head). The page and the offset in
+    // the line are not a unique row: the keyed list throws on duplicate keys.
+    const body = "";
+    const pages = [page("עיין שם", "עיין שם")];
+    const rows = await panelrows.findList(
+      find.findIn(body, pages, "עיין", { scope: "preview" }),
+      "עיין",
+      "preview",
+    );
+    const keys = rows.rows.map((r) => panelrows.panelRowKey(r));
+    check("two identical printed lines on one page get two rows", rows.rows.length, 3);
+    check("…and every row has its own key", new Set(keys).size, keys.length);
+  }
+
+  {
+    // A printed hit the writer typed is a place to put the caret as well as a
+    // page to show: the row's action must carry the offset, not only the line.
+    const body = "אלף\nבית גימל";
+    const rows = await panelrows.findList(
+      find.findIn(body, [[traced("בית גימל", 2, 100)]], "גימל", { scope: "preview" }),
+      "גימל",
+      "preview",
+    );
+    const hit = rows.rows.find((r) => r.does.kind === "hit" && r.does.page !== undefined);
+    check("a traced printed row carries the place it can be typed", hit.does.at, body.indexOf("בית"));
   }
 
   // ------------------------------------------------- and it is not the fake
@@ -322,6 +446,13 @@ export async function run() {
     // page from a source string. `findIn` receives the pages; it never builds
     // them, and there is no second door into the preview half.
     notOk("...and `find.ts` never manufactures a page of its own", /pages\s*=\s*\[/.test(FIND));
+    // The engine's printed line numbers count the custom-command preamble, and
+    // only the shell knows how long it is; without it the drawer reports and
+    // jumps to the wrong line on any sefer with custom commands.
+    ok(
+      "the drawer shifts printed lines by the preamble it compiled in front",
+      /find\.findIn\([\s\S]{0,400}preambleOffset\(\)/.test(ROWLISTS),
+    );
   }
 
   {
@@ -360,7 +491,11 @@ export async function run() {
     // settings.
     ok(
       "the find action still opens the editor's own panel under the default",
-      /function startFind\([\s\S]{0,300}=== "source"\) return openSearchPanel\(view\)/.test(MAIN),
+      /function startFind\([\s\S]{0,300}=== "source"\)\s*\{[\s\S]{0,200}return openSearchPanel\(view\)/.test(MAIN),
+    );
+    ok(
+      "...after applying the writer's case preference to the panel's query",
+      /function startFind\([\s\S]{0,300}=== "source"\)\s*\{[\s\S]{0,200}applySearchDefaults\(view\)[\s\S]{0,80}openSearchPanel\(view\)/.test(MAIN),
     );
     ok("...and the drawer under the other two", /function startFind\([\s\S]{0,400}openPanel\("find-drawer"\)/.test(MAIN));
   }
@@ -382,5 +517,8 @@ export async function run() {
       },
     );
     check("a hit puts the caret where it can be typed", events, [["jump", 12], ["page", 3, 48]]);
+  }
+  } finally {
+    words.restore();
   }
 }

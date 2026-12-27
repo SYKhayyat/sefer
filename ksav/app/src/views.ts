@@ -49,7 +49,11 @@ export interface Scope {
   part: Part;
   /** Notes: which series (`NoteSpan.series`). Absent is all of them. */
   series?: string[];
-  /** Notes: 1 is notes on the body, 2 notes on notes. A pair is a range. */
+  /**
+   * Notes: 1 is notes on the body, 2 notes on notes, 3 notes on those, and so
+   * on to any depth there is — no level is refused for being deep (#484). A
+   * pair is a range.
+   */
   depth?: number | [number, number];
   /** Notes: everything, the children of the leader's caret note, or one pinned note. */
   under?: "all" | "caret" | (string & {});
@@ -123,6 +127,18 @@ export interface LayerContext {
   view: View;
 }
 
+/** Where a layer puts an action on the ribbon, or the parts of its place it changes. */
+export interface PlaceOverride {
+  menu?: string;
+  group?: string;
+  tab?: string | null;
+  face?: boolean;
+  home?: boolean;
+  order?: number;
+  icon?: string;
+  size?: string;
+}
+
 export interface LayerDef {
   id: string;
   level: Level;
@@ -134,8 +150,14 @@ export interface LayerDef {
    * itself.
    */
   commands?: Readonly<Record<string, string | null>>;
-  /** Key bindings: `key → command`, and `key → null` unbinds it here. */
-  keys?: Readonly<Record<string, string | null>>;
+  /** Key bindings: `key → command` (or commands tried in turn), and `key → null` unbinds it here. */
+  keys?: Readonly<Record<string, string | readonly string[] | null>>;
+  /**
+   * Ribbon placements: `action → placement` adds or moves its button here,
+   * and `action → null` hides it. The key may be the action id or the
+   * command's Hebrew name.
+   */
+  places?: Readonly<Record<string, PlaceOverride | null>>;
 }
 
 interface Registry {
@@ -236,7 +258,8 @@ export function viewRefusal(view: View): Refusal | null {
  *
  * `leaderOf` answers the current link of any box, so a cycle is found by
  * walking from the proposed leader up its own chain. Chains are allowed —
- * notes on notes follow the footnotes, which follow the body — and a cycle is
+ * notes on notes follow the footnotes, which follow the body, and the box of
+ * each deeper level follows the box of the level above it (#484) — and a cycle is
  * refused at the moment it would be made, because a loop of boxes each
  * scrolling to the one before has no answer to where any of them should be.
  */
@@ -269,7 +292,9 @@ export interface Resolved {
   /** `command → what runs`, or null where a layer hides it. Absent: itself. */
   commands: ReadonlyMap<string, string | null>;
   /** `key → command`, or null where a layer unbinds it. */
-  keys: ReadonlyMap<string, string | null>;
+  keys: ReadonlyMap<string, string | readonly string[] | null>;
+  /** `action → where it sits`, or null where a layer hides it. */
+  places: ReadonlyMap<string, PlaceOverride | null>;
 }
 
 /**
@@ -282,12 +307,37 @@ export interface Resolved {
 export function resolveLayers(ctx: LayerContext): Resolved {
   const live = LEVELS.flatMap((lvl) => REG.layers.filter((l) => l.level === lvl && (l.when?.(ctx) ?? true)));
   const commands = new Map<string, string | null>();
-  const keys = new Map<string, string | null>();
+  const keys = new Map<string, string | readonly string[] | null>();
+  const places = new Map<string, PlaceOverride | null>();
   for (const l of live) {
     for (const [k, v] of Object.entries(l.commands ?? {})) commands.set(k, v);
     for (const [k, v] of Object.entries(l.keys ?? {})) keys.set(k, v);
+    for (const [k, v] of Object.entries(l.places ?? {})) places.set(k, v);
   }
-  return { layers: live.map((l) => l.id), commands, keys };
+  return { layers: live.map((l) => l.id), commands, keys, places };
+}
+
+/**
+ * `command → key` as one resolution binds it, preferring `preferred`'s chord
+ * for an action where the layers still bind that chord to it.
+ */
+export function keysByCommand(r: Resolved, preferred: Record<string, string> = {}): Record<string, string> {
+  const out: Record<string, string> = {};
+  const live = (id: string) => commandIn(r, id) !== null;
+  const idsAt = (key: string): readonly string[] => {
+    const val = r.keys.get(key);
+    return val === null || val === undefined ? [] : typeof val === "string" ? [val] : val;
+  };
+  for (const [id, key] of Object.entries(preferred)) {
+    if (key && idsAt(key).includes(id) && live(id)) out[id] = key;
+  }
+  for (const [key] of r.keys) {
+    for (const id of idsAt(key)) {
+      if (out[id] !== undefined || !live(id)) continue;
+      out[id] = key;
+    }
+  }
+  return out;
 }
 
 /** What runs when `command` is asked for in this resolution, or null if hidden here. */

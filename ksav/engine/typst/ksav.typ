@@ -57,7 +57,6 @@
   // readings of one Hebrew word apart. Everywhere but מסמך, יישור is an
   // alignment and nothing else, so `justify` belongs to מסמך's own `extra` and
   // nowhere else.
-  //
   // On מסמך the two readings are now one parameter that takes either — `true`
   // for justified, an edge name for ranged — so `align` and `justify` both land
   // on יישור there and both mean what they read as. That is the reason the two
@@ -76,7 +75,8 @@
   // `start` is Typst's own name for it and always worked; there was no name for
   // it here, so a list could not begin at 0 without leaving the language.
   start: "התחלה",
-  style: "סגנון", labels: "תוויות", layout: "פריסה", display: "תצוגה",
+  prefix: "קידומת", suffix: "סיומת", step: "צעדים", template_in_toc: "בתוכן_תבנית",
+  style: "סגנון", labels: "תוויות", layout: "פריסה", anchoring: "עיגון", display: "תצוגה",
   // What a *generated* piece of a command says. A siman prints the word
   // `סימן` and an em dash that no writer typed, and both are its to change:
   // `#הגדרות_סימן(קידומת: (טקסט: "סי׳"))`, or `""` to drop the word entirely.
@@ -90,11 +90,9 @@
   // note too tall for it is continued, what it does when it asks for more room
   // than the page has, whether it holds its slot on a page it has nothing on,
   // what an entry's head is made of. Which is most of what a region is for.
-  //
   // Ten of them, added as a set. A key here and not there is how the surface got
   // into this state, and `english_commands.rs` now sweeps `_rg_own` so the next
   // one cannot be Hebrew-only.
-  //
   // `טורים` is **not** here, and that is deliberate: `columns` is already
   // `עמודות`, a page's columns, and one English word cannot mean two things a
   // writer sets on two different commands. It goes through each command's own
@@ -214,6 +212,8 @@
   right: "ימין",
   left: "שמאל",
   end: "סוף",
+  center: "מרכז",
+  centre: "מרכז",
   // הגדרות_סקירה · תצוגה
   marks: "סימון",
   marked: "סימון",
@@ -281,6 +281,7 @@
   "none": "ללא",
   geresh: "גרש",
   gershayim: "גרשיים",
+  up: "עולה", down: "יורד", ascending: "עולה", descending: "יורד",
 )
 
 /// One value, said in Hebrew whichever language it arrived in.
@@ -389,7 +390,6 @@
 }
 
 /// The marks, put where a sefer puts them.
-///
 /// `clusters()` and not `len()`: a Hebrew letter is two bytes, so byte length
 /// would call every two-letter number a single letter and put the geresh in the
 /// wrong place — on exactly the numbers this exists to fix.
@@ -404,18 +404,17 @@
 
 #let _hb_modes = ("ללא", "גרש", "גרשיים")
 /// The house style for Hebrew numbers, for the whole sefer.
-///
 /// `"ללא"` is the default and is what every document written before this got, so
 /// nothing already set repaginates.
 #let _hb_mode = state("ksav-gershayim", "ללא")
+// The document's own list numbering scheme, set by #מסמך from מספור_עברי (#69).
+#let _doc_enum_scheme = state("ksav-doc-enum", "1.")
 
 /// `numbering`, with the marks a Hebrew number carries.
-///
 /// **Not a `context`.** A `context` block inside content that `measure()` reads
 /// comes back at almost nothing — the defect that silently disabled every
 /// overflow move earlier — and a marker is measured. The mode is passed in by
 /// the caller, which is already inside one.
-///
 /// Falls straight through for a scheme that is not Hebrew letters, and for a
 /// pattern taking several numbers: `1.1.1` has no gershayim and neither does
 /// `#numbering("א.א", 1, 2)`, whose marks would land between the parts.
@@ -430,6 +429,26 @@
   } else {
     _hb_marks(_hb_plain(nums.first()), mode)
   }
+}
+
+// #69: a pattern with one counting symbol counts at this level on its own; a
+// multi-part one (`1.1.1`) keeps Typst's hierarchical outline counter.
+#let _count_symbols = ("1", "a", "A", "i", "I", "א", "*", "α", "Α", "一", "壹", "あ", "い", "ア", "イ", "가", "ㄱ")
+#let _num_components(scheme) = {
+  if type(scheme) != str { return 0 }
+  scheme.clusters().filter(c => c in _count_symbols).len()
+}
+#let _num_simple(scheme) = type(scheme) == str and _num_components(scheme) <= 1
+#let _count_is_down(v) = {
+  let x = _val(v)
+  x == "יורד" or x == "down" or x == "descending"
+}
+// The value at 1-based `ordinal`, never below 1: a Hebrew numeral has no zero.
+#let _count_value(start, step, down, ordinal) = {
+  let s = if start == auto or start == none { 1 } else { start }
+  let d = if step == auto or step == none { 1 } else { step }
+  let i = calc.max(ordinal - 1, 0)
+  calc.max(if down { s - i * d } else { s + i * d }, 1)
 }
 
 // ---- שיפוע · the one slant, for commands and for configuration alike ----
@@ -475,17 +494,14 @@
 }
 
 /// Small capitals, drawn rather than requested.
-///
 /// `smallcaps` asks the font for the `smcp` feature and the six faces this
 /// engine bundles have none, so `#הגדרות_כותרות(רברבתי: true)` printed exactly
 /// nothing different — the same defect as the slant, one row down the same
 /// dictionary, and found the same way.
-///
 /// So the lower-case letters are drawn as capitals a size smaller, which is what
 /// a word processor does when the font cannot answer. `smallcaps` stays on the
 /// outside, so a family that *does* carry the feature uses its real one and this
 /// changes nothing for it.
-///
 /// Only Latin letters have a case at all; Hebrew is untouched by construction,
 /// which is why this setting is worth having in a Hebrew document in the first
 /// place — a sefer's English title page is where it is reached for.
@@ -496,7 +512,6 @@
 
 /// A `סגנון` value, applied. Every spelling of the request lands here, and none
 /// of them reaches `text(style:)`.
-///
 /// `"נטוי"` is accepted alongside `"italic"` because it is not an invented word:
 /// it is the name of the command this prelude already gives the writer, and a
 /// Hebrew document asking for a slant in English was the odd thing. It is not
@@ -548,7 +563,6 @@
 #let _cfg_global_keys = ("כפה",)
 
 /// Validate a setting dictionary before storing it.
-///
 /// Typst's `..opts` accepts arbitrary named arguments, so a misspelling can
 /// otherwise be stored successfully and never read by the renderer. Every
 /// settings command uses this helper at its public boundary.
@@ -611,7 +625,6 @@
 #let notes_text_config = _en(הגדרות_טקסט_הערות)
 
 /// Record which keys a `#הגדרות_*` call was actually given.
-///
 /// Appended to rather than replaced: two calls at different points in a sefer
 /// each set what they set, and the second must not un-say the first.
 #let _nt_explicit(d, named) = {
@@ -623,7 +636,6 @@
 }
 
 /// One apparatus's configuration with the shared note style under it.
-///
 /// Called at the point of *use* rather than at the point of configuration,
 /// because both states are read at a location: a `#הגדרות_טקסט_הערות` halfway
 /// down a sefer has to reach the notes below it and not the ones above.
@@ -639,12 +651,10 @@
 
 /// Split an element's named arguments into the ones that override its style and
 /// the ones that are not ours.
-///
 /// `keys` is what **one element** of this kind may overrule. For most kinds that
 /// is every knob the global has — every heading knob is a property of a heading,
 /// every table knob of a table — and those pass `_xx_defaults.keys()` so a knob
 /// added to the defaults is overridable the same day.
-///
 /// Four kinds pass a shorter list, and the exclusions are the point of writing it
 /// down rather than assuming: a knob that belongs to the *arrangement* cannot be
 /// answered by a member of it. A band's column count is the band's. A sidenote
@@ -654,7 +664,6 @@
 /// Accepting those per instance would be a control that reads back exactly what
 /// the writer typed and changes nothing on the page, which is the whole failure
 /// this change exists to end. Outside the list they are refused, by name.
-///
 /// Everything else is handed on to the Typst element underneath, which is the
 /// half that matters: a misspelled knob still stops the compile with Typst's own
 /// *"unexpected argument"* naming the argument, instead of being quietly dropped
@@ -667,7 +676,6 @@
 }
 
 /// Stop on a named argument no knob answers to, naming it.
-///
 /// The kinds with a Typst element underneath — a list, a table, a footnote — hand
 /// their strays to it and get Typst's own *"unexpected argument"* for free. The
 /// three banded apparatuses have no such element: a banded note is a piece of
@@ -731,7 +739,6 @@
   // than inline in `מראה_מקום`, so the value a writer sees in the panel is the
   // one the page uses — and every document written before this reads the same,
   // because the number has not changed.
-  //
   // It is styled through this register rather than through a channel of its
   // own, and that is the whole reason the earlier answer was *no*: what a mareh
   // makom looks like is one fact, and two commands able to set it is the drift
@@ -739,7 +746,6 @@
   // rule — a class of marks already has one authority for its look, with a
   // per-instance override and `כפה` to sweep the one-offs back, and a source
   // note is a class of marks. It belongs *in* that authority, not beside it.
-  //
   // The size compounds with the footnote's own, deliberately: this is the
   // difference between a mareh makom and the footnotes around it, which is what
   // was asked for, and it stays that difference when the note styles change.
@@ -773,7 +779,6 @@
   // over: three colours and nothing else, so a reviewer could recolour a
   // deletion and not unstrike it or set it smaller; and a second table deciding
   // what a mark looks like, which is the drift this register exists to end.
-  //
   // The switch still takes those three names — a document that sets them keeps
   // working — but it writes *here* now rather than beside here. What stayed in
   // `_rv_cfg` is what is genuinely not a look: which view the document is in,
@@ -785,7 +790,6 @@
   // weight and its colour off `#הגדרות_כותרות` — the *document's* headings — so
   // a sefer that coloured its chapter titles coloured the lemmas in its
   // footnotes too, and there was no way to say otherwise.
-  //
   // Nothing here, because what it ships is per level and computed: the
   // compressed size ramp, and the document's own heading weight and colour at
   // that level. Those stay the base, so nothing written before this changes;
@@ -803,7 +807,6 @@
   "נוסחה": (:),
   "נוסחה_בשורה": (:),
   // The last two, and neither is a run of text.
-  //
   // A rule is a line: thickness, colour, how far across the page it goes and
   // where it sits. Setting a *weight* or a *slant* on it would be a control
   // with nothing behind it, so it answers to four knobs of its own and to
@@ -814,7 +817,6 @@
   // that: the block knobs frame the picture, and the text knobs reach the
   // caption, which is the only text a figure prints. Ships nothing, because
   // an unframed picture under Typst's own caption is what it draws today.
-  //
   // `רוחב` and `יישור` were parameters of the call and are knobs now, so a
   // sefer can say once that its pictures are 60% and centred instead of
   // saying it at every one of them. The parameters still work and win, which
@@ -835,7 +837,6 @@
 )
 
 /// What a mark's own arguments may say about how it looks.
-///
 /// `קו_חוצה` arrived with the review marks. A tracked deletion is struck
 /// through, and that stroke was written into `#מחיקה` where no writer could
 /// reach it — which is the same shape as every other value this register has
@@ -849,7 +850,6 @@
 /// not worth listing* — and conflating them would make each unreachable half
 /// the time.
 /// The knobs a command that draws a *block* has, on top of the text ones.
-///
 /// A quotation, a callout, a box and a warning are not runs of text with a
 /// colour: what a writer wants to set on them is the fill, the border, the
 /// padding and the corner. Those cannot be said with `text()`, so they are a
@@ -874,7 +874,6 @@
 )
 
 /// …and the knobs a *line* has, which are none of the above.
-///
 /// A rule prints no glyphs, so every text knob on it is a control with
 /// nothing behind it, and it is not a box either — `רוחב` here is how far the
 /// line runs, not how wide a block is. Four knobs, and they are its own.
@@ -891,7 +890,6 @@
 #let _mk_own_keys = _mk_knobs + _mk_block_knobs + ("פטור", "ברשימה")
 
 /// The pieces a command draws separately, and the look each ships with.
-///
 /// *As granular as it can be*: a command's own look covers the whole of what it
 /// prints, and several of them print more than one thing. A siman prints the
 /// word, the number, the separator and the title; a pasuk prints the quotation
@@ -899,12 +897,10 @@
 /// and a daf. Setting "the siman" larger should make all of it larger, and
 /// setting *the number* bold should bold the number — which is two settings,
 /// not one, and there was one.
-///
 /// Two of these were **hardcoded looks with no way to reach them**: a pasuk's
 /// reference has always been `text(size: 0.82em, fill: luma(95))` written
 /// inline, and that is what a part is for. Everything here ships exactly what it
 /// printed before.
-///
 /// A part's look nests *inside* its command's, so it carries only what differs.
 #let _mk_part_defaults = (
   "סימן": (
@@ -979,18 +975,15 @@
 #let marks_config = _en(הגדרות_סימונים)
 
 /// Set one thing's look, by name — the door each command gets of its own.
-///
 /// The rule is that anything which is a separate command has a style you can
 /// set, and *set it inside the marks configuration* is not that: a writer
 /// setting how a siman looks should say so about simanim, not name one inside a
 /// command about something else. So every styled command has a
 /// `#הגדרות_<שמו>` of its own, three lines each, and they all write here.
-///
 /// One authority per class is untouched, and that is the point of routing them
 /// through one setter: the doors are how you say it, `_mk_cfg` is where it is
 /// said, and two doors cannot disagree because there is one place to disagree
 /// in.
-///
 /// The store stays knob-major — `גודל: ("סימן": 1.6em)` — because that is what
 /// `_mk_pick` reads and what `#הגדרות_סימונים` writes when a sefer sets six
 /// classes at once. This turns a class-major call into that.
@@ -1153,7 +1146,6 @@
   // Rule 3 first, and ahead of the exemption as well as of the override: `כפה`
   // is the switch for making a sefer uniform again, and it would not do that if
   // every `פטור: true` in it survived. See `_cfg_with`.
-  //
   // Read per class as well as globally, because each command has a door of its
   // own now: `#הגדרות_סימן(כפה: true)` means *every siman, no exceptions* and
   // has nothing to say about the gemara references. Written through
@@ -1185,7 +1177,6 @@
 }
 
 /// Draw one piece of a command in its own look.
-///
 /// It does **not** fold in the class's look, because it is drawn inside it —
 /// `_mk_render(class, … _mk_render(part, piece) …)` — so a size on the command
 /// scales the part too and the part carries only its difference. `_mk_part`,
@@ -1195,10 +1186,8 @@
 #let _mk_piece(cls, part, body) = _mk_render(_mk_part(cls, part), body)
 
 /// Draw a block command's frame: fill, border, padding, corner, width, align.
-///
 /// Nothing is passed to `block` that the class did not ship or the writer did
 /// not set, so a class with none of these is its body and no box at all.
-///
 /// `מסגרת` is a border all the way round and `קו` is the accent edge a callout
 /// has on one side. They are two different things a writer means, and a command
 /// that shipped one can be given the other.
@@ -1380,6 +1369,14 @@
   }
 }
 
+#let _font_chain(f) = {
+  if f == none { none } else if type(f) == array {
+    if "David Libre" in f { f } else { f + ("David Libre",) }
+  } else {
+    (f, "David Libre")
+  }
+}
+
 // A per-tier value: an array is per-tier, 1-based, falling back outside its
 // range; anything else is one value for every tier.
 //
@@ -1477,7 +1474,6 @@
   n
 }
 /// The same, as a number to print: never zero, because there is no note nought.
-///
 /// Split from `_ksav_count` because a caller that composes two counts — see
 /// `_ap_note`, which adds a note's place in the sefer to its place inside the
 /// entry being re-displayed — must clamp once at the end and not twice in the
@@ -1533,7 +1529,6 @@
 #let _nr_label = <ksav-nr>
 #let _nr_defaults = (
   // The heading level an automatic restart happens at, or `none` for never.
-  //
   // `none` is the default because it is what every sefer written in Ksav so far
   // has done, and a numbering scheme that changes under a document on upgrade
   // is not an improvement. A writer asking for per-chapter endnotes says so.
@@ -1597,11 +1592,9 @@
 #let _xn_mark(name, num) = [#metadata((שם: _as_string(name).trim(), מספר: num))#_xn_label]
 
 /// Start the count again from here.
-///
 /// With no argument: every count. With one: that named series only, which is
 /// what `#מונה` needs — two series running at once are two counts, and a
 /// restart that hit both would make them one again.
-///
 /// The argument is **optional and last-added on purpose**. `#התחל_מספור()` means
 /// today exactly what it meant before this existed, in every sefer already
 /// written, and the per-series form is a narrowing of it rather than a second
@@ -1628,7 +1621,6 @@
 /// `שם` is the named series being asked about, or `none` for *the* count —
 /// which is what a note asks, and what every document written before named
 /// series existed asks.
-///
 /// A restart that names a series governs that series and nothing else; a restart
 /// that names none governs everything, including the named series. Two counts
 /// running at once are two counts, and a `#התחל_מספור("דעות")` that also reset
@@ -1717,7 +1709,6 @@
 #let _ct_cfg = state("ksav-ct-cfg", (:))
 
 /// This series' marks, restricted to the count that governs `loc`.
-///
 /// `_nr_scope`'s counterpart for a named series. Its own function rather than an
 /// argument on that one, because the selector *is* the series' label and the
 /// caller would otherwise have to say the same thing twice.
@@ -1784,9 +1775,7 @@
 // here for free: it does not restart, so it does not change the origin, so the
 // run carries on.
 /// The numbers a list of entries carries, restarts included.
-///
 /// # One query, not one per entry
-///
 /// This used to ask `_nr_origin` for each location, and `_nr_origin` queries the
 /// whole document — so an apparatus showing every note in the sefer at once did
 /// one full query per note. That is the quadratic: measured on a twenty-chapter
@@ -1794,11 +1783,9 @@
 /// 3.7 for the same notes at the foot of the page where a block holds a handful
 /// at a time and never feels it. Thirty chapters wanted 111 seconds and fourteen
 /// gigabytes.
-///
 /// Both lists are in document order — Typst's `query` returns them that way, and
 /// the entries come from one — so the markers can be walked **once**, beside the
 /// entries, with a cursor that only ever moves forward. Same answer, one query.
-///
 /// The comparison is page and vertical position, which is what `_rg_key` uses a
 /// few thousand lines down for the same reason: Typst gives no ordering on
 /// locations themselves, and this is the only pair that is true across a page
@@ -1816,9 +1803,8 @@
   let i = 0
   let cur = none
   let prev = none
-  let base = 0
-  let last = none
-  let started = false
+  let origins = ()
+  let bases = ()
   for (j, l) in locs.enumerate() {
     let lk = key(l)
     while i < ms.len() and upto(key(ms.at(i).location()), lk) {
@@ -1843,10 +1829,18 @@
       }
       i += 1
     }
-    if not started or cur != last {
-      base = j
-      last = cur
-      started = true
+    let base = if cur == none {
+      0
+    } else {
+      let found = none
+      for (k, o) in origins.enumerate() {
+        if o == cur { found = bases.at(k) }
+      }
+      if found == none {
+        origins.push(cur)
+        bases.push(j)
+        j
+      } else { found }
     }
     out.push(j - base + 1)
   }
@@ -1864,7 +1858,6 @@
   s
 }
 /// What the document said the gap between two footnote entries is.
-///
 /// Written once by `#מסמך` so that `#הגדרות_הערות(ריווח:)` knows what it is
 /// overruling — see `_fn_wrap`, where the overruling happens, and why it has to
 /// happen there rather than through the setting Typst provides for it.
@@ -1969,19 +1962,11 @@
 // they cannot see in the margin is a number they cannot use.
 #let _ln_label = label("ksav-ln")
 
-/// Every line the layout numbered, as `(number, page, y)`, in document order.
-#let _ln_marks() = query(_ln_label).map(m => {
-  let l = m.location()
-  (m.value, l.page(), l.position().y)
-})
-
 /// The line `org` sits on, or `none` when the sefer numbers no lines.
-///
 /// **The last line at or above the marker, and not the nearest one.** Measured:
 /// a line's mark comes back at 107.08pt and a marker written on that same line at
 /// 112.63pt — the mark is placed where the line *starts* and the marker sits
 /// below it, so a marker is always a few points under its own line's y.
-///
 /// Nearest was tried first and is wrong for a reason worth keeping: the flow is
 /// full of paragraphs with no ink in them — the anchors this prelude drops to
 /// mark where a region's scope ends, among others — and each is a line the
@@ -1990,27 +1975,22 @@
 /// is, so every note at the foot of a paragraph came out addressed to a blank.
 /// Off by one, pointing at nothing, and confident.
 /// # Why this is a binary search and not a walk
-///
 /// It was a walk, and a walk here is **quadratic in the sefer**. This function is
 /// called once per entry and every call read every numbered line in the
 /// document, so a work with four times the commentary paid sixteen times over.
 /// Measured on a release build, an apparatus addressed by line:
-///
 /// | entries | by line | by dibbur hamaschil |
 /// |---|---|---|
 /// | 160 | 0.97s | 0.36s |
 /// | 640 | **14.87s** | 1.59s |
-///
 /// Four times the entries, **15.3 times** the time — against 4.45 for the same
 /// document with the address left out, which is the shape of a linear cost. The
 /// same fault as `_ap_entry_height` a day earlier, in a function written a day
 /// after it, which is what a walk inside a per-entry loop always is.
-///
 /// A query answers in **document order**, and document order is `(page, y)`
 /// order for the body flow — so the last mark at or before the marker is found
 /// by halving rather than by reading, and 640 entries pay about twelve position
 /// reads each instead of three thousand.
-///
 /// After: **1.86s** for the 640-entry sefer against 14.87 before, and 4.15 times
 /// the cost for four times the entries — within a sixth of what the same sefer
 /// costs with no address at all, which is as close to free as this can get.
@@ -2044,7 +2024,6 @@
 #let _xa_unbuilt = ()
 
 /// The ingredients of an entry head, checked.
-///
 /// It was never checked. An ingredient nobody recognised was silently dropped,
 /// so `ראש: ("ציטט",)` — one letter out — produced an entry with no head at all
 /// and no complaint, which is the same shape as every other bug in this file.
@@ -2081,7 +2060,6 @@
 }
 
 /// The siman, perek or section an entry sits in: the last heading before it.
-///
 /// Read out of a query and not a counter, like everything else that has to
 /// survive page breaking. `none` when the sefer has no divisions above the
 /// entry, in which case the ingredient prints nothing rather than printing an
@@ -2093,11 +2071,9 @@
 }
 
 /// One address ingredient, rendered.
-///
 /// `cfg` is the apparatus's own configuration, so the page numbering an address
 /// prints is the one the page itself prints — an entry that says «עמ' 47» about
 /// a page whose corner reads «מז» is an address the reader cannot use.
-///
 /// The **words** around the numbers are the writer's too: `עמ'` and `דף` are
 /// invented here, and this file's own rule is that an invented word takes a
 /// `כתובות` answer — a dictionary keyed by ingredient, said either language,
@@ -2182,7 +2158,6 @@
 }
 
 /// Does this entry head print a number at all?
-///
 /// Leaving `"מספר"` out of the list is how a writer says *no number* — the
 /// fourth of the plan's four ingredients — and it is the one that has to reach
 /// the marker rather than the entry, because Typst draws the number itself.
@@ -2192,11 +2167,12 @@
   let sz = _fn_pick(cfg.at("גודל", default: ()), tier, 0.85em)
   let st = _fn_pick(cfg.at("סגנון", default: ()), tier, "normal")
   let cl = _fn_pick(cfg.at("צבע", default: ()), tier, luma(0))
+  let fam = _fn_pick(cfg.at("גופן", default: ()), tier, none)
   // Tier 1 is an ordinary footnote, and since #הערה now *is* tier 1 it has to
   // stay byte-identical to one: a text() wrapper forcing "normal" and black
   // would quietly strip a slant or a colour the surrounding document had set.
-  if sz == 1em and st == "normal" and cl == luma(0) { body } else {
-    text(size: sz, fill: cl, _ks_style(st, body))
+  if sz == 1em and st == "normal" and cl == luma(0) and fam == none { body } else {
+    text(..(if fam != none { (font: _font_chain(fam)) } else { (:) }), size: sz, fill: cl, _ks_style(st, body))
   }
 }
 
@@ -2227,7 +2203,10 @@
 // tier of this apparatus with a name and a sequence of its own — so the layer
 // above passes both, and a writer who never declares a channel sees exactly the
 // per-tier behaviour this apparatus has always had.
+#let _fn_dormant = state("ksav-fn-dormant", false)
+
 #let הערה_בדרגה(דרגה, body, שם: none, ציטוט: none, מזהה: none, _ערוץ: none, _מספור: none, ..opts) = context {
+  if _fn_dormant.get() { return }
   let (own, rest) = _cfg_split(opts.named(), _fn_own_keys)
   let cfg = _cfg_with(_nt_under(_fn_cfg.get()), own)
   // The entry's paragraph rhythm, carried here because the wrapper that applies
@@ -2248,7 +2227,6 @@
   // the number and the first words of the note together, which is the whole
   // point of the entry.
   // # `ריווח`, and why the gap is added at the foot of the entry
-  //
   // The gap between two footnote entries is `footnote.entry(gap:)` and Typst
   // resolves it **at page level**. Measured, every other lever leaves it at
   // exactly 16.93pt: that same `set` written in the document body, `clearance`,
@@ -2258,16 +2236,13 @@
   // The identical `set` at `#מסמך`'s own top level moves them 78.73pt — and that
   // level cannot read a state the body sets, because reading one needs a
   // `context` and the `context` is what breaks the reach.
-  //
   // So the writer's gap is *drawn* rather than *set*: the difference between
   // what they asked for and what the document is already spacing entries by,
   // added under this entry's own last line. It is legal for that to be negative,
   // which is what lets `ריווח: 0em` tighten a document whose default is looser.
-  //
   // Under the body and never over it: a footnote entry lays out as
   // «number» «body», and anything block-level at the *start* pushes the body
   // down and orphans the number on a line of its own.
-  //
   // Read per note, at the note's own call site, so a sefer may change it at
   // siman ten and mean it — which is more than the setting Typst provides can
   // do. Untouched unless the writer said so: `_מפורש` records which keys a
@@ -2285,7 +2260,6 @@
   let schemes = cfg.at("מספור", default: none)
   // A channel's own scheme beats the per-tier array: the channel *is* the
   // sequence, and two channels sharing a tier are two sequences.
-  //
   // **A single scheme means every tier**, which is `_ap_pick`'s convention for
   // the banded apparatuses and was not this one's: `#הגדרות_הערות(מספור: "א")`
   // fell through the array test and did nothing at all, so the setting worked
@@ -2506,39 +2480,11 @@
 //
 // They looked like different problems for a long time. They are the same
 // question asked about a page break and about a corner.
-//
-// # Why this is not a fold over lines
-//
-// Typst will not hand back a laid-out line list, so there is nothing to fold.
-// What it will do is `measure`, and measure is exact — `measure.ksav` records
-// height=210.96pt width=360pt on a real block. So the search is over *prefixes
-// of the source*, and the exactness comes from the engine rather than from
-// arithmetic about characters per line.
-//
-// The prior art estimates instead. sefer-engine's spec says "~45–50 Hebrew
-// characters per line" and "lines ≈ height / 13.5"; talmudifier repeatedly
-// renders test PDFs with line numbers and reads the heights back, which its own
-// author calls ponderous and very hacky. One `measure` call answers what a test
-// render answers, at compile time, with no file on disk.
-//
-// # Word granularity, and saying so
-//
-// The cut is between words. A paragraph break is preferred to a sentence break
-// and a sentence break to a plain space, because that is the order a reader
-// notices a seam — but a table, a figure or a nested structure has no seam at
-// all, and for those this returns the whole thing and no remainder. The caller
-// then has to fall back to something that does not cut, which is what the
-// window is for. **A cut that silently drops what it cannot divide is the one
-// failure this must not have.**
-#let _ct_seps = (
-  // In order of preference: a paragraph, then a sentence, then a word.
-  ("\n\n", 3),
-  (". ", 2),
-  (" ", 1),
-)
-
+// The cut is between words: a paragraph break is preferred to a sentence break
+// and a sentence break to a plain space. A table, figure or nested structure has
+// no seam to cut at, and **a cut that silently drops what it cannot divide is
+// the one failure this must not have.**
 /// The words of `s`, with the separator that follows each kept on it.
-///
 /// Kept rather than dropped so that joining a prefix reproduces the source
 /// exactly: a cut that loses the spaces it cut at would reflow the half it kept.
 #let _ct_pieces(s) = {
@@ -2561,7 +2507,6 @@
 }
 
 /// The inline elements a note body may be built from and still be cut.
-///
 /// All of them are **one body with a look on it**, so a word out of one is that
 /// word with the same look: `strong[א ב]` cut after `א` is `strong[א]`, and a reader
 /// cannot tell the difference. That is not true of a table or a figure, which is
@@ -2572,22 +2517,18 @@
 )
 
 /// A body as a list of `(content, text)` atoms, one per word, or `none`.
-///
 /// # Why this exists, and what it cost not to have it
-///
 /// `_ct_text` answers `none` for anything that is not bare words, and a body it
 /// refuses falls back to the window — which slides the whole note by a fixed
 /// distance and **cuts through a line of type** to do it. Measured: a forty-word
 /// note with **one bolded word in it** came out with a line sliced across two
 /// pages, the top half on one and the bottom half on the next. One asterisk was
 /// all it took, and words with a look on them are what a note is usually made of.
-///
 /// So the words come out of the markup rather than the markup disqualifying the
 /// words. Each atom is a word *and its own look*, rebuilt from the element's own
 /// fields — `fields()` minus the body, handed back to `func()` — so an underline
 /// keeps its stroke and a highlight keeps its fill. A word with no look on it
 /// stays a bare string, which leaves the ordinary case exactly as it was.
-///
 /// `none` still means the window, and it still has to: a table has no seam.
 #let _ct_split(body) = {
   if body == none { return none }
@@ -2619,13 +2560,11 @@
     return inner.map(a => (g(..fs, a.at(0)), a.at(1)))
   }
   // A link, which is the same idea and needs its own two lines.
-  //
   // It is not in `_ct_inline` because the rebuild above hands an element's own
   // fields back as **named** arguments, and a link's destination is
   // **positional** — `link(dest: "…", body)` is not a call Typst accepts. So the
   // destination is read off the element and passed where it belongs, and every
   // word of a cut link points where the whole link pointed.
-  //
   // Until this was here a note carrying a link fell back to the window and was
   // repeated whole in the text layer of every page it spanned. Nobody was going
   // to find that by reading it: the note prints, in the right place, with every
@@ -2640,7 +2579,6 @@
 }
 
 /// The largest prefix of `atoms` that fits, and the rest. See `_ct_fit`.
-///
 /// The atom list is the general case and a string is a special one: a word with
 /// no look on it is its own content. Both go through here, so the seam rule, the
 /// binary search and the one-word floor are written once.
@@ -2665,7 +2603,6 @@
   if lo == 0 { lo = 1 }
   // Back up to a better seam, but only a little — a paragraph break four words
   // earlier is worth taking and one forty words earlier is a hole in the page.
-  //
   // How little is `תפר`, and it is a setting because it is a judgement about
   // *this* sefer: a dense peirush would rather cut mid-sentence than leave a
   // gap, and a wide-set text would rather leave the gap. Eight is what it was
@@ -2707,11 +2644,9 @@
 }
 
 /// The largest prefix of `s` that fits `width` × `height`, and the rest.
-///
 /// Returns `(ראש, שאר)` — the piece to set here and the piece still to place.
 /// `שאר` is the empty string when it all fitted, which is the caller's signal
 /// that nothing carries.
-///
 /// **Binary search, so the cost is logarithmic in the words and not linear.**
 /// Typst memoises `measure`, so the same prefix measured on a later layout pass
 /// is free; what this costs is about `log2(n)` measures the first time. Seven
@@ -2743,13 +2678,11 @@
 }
 
 /// The words of a body, when it is made of nothing but words.
-///
 /// `none` for anything else — a table, a figure, a nested structure — and that
 /// `none` is the whole reason there are two mechanisms and not one. Content with
 /// no text has no seam to cut at, and for those the window is the answer: exact
 /// on any content, at the cost of a text layer repeated on every page the note
 /// runs through.
-///
 /// Typst offers no general content-to-string, but a plain `[…]` is a `text`
 /// element and a run of words is a `sequence` of `text` and `space`. Those two
 /// shapes are what a note body usually is, and they are the ones worth cutting.
@@ -2779,14 +2712,12 @@
 }
 
 /// A body's slices, one per page, at a given width and height.
-///
 /// `עטיפה` takes the text **and which slice it is**, because the first slice is
 /// not set like the others: it carries the note's number, and often an address
 /// and a lemma before that. Measuring every slice as if it were bare makes the
 /// first one a few words too generous, and a few words too generous means one
 /// line past a region that clips — which is the silent truncation this whole
 /// mechanism exists to end.
-///
 /// Pure and deterministic, so the walk that decided how many pages a note spans
 /// and the renderer that draws one of them can each call it and get the same
 /// answer without passing anything between them — the property everything in
@@ -2838,7 +2769,6 @@
 // So: the largest prefix that fits beside the neighbour goes beside it, and the
 // rest goes underneath. One `_ct_fit`, and the seam is continuous because the
 // two halves are two slices of one string.
-//
 // Several knees stack: each row is a knee of its own, which is what `vilna.ksav`
 // draws by hand and what this replaces.
 #let ברך(
@@ -2847,22 +2777,47 @@
   רוחב: 40%,
   גובה: auto,
   מרווח: 8pt,
+  מיקום: "צד",
 ) = context {
   let full = page.width - _pg_margin("left") - _pg_margin("right")
   let w = if type(רוחב) == ratio { full * רוחב } else { רוחב }
-  let body = _as_string(טקסט)
+  // The knee cuts between words, so its text must be words. Anything with no
+  // word boundary — a table, a figure, a nested block — has no seam to cut at,
+  // and flattening or dropping it silently is the one failure this must not
+  // have (#65). Refuse and say so; `_ct_text` keeps plain content blocks of
+  // words working and answers `none` for the rest.
+  let body = if type(טקסט) == str { טקסט } else { _ct_text(טקסט) }
+  if body == none {
+    panic("ברך: הטקסט חייב להיות מחרוזת מילים · knee: the commentary must be words — a table, figure or nested block has no word boundary to cut at")
+  }
+  let centre = _val(מיקום) == "מרכז"
+  let held = if centre { full - 2 * (w + מרווח) } else { full - w - מרווח }
+  if held <= 0pt {
+    panic("ברך: רוחב ומרווח אינם משאירים מקום לשכן · the side columns and their gaps are wider than the page")
+  }
   // The neighbour's own height is the height of the knee, unless the writer
-  // overruled it — the whole point is that the column runs exactly as deep as
-  // the thing it is running beside.
-  let h = if גובה == auto { measure(block(width: full - w - מרווח, שכן)).height } else { גובה }
-  let (ראש, שאר) = _ct_fit(body, w, h)
-  grid(
-    columns: (w, 1fr),
-    column-gutter: מרווח,
-    block(width: w, ראש),
-    שכן,
-  )
-  if שאר != "" { block(width: 100%, שאר) }
+  let h = if גובה == auto { measure(block(width: held, שכן)).height } else { גובה }
+  if centre {
+    let (ראש, שאר) = _ct_fit(body, w, h)
+    let (שני, שאר) = _ct_fit(שאר, w, h)
+    grid(
+      columns: (w, held, w),
+      column-gutter: מרווח,
+      block(width: w, ראש),
+      שכן,
+      block(width: w, שני),
+    )
+    if שאר != "" { block(width: 100%, שאר) }
+  } else {
+    let (ראש, שאר) = _ct_fit(body, w, h)
+    grid(
+      columns: (w, 1fr),
+      column-gutter: מרווח,
+      block(width: w, ראש),
+      שכן,
+    )
+    if שאר != "" { block(width: 100%, שאר) }
+  }
 }
 #let knee = _en(ברך)
 
@@ -2893,18 +2848,13 @@
 // a grid should get its font's own metrics.
 #let _bl_edges = (top: 0.75em, bottom: -0.25em)
 
-// The smallest fraction of the type size that still reads as leading. Below
-// this the lines touch, so a size too big for one grid step takes two — a 20pt
-// heading on a 14pt grid advances 28pt, and lands back on the grid.
 // The smallest fraction of the type size that still reads as leading, and the
-// multiple of the body size a bare `רשת_בסיס: true` means. Both are settings for
-// the same reason everything here is: they are decisions about a page, and the
-// numbers that were right for the first sefer are not a law.
+// multiple of the body size a bare `רשת_בסיס: true` means. Below the fraction the
+// lines touch, so a size too big for one grid step takes two.
 #let _bl_min_default = 0.2
 #let _bl_ratio_default = 1.4
 #let _bl_min_st = state("ksav-grid-min", _bl_min_default)
 #let _bl_ratio_st = state("ksav-grid-ratio", _bl_ratio_default)
-#let _bl_min = _bl_min_default
 
 /// The leading that puts text of size `s` on a grid of `g`.
 #let _bl_lead(g, s, מזערי: _bl_min_default) = {
@@ -2917,7 +2867,6 @@
 }
 
 /// The grid leading for an apparatus group set at `sc`, or `none` with no grid.
-///
 /// **Resolved by the caller and passed in as a plain length**, and that is not a
 /// style choice. The first version of this was a `context` block wrapped around
 /// the apparatus body — and `measure()` of content with a `context` block inside
@@ -2956,7 +2905,6 @@
   num,
 )
 /// One apparatus's marker, in whatever look the apparatus gave its numbers.
-///
 /// `סימן` is a dictionary of the ordinary text knobs, so it renders through
 /// the same `_mk_render` a mark class does — one renderer for every look in
 /// this prelude, which is the whole reason that function is not private to the
@@ -2964,7 +2912,6 @@
 #let _ap_piece(cfg, body) = _mk_render(cfg.at("סימן", default: (:)), body)
 /// The apparatus's own text settings, and the two thing-four moves that are
 /// expressed as text settings.
-///
 /// `יחס` is `"הקטנה"` and `כיווץ` is `"כיווץ_אותיות"`. They are arguments here
 /// rather than keys in `cfg` because they are decided **per page** — the same
 /// band is set at 100% on one page and 90% on the next — and `cfg` is the
@@ -2983,6 +2930,8 @@
   // whole shipped ramp of this apparatus, every band below the first, has been
   // asking for a slant that came back upright.
   {
+    let f = _ap_pick(cfg, "גופן", g, none)
+    set text(..(if f != none { (font: _font_chain(f)) } else { (:) }))
     set par(..(if ריווח_שורה != none { (leading: ריווח_שורה) } else { (:) }))
     // Line numbers are the **body's**. An apparatus is margin furniture, and it
     // was being numbered along with the prose — a band of commentary came out
@@ -3009,9 +2958,7 @@
 #let lines(n) = שורות(n)
 
 /// How tall one line of a given apparatus is.
-///
 /// One line of an entry, and nothing else.
-///
 /// `_ap_line_of` is this plus the gap that follows an entry, which is the right
 /// unit for *"three lines tall"* — a writer counting lines is counting what they
 /// can see, and what they can see includes the space between entries. The window
@@ -3022,7 +2969,6 @@
 ).height
 
 /// How far down the page the **next line of the same entry** begins.
-///
 /// Two lines less one, and not the height of one: a line box is its ascender and
 /// descender, and the advance is what the next line starts at. Measured on a
 /// 10.2pt band they are 16.83pt and 14.38pt, and using the first as the second
@@ -3045,7 +2991,6 @@
   // of a 10.2pt band measures 9.37pt where leading + size predicts 18. A writer
   // who says three lines means three of the lines they can see, so the line is
   // the one the page actually has — one entry, with the gap that follows it.
-  //
   // One character needs no width to measure, which is why this can live above
   // `_ap_page_width` and be asked before any of the width machinery exists.
   // Bound rather than written as one expression across two lines: a leading `+`
@@ -3056,13 +3001,11 @@
 }
 
 /// A declared height, or `none` for *as tall as it needs*.
-///
 /// Four places read a region's `גובה` and each decided for itself what counted as
 /// "declared". Three of them tested `!= none`, which let `auto` through — and `auto`
 /// is the word a writer reaches for to mean exactly what `none` means here. It
 /// came out as **"cannot compare auto and length"** from inside Typst, about a
 /// perfectly ordinary thing to write.
-///
 /// Fixing two of the three left the third, which then failed differently —
 /// `none` multiplied by an integer, from a slot that had no height — and that is
 /// the shape this repository keeps recording: a class named, one instance fixed,
@@ -3129,26 +3072,22 @@
 // colour have to reach the band, and this dictionary is the only thing that gets
 // there.
 /// The entry an apparatus is re-displaying right now, and where it really lives.
-///
 /// `none` in the body of the sefer, which is where almost every marker is
 /// rendered. Set by `_ap_group` around each entry it prints, because a note
 /// written **inside another note's body** has its marker rendered there — down
 /// in the band, long after the place in the sefer it belongs to.
-///
 /// `real` is that place: the location of the entry's own registration. `at` is
 /// where the re-display of it starts, which is what lets a note inside the entry
 /// tell how many of its siblings came before it *within* that entry.
 #let _ap_origin = state("ksav-ap-origin", none)
 
 /// Start a deferred section on a fresh page, if it was asked for.
-///
 /// **The recorded trap:** a page break works in the flow and does nothing
 /// inside a container — a `box`, a `block`, a `grid` cell. Every one of the
 /// sections below is built inside a `context`, which is *not* a container, so
 /// the break has to be emitted there, before the block the section draws, and
 /// never from inside the block itself. One helper so there is one answer,
 /// called at the same lexical level in all six.
-///
 /// **Not weak, and that is the whole of why two of these sections did not
 /// break.** A weak page break is dropped when what follows it is produced by a
 /// `context` — measured: `#מעבר_עמוד`, which is `pagebreak(weak: true)`,
@@ -3156,31 +3095,35 @@
 /// page. So the break was correct, emitted in the right place, and thrown away
 /// for being weak; two guesses at the lexical level were wrong because the
 /// level was never the problem.
-///
 /// The reason a weak break was reached for — not putting a blank page in front
 /// of nothing — is already answered by the caller: every one of these sections
 /// asks for the break only when it has something to print.
 #let _ap_fresh_page(want) = if want == true { pagebreak() }
 
 #let _ap_note(cfg, lbl, scope, g, body, own: (:), שם: none, אזור: none) = {
+  // The reflowable export has no page foot to place a band on, and `place` is
+  // ignored there: the marker kept its super, the hidden body left with the
+  // ignored `place`, and a note in a declared channel lost its words. In HTML
+  // it is an ordinary footnote like any other note; the paged target below is
+  // unchanged.
+  if target() == "html" {
+    footnote(body)
+    return
+  }
   // The registration and its label on **one line**: this is markup, so a
   // newline inside the brackets is a space on the page, and a multi-line
   // version of this block printed a gap in front of every marker in every
   // apparatus.
-  //
   // אזור records the region this note was *filed* into, when one collector
   // knows it. Drawing must ask what filing recorded, not re-derive it from
   // the declarations: a note written `#הערה(ערוץ: "c", אזור: "r")` lands in
   // r's window under channel c, which may never have declared any region —
   // and re-deriving answers "c", which loses the entry in silence.
   [#metadata((group: g, body: body, own: own, אזור: אזור))#lbl]
-  // Force nested groups to register in this same pass, in a zero-size inline box
-  // so it can never break the line the marker sits on — including when a band
-  // re-displays this body and the machinery runs again inside it.
-  box(place(hide(body)))
   // The marker's number is this note's rank among the *real* notes of its own
   // group in `scope` — read out of a query, never a counter, so it converges and
   // so an apparatus re-display cannot count itself.
+  box()
   context {
     let loc = here()
     let mine = e => e.value.group == g
@@ -3228,6 +3171,7 @@
     // would name a note the reader cannot find.
     if שם != none { _xn_mark(שם, _ap_mark(cfg, g, n)) }
   }
+  box(place(hide(body)))
 }
 
 // Every note of an apparatus that is a real note rather than an apparatus
@@ -3297,9 +3241,7 @@
 // group inside it — and because the answer to "a percentage of what" may be
 // written once (see `_ap_fixed_height`).
 /// What a box that could not hold its contents says at its edge.
-///
 /// # Silent is the one thing it may not be
-///
 /// A region asked to stay fixed — `גלישה: ()`, the empty list of moves — clips
 /// what does not fit. That is a real thing to want and was the only behaviour
 /// there was before the overflow moves existed, so it stays. What may not stay
@@ -3307,11 +3249,9 @@
 /// exactly like a note that was four lines shorter, and nothing on the page
 /// tells the reader otherwise. `NOTES-PLAN` thing four says *and always warn*,
 /// and this is the page’s half of it.
-///
 /// It cannot be a compiler warning: Typst 0.15 gives a prelude `panic` and
 /// nothing quieter, and refusing to compile is the wrong answer to a writer who
 /// asked for a fixed box.
-///
 /// And it cannot be measured here, which is the part that took two tries. The
 /// slot is handed the **region’s furniture** and not only its prose, so
 /// `measure` answers 64.26pt for a four-word note in a 34.02pt box and a mark
@@ -3335,7 +3275,6 @@
 }
 
 /// The width one entry of a page-foot apparatus is set at.
-///
 /// The text area, divided by the group's own column count — measuring at the
 /// wrong width is how a band comes out a line short and the last note is thought
 /// to fit when it does not.
@@ -3386,7 +3325,6 @@
   // a *collected* region does not go through it. So a region at the back of the
   // sefer went on numbering its own lines, invisibly on most pages and visibly on
   // the page where the region sat beside the margin.
-  //
   // That was a cosmetic fault until the line **address** was built on the same
   // record, at which point it became a wrong answer: the apparatus's own lines
   // were in the record, and an entry near the foot of the text was addressed to
@@ -3660,7 +3598,6 @@
 #let _ap_reserve = state("ksav-ap-reserve", 0pt)
 
 /// The room a page-foot apparatus has when no reserve was declared.
-///
 /// `#מסמך` sets the page margins before any `#אזור` line in the body has run, so
 /// a region cannot enlarge the reserve it needs — which left every document that
 /// declared `#אזור(גובה:)` and no `אזור_הערות` with **no bound at all**: the
@@ -3668,21 +3605,18 @@
 /// that most needs a bound was the one branch that could not reach it. That is
 /// the single configuration behind the truncated notes, the reading that looked
 /// like printing off the paper, and the region heights that did nothing.
-///
 /// So the bottom margin is the bound instead, less the page number and its
 /// clearance. Seven tenths is not measured, it is chosen: the number needs a
 /// line and a little air, and a fraction resolves against any margin without
 /// needing a context to work it out.
 #let _ap_free = state("ksav-ap-free", 0pt)
 /// The room a band **above** the text has.
-///
 /// The top margin, less the running head and its clearance — the same share the
 /// foot leaves for the page number, and for the same reason: the furniture that
 /// was already there does not move to make space for an apparatus.
 #let _ap_free_top = state("ksav-ap-free-top", 0pt)
 
 /// A margin reserved for notes beside the text, for the whole document.
-///
 /// The mirror of `אזור_הערות`, and for the same reason. A side column needs the
 /// body narrowed to make room, and the only thing that could narrow it was
 /// `#עם_הערות_צד` wrapped around the prose — so `#ערוץ("x", מיקום: "חוץ")` on its
@@ -3708,7 +3642,6 @@
 /// adding a side channel to a finished sefer does not re-paginate it.
 #let _sn_free_share_default = 0.8
 #let _sn_free_share_st = state("ksav-sn-free-share", _sn_free_share_default)
-#let _sn_free_share = _sn_free_share_default
 #let _sn_free() = calc.max(_pg_margin("left"), _pg_margin("right")) * _sn_free_share_st.get()
 
 
@@ -3726,7 +3659,6 @@
 // decision, and 0.7 is only what it was when it was a constant.
 #let _ap_free_share_default = 0.7
 #let _ap_free_share_st = state("ksav-free-share", _ap_free_share_default)
-#let _ap_free_share = _ap_free_share_default
 
 /// How much room a page-foot region actually has.
 ///
@@ -3759,7 +3691,6 @@
   // footer opens 17.4pt below the text block: 42.87pt of margin, 25.47pt of
   // room. Taking the margin for the room is how five notes declared into a 2cm
   // region printed the fifth at y=853.90 on an 841.89pt page.
-  //
   // Read off `here()` because that is the only place the answer is true, and
   // bounded by the margin so that a call from anywhere else — the page count in
   // `#מסמך` asks the same question from the body — gets the conservative answer
@@ -3795,7 +3726,6 @@
   // not an error Typst has a Ksav sentence for: `#אזור("צר", גובה: auto)` came
   // out as **"cannot compare auto and length"**, from inside the engine, about a
   // perfectly ordinary thing to write.
-  //
   // It means what `none` means — take the height from the content — so it is
   // answered here rather than at each of the three places that read a height,
   // and the second one is not hypothetical either: `_ap_fixed_height` hands back
@@ -4050,7 +3980,6 @@
   let caps = (:)
   let wants = (:)
   // Each entry's height as written — full size, no tracking — by its index.
-  //
   // Measured once here and read by everything below that asks at that setting:
   // what the group wants, whether it fits, whether its first entry alone is
   // too tall, and the placing. Each of those used to measure for itself, so a
@@ -4670,25 +4599,29 @@
   let a = _ch_rec(t, name).at("אזור", default: none)
   if a == none { name } else { _as_string(a).trim() }
 }
-// The guard is not decoration: `#ערוץ("א", מקור: "ב")` and `#ערוץ("ב", מקור: "א")`
-// is a cycle a writer can type, and a chain walk without a bound hangs the
-// compile rather than printing a document with one odd-looking note in it.
-#let _ch_walk_max = 16
-// How deep in the source chain — 1 for a channel on the body text. This is the
-// tier the native apparatus indents by.
-#let _ch_depth(t, name) = {
-  let d = 1
+#let _ch_chain(t, name) = {
+  let seen = ()
   let at = name
-  let guard = 0
-  while guard < _ch_walk_max {
-    let s = _ch_source(t, at)
-    if s == none or s == at { break }
-    d += 1
-    at = s
-    guard += 1
+  let s = none
+  let more = true
+  while more {
+    if seen.contains(at) {
+      panic(
+        "ערוץ: מעגל במקורות — \"" + at + "\" חוזר לעצמו · " +
+          "channel: a cycle in the source chain — \"" + at + "\" leads back to itself",
+      )
+    }
+    seen.push(at)
+    s = _ch_source(t, at)
+    if s == none or s == at {
+      more = false
+    } else {
+      at = s
+    }
   }
-  d
+  seen
 }
+#let _ch_depth(t, name) = _ch_chain(t, name).len()
 // Is this channel part of Typst's own balanced page-bottom series?
 //
 // Exactly when its source chain reaches the default channel with every link
@@ -4697,20 +4630,15 @@
 // it becomes a region at the foot instead, which is fixed geometry rather than
 // balanced, and needs the reserve the Rust side takes off the bottom margin.
 #let _ch_is_native(t, name) = {
-  let at = name
-  let guard = 0
-  while guard < _ch_walk_max {
+  let chain = _ch_chain(t, name)
+  for at in chain {
     if _ch_place(t, at) != "רגל" { return false }
     let r = _ch_rec(t, at)
     if r.at("אזור", default: none) != none or _rg_height_of(r) != none {
       return false
     }
-    let s = _ch_source(t, at)
-    if s == none or s == at { return at == _ch_default }
-    at = s
-    guard += 1
   }
-  false
+  chain.last() == _ch_default
 }
 // Where a channel's notes are collected: "מקורי" (Typst's own), "רגל" (a region
 // at the page foot) or "אסוף" (a region rendered at a #הצג_אזור call).
@@ -5704,7 +5632,6 @@
   // The answer for one region cannot change between two entries on one page,
   // but this used to re-read and re-validate the moves list for every entry
   // the walk asked about. One validated answer per region, per evaluation.
-  //
   // Computed **before** the closure is built: a Typst closure reads the
   // variables it captures but cannot modify them, so the cache has to be
   // finished rather than filled lazily. A group outside the table's order is
@@ -5999,10 +5926,6 @@
 // ============================================================
 #let _ch_own = (
   "מקור", "מיקום", "אזור", "גובה", "גלישה",
-  // How wide the band is when מיקום is "גוף" — a length, or a share of the text
-  // area. The one knob a body placement cannot do without: the engine takes the
-  // width off the page before it lays the body out, so a band that said nothing
-  // would leave no room for itself. See זרם_גוף on #מסמך. (#79)
   "רוחב",
   "מספור", "גודל", "סגנון", "צבע", "טורים", "כותרת", "הקטנה_מזערית",
   // What stands at the head of an entry — the number, the dibbur hamaschil and
@@ -6263,7 +6186,6 @@
   }
   // The section boundary itself, after the context above so that context renders
   // the section ending here rather than the next one.
-  //
   // **A paragraph of nothing is still a paragraph, and the layout numbers it.**
   // This anchor carries no ink and lands between the prose and the region, so a
   // sefer with `מספור_שורות` on printed a stray number in the margin under its
@@ -6396,13 +6318,15 @@
   _cfg_validate("הגדרות_הערות_צד", opts.named(), _sn_defaults, extra: _sn_own_keys)
   _sn_cfg.update(c => { let d = c; for (k, v) in opts.named() { d.insert(k, v) }; _nt_explicit(d, opts.named()) })
 }
-#let _sn_wrap(cfg, mark, body) = text(
+#let _sn_wrap(cfg, mark, body) = {
+  let fam = cfg.at("גופן", default: none)
+  text(
+  ..(if fam != none { (font: _font_chain(fam)) } else { (:) }),
   size: cfg.at("גודל", default: 0.78em),
   // Slant and weight, which a side column had no way to ask for. A peirush
   // running down the margin set in italic is an ordinary arrangement in a
   // printed sefer, and this apparatus offered size and colour — so the writer
   // who wanted it wrote a slant command inside every note by hand.
-  //
   // And then asking for it still did nothing, because the slant went to
   // `text(style:)`. The knob was added and the thing it turns was not connected;
   // through `_ks_style` it is.
@@ -6416,6 +6340,7 @@
     [#super[#mark] #body]
   }),
 )
+}
 
 // A sidenote's marker, in the document's own numerals.
 //
@@ -6508,14 +6433,12 @@
     (textw - g) / (r + 1)
   }
   // Which edge, and for two of the four it depends on the page.
-  //
   // "חוץ" is the far side of the main column and "פנים" the near one — the side
   // toward the binding — so on a **two-sided** sefer they change edge with the
   // parity of the page and stay where they are relative to the spine. That is
   // what makes a margin apparatus look right in a bound sefer and what an
   // absolute edge cannot do. "ימין" and "שמאל" name an edge outright and never
   // move, which is a real thing to want and is why both kinds exist.
-  //
   // A one-sided document has no spine to be inside of, so "חוץ" keeps the
   // meaning it has always had — the far side of the text direction — and every
   // document written before this lays out identically.
@@ -6596,7 +6519,6 @@
   // …and one for each **region** put beside the text, because a note written
   // `#הערה(אזור: "x")` files into a channel named for the region and nobody
   // declares that channel: it exists because a note was written into it.
-  //
   // Without this the note is filed, numbered and marked in the sentence, and the
   // walk that draws the margin never looks for it — so the prose appears on no
   // page at all. `#הערה(אזור:)` is one of the five destinations the chooser
@@ -6644,26 +6566,18 @@
   context {
     let base = _nt_under(_sn_cfg.get())
     let cfg = _cfg_with(base, own)
-    let loc0 = here()
-    // The number the reader sees, which is the note's rank since the last
-    // restart rather than its rank in the sefer.
-    let num = _ksav_rank(_nr_scope(label(lbl), loc0), loc0, e => true)
-    // The marker in the running text, through the column's own `סימן`. Not
-    // through `cfg`: the note's size and colour are the column's, and the
-    // number is standing in the sentence being annotated.
-    _mk_render(base.at("סימן", default: (:)), super(text(size: 0.68em, _sn_mark_of(kind, num, own)) + h(0.08em)))
-    // The **printed** marker under the name the writer gave, for the same reason
-    // the page-foot apparatus records the printed one: a column lettered א ב ג is
-    // referred to as «עיין הגהה ב», and a reference saying 2 would name a note
-    // the reader cannot find.
-    if שם != none { _xn_mark(שם, _sn_mark_of(kind, num, own)) }
-    if not _sn_has_column(loc0, מוצב) {
-      // No side column is open, so there is nowhere to put the note. Fall back
-      // to a real footnote rather than placing it off the edge of the paper —
-      // **with no mark of ours in the entry**: Typst numbers that entry with
-      // its own series, and two marks from two unrelated counts on one entry
-      // told the reader nothing about either.
+    if target() == "html" {
       footnote(numbering: n => super(text(size: 0.68em, str(n)) + h(0.08em)), _sn_wrap(cfg, none, body))
+    } else {
+      let loc0 = here()
+      let num = _ksav_rank(_nr_scope(label(lbl), loc0), loc0, e => true)
+      let mark = _mk_render(base.at("סימן", default: (:)), super(text(size: 0.68em, _sn_mark_of(kind, num, own)) + h(0.08em)))
+      if not _sn_has_column(loc0, מוצב) {
+        footnote(numbering: _ => mark, _sn_wrap(cfg, none, body))
+      } else {
+        mark
+      }
+      if שם != none { _xn_mark(שם, _sn_mark_of(kind, num, own)) }
     }
   }
 }
@@ -6702,7 +6616,6 @@
 //
 // A note that stays may still be clamped to the page — off the paper is never a
 // choice — so `false` is *"do not shift for a neighbour"*, not *"draw anywhere"*.
-#let _sn_shifts = ("הימנע", "התעלם")
 #let _sn_may_shift(it) = {
   let v = it.at("shift", default: auto)
   v == auto or v == true or v == "הימנע"
@@ -6710,13 +6623,11 @@
 
 #let _sn_assign(items, gap, floor, ceiling) = {
   // **Pinned notes are placed first, and the rest move around them.**
-  //
   // `הזזה: false` means *"do not move me"*, and the naive reading — leave it at
   // its anchor while the walk carries on — puts it on top of whatever was
   // already there. Decision 6 does not bend for a setting: a note is never
   // printed over another note. So a pinned note takes its place before the walk
   // starts, and the walk steps over the space it holds.
-  //
   // Which is also what the writer meant. A gloss keyed to one word wants to stay
   // beside that word; it does not want to be drawn through its neighbour.
   let held = ()
@@ -6944,14 +6855,12 @@
     deepest = calc.max(deepest, out.placed.at(i).y + out.items.at(i).h)
   }
   // # A continuous page grows for its notes, or they fall off the bottom of it
-  //
   // `page(height: auto)` makes the sheet exactly as tall as its **flow**, and a
   // side note is not in the flow: it is painted from the page's foreground and
   // takes no space at all. So a short body with twenty long notes beside it gave
   // a page 183.49pt tall with the notes drawn hundreds of points below its own
   // bottom edge — the paged failure this whole apparatus was rebuilt for,
   // reappearing in the one mode that is supposed to make it impossible.
-  //
   // The answer is the same shape as the extra pages: ask the walk how far down
   // the notes actually reach, and give the flow that much room at the end. It is
   // hidden and it is last, so it moves nothing in front of it and the answer is
@@ -6981,7 +6890,6 @@
   // flow makes its own pages. Handing the whole set to this walk made it measure
   // every collected note in the document — see `_sf_where`, which is where the
   // same mistake was made the other way round.
-  //
   // **Both ends, and not only the foot.** Filtering to `"רגל"` alone was the same
   // two-bucket error one bucket smaller: a band above the text is page furniture
   // with the same overflow policy and the same need to carry, and it was never
@@ -7004,38 +6912,32 @@
   if not any { return }
   // **The record of the decision, and the thing that makes the decision take
   // effect.** Both, and the second half is not obvious.
-  //
   // On the first layout pass no note has a position yet, so `want` is `last` and
   // this emits no pages. The positions arrive on the next pass and `want` grows
   // — but a bare `pagebreak()` is not an introspectable element, so Typst has
   // nothing to notice changing and settles on the first answer. Measured: the
   // pages were computed correctly (`last=1 want=2`) and never appeared, and the
   // three notes stayed missing.
-  //
   // A `metadata` element **is** introspectable, and its value changes exactly
   // when the answer does, so the pass that knows where the notes are is the pass
   // that gets to add the pages for them. It settles as soon as `want` stops
   // moving, which it does immediately, because pages added at the end move
   // nothing in front of them.
-  //
   // It is also the honest thing to leave behind: a test can ask what this walk
   // decided instead of inferring it from a page count.
   [#metadata((last: last, want: want))#_sn_tail_label]
   // **This hidden numeral is what makes the pages appear**, and it took four
   // tries to find out why.
-  //
   // On the first layout pass no note has a position yet, so `want` is `last` and
   // the loop below emits nothing. The positions arrive on the next pass and
   // `want` grows — but Typst only runs another pass when something it *watches*
   // changed, and neither a `pagebreak()` nor a `metadata` value nor a new label
   // is enough: measured, the walk computed `last=1 want=2` and the page never
   // appeared, so three notes stayed missing on every pass.
-  //
   // What is watched is the laid-out frame. So the answer is written into one, as
   // a number whose glyphs differ exactly when the answer does. `place` keeps it
   // out of the flow — a bare `hide[…]` reserves a line, which at the end of a
   // full page is an extra sheet of its own — and `hide` keeps it off the paper.
-  //
   // **And only when there is something to watch**, which is the second half and
   // was missing. Emitted unconditionally it put a numeral at the end of a flow
   // that had nothing else to carry, and `place` still needs a frame to hang off:
@@ -7044,13 +6946,11 @@
   // and one short note, at every commit this walk has existed. A note that
   // spills got two blanks, because the walk reserves the pages and this added
   // one more past them.
-  //
   // Nothing caught it because nothing asked. The suite reads *where words landed*
   // and a blank sheet has no words on it, so every assertion about the notes was
   // true on a document that was one page longer than the writer wrote. It is the
   // same shape as the bug this whole file exists for, one sign flipped: that one
   // was pages that were needed and never appeared.
-  //
   // `want > last` is exactly the condition the loop below already runs on, so
   // there is no case where the pass that grows `want` cannot be noticed — the
   // numeral appears on that pass, which is itself the frame change that earns
@@ -7097,6 +6997,8 @@
   קו_תחתון: false,      // underline the heading text
   קו: false,            // draw a rule line under the heading
   מספור: none,          // heading numbering scheme, e.g. "1.1.1" or "א." (none = off)
+  // #69 — a level's own template and counter.
+  קידומת: "", סיומת: "", התחלה: 1, כיוון: "עולה", צעדים: 1, בתוכן_תבנית: true,
   רברבתי: false,        // small caps
   מרווח_אותיות: 0pt,    // letter tracking
   הזחה: 1em,            // indent per level past 6 — 0pt disables the deep indent
@@ -7112,14 +7014,6 @@
 }
 
 /// How many levels the ramps carry, which is how many doors there are below.
-///
-/// Nine, matching `MAX_LEVEL` in the editor and what `#כותרת(רמה: 9)` already
-/// wrote. Six was the count of *named* commands (`#כותרת1`…`#כותרת6`) and it had
-/// leaked into the styling: levels 7, 8 and 9 were real everywhere — the
-/// outline, the numbering, `#תוכן`, the indent ramp below — and had no door of
-/// their own, so `_cfg_pick` handed them level 6's values and the panel offered
-/// six rows. The shipped ramps are still six entries long and `_hd_set` grows
-/// them by repeating the last, so nothing on any existing page moves.
 #let _hd_levels = 9
 
 /// Set one level's own look — the door each heading level gets.
@@ -7142,10 +7036,11 @@
   _cfg_validate("הגדרות_כותרת" + str(level), named, _hd_defaults)
   _hd_cfg.update(c => {
   let d = c
+  let width = calc.max(_hd_levels, level)
   for (k, v) in named {
     let cur = d.at(k, default: _hd_defaults.at(k, default: none))
-    let arr = if type(cur) == array { cur } else { (cur,) * _hd_levels }
-    while arr.len() < _hd_levels { arr.push(arr.last()) }
+    let arr = if type(cur) == array { cur } else { (cur,) * width }
+    while arr.len() < width { arr.push(arr.last()) }
     arr.at(level - 1) = v
     d.insert(k, arr)
   }
@@ -7171,6 +7066,25 @@
 #let h8_config = _en(הגדרות_כותרת8)
 #let הגדרות_כותרת9(..opts) = _hd_set(9, opts.named())
 #let h9_config = _en(הגדרות_כותרת9)
+// #69: the printed number for one heading, from the level's own counter when
+// the scheme is simple and from Typst's outline counter when it is multi-part.
+#let _hd_number(scheme, c, lvl, loc) = if _num_simple(scheme) {
+  _hb_num(scheme, _hb_mode.get(), _count_value(
+    _cfg_pick(c, "התחלה", lvl, 1),
+    _cfg_pick(c, "צעדים", lvl, 1),
+    _count_is_down(_cfg_pick(c, "כיוון", lvl, "עולה")),
+    _ksav_count(heading, loc, e => e.level == lvl),
+  ))
+} else { numbering(scheme, ..counter(heading).at(loc)) }
+#let _hd_max_level = 1000
+#let _hd_check_level(lvl) = {
+  if lvl > _hd_max_level {
+    panic(
+      "כותרת: רמה מקבלת בין 1 ל־" + str(_hd_max_level)
+        + " · heading: level takes 1 to " + str(_hd_max_level)
+    )
+  }
+}
 #let _hd_show(it) = context {
   // In HTML export, leave the heading alone: Typst turns a real heading into an
   // <h1>…<h6>, and replacing it with a styled block would emit a semantically
@@ -7178,29 +7092,45 @@
   // exporting in the first place. The page styling below is print styling.
   let c = _cfg_with(_hd_cfg.get(), _hd_own.get())
   let lvl = it.level
+  _hd_check_level(lvl)
   if target() == "html" {
     // Emit a real <h1>…<h6> carrying only the heading's own text: the wrapper
     // keeps Typst's heading counter stepping (so in-body numbering can display),
     // which would otherwise leak a "1." into every HTML heading.
     return html.elem("h" + str(calc.min(lvl, 6)), it.body)
   }
-  let scheme = _cfg_pick(c, "מספור", lvl, none)
-  let num = if scheme != none { [#counter(heading).display(scheme)#h(0.5em)] } else { [] }
+  // `it.numbering` is none only on furniture built as a heading — the
+  // contents' own title, a caption, an index title — which says it is not a
+  // chapter and never takes the document's numbering or its template.
+  let furniture = it.numbering == none
+  let scheme = if furniture { none } else { _cfg_pick(c, "מספור", lvl, none) }
+  let pre = if furniture { "" } else { _cfg_pick(c, "קידומת", lvl, "") }
+  let suf = if furniture { "" } else { _cfg_pick(c, "סיומת", lvl, "") }
+  let show_pre = pre != none and pre != ""
+  let show_suf = suf != none and suf != ""
+  let has_num = scheme != none
+  let num = if has_num { _hd_number(scheme, c, lvl, here()) } else { none }
+  let heading_text = {
+    if show_pre { [#pre] }
+    if has_num {
+      num
+      if show_suf { [#suf] } else { h(0.5em) }
+    }
+    it.body
+    if not has_num and show_suf { [#suf] }
+  }
   // Typst's own heading ramp stops differentiating after level 6: measured,
   // levels 6, 7, 8 and 9 all come out at 11.4pt in the same weight, so a
   // document that nests that deep prints four levels that look like one. The
   // structure was real the whole time — the outline, the numbering and #תוכן all
   // knew the difference — and only the page could not show it.
-  //
   // Levels 1-6 are deliberately untouched: changing them would restyle every
   // document ever written in Ksav. Below the ramp, depth is shown by slant and
   // then by indent, which is how a sefer shows a sub-sub-point anyway.
-  //
   // Below the ramp, indent is the visual cue. The ramp adds 1em per level
   // past 6, so level 39's box was pushed against the column edge (x≈70.9)
   // and its title wrapped mid-phrase. A heading must stay on one line
   // whatever its level — #17.
-  //
   // Toggleable, as every fix here: `הזחה` is the step (0pt disables the
   // indent entirely), `הזחה_מרבית` is the cap (none disables the cap).
   // Both are heading knobs so `#הגדרות_כותרות(הזחה: 0pt)` and
@@ -7222,13 +7152,13 @@
       // and `auto` is the *first available* family rather than the inherited
       // one, so a heading with no family of its own must not name the argument
       // at all.
-      ..(if _cfg_pick(c, "גופן", lvl, none) != none { (font: _cfg_pick(c, "גופן", lvl, none)) } else { (:) }),
+      ..(if _cfg_pick(c, "גופן", lvl, none) != none { (font: _font_chain(_cfg_pick(c, "גופן", lvl, none))) } else { (:) }),
       size: _cfg_pick(c, "גודל", lvl, 1em),
       weight: _cfg_pick(c, "משקל", lvl, "bold"),
       fill: _cfg_pick(c, "צבע", lvl, luma(0)),
       tracking: _cfg_pick(c, "מרווח_אותיות", lvl, 0pt),
     )
-    let body = { num; it.body }
+    let body = heading_text
     if _cfg_pick(c, "רברבתי", lvl, false) { body = _ks_smallcaps(body) }
     if _cfg_pick(c, "קו_תחתון", lvl, false) { body = underline(body) }
     _ks_style(st, body)
@@ -7239,7 +7169,6 @@
   // same language, meaning the same thing, accepted by one command and refused
   // by another. `_mk_frame` already did it this way; the heading rule and the
   // table were the two that did not.
-  //
   // A real Typst alignment passes straight through, so nothing that compiled
   // before changes.
   let al = {
@@ -7295,6 +7224,8 @@
   מספור: auto,          // enum numbering scheme (auto = document default "1."/"א.")
   ריווח_מספור: auto,    // number-to-body gap for enums
   התחלה: auto,          // the first item's number (auto = 1; 0 is the other one people want)
+  // #69 — per-depth template and counter.
+  קידומת: "", סיומת: "", כיוון: "עולה", צעדים: 1,
 )
 #let _ls_cfg = state("ksav-ls-cfg", _ls_defaults)
 #let הגדרות_רשימות(..opts) = {
@@ -7418,6 +7349,12 @@
 }
 
 
+#let _bare_contents() = context {
+  set heading(numbering: none)
+  let title = if text.lang == "he" { [תוכן העניינים] } else { [Contents] }
+  outline(title: title)
+}
+
 #let מסמך(
   גופן: "Frank Ruhl Hofshi",
   גודל: 12pt,
@@ -7441,21 +7378,18 @@
   כיוון: rtl,
   שפה: "he",
   // יישור — how the text is set, in one parameter because it is one question.
-  //
   //   true            justified (the default, and what every document written
   //                   before this said)
   //   false           ragged, sitting at the reading edge
   //   "ימין" / right   ranged right
   //   "מרכז" / center  centred
   //   "שמאל" / left    ranged left
-  //
   // It used to be a boolean and nothing else, so a document could say *justified
   // or not* and had no way at all to say *at which edge* — a writer who wanted a
   // centred sheet had to wrap every paragraph in #מרכז. The report put it as
   // *"justify belongs in one control with right, centre and left"*, and this is
   // that control: one word, four answers, rather than a tick box beside a
   // dropdown that can contradict it.
-  //
   // A real Typst alignment value is taken too, so `#document(align: center)` —
   // which the English table has always mapped here, and which used to reach
   // `par(justify: center)` and fail — now means what it reads as.
@@ -7464,7 +7398,6 @@
   מספור_עברי: false,
   נייר: "a4",
   // The width of that paper, sent by the engine from its one table.
-  //
   // The continuous path sets `height: auto` and therefore has to name the other
   // dimension, and it used to read a second table of its own that knew `a3`,
   // `a5` and `us-letter` and answered **210 mm for everything else** — so a
@@ -7478,18 +7411,15 @@
   // margin, and `page.height` is only readable inside `context` (#390).
   נייר_גובה: 29.7cm,
   // A page size in centimetres, when a named paper is not what is wanted.
-  //
   // **Both or neither.** Typst's `width`/`height` override `paper:` entirely,
   // so a width with no height would keep A4's height and produce a shape nobody
   // asked for — this reads them as a pair or ignores them. `none` is *use נייר*,
   // which is what every document written before these existed says.
-  //
   // A sefer is routinely printed at a size no standard names — 17×24, 20×27 —
   // and the only answer used to be the nearest A-size and living with it.
   רוחב_עמוד: none,
   גובה_עמוד: none,
   // רציף — one page, as tall as the sefer is.
-  //
   // `NOTES-PLAN`'s document-level section: *"a sefer read on a screen — it
   // deletes this entire problem class, free."* And it does, exactly: **overflow
   // is impossible by definition** when the page grows. A note that will not fit
@@ -7499,7 +7429,6 @@
   // already answers `none` for it and the spill walks already read that as *no
   // bottom*, so the whole of thing four turns itself off rather than being
   // switched off.
-  //
   // It is a **document** decision and not a preview one: the same document
   // printed is the one exported, and a mode that showed a writer a page shape
   // their PDF does not have would be the preview lying, which is the defect this
@@ -7537,7 +7466,6 @@
   // or written out as a file of its own. **The same content either way**, which
   // is the point: the choice is made after the sefer is written, and changing it
   // does not touch a note.
-  //
   // `false` binds it at the back, on its own sheet with its own page count.
   // `true` holds it out of this document entirely, for the engine to render as
   // a second file — see `compile_companion`.
@@ -7578,14 +7506,12 @@
   אזור_הערות: none,
   // זרם_גוף — the channel this layout is the **page-body band** for, and the
   // one parameter here a writer never writes.
-  //
   // #79. A stream beside the text, rather than under it: the band is its own
   // document, laid out at its own width, and the engine draws its pages beside
   // the body's — so the stream keeps its column down every page because it *is*
   // the column, not because anything is threading it. Measured on identical
   // words, that shape is the **cheaper** one: the page foot rebuilds the notes
   // apparatus per page and a band does not have one at all.
-  //
   // So this compile is the band: the body is laid out and hidden, which
   // registers every note exactly as the body compile does — the same trick
   // `כרך_נפרד` uses for a volume of its own — and the channel's entries are
@@ -7602,6 +7528,7 @@
   body,
 ) = {
   let np = if מספור_עברי { "א" } else { "1" }
+  _doc_enum_scheme.update(np + ".")
   // Resolved once, here, to an absolute length: a `%` of the sheet, an `em`
   // against the text size. Left as written, `_ap_room` compared a ratio or an em
   // with `0pt` and the compile stopped with "cannot compare ratio and length"
@@ -7638,7 +7565,7 @@
   let want_inside = יישור_כותרת in ("פנים", "פנימי", "inside", "inner")
   let head_align(p) = {
     if not (want_outside or want_inside) { center } else {
-      let outside_left = if דו_צדדי { _rc_outside_is_left(p, bind_right) } else { not bind_right }
+      let outside_left = if דו_צדדי { _rc_outside_is_left(p, bind_right) } else { bind_right }
       let want_left = if want_outside { outside_left } else { not outside_left }
       if want_left { left } else { right }
     }
@@ -7648,6 +7575,9 @@
       title: if כותרת_מסמך != none { כותרת_מסמך } else { auto },
       author: if מחבר != none { (מחבר,) } else { () },
       keywords: מילות_מפתח,
+      // PDF/A refuses a document with no date (`missing document date`),
+      // and a PDF without one tells a reader nothing about when it was made.
+      date: datetime.today(),
     )
   }
   // The grid, decided once and read by every size in the sefer. `set` inside an
@@ -7656,7 +7586,7 @@
   let _grid = _bl_read(רשת_בסיס, גודל, ratio: רשת_יחס)
   let _gmin = רשת_מרווח_מזערי
   _bl_grid.update(_grid)
-  set text(font: גופן, size: גודל, lang: שפה, dir: כיוון)
+  set text(font: _font_chain(גופן), size: גודל, lang: שפה, dir: כיוון)
   set text(..(if _grid != none { (top-edge: _bl_edges.top, bottom-edge: _bl_edges.bottom) } else { (:) }))
   // Every n-th line numbered, in the margin. `true` means every fifth, which is
   // what a critical edition sets; a number means every n-th.
@@ -7825,7 +7755,7 @@
         let lines = ()
         if custom != none { lines.push(text(size: 0.85em, fill: luma(100), custom)) }
         if מספור {
-          lines.push(text(size: 0.85em, fill: luma(100), numbering(np, ..counter(page).get())))
+          lines.push(text(size: 0.85em, fill: luma(100), _hb_num(np, _hb_mode.get(), ..counter(page).get())))
         }
         for ln in lines { align(head_align(p), ln) }
         }
@@ -7904,6 +7834,22 @@
   } else {
     it
   }
+  show grid: it => if target() == "html" {
+    let cells = it.children.map(c => if c.func() == grid.cell { c.body } else { c })
+    html.elem("div", attrs: (class: "ksav-grid"), cells.join())
+  } else {
+    it
+  }
+  show columns: it => if target() == "html" {
+    html.elem("div", attrs: (class: "ksav-columns"), it.body)
+  } else {
+    it
+  }
+  show raw: it => if it.lang == "typc" and not it.block and (it.text == "תוכן" or it.text == "toc") {
+    _bare_contents()
+  } else {
+    it
+  }
   // Keep the heading counter stepping (so #הגדרות_כותרות(מספור: …) can display a
   // number) while suppressing Typst's own number — _hd_show renders headings
   // itself and only prints a number when the config asks for one.
@@ -7936,7 +7882,7 @@
     // `.+` and not `.`, measured: a rule per **character** made Typst's line
     // layout panic on a real sefer (`bounded inline layout is incomplete`) with
     // several thousand one-character items to fit on a line. One item per run.
-    { show regex(".+"): none; body }
+    place(block(width: 100%, height: 0pt, { show regex(".+"): none; body }))
   } else if טורים > 1 {
     columns(טורים, body)
   } else {
@@ -7947,11 +7893,9 @@
   // the word after it, and separated it reads as a typing error. Making the
   // space that follows it non-breaking is the whole of the fix; Typst then
   // refuses to break there and carries the letter down with its word.
-  //
   // The `\b` before the class is what keeps this to *whole* one-letter words.
   // Without it the final letter of every word ending in one of those seven —
   // which is most of them — would be glued to the next word instead.
-  //
   // Applied around `laid` rather than at the top of this function, because a
   // `show` rule is scoped to the block it appears in: written as a bare
   // `if מניעת_יתומים { show … }` it would have governed the two lines of that
@@ -7966,14 +7910,12 @@
     laid
   }
   // Every region declared at the end of the sefer, printed there.
-  //
   // `#אזור("ביאורים", מיקום: "סוף")` says where the region goes, and that is the
   // whole promise of the model — the writer says it once, at the top, and every
   // note filed into it moves. It was only half true: the placement was honoured
   // for *filing* and a writer still had to call `#הצג_אזור` by hand to make it
   // appear, so a region declared at the end of the sefer and never shown printed
   // **nothing at all**, silently, with its notes filed correctly into it.
-  //
   // Skipped for a region the writer did show, which is what the dump marker is:
   // one exists for every `#הצג_אזור` call, so a document that places its own
   // regions is untouched and one that places some of them gets the rest.
@@ -8120,8 +8062,8 @@
 // own face when none of them is present. A commentary that comes out in Frank
 // Ruhl is a commentary; one that fails to compile is not.
 #let כתב_רשי(body, גופן: none) = text(
-  font: if גופן != none { גופן } else {
-    ("Rashi", "Keter YG Rashi", "Shofar Rashi", "Vilna", "Frank Ruhl Hofshi")
+  font: if גופן != none { _font_chain(גופן) } else {
+    ("Rashi", "Keter YG Rashi", "Shofar Rashi", "Vilna", "Frank Ruhl Hofshi", "David Libre")
   },
   body,
 )
@@ -8198,10 +8140,10 @@
 #let צבע(גוון, body) = text(fill: גוון, body)
 #let רקע(גוון, body) = סימון(צבע: גוון, body)
 #let מרווח_אותיות(מידה, body) = text(tracking: מידה, body)
-#let גופן_שונה(שם, body) = text(font: _as_string(שם), body)
+#let גופן_שונה(שם, body) = text(font: _font_chain(_as_string(שם)), body)
 #let קוד(body) = box(
   fill: luma(240), inset: (x: 3pt), outset: (y: 3pt), radius: 2pt,
-  text(font: ("Cascadia Mono", "Consolas", "monospace"), body),
+  text(font: _font_chain(("Cascadia Mono", "Consolas", "monospace")), body),
 )
 
 // עיצוב — a look, as one command.
@@ -8243,7 +8185,7 @@
   if רברבתי { inner = smallcaps(inner) }
   if קו_תחתון { inner = underline(inner) }
   let t = (:)
-  if גופן != auto { t.insert("font", גופן) }
+  if גופן != auto { t.insert("font", _font_chain(גופן)) }
   if גודל != auto { t.insert("size", גודל) }
   if משקל != auto { t.insert("weight", משקל) }
   if צבע != auto { t.insert("fill", צבע) }
@@ -8302,6 +8244,7 @@
 // Strays go to `heading` itself, so `#כותרת1(outlined: false)[…]` reaches the
 // element and a misspelled knob gets Typst's own error naming it.
 #let _hd_styled(lvl, body, named) = {
+  _hd_check_level(lvl)
   // בתוכן — does this heading enter #תוכן? Typst's own name for it is `outlined`,
   // which has always worked here because strays go to `heading` itself; what it
   // did not have was a Hebrew name, so the one thing a writer needs to keep a
@@ -8321,7 +8264,7 @@
     _hd_own.update((:))
   }
 }
-#let כותרת(body, רמה: 1, ..opts) = _hd_styled(רמה, body, opts.named())
+#let כותרת(body, רמה: 1, ..opts) = _hd_styled(calc.max(רמה, 1), body, opts.named())
 #let כותרת1(body, ..opts) = _hd_styled(1, body, opts.named())
 #let כותרת2(body, ..opts) = _hd_styled(2, body, opts.named())
 #let כותרת3(body, ..opts) = _hd_styled(3, body, opts.named())
@@ -8346,9 +8289,9 @@
   _cfg_strict("כותרת_בהערה", rest)
   let c = _hd_cfg.get()
   let lvl = calc.max(רמה, 1)
+  _hd_check_level(lvl)
   // Three layers under the register's own three, and in this order: the
   // document's headings at this level, then the class, then this heading.
-  //
   // The document's headings are the *base* rather than a rival, which is the
   // whole reason this reads them at all. A note heading has looked like the
   // sefer's headings since it was written, and a sefer that colours its chapter
@@ -8369,14 +8312,10 @@
   // with an inline #h. All four candidates spring it — `block`, `v(weak: true)`,
   // `linebreak`, and `parbreak`, which does *not* collapse at the head of an
   // entry the way it does at the head of a page. Measured, not assumed.
-  //
   // So the break above is the writer's own blank line, exactly as for a heading
   // in prose. Written with one, a heading mid-note gets its paragraph air:
-  //
   //     #הערה[#כותרת_בהערה[פתיחה] הגוף הראשון
-  //
   //     #כותרת_בהערה[המשך] הגוף השני]
-  //
   // Written without one — at the very start of a note, which is the common case —
   // the number and the heading share a line, which is what a lemma wants anyway.
   styled
@@ -8661,11 +8600,77 @@
   for (k, v) in a { if k in keys { deep.insert(k, v) } else { shallow.insert(k, v) } }
   (deep, shallow)
 }
+// #69: the per-depth template/counter path is in force for this list config.
+#let _ls_any_template(c) = {
+  let has(v) = if type(v) == array { v.any(x => x != none and x != "") } else { v != none and v != "" }
+  has(c.at("קידומת", default: "")) or has(c.at("סיומת", default: ""))
+}
+#let _ls_custom(c) = {
+  let scheme = c.at("מספור", default: auto)
+  (
+    _ls_any_template(c)
+      or _count_is_down(c.at("כיוון", default: "עולה"))
+      or c.at("צעדים", default: 1) != 1
+      or type(c.at("התחלה", default: auto)) == array
+      or type(scheme) == array
+      or (type(scheme) == str and _num_components(scheme) == 1)
+  )
+}
+#let _ls_pattern_at(scheme, depth) = {
+  if type(scheme) != str or _num_components(scheme) <= 1 { return scheme }
+  let cs = scheme.clusters()
+  let syms = ()
+  let first = 0
+  let last = -1
+  for (i, c) in cs.enumerate() {
+    if c in _count_symbols {
+      if syms.len() == 0 { first = i }
+      syms.push(c)
+      last = i
+    }
+  }
+  if syms.len() == 0 { return scheme }
+  cs.slice(0, first).join("") + syms.at(calc.min(depth - 1, syms.len() - 1)) + cs.slice(last + 1, cs.len()).join("")
+}
+#let _ls_wrap(pre, body, suf) = {
+  if pre != none and pre != "" { [#pre] }
+  body
+  if suf != none and suf != "" { [#suf] }
+}
+#let _ls_num_fn(c, doc_scheme, mode) = (..nums) => {
+  let vals = nums.pos()
+  let depth = calc.max(vals.len(), 1)
+  let pre = _cfg_pick(c, "קידומת", depth, "")
+  let suf = _cfg_pick(c, "סיומת", depth, "")
+  let scheme = _cfg_pick(c, "מספור", depth, auto)
+  if scheme == auto { scheme = doc_scheme }
+  if scheme == none { return _ls_wrap(pre, [], suf) }
+  let val = _count_value(
+    _cfg_pick(c, "התחלה", depth, 1),
+    _cfg_pick(c, "צעדים", depth, 1),
+    _count_is_down(_cfg_pick(c, "כיוון", depth, "עולה")),
+    vals.last(),
+  )
+  _ls_wrap(pre, _hb_num(_ls_pattern_at(scheme, depth), mode, val), suf)
+}
+#let _ls_default_markers = ([•], [‣], [–])
+#let _ls_marker_at(base, d) = {
+  if base == none { _ls_default_markers.at(calc.min(d - 1, _ls_default_markers.len() - 1)) }
+  else if type(base) == array { base.at(calc.min(d - 1, base.len() - 1)) }
+  else { base }
+}
+#let _ls_templated_markers(c, base) = d => _ls_wrap(
+  _cfg_pick(c, "קידומת", d + 1, ""),
+  _ls_marker_at(base, d + 1),
+  _cfg_pick(c, "סיומת", d + 1, ""),
+)
+
 #let רשימה(..פריטים) = context {
   let (own, rest) = _cfg_split(פריטים.named(), _ls_defaults.keys())
   let c = _cfg_with(_ls_cfg.get(), own)
   let a = (indent: c.at("הזחה", default: 1em), tight: c.at("הידוק", default: false))
   let m = c.at("סמן", default: none)
+  if _ls_any_template(c) { m = _ls_templated_markers(c, m) }
   if m != none { a.insert("marker", m) }
   if c.at("ריווח", default: auto) != auto { a.insert("spacing", c.ריווח) }
   if c.at("הזחת_גוף", default: auto) != auto { a.insert("body-indent", c.הזחת_גוף) }
@@ -8680,18 +8685,27 @@
   let (own, rest) = _cfg_split(פריטים.named(), _ls_defaults.keys())
   let c = _cfg_with(_ls_cfg.get(), own)
   let a = (indent: c.at("הזחה", default: 1em), tight: c.at("הידוק", default: false))
-  if c.at("מספור", default: auto) != auto { a.insert("numbering", c.מספור) }
+  let custom = _ls_custom(c)
+  if custom {
+    a.insert("numbering", _ls_num_fn(c, _doc_enum_scheme.get(), _hb_mode.get()))
+    a.insert("full", true)
+    a.insert("start", 1)
+    a.insert("reversed", false)
+  } else {
+    if c.at("מספור", default: auto) != auto { a.insert("numbering", c.מספור) }
+    // Where the numbers start. Typst has always taken `start:`, so a writer who
+    // knew Typst could already say it; there was no Hebrew name for it, no
+    // English one, and no control — which is the same as not having it.
+    if c.at("התחלה", default: auto) != auto { a.insert("start", c.התחלה) }
+  }
   if c.at("ריווח", default: auto) != auto { a.insert("spacing", c.ריווח) }
   // The gap between a number and the words after it. Declared in the defaults
   // since the day the config existed and read by nothing, so the one list knob
   // that only enums have was the one knob that did nothing.
   if c.at("ריווח_מספור", default: auto) != auto { a.insert("body-indent", c.ריווח_מספור) }
-  // Where the numbers start. Typst has always taken `start:`, so a writer who
-  // knew Typst could already say it; there was no Hebrew name for it, no
-  // English one, and no control — which is the same as not having it.
-  if c.at("התחלה", default: auto) != auto { a.insert("start", c.התחלה) }
   for (k, v) in rest { a.insert(k, v) }
   let (deep, shallow) = _ls_deep(a, "enum")
+  if custom { deep.insert("full", true) }
   set enum(..deep)
   enum(..shallow, .._kd_all(פריטים.pos(), "ממוספרת"))
 }
@@ -8745,14 +8759,57 @@
   set heading(numbering: none)
   // Asked at the heading, not here: a level, or one heading, may be numbered in
   // a scheme of its own, and settings can change between two chapters.
-  let prefix(el) = {
-    if מספור == false { return none }
+  // The entry reads as the heading does. A prefix and a number sit before the
+  // title and a suffix rides on the number; but a suffix with no number to ride
+  // on belongs **after** the title, exactly as `_hd_show` prints it. Emitting
+  // it in the prefix made the contents entry read `־סוף ברכות` for a heading
+  // that prints `ברכות־סוף` (#500).
+  let parts(el) = {
     let at = el.location()
-    let scheme = _cfg_pick(_cfg_with(_hd_cfg.at(at), _hd_own.at(at)), "מספור", el.level, none)
-    if scheme == none and מספור == true { scheme = "1." }
-    if scheme != none { numbering(scheme, ..counter(heading).at(at)) }
+    let lvl = el.level
+    let c = _cfg_with(_hd_cfg.at(at), _hd_own.at(at))
+    let scheme = if el.numbering == none { none } else { _cfg_pick(c, "מספור", lvl, none) }
+    let pre = _cfg_pick(c, "קידומת", lvl, "")
+    let suf = _cfg_pick(c, "סיומת", lvl, "")
+    let show_pre = pre != none and pre != ""
+    let show_suf = suf != none and suf != ""
+    let num_scheme = if מספור == false { none } else if scheme == none and מספור == true { "1." } else { scheme }
+    let show_num = num_scheme != none
+    let generated = show_num or show_pre or show_suf
+    if not generated { return (head: none, tail: none) }
+    if not _cfg_pick(c, "בתוכן_תבנית", lvl, true) { return (head: none, tail: none) }
+    let num = if show_num { _hd_number(num_scheme, c, lvl, at) } else { none }
+    let newstyle = show_pre or show_suf or (show_num and _num_simple(num_scheme))
+    let head = {
+      if show_pre { [#pre] }
+      if show_num {
+        num
+        if show_suf { [#suf] } else if newstyle { h(0.5em) }
+      }
+    }
+    let tail = if not show_num and show_suf { [#suf] } else { none }
+    (head: head, tail: tail)
   }
-  show outline.entry: it => it.indented(prefix(it.element), it.inner())
+  // The default rule wraps each entry in `link(it.element.location(), …)`;
+  // replacing the whole rule without the link made the printed contents page
+  // dead in the PDF, every entry unclickable. Keep the destination.
+  show outline.entry: it => {
+    let p = parts(it.element)
+    let dest = it.element.location()
+    if p.tail == none {
+      link(dest, it.indented(p.head, it.inner()))
+    } else {
+      // `inner()` is the title, the filler and the page number at once, so the
+      // suffix is put where the heading puts it — straight after the title —
+      // and the rest of the entry is rebuilt around it the way Typst builds it.
+      let b = it.body() + p.tail
+      let is_rtl = text.dir == rtl
+      if is_rtl { b = "\u{202B}" + b + "\u{202C}" }
+      let filler = if it.fill == none { h(1fr) } else { [ #box(it.fill, width: 1fr) ] }
+      let entry = b + filler + "\u{2060}" + it.page()
+      link(dest, it.indented(p.head, entry))
+    }
+  }
   outline(title: title, depth: עומק)
 }
 #let toc = _en(תוכן)
@@ -8775,7 +8832,6 @@
     d
   }
   // Ten placements, and **three** collectors — not two.
-  //
   // This asked `place == "רגל"` and sent everything else to the collected dump,
   // which is right for the back of the sefer, the end of a section and a
   // companion volume, and wrong for the four the page furniture draws. A note
@@ -8783,11 +8839,9 @@
   // text was filed into a collector nothing ever draws: **the words did not
   // appear anywhere on any page**, with the marker still in the sentence and no
   // complaint from anything.
-  //
   // Not a rare corner. `#הערה(אזור:)` is one of the five destinations the
   // chooser writes, and `מיקום` on a region is one of the panel's own controls,
   // so it is two clicks apart in the interface.
-  //
   // The same shape as `_sf_where` before it, and as `_rg_height_of` before that:
   // a function answering a two-valued question about a ten-valued input, with a
   // catch-all for the cases nobody enumerated. `_ch_kind` has had the four-way
@@ -8975,14 +9029,12 @@
   // about the machine it is typeset on.
   עמוד_חדש: false,
   // The word above the section, and `none` is a real answer.
-  //
   // The report is *"the word printed above the endnote section is fixed — it
   // should be the writer's choice: their own word, or nothing at all, with no
   // leftover gap where it was"*. `auto` here means *whatever the call says*,
   // which for `#הערות_בסוף` with no title of its own is nothing — the heading,
   // the space above it and the space below it are all inside the same `if`, so
   // choosing nothing leaves no gap rather than an empty line.
-  //
   // A document property and not an application setting, which is what makes it
   // travel with the sefer: a reader opening the file gets the writer's word,
   // and a sefer written in English says its own word in English because the
@@ -9018,13 +9070,12 @@
   // bundled Hebrew family ships, so the endnote block's slant came back upright
   // and `#הגדרות_הערות_סיום(סגנון: "italic")` printed exactly nothing different.
   // It is applied through `_ks_style` at the two places this block is rendered.
-  //
   // Six sites asked the dead way in all. This one is the sixth, and it is the
   // one no reading of the code found — it turned up when the settings fence
   // rendered every key of every dictionary twice and diffed the pages.
   for (k, arg) in (("גופן", "font"), ("גודל", "size"), ("צבע", "fill")) {
     let v = c.at(k, default: auto)
-    if v != auto and v != none { t.insert(arg, v) }
+    if v != auto and v != none { t.insert(arg, if k == "גופן" { _font_chain(v) } else { v }) }
   }
   t
 }
@@ -9042,6 +9093,26 @@
 #let _en_section(זרם, loc) = _ksav_real_of(
   _ksav_between(selector(_en_label(זרם)), _en_dump_label(זרם), loc)
 )
+#let _en_rank(זרם, loc) = {
+  let sel = _en_label(זרם)
+  let og = _ap_origin.get()
+  if og == none or og.real == none {
+    _ksav_rank(
+      _nr_scope(_ksav_between(selector(sel), _en_dump_label(זרם), loc), loc),
+      loc,
+      e => true,
+    )
+  } else {
+    let before = _ksav_count(
+      _nr_scope(_ksav_between(selector(sel), _en_dump_label(זרם), og.real), og.real),
+      og.real,
+      e => true,
+    )
+    let here_in = query(selector(sel).after(og.at).before(loc)).len()
+    calc.max(before + here_in, 1)
+  }
+}
+
 #let הערתסיום(body, זרם: "הערות", ..opts) = {
   let (own, rest) = _cfg_split(opts.named(), _mk_own_keys)
   _cfg_strict("הערתסיום", rest)
@@ -9055,9 +9126,14 @@
     // second authority this register exists to prevent.
     _mk_render(_mk_conf("הערתסיום", own), super[#numbering(
       _es_scheme(),
-      _ksav_rank(_nr_scope(_ksav_between(selector(_en_label(זרם)), _en_dump_label(זרם), loc), loc), loc, e => true),
+      _en_rank(זרם, loc),
     )])
   }
+  box(place(hide({
+    _fn_dormant.update(true)
+    body
+    _fn_dormant.update(false)
+  })))
 }
 #let הגדרות_הערתסיום(..opts) = _mk_set("הערתסיום", opts.named())
 #let endnote_config = _en(הגדרות_הערתסיום)
@@ -9071,28 +9147,40 @@
 // One run when nothing restarts, which is the shipped answer and costs a single
 // state read to establish.
 #let _en_runs(entries) = {
-  if not _nr_any() { return (entries.map(e => e.value.body),) }
+  let item(e) = {
+    context { _ap_origin.update((real: e.location(), at: here())) }
+    e.value.body
+    _ap_origin.update(none)
+  }
+  let nums = _nr_numbers(entries.map(e => e.location()))
   let runs = ()
   let cur = ()
   let last = none
   let started = false
-  for e in entries {
-    let og = _nr_origin(e.location())
+  let start = none
+  for (k, e) in entries.enumerate() {
+    let og = if nums == none { none } else { _nr_origin(e.location()) }
     if started and og != last {
-      runs.push(cur)
+      runs.push((start, cur))
       cur = ()
+      start = none
     }
+    if start == none and nums != none { start = nums.at(k) }
     last = og
     started = true
-    cur.push(e.value.body)
+    cur.push(item(e))
   }
-  if cur.len() > 0 { runs.push(cur) }
+  if cur.len() > 0 { runs.push((start, cur)) }
   runs
 }
 // The rendered block for one stream's notes in the section around `loc`.
 #let _en_print(entries) = {
-  for run in _en_runs(entries) {
-    enum(numbering: _es_scheme() + ".", spacing: _es_gap(), ..run)
+  for (start, run) in _en_runs(entries) {
+    if start == none {
+      enum(numbering: _es_scheme() + ".", spacing: _es_gap(), ..run)
+    } else {
+      enum(numbering: _es_scheme() + ".", start: start, spacing: _es_gap(), ..run)
+    }
   }
 }
 #let _en_block(זרם, loc) = {
@@ -9370,7 +9458,14 @@
 // the paragraph spacing on both sides too, so the line after the block touched
 // the line before it (#424); a `place`d zero-height block takes no room in the
 // flow and leaves its neighbours' spacing alone.
-#let גופי_הערות(body) = place(block(height: 0pt, body))
+// In the reflowable export `place` is ignored, and with it the definitions — so
+// `#הערה_בשם` found no body and printed a red `?`, and the note's words left the
+// export (`article.ksav` writes its closing note this way). The definitions
+// themselves render nothing but their metadata, so in HTML the wrapper is just
+// its body.
+#let גופי_הערות(body) = context {
+  if target() == "html" { body } else { place(block(height: 0pt, body)) }
+}
 #let note_body = _en(גוף_הערה)
 #let note_named = _en(הערה_בשם)
 #let note_bodies = גופי_הערות
@@ -9395,6 +9490,56 @@
 #let הפניה(שם) = _xref_number(_as_string(שם))
 #let anchor = סמן
 #let xref = הפניה
+
+// ---- עוגן · chunk anchors for parallel texts (#277) ----
+// Names the chunk it stands before; prints nothing.
+#let עוגן(שם) = {
+  let שם = _as_string(שם)
+  [#metadata((עוגן: שם))#label("ksav-chunk-" + שם)]
+}
+#let chunk_anchor = עוגן
+
+// ---- מקביל · parallel texts (#277) ----
+#let מקביל(..args) = {
+  let named = args.named()
+  for (k, v) in named {
+    if k != "פריסה" and k != "עיגון" {
+      panic(
+        "מקביל: אפשרות לא מוכרת · parallel takes only פריסה and עיגון, not " + str(k)
+      )
+    }
+  }
+  if "פריסה" in named {
+    let l = named.at("פריסה")
+    if not (l in ("עמודים", "pages", "page", "טורים", "columns", "column")) {
+      panic(
+        "מקביל: פריסה לא מוכרת · parallel layout is עמודים or טורים, not " + str(l)
+      )
+    }
+  }
+  if "עיגון" in named {
+    let a = named.at("עיגון")
+    if not (a in ("עוגנים", "anchors", "anchor", "בלוקים", "blocks", "block")) {
+      panic(
+        "מקביל: עיגון לא מוכר · parallel anchoring is עוגנים or בלוקים, not " + str(a)
+      )
+    }
+  }
+  let pos = args.pos()
+  let bodies = if pos.len() > 0 and type(pos.at(0)) == str { pos.slice(1) } else { pos }
+  if bodies.len() == 0 {
+    if pos.len() == 1 and type(pos.at(0)) == str { none } else {
+      panic("מקביל: צד אחד או שני צדדים · parallel takes one document or two bodies")
+    }
+  } else if bodies.len() == 1 {
+    bodies.at(0)
+  } else if bodies.len() == 2 {
+    grid(columns: (1fr, 1fr), column-gutter: 1em, bodies.at(0), bodies.at(1))
+  } else {
+    panic("מקביל: שני צדדים בלבד · parallel takes one document or two bodies")
+  }
+}
+#let parallel = _en(מקביל)
 
 // ---- בלוקי מנוע · another engine's source, verbatim (BACKENDS.md §4) ----
 // `#לטך(```\footnoteB{…}```)` holds LaTeX that only the LaTeX engine prints;
@@ -9481,17 +9626,14 @@
   // `צבע_כותרת` reach the cells of that table and of no other.
   if own.len() > 0 { _tb_own.update(own) }
   // # A column count is a size the *document* chooses and the layout allocates
-  //
   // `#טבלה(עמודות: 999999999)` killed the process. Not a diagnostic, not a page
   // that overflowed: Typst asks for a track vector of a thousand million columns
   // and the allocation fails — 34 GB, measured — which on Windows is an abort and
   // on Linux would be an OOM kill. Nothing in this repository catches it, because
   // there is nothing left running to catch it with.
-  //
   // It is reachable from a share fragment, `#ksav=…`, which is the one input in
   // this product that arrives from a stranger: a single click on a link someone
   // sent would close the editor with the writer's own unsaved work in it.
-  //
   // The limit is 256 because a page is finite: at any body size a table wider than
   // that cannot be drawn on any paper Ksav offers, so the number refuses only what
   // was never going to print. It is checked here rather than in the Rust assembler
@@ -9565,7 +9707,7 @@
     let t = table(..a, ..kids)
     let f = c.at("גופן", default: none)
     let s = c.at("גודל", default: none)
-    if f != none { t = text(font: f, t) }
+    if f != none { t = text(font: _font_chain(f), t) }
     if s != none { t = text(size: s, t) }
     t
   }
@@ -9654,7 +9796,18 @@
 // as a command, so it goes anywhere content goes.
 #let מעבר_פסקה = parbreak()
 #let מעבר_טור = colbreak()
-#let הזחה(body) = pad(right: 1.5em, body)
+// `#הזחה` — an indented block. Typst's HTML backend ignores `pad` and drops the
+// element with its content, so every word of an indented passage left the
+// reflowable export (`letter.ksav` wraps both its paragraphs in it). In HTML the
+// indent is CSS — logical, so it follows the document's direction the way
+// `pad(right:)` does on the page.
+#let הזחה(body) = context {
+  if target() == "html" {
+    html.elem("div", attrs: (style: "padding-inline-start: 1.5em"), body)
+  } else {
+    pad(right: 1.5em, body)
+  }
+}
 #let טורים_בלוק(מספר, body) = columns(מספר, body)
 // תמונה — insert a picture. `נתיב` is the asset's name as sent with the compile
 // request (the editor attaches the bytes; there is no file system to read from).
@@ -9682,7 +9835,9 @@
   // box. So the frame is drawn from everything else.
   let framing = (:)
   for (k, v) in c { if k != "רוחב" { framing.insert(k, v) } }
-  if _as_string(נתיב).trim() == "" {
+  // A `path(...)` the writer resolved is an argument, not a blank string (#306).
+  let blank = if type(נתיב) == path { false } else { _as_string(נתיב).trim() == "" }
+  if blank {
     box(
       width: if wide == auto { 60% } else { wide },
       height: 4em,
@@ -10664,7 +10819,7 @@
     a.insert("footer", align(center, text(size: 0.85em, fill: luma(100), כותרת_תחתונה)))
   } else if מספור != none {
     a.insert("footer", context align(center, text(
-      size: 0.85em, fill: luma(100), numbering(מספור, ..counter(page).get()),
+      size: 0.85em, fill: luma(100), _hb_num(מספור, _hb_mode.get(), ..counter(page).get()),
     )))
   }
   if מסגרת != none or סימן_מים != none {

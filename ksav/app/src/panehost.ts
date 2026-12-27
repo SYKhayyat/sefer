@@ -32,7 +32,7 @@ import { el, glyphBtn } from "./dom";
 import { docTextOf } from "./spans";
 import { splitterFor } from "./panedrag";
 import { applyPreview, carryPages, drawCurrentInto, currentPages, pageBox, pagePlace, putPagePlace, type PagePlace } from "./preview";
-import { isPlainClick, pageUnder, pointInPage, clickedChapter } from "./jump";
+import { isPlainClick, pageUnder, pointInPage, clickedChapter, viewBoxBox } from "./jump";
 import { linkAt, followLink } from "./openlink";
 import { lineInDocument } from "./diagview";
 import { offsetOf } from "./errorlines";
@@ -72,6 +72,10 @@ export function refreshPaneHeads(): void {
  */
 let liveTextAtRender: string | null = null;
 
+/** The primary pane's state before this rebuild, and which pane is primary now. */
+let primaryBeforeRender: { id: string; state: EditorState } | null = null;
+let newPrimaryIdAtRender: string | null = null;
+
 /**
  * Build `<main>` from the pane tree.
  *
@@ -87,6 +91,10 @@ export function renderPanes() {
   // What each pane was holding, so rebuilding does not reset it.
   const held = new Map<string, EditorState>();
   for (const [id, v] of panestate.paneViewEntries()) held.set(id, v.state);
+  // The history lives only in the primary pane, so a rebuild that changes
+  // which pane is primary has to carry that state across too.
+  primaryBeforeRender = panestate.takePrimaryStateBeforeRebuild();
+  newPrimaryIdAtRender = panes.leaves(panestate.paneTree).find((l) => panes.drawn(l) === "source")?.id ?? null;
   // And **where each pane was looking**, which the state does not carry.
   //
   // An `EditorState` holds the text and the caret and no scroll at all, so
@@ -106,7 +114,8 @@ export function renderPanes() {
     const host = panestate.paneHostOf(pane.id);
     if (!host) continue;
     wasAt.set(pane.id, host.scrollTop);
-    const on = panes.drawn(pane) === "preview" ? pagePlace(host) : null;
+    const drawn = panes.drawn(pane);
+    const on = drawn === "preview" || drawn === "printed" ? pagePlace(host) : null;
     if (on) wasOn.set(pane.id, on);
   }
   for (const v of panestate.paneViewsAll()) v.destroy();
@@ -144,7 +153,6 @@ export function renderPanes() {
     const born = panestate.paneViewOf(leaf.id);
     if (born) born.dispatch({ effects: EditorView.scrollIntoView(born.state.selection.main.head, { y: "center" }) });
   }
-
   // And the editing mode, which a newborn pane has none of: `makeState` builds
   // the mode compartment empty, so a pane made by splitting a window that is in
   // vim starts in plain editing. Applied to the whole arrangement rather than to
@@ -189,6 +197,16 @@ export function renderPanes() {
   // and both are wrong to leave blank: an outline pane that fills in on the
   // next keystroke is an outline pane that looks broken until you type.
   panestate.paneWiring().fillSidePanes();
+  // Each newborn pane's scrollIntoView below walks up to every scrollable
+  // ancestor, and a deep notes column is one (styles.css keeps a readable
+  // floor per box): the last newborn note box left the column scrolled to its
+  // bottom, with every box above the deepest off screen when the document
+  // opened. Start the column at its first box once layout has settled.
+  requestAnimationFrame(() => {
+    for (const stack of document.querySelectorAll(".pane-split[data-dir='col']")) {
+      if (stack.querySelector(".cm-notes-list")) stack.scrollTop = 0;
+    }
+  });
 }
 
 function renderNode(node: panes.PaneNode, held: Map<string, EditorState>): HTMLElement {
@@ -263,18 +281,33 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
     // `showInEveryPane`: one document, one undo history, wherever the caret is.
     // The mode is the one thing this box was asked for and the seed was not.
     const writer = pane.view.mode === "writer";
-    const state =
-      held.get(pane.id) ??
-      (seed
-        ? seed.update({
-            selection: { anchor: Math.max(0, Math.min(seed.selection.main.head, seed.doc.length)) },
-            effects: proseCompartment.reconfigure(proseOrRaw(writer)),
-          }).state
-        : panestate.paneWiring().makePaneState(
-            liveTextAtRender ?? runtime.currentDoc.body,
-            writer,
-            undefined,
-          ));
+    const carried = held.get(pane.id);
+    const previous =
+      primaryBeforeRender &&
+      pane.id === newPrimaryIdAtRender &&
+      primaryBeforeRender.id !== pane.id &&
+      liveTextAtRender !== null &&
+      docTextOf(primaryBeforeRender.state.doc) === liveTextAtRender
+        ? primaryBeforeRender.state
+        : null;
+    const state = previous
+      ? previous.update({
+          selection: {
+            anchor: Math.min(carried?.selection.main.head ?? previous.selection.main.head, previous.doc.length),
+          },
+          effects: proseCompartment.reconfigure(proseOrRaw(writer)),
+        }).state
+      : carried ??
+        (seed
+          ? seed.update({
+              selection: { anchor: Math.max(0, Math.min(seed.selection.main.head, seed.doc.length)) },
+              effects: proseCompartment.reconfigure(proseOrRaw(writer)),
+            }).state
+          : panestate.paneWiring().makePaneState(
+              liveTextAtRender ?? runtime.currentDoc.body,
+              writer,
+              undefined,
+            ));
     const view = paneview.makePaneView(host, state);
     // Before the narrowing: a list anchored on the caret needs its leader's
     // caret to know which notes it shows, and so where its own caret belongs.
@@ -311,16 +344,22 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
         el("span", { "data-i18n": "previewStaleHow" }, [t("previewStaleHow")]),
       ]),
     );
-    wirePreviewClicks(host);
-  } else if (panes.drawn(pane) === "emitted") {
-    // Filled once on screen, like the lists below: `emitted.fillEmittedPanes`.
-    host.classList.add("emitted-host");
-  } else {
     // A preview that was already open keeps the pages it has drawn. The old
     // host is still in the document here — this tree is built detached — and
     // only a preview with no old host draws anything. See `carryPages`.
     const was = document.getElementById(host.id);
     if (was && was !== host) carryPages(was, host);
+    wirePreviewClicks(host);
+  } else if (panes.drawn(pane) === "printed") {
+    // The engine's own PDF's pages, drawn from `/build`'s `pages_svg` by
+    // `printed.fillPrintedPanes` — the same page boxes and renderer as a
+    // preview, keyed by a host of their own.
+    host.classList.add("printed-host");
+    wirePreviewClicks(host);
+  } else if (panes.drawn(pane) === "emitted") {
+    // Filled once on screen, like the lists below: `emitted.fillEmittedPanes`.
+    host.classList.add("emitted-host");
+  } else {
     // The outline and the notes list, as panes rather than as drawers over the
     // document. The list itself is the same list, drawn into every home it has.
     // The outline and the notes list, as panes rather than as drawers over the
@@ -598,7 +637,11 @@ function drawCurrentIntoAll() {
  * common rather than exotic — so a miss says nothing rather than putting up a
  * message about every click on white space.
  */
-function wirePreviewClicks(host: HTMLElement) {
+const clickWired = new WeakSet<HTMLElement>();
+
+export function wirePreviewClicks(host: HTMLElement) {
+  if (clickWired.has(host)) return;
+  clickWired.add(host);
   host.addEventListener("click", (e) => {
     // A drag that ended here is a selection, not a click: the reader is copying
     // a rendered line, and moving the caret would take the selection with it.
@@ -657,14 +700,23 @@ async function jumpFromClick(e: MouseEvent) {
   if (!found || !runtime.backend) return;
   // The page the reader actually clicked, which after a failed compile is not
   // the last compile's. Measuring a click against a page nobody is looking at
-  // is the same defect as printing one.
-  const svg = currentPages()[found.index];
-  const box = pageBox(svg);
+  // is the same defect as printing one. A printed box draws the build's pages
+  // rather than the compile's, so the clicked node's own viewBox is asked first.
+  const nodeSvg = found.node.querySelector<SVGElement>("svg");
+  const box = viewBoxBox(nodeSvg?.getAttribute("viewBox")) ?? pageBox(currentPages()[found.index]);
   if (!box) return;
+  const hostEl = found.node.closest<HTMLElement>(".preview-host, .printed-host");
+  // A printed page from a TeX engine has no click-to-source map yet: `/jump`
+  // answers from Typst's layout, which is a different layout, so saying where
+  // the click landed would be a guess dressed as an answer (#273).
+  if (hostEl?.classList.contains("printed-host") && (docConfig().engine ?? "typst") !== "typst") {
+    runtime.setStatus(t("printedNoJump"), "warn");
+    return;
+  }
   const at = pointInPage(found.index, found.node.getBoundingClientRect(), box, e.clientX, e.clientY);
   if (!at) return;
 
-  const { body, offset } = bodyOnScreen();
+  const { body, offset } = await bodyOnScreen();
   const spot = await runtime.backend.jump(body, docConfig(), at, docs.requestAssets(runtime.currentDoc?.assets ?? []));
 
   // # The line belongs to a chapter, so the caret belongs in the chapter
@@ -697,8 +749,15 @@ async function jumpFromClick(e: MouseEvent) {
   // The engine counts lines in the body it was sent, which carries the preamble
   // this client put in front. Same subtraction as a diagnostic's, same function.
   const line = lineInDocument(spot?.line ?? null, offset);
-  if (line == null || line > runtime.view.state.doc.lines) return;
-  const at_ = runtime.view.state.doc.line(line);
+  // A click on a box lands in the box that box follows when it follows a
+  // source, even when the writer's focus is in another box; otherwise in the
+  // focused source, as before (#460).
+  const paneId = hostEl?.id.replace(/^pane-host-/, "");
+  const lead = paneId ? panescroll.sourceLeaderOf(paneId) : undefined;
+  const view = (lead && panestate.paneViewOf(lead.id)) || runtime.view;
+  // A window with no source pane at all (#385) has nowhere to put a caret.
+  if (!view || line == null || line > view.state.doc.lines) return;
+  const at_ = view.state.doc.line(line);
   // The column is counted in characters and CodeMirror counts in UTF-16 units,
   // which differ for anything outside the BMP. Walking the line's own text keeps
   // the two in step without either side having to know about the other.
@@ -726,9 +785,13 @@ async function jumpFromClick(e: MouseEvent) {
   // correctly: a click in the source cancels the cheap line-level follow in
   // favour of the exact reveal it asked for. See `revealFromSourceClick`.
   panescroll.claimFloor("preview-click");
-  runtime.view.dispatch({
+  view.dispatch({
     selection: { anchor: Math.min(at_.from + chars, at_.to) },
     scrollIntoView: true,
   });
-  runtime.view.focus();
+  if (lead) {
+    panestate.setFocusedPane(lead.id);
+    runtime.setView(view);
+  }
+  view.focus();
 }

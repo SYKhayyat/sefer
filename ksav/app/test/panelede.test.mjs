@@ -18,7 +18,7 @@
 // with; offering nine depths on the menu and three in the keymap is a chooser
 // on one surface.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok } from "./harness.mjs";
 import { nowhere } from "./source.mjs";
 import { MAX_LEVEL } from "../.tmp-test/spans.mjs";
 import { DEFAULT_KEYS } from "../.tmp-test/bindings.mjs";
@@ -30,13 +30,13 @@ import { dirOf } from "../tools/paths.mjs";
 const SRC = path.join(dirOf(import.meta.url), "..", "src");
 // The panels' markup is drawn by the layout composition (wave 5 of #188), so
 // the lede may be stated in either file.
-// The fold-by-depth commands moved to `editorcommands.ts` (wave 6 of #188), so
-// the composing surfaces are read across all three.
+// The fold-by-depth commands moved to `editoracts.ts` with the engine's
+// `commandedit` (#444), so the composing surfaces are read across all five.
 const MAIN =
   readFileSync(path.join(SRC, "main.ts"), "utf8") +
   readFileSync(path.join(SRC, "actionsurface.ts"), "utf8") +
   readFileSync(path.join(SRC, "layout.ts"), "utf8") +
-  readFileSync(path.join(SRC, "editorcommands.ts"), "utf8");
+  readFileSync(path.join(SRC, "editoracts.ts"), "utf8");
 const RIBBON = readFileSync(path.join(SRC, "ribbon.ts"), "utf8");
 const I18N = ["i18n-he.ts", "i18n-en.ts"]
   .map((file) => readFileSync(path.join(SRC, file), "utf8"))
@@ -120,10 +120,13 @@ export async function run() {
     ok("...as actions, so the palette and a key can reach them", /id: `foldListDepth\$\{depth\}`/.test(MAIN));
     ok("...and from the menu", /tf\("foldListDepth", String\(depth\)\)/.test(MAIN));
     // Depth among *lists*, not among all calls: a list inside a footnote inside
-    // a heading is still a top-level list to the reader.
+    // a heading is still a top-level list to the reader. That rule is the
+    // engine's `commandedit fold-lists` now (#444); the view asks it at the
+    // depth the writer chose, and does not re-walk the tree itself.
     ok(
       "...counting list nesting rather than call nesting",
-      /for \(let p = n\.parent; p; p = p\.parent\) if \(p\.role === "list"\) d \+= 1;/.test(MAIN),
+      /commandEdit\(doc, "fold-lists", \{ depth \}\)/.test(MAIN) &&
+        !/p\.role === "list"/.test(MAIN),
     );
     ok("...and it says so when there is nothing to fold", /t\("noListsToFold"\)/.test(MAIN));
   }

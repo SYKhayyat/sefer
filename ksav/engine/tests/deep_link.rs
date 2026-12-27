@@ -35,9 +35,7 @@
 //! because a rule that goes quiet when its subject moves is how the first two
 //! stayed right while the third was missing.
 
-mod common;
-
-use common::repo::{named, root, shown, uncommented};
+use crate::common::repo::{named, root, shown, uncommented};
 use std::path::Path;
 
 /// The shell's manifest, the one file this repository actually has.
@@ -250,6 +248,15 @@ fn the_shell_still_hands_arrivals_to_the_engine() {
         1,
         "{}: `post::arrived` is called more than once. The forwarded argv and the \n\
          cold start deliberately share one listener.",
+        shown(&root, &lib),
+    );
+
+    // Desktop is pushed to rather than polling: the engine's arrival hook is
+    // wired to a Tauri event, so both the loopback and `ksav://` reach the page
+    // without a second polling loop.
+    assert!(
+        text.contains("on_arrival") && text.contains("girsa-arrival"),
+        "{}: the shell no longer wires the engine's arrival notice to the page",
         shown(&root, &lib),
     );
 

@@ -78,7 +78,8 @@ export interface NotesRequest {
   close?: boolean;
 }
 
-/** A note as the engine reports it: `NoteSpan`, field for field. */
+/** A note as the engine reports it: `NoteSpan` without `text`, which the
+ *  caller slices out of its own document. */
 export interface NoteRowWire {
   from: number;
   to: number;
@@ -86,16 +87,39 @@ export interface NoteRowWire {
   bodyTo: number;
   hasBody: boolean;
   command: string;
-  text: string;
   depth: number;
   series: string;
   deferred: { name: string; defFrom: number; defTo: number } | null;
 }
 
-export interface NotesAnswer {
+/**
+ * A whole answer: the opening answer, and the fallback after an edit that
+ * could not be answered as changed rows.
+ */
+export interface NotesWhole {
   /** The document's length in UTF-16, for the caller to check it agrees. */
   length: number;
   notes: NoteRowWire[];
   /** What Typst reparsed for the last edit. */
   reparsed?: { from: number; to: number };
 }
+
+/**
+ * An edit's answer: **changed rows only** (#443).
+ *
+ * The caller keeps its rows before `from`, replaces `removed` of them from
+ * `from` on with `inserted`, and shifts every row after that stretch by the
+ * text's length change.
+ */
+export interface NotesDelta {
+  length: number;
+  /** First row replaced, in the rows the last answer described. */
+  from: number;
+  /** How many rows from `from` on are replaced. */
+  removed: number;
+  /** The new rows for that stretch, in the new text's UTF-16 offsets. */
+  inserted: NoteRowWire[];
+  reparsed?: { from: number; to: number };
+}
+
+export type NotesAnswer = NotesWhole | NotesDelta;

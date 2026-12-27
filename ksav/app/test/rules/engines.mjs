@@ -63,16 +63,33 @@
 //   6. no page is ever counted as empty (`empty = []`): red, "passes, but
 //      #397 says it fails", where ConTeXt's last two pages hold only their
 //      numbers.
+//
+// The marker rule ("every note's marker reaches the page at its entry", #370)
+// and the two knob blocks (#370) — the same `# mutants:` declaration:
+//
+//   7. a marker line is read from the note body's commonest size but the marker
+//      threshold is taken from the document's (`body * 0.9`): red with extra
+//      "marked" lines in note-heavy avodah-zarah, whose commonest size is the
+//      note's (10.2pt), not the body's;
+//   8. `Headings::unknown` answers nothing, so a TeX writer stores what it
+//      knows and ignores `טיפא_שגיאה`: red, both TeX engines build the unknown
+//      knob document instead of refusing it;
+//   9. the height-in-lines block compares `שורות(2)` with itself instead of
+//      `lines(2)`: red if the alias and the Hebrew name ever stop being one
+//      height.
 
 import { build } from "esbuild";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { engineBinary } from "./engine.mjs";
 import { readPdf } from "./pdf.mjs";
 import { judge } from "./expected.mjs";
 import { corpus } from "./corpus.mjs";
+import { engineServer } from "./engine.mjs";
+import { formatsFor } from "./formats.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, "../..");
@@ -233,6 +250,25 @@ const RULES = [
     },
   },
   {
+    name: "every note's marker reaches the page at its entry",
+    // Each note entry opens with its marker, set smaller than the note's own
+    // text (the property `apparatus_marks.rs` holds for Typst alone, #370). The
+    // population is the notes whose opening twelve letters occur once in the
+    // source, so the line carrying them is that note's entry and no other's. A
+    // note whose entry has no marker is a note a reader cannot find from the
+    // text; a marker at the text's own size is not a marker.
+    test: (m, ref, src) => {
+      const want = src.entryKeys.length;
+      if (want === 0) return { ok: true, detail: "no uniquely-worded notes" };
+      const { lines, marked, bad } = m.entryMarks;
+      const enough = lines * 2 >= want;
+      return {
+        ok: enough && marked === lines && bad.length === 0,
+        detail: `${marked} of ${lines} entry line(s) marked, ${want} unique note(s)` + (enough ? "" : " — fewer than half the notes found, the reading failed") + (bad.length ? `; first: ${bad.slice(0, 2).join("; ")}` : ""),
+      };
+    },
+  },
+  {
     name: "notes break across pages where Typst's do",
     // A note too long for what is left of its page starts there and runs on
     // overleaf. An engine that never breaks a note pushes each one whole to a
@@ -364,11 +400,17 @@ function factsOf(ksav) {
   // A note is found by the first letters of its own text, before any note
   // nested in it. Twelve letters is unique in this corpus and short enough to
   // stay on one line in every engine.
-  const notes = calls(ksav, "הערה")
+  const allNotes = calls(ksav, "הערה");
+  const notes = allNotes
     .map((t) => noteLetters(t).slice(0, 12))
     .filter((k) => k.length >= 6);
+  const allLetters = letters(ksav);
+  // A note whose opening letters occur once in the whole source: its entry is
+  // the one line that carries them, which is what lets a marker be judged on
+  // that line and no other (#370).
+  const entryKeys = [...new Set(notes)].filter((k) => allLetters.indexOf(k) === allLetters.lastIndexOf(k));
   const { placed, whole } = placedNotes(ksav);
-  return { headings, notes, placed, whole };
+  return { headings, notes, entryKeys, placed, whole };
 }
 
 /**
@@ -424,14 +466,17 @@ function placedNotes(ksav) {
 // ---- the build ----------------------------------------------------------
 
 function binary() {
-  const release = path.join(KSAV, "engine/target/release/ksav");
-  if (existsSync(release)) return release;
-  const found = spawnSync("sh", ["-c", "command -v ksav"], { encoding: "utf8" }).stdout.trim();
-  return found || null;
+  return engineBinary();
 }
 
+/** Is `bin` on the PATH? Scanned directly, so no `sh` is needed on Windows. */
 function onPath(bin) {
-  return spawnSync("sh", ["-c", `command -v ${bin}`], { encoding: "utf8" }).status === 0;
+  const exts = process.platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!dir) continue;
+    for (const ext of exts) if (existsSync(path.join(dir, bin + ext))) return true;
+  }
+  return false;
 }
 
 /**
@@ -465,18 +510,41 @@ function logMissing(log) {
   return [...chars];
 }
 
+/**
+ * How long one build may run before this check stops it and calls it a failure.
+ *
+ * The live preview has a 20-second layout deadline, but the command-line binary
+ * has none, and a layout that does not settle grows its memory without bound:
+ * on 2026-12-26 the Typst build of the first corpus document (`siach-shai`,
+ * 95 notes) never finished, its process grew past 2 GB in forty seconds, and
+ * the latex job's runner was shut down for memory (exit 143) about ninety
+ * seconds in — twice in a row, before the check could report anything. A
+ * Typst build here normally takes a second or two; thirty seconds is far past
+ * any honest build in this corpus and short enough to keep the machine alive,
+ * so the failure is reported instead of the runner disappearing.
+ *
+ * TeX builds keep the longer bound: this check's own ConTeXt cache starts cold
+ * and its first format build takes about two minutes on its own.
+ */
+const TYPST_BUILD_TIMEOUT_MS = 30_000;
+const TEX_BUILD_TIMEOUT_MS = 20 * 60_000;
+
 /** Build one document with one engine and measure the PDF. */
 function measure(bin, ksavFile, engine, work, src) {
   const out = path.join(work, engine.id);
   mkdirSync(out, { recursive: true });
   const tmp = engine.tex ? SHARED : work;
   mkdirSync(tmp, { recursive: true });
+  const timeout = engine.tex ? TEX_BUILD_TIMEOUT_MS : TYPST_BUILD_TIMEOUT_MS;
   const done = spawnSync(bin, [ksavFile, out, "--engine", engine.id], {
     encoding: "utf8",
     env: { ...process.env, TMPDIR: tmp, ...(engine.tex ? { XDG_CACHE_HOME: SHARED } : {}) },
-    timeout: 20 * 60_000,
+    timeout,
   });
   const pdf = path.join(out, path.basename(ksavFile, ".ksav") + ".pdf");
+  if (done.error?.code === "ETIMEDOUT") {
+    return { failed: `${engine.name} did not finish within ${timeout / 1000}s, so the build was stopped (a layout that never settles)` };
+  }
   if (done.status !== 0 || !existsSync(pdf)) return { failed: `${engine.name} did not build: ${(done.stderr || done.stdout || "").trim().split("\n").slice(-3).join(" / ")}` };
   return summarise(readPdf(pdf), engine.id === "context" ? logMissing(newestLog(engine.id)) : [], src);
 }
@@ -660,12 +728,57 @@ function summarise(pages, missing, src) {
   const read = pages.map(pageLetters);
   /** How many times each page prints `key` (either reading of its lines). */
   const counts = (key) => read.map(({ logical, visual }) => Math.max(occurrences(logical, key), occurrences(visual, key)));
+  // Each note entry's first line carries one of the note keys; its marker is
+  // the short alphanumeric run at the line's reading edge, set smaller than the
+  // note body's own size (#370). The threshold is the commonest size of those
+  // lines, not the document's commonest — in a note-heavy sefer the notes are
+  // most of the page.
+  const entryLines = [];
+  pages.forEach((runs, p) => {
+    for (const l of pageLines(runs)) {
+      if (!src.entryKeys) continue;
+      const logical = l.runs
+        .slice()
+        .sort((a, b) => b.x - a.x)
+        .map((r) => letters(r.text))
+        .join("");
+      const visual = l.runs
+        .slice()
+        .sort((a, b) => a.x - b.x)
+        .map((r) => letters(r.text))
+        .join("");
+      const forms = [logical, reverse(logical), visual, reverse(visual)];
+      if (src.entryKeys.some((k) => forms.some((f) => f.includes(k)))) entryLines.push({ ...l, p: p + 1 });
+    }
+  });
+  const sizeFreq = new Map();
+  for (const l of entryLines) sizeFreq.set(l.size, (sizeFreq.get(l.size) ?? 0) + 1);
+  const noteBody = [...sizeFreq].sort((a, b) => b[1] - a[1])[0]?.[0] ?? body * 0.85;
+  const isMark = (r) => {
+    const t = r?.text.trim() ?? "";
+    return !!r && r.size > 0 && r.size < noteBody * 0.9 && /^[0-9א-ת]{1,8}$/u.test(t);
+  };
+  const bad = [];
+  let marked = 0;
+  for (const l of entryLines) {
+    const byX = l.runs.slice().sort((a, b) => b.x - a.x);
+    if (isMark(byX[0]) || isMark(byX[byX.length - 1])) marked++;
+    else bad.push(`p${l.p}: ${byX.slice(0, 2).map((r) => `${JSON.stringify(r.text)}@${r.size}`).join(" ")}`);
+  }
+  const entryMarks = { lines: entryLines.length, marked, bad };
+  // Where the note's body sits on the page, for the height-in-lines knob.
+  const noteY =
+    pages
+      .flatMap((runs) => runs)
+      .find((r) => r.text.includes("NOTE"))?.y ?? null;
   return {
     pictures: pages.flatMap((p) => p.pictures),
+    noteY,
     pages: pages.length,
     notdef,
     logMissing: missing,
     body,
+    entryMarks,
     pitch: pitchOf(pageLinesCache, body),
     raw,
     findHeading,
@@ -712,7 +825,13 @@ function pageLines(runs) {
   const lines = [];
   for (const r of sorted) {
     const line = lines[lines.length - 1];
-    if (line && line.y - r.y < Math.max(r.size, line.size) * 0.5) {
+    // A note's superscript marker is a smaller run set ~4 pt ABOVE its entry's
+    // body. When the note block starts just under the last body line, the body
+    // line is closer than the entry's own baseline; without this test the
+    // marker was taken for part of the body line and the entry looked unmarked
+    // (#370). A smaller run below a line's top belongs to the line under it.
+    const superscript = r.size < line?.size * 0.9 && r.y < line?.y - 1;
+    if (line && !superscript && line.y - r.y < Math.max(r.size, line.size) * 0.5) {
       line.runs.push(r);
       line.size = Math.max(line.size, r.size);
     } else lines.push({ y: r.y, size: r.size, runs: [r] });
@@ -740,9 +859,13 @@ function pageLetters(runs) {
 // ---- run ----------------------------------------------------------------
 
 async function importer() {
-  const out = path.join(APP, ".tmp-test", "rules-org.mjs");
-  await build({ entryPoints: [path.join(APP, "src/org.ts")], outfile: out, bundle: true, format: "esm", platform: "node", logLevel: "error" });
-  return (await import(pathToFileURL(out).href)).fromOrg;
+  const engine = await engineServer();
+  if (!engine) {
+    console.log("✗ engines: no ksav release binary (cargo build --release in ksav/engine)");
+    process.exit(1);
+  }
+  // The Org reader is the engine's `format` service (#442), not `src/org.ts`.
+  return await formatsFor(engine);
 }
 
 const results = [];
@@ -764,12 +887,13 @@ if (missing.length) {
   process.exit(require ? 1 : 0);
 }
 
-const fromOrg = await importer();
+const formats = await importer();
+const fromOrg = (text) => formats.fromOrg(text);
 const work = mkdtempSync(path.join(tmpdir(), "ksav-engines-"));
 console.log(`engines: ${CORPUS.length} documents × ${ENGINES.length} engines × ${RULES.length} rules, with ${bin}`);
 
 for (const doc of CORPUS) {
-  const { body: text, dir: direction } = fromOrg(readFileSync(doc.org, "utf8"));
+  const { body: text, dir: direction } = await fromOrg(readFileSync(doc.org, "utf8"));
   record(`engines · ${doc.name} · import · no Org syntax is left`, {
     ok: !/\[fn:[^\]]*\]/.test(text),
     detail: (text.match(/\[fn:[^\]]*\]/g) ?? []).join(" "),
@@ -848,6 +972,65 @@ for (const doc of CORPUS) {
       ok: moved.length === 0,
       detail: moved.map((h) => `${h.text}: "${on.findHeading(h)?.number ?? ""}" on, "${off.findHeading(h)?.number ?? ""}" off`).join("; "),
     });
+  }
+}
+
+// An unknown knob (#370, #5): a misspelt setting is a diagnostic in every
+// engine, not a page silently set as though it were not written. The heading
+// settings are the one settings command family both TeX writers read
+// (`Headings`), so the same document is asked of all three.
+{
+  const dir = path.join(work, "knob-unknown");
+  mkdirSync(dir, { recursive: true });
+  const body = "#הגדרות_כותרות(טיפא_שגיאה: true)\n\n#כותרת1[פרק א]\n\nטקסט.\n";
+  const src = factsOf(body);
+  for (const e of ENGINES) {
+    const out = path.join(dir, e.id);
+    mkdirSync(out, { recursive: true });
+    const file = path.join(out, "knob.ksav");
+    writeFileSync(file, JSON.stringify({ format: "ksav-document", title: "knob", body, config: { dir: "rtl" } }));
+    const m = measure(bin, file, e, out, src);
+    const id = `engines · knob unknown · ${e.id}`;
+    record(`${id} · a name the command does not have is refused`, { ok: !!m.failed, detail: m.failed ? "" : `built with the knob ignored (${m.pages} page(s))` });
+    record(`${id} · and the refusal names the knob`, { ok: !!m.failed && m.failed.replace(/\\_|\\letterunderscore\{\}|_\{\}/g, "_").includes("טיפא_שגיאה"), detail: m.failed ?? "built" });
+  }
+}
+
+// A height written in lines (#370, #338): `שורות(2)` and its English spelling
+// `lines(2)` are one height, and four lines reserve more room than two. An
+// engine that does not print this apparatus says so — silently ignoring the
+// height is the failure this asks about. The page-band settings are Typst's;
+// both TeX writers refuse the command outright and name it.
+{
+  const dir = path.join(work, "knob-lines");
+  mkdirSync(dir, { recursive: true });
+  const note = (height) => `#הגדרות_מדפים(גבהים: (${height},))\n\nטקסט#מדף_א[NOTE] סוף.\n`;
+  let typstY = null;
+  for (const e of ENGINES) {
+    const cases = { shores2: note("שורות(2)"), lines2: note("lines(2)"), shores4: note("שורות(4)") };
+    const built = {};
+    for (const [name, body] of Object.entries(cases)) {
+      const out = path.join(dir, `${e.id}-${name}`);
+      mkdirSync(out, { recursive: true });
+      const file = path.join(out, "knob.ksav");
+      writeFileSync(file, JSON.stringify({ format: "ksav-document", title: "knob", body, config: { dir: "rtl" } }));
+      built[name] = measure(bin, file, e, out, factsOf(body));
+    }
+    const id = `engines · knob lines · ${e.id}`;
+    const failed = Object.values(built).find((m) => m.failed);
+    if (failed) {
+      record(`${id} · a height in lines is refused in so many words`, {
+        ok: /שורות|lines|הגדרות/.test(failed.failed),
+        detail: failed.failed,
+      });
+      continue;
+    }
+    const [a, b, c] = [built.shores2.noteY, built.lines2.noteY, built.shores4.noteY];
+    if (e.id === ENGINES[0].id) typstY = a;
+    record(`${id} · שורות and lines are one height`, { ok: a != null && b != null && Math.abs(a - b) <= 0.5, detail: `שורות(2) at ${a}, lines(2) at ${b}` });
+    record(`${id} · four lines reserve more room than two`, { ok: a != null && c != null && c > a + 1, detail: `שורות(2) at ${a}, שורות(4) at ${c}` });
+    if (a != null && typstY != null)
+      record(`${id} · the same height as Typst prints it`, { ok: Math.abs(a - typstY) <= 2, detail: `note at ${a}; Typst ${typstY}` });
   }
 }
 

@@ -27,20 +27,24 @@
 // tally says how many of the rest were.
 //
 // A chip now outlives the version of the document it was made in, so what it
-// holds is fenced too: its words come from its own markup by a function no
-// chip owns, and asking for them leaves the scan's memo alone.
+// holds is fenced too: its words are the engine's answer for its own markup
+// (#373), asked through the shared cache and never made by a function the chip
+// owns, and asking for them leaves the scan's memo alone.
 
 import { check, ok } from "./harness.mjs";
 import { atMost, meter } from "./costs.mjs";
 import { EditorState } from "@codemirror/state";
-import { FootnoteWidget, proseMode, wholeDrawCount, writerFacet } from "../.tmp-test/ksav-lang.mjs";
+import { FootnoteWidget, proseMode, wholeDrawCount } from "../.tmp-test/ksav-lang.mjs";
 import { hiding, leaderCaret, narrowAnchor, narrowedTo, narrowing, notesSpanFromNothing, setLeaderCaret, setNarrow, spanAt, wholeListCount } from "../.tmp-test/narrowing.mjs";
-import { notesIn } from "../.tmp-test/notes.mjs";
-import { plainTextApart, plainTextIn } from "../.tmp-test/plaintext.mjs";
+import { carryIndex, notesIn } from "../.tmp-test/notes.mjs";
+import { install } from "./noterows.mjs";
+import { stubEdits, settledEdits } from "./fakeedits.mjs";
+import { wordsOf } from "../.tmp-test/words.mjs";
+import { settled, stubWords } from "./fakewords.mjs";
 import { clearScanCache, editBetween, scan, scanMissCount } from "../.tmp-test/spans.mjs";
 import { SEFER_810, list, sefer, table } from "../tools/seferfixture.mjs";
 
-const WRITER = [writerFacet.of(true), narrowing, proseMode];
+const WRITER = [narrowing, proseMode];
 
 /**
  * How many decorations of `after` were made for it, and not kept from
@@ -212,26 +216,108 @@ function chain(start, narrow, seed, steps) {
   return tally;
 }
 
-export function run() {
+/**
+ * The "notes of every kind" document and the engine's rows for it, built
+ * together: the test writes the notes, so it knows where each one is. The node
+ * suite has no engine to ask, and the note index is the engine's (#443).
+ */
+function notesOfEveryKind(count = 200) {
+  let text = "";
+  const rows = [];
+  const row = (from, to, bodyFrom, bodyTo, command, depth = 0, deferred = null) =>
+    rows.push({ from, to, bodyFrom, bodyTo, hasBody: true, command, depth, series: "הערה", deferred });
+  for (let i = 0; i < count; i++) {
+    // The chapters are joined by a blank line, as the fixture always was.
+    const gap = i === 0 ? "" : "\n";
+    const base = text.length + gap.length;
+    const line =
+      `פסקה ${i} #הערה[הערה ${i} #הערה_על_הערה[עליה]] ו#מדור_א[מדור ${i}] ו#הערתסיום[סוף ${i}] // הערה\n` +
+      (i % 9 === 0 ? `/* חסום\nעוד */ ו#גמרא[שבת][כא.] #מעבר_עמוד\n` : "") +
+      (i % 40 === 7 ? `סימן #הערה_בשם("נ${i}") כאן.\n\n#גוף_הערה("נ${i}")[גוף ${i}]\n` : "");
+    const idx = (s, from = 0) => line.indexOf(s, from);
+    // the outer note, its body ending at the inner call's closing bracket
+    const outerFrom = base + idx("#הערה[");
+    const innerFrom = base + idx("#הערה_על_הערה[");
+    const outerBodyFrom = outerFrom + "#הערה[".length;
+    const outerBodyTo = base + idx("]]", innerFrom - base) + 1;
+    row(outerFrom, outerBodyTo + 1, outerBodyFrom, outerBodyTo, "הערה");
+    // the note written inside it
+    const innerBodyFrom = innerFrom + "#הערה_על_הערה[".length;
+    row(innerFrom, innerBodyFrom + "עליה".length + 1, innerBodyFrom, innerBodyFrom + "עליה".length, "הערה_על_הערה", 1);
+    // the band note and the endnote
+    for (const [command, body] of [["מדור_א", `מדור ${i}`], ["הערתסיום", `סוף ${i}`]]) {
+      const marker = `#${command}[`;
+      const from = base + idx(marker);
+      const bodyFrom = from + marker.length;
+      row(from, bodyFrom + body.length + 1, bodyFrom, bodyFrom + body.length, command);
+    }
+    // the deferred pair, when the chapter has one
+    if (i % 40 === 7) {
+      const marker = `#הערה_בשם("נ${i}")`;
+      const def = `#גוף_הערה("נ${i}")[גוף ${i}]`;
+      const from = base + idx(marker);
+      const defFrom = base + idx(def);
+      const bodyFrom = defFrom + `#גוף_הערה("נ${i}")[`.length;
+      row(from, from + marker.length, bodyFrom, bodyFrom + `גוף ${i}`.length, "הערה", 0, {
+        name: `נ${i}`,
+        defFrom,
+        defTo: defFrom + def.length,
+      });
+    }
+    text += gap + line;
+  }
+  return { text, rows };
+}
+
+export async function run() {
   // ------------------------------------------------ the answer, held still
+  const kind = notesOfEveryKind();
   const docs = {
     sefer: sefer(30),
     "tables and lists": Array.from({ length: 90 }, (_, i) => `#כותרת1[${i}]\n\n${table(3)}\n${list(3)}\nשורה ${i} #הערה[בשורה ${i}] סוף.\n`).join("\n"),
-    "notes of every kind": Array.from(
-      { length: 200 },
-      (_, i) =>
-        `פסקה ${i} #הערה[הערה ${i} #הערה_על_הערה[עליה]] ו#מדור_א[מדור ${i}] ו#הערתסיום[סוף ${i}] // הערה\n` +
-        (i % 9 === 0 ? `/* חסום\nעוד */ ו#גמרא[שבת][כא.] #מעבר_עמוד\n` : "") +
-        (i % 40 === 7 ? `סימן #הערה_בשם("נ${i}") כאן.\n\n#גוף_הערה("נ${i}")[גוף ${i}]\n` : ""),
-    ).join("\n"),
+    "notes of every kind": kind.text,
   };
+  // A section is the engine's `headingedit headings` now (#442): `spanAt` reads
+  // the heading list off the shelf and answers "no section" until it lands, so
+  // the "one section" box would narrow to offset 0 and the sweep would only
+  // ever measure the whole document. Install the rows the fixture's `#כותרתN`
+  // marks stand for, and let the answer land before the box is built.
+  const headingRows = (text) =>
+    [...text.matchAll(/#כותרת(\d)?\[([^\]\n]*)\](?!\()/gu)].map((m) => {
+      const from = m.index;
+      const bracket = m[0].indexOf("[");
+      const bodyFrom = from + bracket + 1;
+      return {
+        from,
+        to: from + m[0].length,
+        bodyFrom,
+        bodyTo: bodyFrom + m[2].length,
+        level: m[1] ? Number(m[1]) : 1,
+        levelFixed: false,
+        name: `כותרת${m[1] ?? ""}`,
+        lang: /[\u0590-\u05ff]/u.test(text) ? "he" : "en",
+        nameTo: from + `#כותרת${m[1] ?? ""}`.length,
+        argsFrom: null,
+        argsTo: null,
+      };
+    });
+  const headingStub = stubEdits({
+    headingEdit: (text, op) => (op === "headings" ? { headings: headingRows(text) } : {}),
+  });
+  let sectioned = 0;
   const boxes = {
     "the body": null,
     "all the notes": () => ({ notes: { part: "notes" } }),
     "the notes on notes": () => ({ notes: { part: "notes", depth: 2 } }),
-    "one section": (text) => spanAt(text, text.length >> 1)?.anchor ?? 0,
+    "one section": (text) => {
+      const anchor = spanAt(text, text.length >> 1)?.anchor ?? 0;
+      if (anchor > 0) sectioned += 1;
+      return anchor;
+    },
   };
   for (const [name, doc] of Object.entries(docs)) {
+    spanAt(doc, doc.length >> 1);
+    await settledEdits();
     ok(`${name}: big enough to be scanned incrementally`, doc.length >= 16_384, doc.length);
     for (const [box, narrow] of Object.entries(boxes)) {
       let wrong = null;
@@ -259,6 +345,11 @@ export function run() {
       }
     }
   }
+  headingStub.restore();
+  // The section box is the one that would say nothing if the heading answer
+  // never arrived: it then narrows every document to offset 0, which is no
+  // section at all.
+  ok("the one-section box really narrowed to a section", sectioned >= 2, `${sectioned} documents`);
 
   // ------------------------------------------------ the edits it cannot keep
   //
@@ -326,6 +417,7 @@ export function run() {
   {
     clearScanCache();
     const doc = docs["notes of every kind"];
+    install(doc, kind.rows);
     const outer = notesIn(doc).filter((n) => n.depth === 0 && n.hasBody && doc.slice(n.bodyFrom, n.bodyTo).includes("#הערה_על_הערה["));
     ok("the document has notes with notes on them", outer.length > 100, outer.length);
     const mid = doc.indexOf("פסקה", doc.length >> 1) + 2;
@@ -344,7 +436,11 @@ export function run() {
       const told = wholeDrawCount();
       state = state.update({ effects: setLeaderCaret.of(caret === null ? null : caret + 1) }).state;
       if (wholeDrawCount() !== told) stale.push({ where, drawnAgainInsideTheSameNote: true });
+      const beforeText = state.doc.toString();
       state = state.update({ changes: { from: mid + typed, insert: "א" } }).state;
+      // The mirror's carry: a prose keystroke keeps the installed index for the
+      // new text until the engine's answer replaces it.
+      carryIndex(beforeText, [{ from: mid + typed, to: mid + typed, insert: "א" }], state.doc.toString());
       typed += 1;
       const d = disagreement(state, drawnWhole(state));
       if (d) wrong.push({ where, ...d });
@@ -353,43 +449,76 @@ export function run() {
     check("typing after the body's caret moved to another note draws the bodies that box shows now", wrong, []);
   }
 
-  // A drawing that shows the markup under the caret is not the writer's, and
-  // what it shows depends on where the caret is: it is drawn whole.
+  // Nothing is revealed under the caret (#253): the drawing is the same one
+  // wherever the caret stands, and typing inside a command leaves it drawn as a
+  // fresh state draws it.
   {
     clearScanCache();
     const doc = docs.sefer;
     const inBold = doc.indexOf("#הדגשה[שולחן ערוך]", doc.length >> 1) + 9;
-    const READER = [narrowing, proseMode];
-    let state = EditorState.create({ doc, selection: { anchor: inBold }, extensions: READER });
+    let state = EditorState.create({ doc, selection: { anchor: inBold }, extensions: WRITER });
     state = state.update({ changes: { from: inBold, insert: "א" }, selection: { anchor: inBold + 1 } }).state;
-    const fresh = EditorState.create({ doc: state.doc, selection: { anchor: inBold + 1 }, extensions: READER });
-    check("typing inside a command that is shown leaves it shown", drawingOf(state), drawingOf(fresh));
-    const hidden = EditorState.create({ doc: state.doc, selection: { anchor: doc.indexOf("דברי הפוסקים") + 2 }, extensions: READER });
-    ok("which is not what a caret elsewhere draws", drawingOf(hidden).length > drawingOf(fresh).length);
+    const fresh = EditorState.create({ doc: state.doc, selection: { anchor: inBold + 1 }, extensions: WRITER });
+    check("typing inside a command leaves the writer's drawing as fresh draws it", drawingOf(state), drawingOf(fresh));
+    const elsewhere = EditorState.create({ doc: state.doc, selection: { anchor: doc.indexOf("דברי הפוסקים") + 2 }, extensions: WRITER });
+    check("…and a caret elsewhere draws the same drawing", drawingOf(elsewhere), drawingOf(fresh));
   }
 
   // ------------------------------------------------ what a chip holds
   {
-    const doc = docs["notes of every kind"];
-    clearScanCache();
-    const state = EditorState.create({ doc, extensions: WRITER });
-    const chips = [];
-    for (const it = state.field(proseMode).deco.iter(); it.value; it.next()) {
-      if (it.value.spec.widget instanceof FootnoteWidget) chips.push({ from: it.from, widget: it.value.spec.widget });
+    const words = stubWords();
+    try {
+      const doc = docs["notes of every kind"];
+      clearScanCache();
+      install(doc, kind.rows);
+      const state = EditorState.create({ doc, extensions: WRITER });
+      const chips = [];
+      for (const it = state.field(proseMode).deco.iter(); it.value; it.next()) {
+        if (it.value.spec.widget instanceof FootnoteWidget) chips.push({ from: it.from, widget: it.value.spec.widget });
+      }
+      const s = scan(doc);
+      const inline = notesIn(doc).filter((n) => n.hasBody && s.byStart.get(n.from)?.bodies[0]?.from === n.bodyFrom);
+      const byStart = new Map(inline.map((n) => [n.from, n]));
+      const drawn = chips.filter((c) => byStart.has(c.from));
+      ok("the document's notes are drawn as chips", drawn.length > 300, drawn.length);
+      check("a chip owns no words function of its own", drawn.findIndex((c) => "words" in c.widget), -1);
+      check(
+        "and a chip carries the source where the note stands",
+        drawn.findIndex((c) => {
+          const n = byStart.get(c.from);
+          return c.widget.source !== doc.slice(n.bodyFrom, n.bodyTo);
+        }),
+        -1,
+      );
+      const misses = scanMissCount();
+      const chip = drawn[0].widget;
+      const had = globalThis.document;
+      // A stand-in document, as complete as a chip's drawing needs and no more.
+      // `getElementById` answers nothing rather than not existing: the chip's
+      // answer redraws surfaces on the editing shelf (`onEditAnswer`), and one
+      // of them asks whether its panel is open — without this the redraw threw
+      // `document.getElementById is not a function` into the test's log.
+      globalThis.document = { createElement: (tag) => ({ tag }), getElementById: () => null };
+      try {
+        const before = words.asked.length;
+        const shown = chip.toDOM();
+        check("a chip that is drawn carries its label", [shown.tag, shown.className, shown.textContent], ["sup", "pm-fn", chip.label]);
+        await settled();
+        const want = await wordsOf(chip.source);
+        check("and its note's words on hover are the engine's answer", shown.title, want);
+        check("asked once for that source", words.asked.length - before, 1);
+        const again = chip.toDOM();
+        await settled();
+        check("a chip drawn again reads the answer from the cache", again.title, want);
+        check("and asks nothing more", words.asked.length - before, 1);
+      } finally {
+        if (had === undefined) delete globalThis.document;
+        else globalThis.document = had;
+      }
+      check("asking for a chip's words scans nothing into the memo the next edit is scanned from", scanMissCount() - misses, 0);
+    } finally {
+      words.restore();
     }
-    const s = scan(doc);
-    const inline = notesIn(doc).filter((n) => n.hasBody && s.byStart.get(n.from)?.bodies[0]?.from === n.bodyFrom);
-    const byStart = new Map(inline.map((n) => [n.from, n]));
-    const drawn = chips.filter((c) => byStart.has(c.from));
-    ok("the document's notes are drawn as chips", drawn.length > 300, drawn.length);
-    check("a chip's words are made by a function no chip owns", drawn.findIndex((c) => c.widget.words !== plainTextApart), -1);
-    const misses = scanMissCount();
-    const differs = drawn.findIndex((c) => {
-      const n = byStart.get(c.from);
-      return c.widget.words(c.widget.source) !== plainTextIn(s, n.bodyFrom, n.bodyTo);
-    });
-    check("and they are the words the note has where it stands", differs, -1);
-    check("asking for them scans nothing into the memo the next edit is scanned from", scanMissCount() - misses, 0);
   }
 
   // ------------------------------------------------ a keystroke, counted

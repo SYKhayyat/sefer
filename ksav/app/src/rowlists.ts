@@ -15,29 +15,32 @@
 
 import { t, tf } from "./i18n";
 import { el } from "./dom";
-import { docTextOf, type Scan } from "./spans";
+import { docTextOf, matchGroup } from "./spans";
 import * as runtime from "./runtime";
 import * as panelrows from "./panelrows";
 import type { PanelRow, PanelList } from "./panelrows";
 import { togglePanel, mountPanel, placeAtPointer } from "./panels";
-import { setTree, paneTree } from "./panestate";
-import { marksIn, marksOf } from "./marks";
-import { notesIn, notesOf, markersFor, noteAt, noteDestination, destinationTargets, retargetNote, scaffold, deleteNote } from "./notes";
+import { setTree, paneTree, primaryView } from "./panestate";
+import { narrowedTo } from "./narrowing";
+import type { MarkSpan } from "./api";
+import { notesIn, markersFor, noteAt, noteDestination, destinationTargets, retargetNote, scaffold, deleteNote, tieredNoteAt } from "./notes";
 import { closeNoteMenu, closeSpellMenu } from "./spellcheck";
-import { outline, outlineOf } from "./ksav-lang";
+import type { OutlineRow } from "./api";
 import { keyedReconciler, type KeyedReconciler } from "./reconcile";
-import { insertSnippet, tieredNoteHere, dirLang } from "./insert";
+import { insertSnippet, docLang, dirLang } from "./insertion";
 import { setStatus } from "./runtime";
 import * as panes from "./panes";
 import { settings, saveSettings } from "./settings";
 import { jumpTo } from "./runtime";
 import { closePalette } from "./palette";
 import { pageBox, currentPages, currentPageText } from "./preview";
+import { preambleOffset } from "./compile";
 import { pixelInPage } from "./jump";
 import { matchFraction, clampScroll } from "./panescroll";
 import * as docs from "./docs";
 import * as marks from "./marks";
 import * as find from "./find";
+import { revealNoteAt } from "./notenav";
 // # The wiring
 //
 // What the rows dispatch to that is still shell-held arrives as one registered
@@ -130,7 +133,8 @@ export function toggleNotesPane() {
 // Grouped by class rather than in reading order, because the question is always
 // about one class — every lemma, every siman, every place in Shas. What a row
 // shows and how the groups are ordered is `panelrows.markList`; what a mark *is*
-// is `marks.ts`; this is the two of them drawn into every home the list has.
+// is the engine's `marks` service (#442); this is the two of them drawn into
+// every home the list has.
 
 export function toggleMarksPane() {
   settings.marksPane = !settings.marksPane;
@@ -140,10 +144,21 @@ export function toggleMarksPane() {
   runtime.rerenderChrome();
 }
 
-export function renderMarksPane(scanned?: Scan) {
+export async function renderMarksPane() {
   if (!runtime.view) return;
   const doc = docTextOf(runtime.view.state.doc);
-  const rows = panelrows.markList(scanned ? marksOf(doc, scanned) : marksIn(doc), marks.MARK_CLASSES);
+  const backend = runtime.backend;
+  if (!backend || typeof backend.marks !== "function") return;
+  let spans: MarkSpan[];
+  try {
+    spans = await backend.marks(doc);
+  } catch {
+    return;
+  }
+  // An answer for a text the writer has typed past is dropped, as the shared
+  // scan drops a stale one.
+  if (!runtime.view || docTextOf(runtime.view.state.doc) !== doc) return;
+  const rows = await panelrows.markList(spans, marks.MARK_CLASSES);
   // The class rows carry their Hebrew class name; `panelrows` does not resolve
   // language, so the translation happens here, once, where every other string in
   // this file is translated.
@@ -165,9 +180,10 @@ export function renderMarksPane(scanned?: Scan) {
  * name, which is the fake the item warns about and the only way this feature
  * can be got wrong while looking right.
  */
-export function renderFindPane() {
+export async function renderFindPane() {
   const host = document.getElementById("find-list");
   if (!host || !runtime.view) return;
+  const doc = docTextOf(runtime.view.state.doc);
   const query = (document.getElementById("find-query") as HTMLInputElement | null)?.value ?? "";
   const scope = settings.searchScope ?? "source";
   // The chooser on the drawer follows the setting, wherever the setting was
@@ -177,12 +193,14 @@ export function renderFindPane() {
   const chooser = document.getElementById("find-scope") as HTMLSelectElement | null;
   if (chooser && chooser.value !== scope) chooser.value = scope;
   const result = find.findIn(
-    docTextOf(runtime.view.state.doc),
+    doc,
     currentPageText(),
     query,
-    { scope, caseSensitive: !!settings.searchCaseSensitive },
+    { scope, caseSensitive: !!settings.searchCaseSensitive, lineOffset: preambleOffset() },
   );
-  const rows = panelrows.findList(result, query, scope);
+  const rows = await panelrows.findList(result, query, scope);
+  const nowQuery = (document.getElementById("find-query") as HTMLInputElement | null)?.value ?? "";
+  if (!runtime.view || docTextOf(runtime.view.state.doc) !== doc || nowQuery !== query) return;
   // The group headings and the two empty states carry i18n keys rather than
   // words: `panelrows` does not resolve language. The same arrangement as the
   // marks pane's class rows, and translated in the same place — here, once.
@@ -192,19 +210,25 @@ export function renderFindPane() {
   drawList(host, rows, LOOKS.find);
 }
 
-export function renderNotesPane(scanned?: Scan) {
+export async function renderNotesPane() {
   if (!runtime.view) return;
   // A row jumps to wherever the prose actually is. For a deferred note that is
   // the `#גוף_הערה` at the end of the file, which is the whole point of the row:
   // the marker is easy to find and the prose is not.
+  //
+  // The notes are the engine's index, installed by `indexmirror.ts` (#238,
+  // #443) — this renderer takes no scan and walks nothing. Until the engine has
+  // described this text the list is empty (pending), and the next pane refresh
+  // or compile draws the answer.
   const doc = docTextOf(runtime.view.state.doc);
-  const notes = scanned ? notesOf(doc, scanned) : notesIn(doc);
+  const notes = notesIn(doc);
   // The markers the last compile printed, where it printed any. The drawer is
   // redrawn on a keystroke and a compile is seconds behind it, so an offset that
   // no longer names the same note simply matches nothing and that row counts
   // instead — which is why the marker is matched against the *current* scan
   // rather than cached against the one the compile saw.
-  const rows = panelrows.noteList(notes, doc, markersFor(notes, runtime.lastResult?.note_markers ?? []));
+  const rows = await panelrows.noteList(notes, doc, markersFor(notes, runtime.lastResult?.note_markers ?? []));
+  if (!runtime.view || docTextOf(runtime.view.state.doc) !== doc) return;
   for (const host of document.querySelectorAll<HTMLElement>(".notes-list")) {
     drawList(host, rows, LOOKS.notes);
   }
@@ -247,7 +271,9 @@ export function openNoteMenu(e: MouseEvent, at: number) {
           // `to - 1` — the marker has no body to sit inside, and a sub-note
           // written after it would have hung off the sentence, not the note.
           runtime.view.dispatch({ selection: { anchor: note.bodyTo } });
-          insertSnippet(tieredNoteHere(doc, note.bodyTo));
+          // Written from the depth at the note's end now, like every other door
+          // to a note on a note: the menu item closes and the writer types.
+          void insertSnippet(tieredNoteAt(doc, note.bodyTo, docLang()));
         },
       },
       [el("b", {}, ["⁑ " + t("sc.tieredNote")])],
@@ -305,16 +331,61 @@ export function openNoteMenu(e: MouseEvent, at: number) {
 
 
 
-export function renderOutline(scanned?: Scan) {
+export async function renderOutline() {
   if (!runtime.view) return;
   const doc = docTextOf(runtime.view.state.doc);
-  const rows = panelrows.outlineList(scanned ? outlineOf(doc, scanned) : outline(doc));
+  const backend = runtime.backend;
+  if (!backend || typeof backend.outline !== "function") return;
+  let answer: OutlineRow[];
+  try {
+    answer = await backend.outline(doc);
+  } catch {
+    return;
+  }
+  // An answer for a text the writer has typed past is dropped, as the shared
+  // scan drops a stale one.
+  if (!runtime.view || docTextOf(runtime.view.state.doc) !== doc) return;
+  const rows = panelrows.outlineList(answer);
+  // A row's offset is the engine's — the `#` of the heading's command, which is
+  // not text and so prints nowhere. A writer who clicks a heading in the map
+  // and then asks "where did this print" (or watches the preview) got no answer
+  // at all, because a position inside a command name prints nothing. Land the
+  // caret on the heading's own words where the line holds them, and keep the
+  // engine's offset where it does not.
+  for (const r of rows.rows) {
+    if (r.does.kind !== "jump") continue;
+    const at = titleOffsetOf(doc, r.does.at, r.label);
+    if (at !== null) r.does.at = at;
+  }
   // Every home the list has: the drawer, and a pane if the writer docked it.
   // A class rather than an id, for the same reason the preview stopped being
   // `#preview` — "the outline" is however many of them are on screen.
   for (const host of document.querySelectorAll<HTMLElement>(".outline-list")) {
     drawList(host, rows, LOOKS.outline);
   }
+}
+
+/**
+ * Where a heading's title begins inside its body, or null when the body does
+ * not hold it literally.
+ *
+ * The body is the heading's bracket group, which is not always on one line: a
+ * writer who breaks a long title across lines (`#כותרת[\n  …\n]`) has still
+ * written the title there, and the engine's answer gives the same words. Look
+ * inside the group and no further, so a title that is only a joining of two
+ * groups (`#כותרת[א][ב]`) is not matched against some later line of the
+ * document by accident.
+ */
+export function titleOffsetOf(doc: string, from: number, title: string): number | null {
+  if (!title) return null;
+  const open = doc.indexOf("[", from);
+  if (open < 0) return null;
+  // The closer is the scanner's answer (spans.ts owns bracket matching, strings
+  // and escapes included), or the end of the document for a group that never
+  // closes.
+  const end = matchGroup(doc, open) ?? doc.length;
+  const i = doc.indexOf(title, open + 1);
+  return i < 0 || i + title.length > end ? null : i;
 }
 
 /**
@@ -439,7 +510,27 @@ export function drawList(host: HTMLElement, list: PanelList, look: Look, snaps: 
  */
 export function goToOffset(at: number) {
   const where = settings.outlineJump ?? "source";
-  jumpTo(at, where !== "preview");
+  // A jump names a position in the document. A narrowed box — a notes box, a
+  // pane leaning to one section — holds only the pieces it shows, and its
+  // positions are not the document's: a document offset dispatched there was
+  // clamped to the end of the piece, so clicking a heading in the outline while
+  // the caret was in the notes box landed at the end of the notes and left the
+  // body where it was. The primary view holds the document, so the jump goes
+  // there and takes the focus with it.
+  const focused = runtime.view;
+  const target = focused && narrowedTo(focused.state) ? (primaryView() ?? focused) : focused;
+  if (target && focused && target !== focused) {
+    const p = Math.min(at, target.state.doc.length);
+    target.dispatch({ selection: { anchor: p }, scrollIntoView: where !== "preview" });
+    target.focus();
+    runtime.setView(target);
+    void revealNoteAt(target, p);
+  } else {
+    jumpTo(at, where !== "preview");
+    if (focused && focused.state.selection.main.head === Math.min(at, focused.state.doc.length)) {
+      void revealNoteAt(focused, focused.state.selection.main.head);
+    }
+  }
   // Ask the preview for the place the line **printed**, whatever `outlineJump`
   // says about the caret.
   //
@@ -469,7 +560,7 @@ export function runRow(does: panelrows.RowAction, snaps: docs.Snapshot[] = []) {
       rowsWiring().runAction(id);
     },
     insert: (snippet) => {
-      insertSnippet(snippet);
+      void insertSnippet(snippet);
       closePalette();
     },
     restore: (snapshot) => rowsWiring().restore(snapshot),

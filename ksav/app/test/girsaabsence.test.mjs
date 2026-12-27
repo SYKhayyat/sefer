@@ -27,16 +27,25 @@ import { fileURLToPath } from "node:url";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import { fakeView } from "./harness.mjs";
 import { t, setLang } from "../.tmp-test/i18n.mjs";
-import { linkifySelection, refreshSources, askForMekor } from "../.tmp-test/girsa.mjs";
+import { linkifySelection, refreshSources, askForMekor, dropIntoGirsa } from "../.tmp-test/girsa.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const source = () => readFileSync(join(HERE, "../src/girsa.ts"), "utf8");
 
 /** A backend that has no loopback to Girsa, whatever else it can do. */
-const noGirsa = { kind: "wasm", async scan(text) { return scanner(text); }, async compile() { return null; } };
+const noGirsa = {
+  kind: "wasm",
+  hasSources: false,
+  background: true,
+  hasMachine: false,
+  isDesktop: false,
+  async scan(text) { return scanner(text); },
+  async compile() { return null; },
+};
 const scanner = (text) => ({ nodes: [], roots: [], comments: [], recoveryComments: [], delims: [], raw: [], strings: [], contentGroups: [], byStart: new Map(), text });
 
 export async function run() {
+  const wasView = runtime.view;
   const chrome = installChrome();
   try {
     setLang("he");
@@ -87,7 +96,11 @@ export async function run() {
     // beside Ksav" — it is running. The transport's own words go through
     // `troubleSaid`, so the sentence is neither the needs-app one nor empty.
     const unreachable = {
-      kind: "http",
+      kind: "server",
+      hasSources: true,
+      background: false,
+      hasMachine: true,
+      isDesktop: false,
       inbox: async () => [],
       async linkify() {
         // **The code, not the sentence.** Girsa's English `Display` is not API —
@@ -108,6 +121,53 @@ export async function run() {
     ok("…and the writer is told something", chrome.status().length > 0, chrome.status());
     check("…and the prose survives that too", runtime.view.state.doc.toString(), prose);
     check("…and it is an error, not a success", chrome.statusClass(), "err");
+
+    // ---------------------------------- a search Girsa never opened is not "opened"
+    //
+    // `dropIntoGirsa` awaited the service inside a bare `.catch(() => {})` and
+    // then printed *Opened the search in Girsa* regardless, so a refusal (Girsa
+    // closed, wrong version) was reported as its opposite. The other routes to
+    // Girsa answer through `troubleSaid`; this one now does too.
+    {
+      const refusing = {
+        ...unreachable,
+        async searchInGirsa() {
+          throw Object.assign(new Error("refused"), { code: "post-unreachable" });
+        },
+      };
+      runtime.setBackend(refusing);
+      chrome.clear();
+      await dropIntoGirsa("שולחן ערוך");
+      check(
+        "a search Girsa refused is an error, not a success",
+        chrome.statusClass(),
+        "err",
+      );
+      ok(
+        "…and the sentence is not the \"opened\" one",
+        chrome.status().length > 0 && chrome.status() !== t("openedInGirsa"),
+        chrome.status(),
+      );
+      const opened = {
+        ...unreachable,
+        async searchInGirsa() {},
+      };
+      runtime.setBackend(opened);
+      chrome.clear();
+      await dropIntoGirsa("שולחן ערוך");
+      check("a search Girsa did open says so", chrome.status(), t("openedInGirsa"));
+    }
+
+    // ------------------------------------------- desktop is pushed, not polled
+    {
+      const src = source();
+      ok("the desktop shell listens for the engine's arrival event", src.includes("listen(GIRSA_ARRIVAL_EVENT"));
+      ok("and the event name is the one the shell emits", src.includes('"girsa-arrival"'));
+      ok("HTTP and wasm keep the inbox poll", /installGirsaArrivals[\s\S]{0,300}pollInbox\(\)/u.test(src));
+      const boot = readFileSync(join(HERE, "../src/boot.ts"), "utf8");
+      ok("boot installs the arrival listener", boot.includes("installGirsaArrivals()"));
+      ok("…and no longer takes the poll directly", !boot.includes("installGirsaPoll"));
+    }
 
     // -------------------------------------------------- the structural half
     //
@@ -151,6 +211,7 @@ export async function run() {
     notRefusalWithoutSentence(src);
   } finally {
     chrome.restore();
+    runtime.setView(wasView);
   }
 }
 

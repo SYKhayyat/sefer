@@ -3,6 +3,22 @@
 //   node test/mutants.mjs          # every mutant, in order
 //   node test/mutants.mjs grammar  # the ones whose fence id matches
 //   node test/mutants.mjs grammar --apart  # the same, in a copy of the repo
+//   node test/mutants.mjs --list   # the ids this run would apply, and nothing else
+//   KSAV_MUTANTS_SHARD=2/4 node test/mutants.mjs  # every fourth one, for a CI matrix
+//
+// # One rebuild per mutant, not two
+//
+// A mutant that changes the built application (`rebuild: "build:wasm"` or
+// `"build:engine"`) used to rebuild after itself as well: the restore put the
+// source back, the bundle built into `dist/` no longer matched it, and every
+// browser fence refuses a stale build. So each such mutant paid for the same
+// build twice, and the engine ones paid it on a cold Typst target — the mutation
+// run was 32 of the editor job's 37 minutes, almost all of it relinking.
+//
+// The build that is already there is what gets put back instead: it is moved
+// aside before the mutant's own build and moved back after the source is
+// restored. Same bytes, same timestamps — a rename, not a copy, so a 3 MB bundle
+// costs nothing to keep.
 //
 // `--apart` copies the repository (rsync, without .git, node_modules or the
 // engine's target) to $TMPDIR/ksav-mutants and runs there, so a check can run in
@@ -52,6 +68,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync,
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
+import { isMain } from "../tools/generated.mjs";
 import { takeHeavySync } from "./rules/budget.mjs";
 
 const HERE = dirOf(import.meta.url);
@@ -84,6 +101,25 @@ if (process.argv.includes("--apart") && !process.env.KSAV_MUTANT_APART) {
 }
 
 /**
+ * A README claim, doubled — read off the page so the mutant does not carry its
+ * own copy of a number the page derives.
+ *
+ * This was `more than 100 binaries`, a literal that had to be edited whenever
+ * the README floor moved: a prose-count fence one level down from the ones the
+ * documentation test sweeps. The claim is found where it is written.
+ */
+const ROOT_README = readFileSync(path.join(APP, "..", "..", "README.md"), "utf8");
+function doubledClaim(text, fact, unit) {
+  const re = new RegExp(`(\\d{1,3}(?:,\\d{3})+|\\d+)(\\*{0,2}<!--=${fact}-->)( ${unit})?`, "u");
+  const m = re.exec(text);
+  if (!m) return { from: `no ${fact} marker in the README`, to: "" };
+  const n = Number(m[1].replace(/,/g, ""));
+  const shown = m[1].includes(",") ? (n * 2).toLocaleString("en-US") : String(n * 2);
+  return { from: m[0], to: m[0].replace(m[1], shown) };
+}
+const DOC_MARKED = doubledClaim(ROOT_README, "bindings", "bindings");
+
+/**
  * The mutants.
  *
  * `fence` is the file whose ability to go red is being tested — the id in this
@@ -93,20 +129,20 @@ if (process.argv.includes("--apart") && !process.env.KSAV_MUTANT_APART) {
  * Each `why` says what a writer would see if the fence could not see it, because
  * that is the sentence that decides whether the mutant is worth keeping.
  */
-const MUTANTS = [
+export const MUTANTS = [
   {
-    id: "documentation-floor-above-the-tree",
+    id: "documentation-marked-count-disagrees",
     fence: "documentation",
-    why: "a test count in the README is raised past what the tree measures, and the count floor fence does not go red",
+    why: "a marked count in the README is not what its fact measures, and the generated-count fence does not go red",
     run: ["node", "test/run.mjs", "documentation"],
-    steps: [{ replace: "../README.md", from: "more than 100 binaries", to: "more than 200 binaries" }],
+    steps: [{ replace: "../../README.md", from: DOC_MARKED.from, to: DOC_MARKED.to }],
   },
   {
     id: "writer-note-typed-collapses",
     fence: "writer",
     why: "a note typed by hand in the writer collapses as its brackets close, and the words meant for it land outside it",
     run: ["node", "test/run.mjs", "writer.test"],
-    steps: [{ replace: "src/ksav-lang.ts", from: " && !around.typing(s.from, s.to)) {", to: ") {" }],
+    steps: [{ replace: "src/ksav-lang.ts", from: " && !around.typing(s.from, nb.closed ? nb.to : text.length + 1)) {", to: ") {" }],
   },
   {
     id: "writer-note-forwarded-counts",
@@ -161,8 +197,8 @@ const MUTANTS = [
     steps: [
       {
         replace: "test/boundary.test.mjs",
-        from: '    file: "plaintext",\n    service: null,',
-        to: '    file: "markup",\n    service: null,',
+        from: '    file: "spans",\n    service: "scan",',
+        to: '    file: "spans",\n    service: null,',
       },
     ],
   },
@@ -260,7 +296,7 @@ const MUTANTS = [
     fence: "owners",
     why: "a question is answered by a service name no services.rs row declares, so the claim 'the core answers this' is a sentence and not a fact",
     run: ["node", "test/rules/owners.mjs"],
-    red: /✗ owners · the words a range holds · the core answers it/u,
+    red: /✗ owners · whether a word is one the lexicon knows · the core answers it/u,
     steps: [
       {
         // The questions moved into `test/rules/ownership.mjs` (one table, two fences),
@@ -334,50 +370,29 @@ const MUTANTS = [
       },
     ],
   },
-  {
-    id: "boundary-converter-grows",
-    fence: "boundary",
-    why: "a fifth dialect is written in the view: the conversion count has no cap on the file it lands in, so the model grows where nothing was counting",
-    run: ["node", "test/run.mjs", "boundary"],
-    steps: [
-      {
-        replace: "src/markdown.ts",
-        from: "export function toPlainText(src: string): string {",
-        to: [
-          "// A fourth dialect, written out here while the engine grows one.",
-          "export function toHtmlTweet(src: string): string {",
-          "  const lines = src.split(\"\\n\");",
-          "  const out: string[] = [];",
-          "  for (const line of lines) {",
-          "    const t = line.trim();",
-          "    if (!t) continue;",
-          "    out.push(t.startsWith(\"#\") ? `» ${t.slice(1)}` : t);",
-          "  }",
-          "  return out.join(\"\\n\");",
-          "}",
-          "",
-          "export function toPlainText(src: string): string {",
-        ].join("\n"),
-      },
-    ],
-  },
+  // `boundary-converter-grows` stood here until #442: it wrote a fourth dialect
+  // into `src/docx.ts`, the one converter left in the view. `docx.ts` is deleted
+  // with Word import in the engine (`engine/src/docx.rs`) and `boundary`'s
+  // CONVERTERS list is empty, so there is no file left for a converter to grow
+  // in. `boundary-direction-guessed-twice` below still holds the other half of
+  // the fence.
   {
     id: "boundary-direction-guessed-twice",
     fence: "boundary",
-    why: "a second converter answers the direction of the prose for itself, so there are two guesses at one question and only one of them is #404's",
+    why: "a second answer to the direction of the prose appears beside the engine's `direction` service, so there are two guesses at one question and only one of them is #404's",
     run: ["node", "test/run.mjs", "boundary"],
     steps: [
       {
-        replace: "src/markdown.ts",
-        from: "export function toPlainText(src: string): string {",
+        replace: "src/docs.ts",
+        from: "export async function inferredDir(body: string): Promise<\"rtl\" | \"ltr\"> {",
         to: [
-          "/** Which way the prose runs: the same question `interchange.ts` answers. */",
+          "/** Which way the prose runs: a second answer beside the engine's. */",
           "export function mostlyHebrew(text: string): boolean {",
           "  const hebrew = (text.match(/[\\u0590-\\u05FF]/gu) ?? []).length;",
           "  return hebrew > text.length / 20;",
           "}",
           "",
-          "export function toPlainText(src: string): string {",
+          "export async function inferredDir(body: string): Promise<\"rtl\" | \"ltr\"> {",
         ].join("\n"),
       },
     ],
@@ -436,14 +451,17 @@ const MUTANTS = [
     why: "the plain-text export leaves a backslash for a forced break, so UAT 20 comes back for the spelling #129 fixed",
     run: ["node", "test/rules/uatlive.mjs"],
     red: /✗ uatlive/u,
-    steps: [{ replace: "src/markdown.ts", from: '  linebreak: "\\n",', to: '  linebreak: "\\\\\\n",' }],
-  },  {
+    rebuild: "build:engine",
+    steps: [{ replace: "../engine/src/docformat.rs", from: String.raw`(Dialect::Plain, "linebreak") => "\n",`, to: String.raw`(Dialect::Plain, "linebreak") => "\\\n",` }],
+  },
+  {
     id: "exports-plain-drops-note",
     fence: "exports",
     why: "the plain-text export drops what a note says, and a writer's .txt is missing every note with no sign of it",
     run: ["node", "test/rules/exports.mjs"],
     red: /✗ exports/u,
-    steps: [{ replace: "src/markdown.ts", from: "note: (text) => ` (${text})`,", to: 'note: () => "",' }],
+    rebuild: "build:engine",
+    steps: [{ replace: "../engine/src/docformat.rs", from: String.raw`Dialect::Plain => format!(" ({text})"),`, to: String.raw`Dialect::Plain => format!(""),` }],
   },
   {
     id: "exports-markdown-short-a-note",
@@ -451,7 +469,21 @@ const MUTANTS = [
     why: "the Markdown export writes one definition fewer than it cites, so the last note points at nothing",
     run: ["node", "test/rules/exports.mjs"],
     red: /✗ exports/u,
-    steps: [{ replace: "src/markdown.ts", from: "all.map((n, k) => `[^${k + 1}]: ${n}`)", to: "all.slice(0, -1).map((n, k) => `[^${k + 1}]: ${n}`)" }],
+    rebuild: "build:engine",
+    steps: [
+      {
+        replace: "../engine/src/docformat.rs",
+        from: [
+          "            .enumerate()",
+          "            .map(|(k, n)| {",
+        ].join("\n"),
+        to: [
+          "            .enumerate()",
+          "            .take(collected.len().saturating_sub(1))",
+          "            .map(|(k, n)| {",
+        ].join("\n"),
+      },
+    ],
   },
   {
     id: "exports-plain-keeps-heading-command",
@@ -459,7 +491,20 @@ const MUTANTS = [
     why: "the plain-text export writes a heading as ksav spells it, `#כותרת1[…]`, and the writer's .txt shows markup",
     run: ["node", "test/rules/exports.mjs"],
     red: /✗ exports/u,
-    steps: [{ replace: "src/markdown.ts", from: "heading: (_level, text) => `\\n\\n${text}\\n\\n`,", to: "heading: (level, text) => `\\n\\n#כותרת${level}[${text}]\\n\\n`," }],
+    rebuild: "build:engine",
+    steps: [
+      {
+        replace: "../engine/src/docformat.rs",
+        from: [
+          "            Dialect::Org => format!(\"\\n\\n{} {}\\n\\n\", \"*\".repeat(level.max(1) as usize), text),",
+          "            Dialect::Plain => format!(\"\\n\\n{text}\\n\\n\"),",
+        ].join("\n"),
+        to: [
+          "            Dialect::Org => format!(\"\\n\\n{} {}\\n\\n\", \"*\".repeat(level.max(1) as usize), text),",
+          "            Dialect::Plain => format!(\"\\n\\n#כותרת{level}[{text}]\\n\\n\"),",
+        ].join("\n"),
+      },
+    ],
   },
   {
     id: "fileactions-download-never-clicked",
@@ -512,7 +557,7 @@ const MUTANTS = [
     red: /✗ direction:/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/interchange.ts", from: "  return hebrew >= latin;", to: "  return hebrew >= latin || true;" }],
+    steps: [{ replace: "src/docs.ts", from: "    return await backend.direction(body);", to: '    return "rtl";' }],
   },
   {
     id: "keeping-edits-never-stored",
@@ -522,7 +567,7 @@ const MUTANTS = [
     red: /✗ keeping/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/docs.ts", from: "  await store.put(DOCS, saved.id, { ...saved, assets: thin });", to: "  if (existing && Math.random() < 2) return;\n  await store.put(DOCS, saved.id, { ...saved, assets: thin });" }],
+    steps: [{ replace: "src/docs.ts", from: "      return [[saved.id, { ...saved, assets: thin, rev: nextRev, writer: WRITER }]];", to: "      if (cur && Math.random() < 2) return [];\n      return [[saved.id, { ...saved, assets: thin, rev: nextRev, writer: WRITER }]];" }],
   },
   {
     id: "keeping-unsaved-never-drawn",
@@ -560,7 +605,24 @@ const MUTANTS = [
     why: "A Word footnote of several paragraphs keeps only its first: the note is there and its marker too, so nothing but a word-by-word reading sees the rest is gone",
     run: ["node", "test/rules/wordimport.mjs"],
     red: /✗ wordimport · .* · each note says its footnote's words/u,
-    steps: [{ replace: "src/docx.ts", from: 'kids(note, "w:p")', to: 'kids(note, "w:p").slice(0, 1)' }],
+    rebuild: "build:engine",
+    // The note's blocks are walked in order now, so its first paragraph alone is
+    // kept by taking only the first block that has words in it.
+    steps: [
+      {
+        replace: "../engine/src/docx.rs",
+        from: [
+          "            if !text.trim().is_empty() {",
+          "                parts.push(text);",
+          "            }",
+        ].join("\n"),
+        to: [
+          "            if !text.trim().is_empty() && parts.is_empty() {",
+          "                parts.push(text);",
+          "            }",
+        ].join("\n"),
+      },
+    ],
   },
   {
     id: "roundtrip-note-grows-each-trip",
@@ -568,7 +630,14 @@ const MUTANTS = [
     why: "every Org export puts a backslash in front of a note, and the import escapes it: the words survive (rule 5 drops backslashes), and the note grows on every save and reopen, which is #393's shape",
     run: ["node", "test/rules/roundtrip.mjs"],
     red: /✗ roundtrip/u,
-    steps: [{ replace: "src/org.ts", from: "`[fn:${k + 1}] ${n}`", to: "`[fn:${k + 1}] \\\\${n}`" }],
+    rebuild: "build:engine",
+    steps: [
+      {
+        replace: "../engine/src/docformat.rs",
+        from: String.raw`                    _ => format!("[fn:{}] {body}", k + 1),`,
+        to: String.raw`                    _ => format!("[fn:{}] \\{body}", k + 1),`,
+      },
+    ],
   },
   {
     id: "understood-org-notes-inline",
@@ -576,7 +645,8 @@ const MUTANTS = [
     why: "toOrg writes each note's words inline in the sentence: the words survive, and the engine reads no note where there was one",
     run: ["node", "test/rules/understood.mjs", "synth-multiline-note"],
     red: /✗ understood · synth-multiline-note · the same notes after a round trip/u,
-    steps: [{ replace: "src/org.ts", from: "note: (text, collect, atLineStart) => (atLineStart ? `[fn::${text}]` : `[fn:${collect(text)}]`),", to: "note: (text) => ` ${text}`," }],
+    rebuild: "build:engine",
+    steps: [{ replace: "../engine/src/docformat.rs", from: String.raw`format!("[fn:{number}]")`, to: String.raw`format!(" {text}")` }],
   },
   {
     id: "spellings-numbered-labels-only",
@@ -584,7 +654,8 @@ const MUTANTS = [
     why: "the reader takes a citation's label as digits only, so `[fn:rava]` is not a note: the corpus spells its labels as numbers and stays green",
     run: ["node", "test/rules/spellings.mjs"],
     red: /✗ spellings/u,
-    steps: [{ replace: "src/org.ts", from: "const LABEL_REF = /\\[fn:([^\\]:]+)\\]/uy;", to: "const LABEL_REF = /\\[fn:([0-9]+)\\]/uy;" }],
+    rebuild: "build:engine",
+    steps: [{ replace: "../engine/src/docformat.rs", from: "if !label.contains(':') {", to: "if !label.contains(':') && label.chars().all(|c| c.is_ascii_digit()) {" }],
   },
   {
     id: "spellings-word-one-is-off",
@@ -592,7 +663,14 @@ const MUTANTS = [
     why: "the Word reader takes w:val=\"1\" as off, so a run Word marked bold that way comes in plain: pandoc writes a bare <w:b/>, so no corpus document says it",
     run: ["node", "test/rules/spellings.mjs", "word bold"],
     red: /✗ spellings · word bold · w:val="1"/u,
-    steps: [{ replace: "src/docx.ts", from: 'return v !== "0" && v !== "false" && v !== "off" && v !== "none";', to: 'return v !== "0" && v !== "1" && v !== "false" && v !== "off" && v !== "none";' }],
+    rebuild: "build:engine",
+    steps: [
+      {
+        replace: "../engine/src/docx.rs",
+        from: '    !matches!(v, Some("0" | "false" | "off" | "none"))',
+        to: '    !matches!(v, Some("0" | "1" | "false" | "off" | "none"))',
+      },
+    ],
   },
   {
     id: "docdir-hebrew-unless-latin-is-a-hundred-to-one",
@@ -600,7 +678,8 @@ const MUTANTS = [
     why: "the guess leans so far to Hebrew that only a document with a hundred Latin letters for each Hebrew one opens LTR: an English document that quotes one Hebrew word opens RTL",
     run: ["node", "test/rules/docdir.mjs"],
     red: /✗ docdir/u,
-    steps: [{ replace: "src/interchange.ts", from: "return hebrew >= latin;", to: "return hebrew >= latin / 100;" }],
+    rebuild: "build:engine",
+    steps: [{ replace: "../engine/src/docmodel.rs", from: "    hebrew >= latin", to: "    hebrew >= latin / 100" }],
   },
   {
     id: "docdir-markup-votes",
@@ -608,7 +687,8 @@ const MUTANTS = [
     why: "#404 again: the guess counts the letters of ksav's own Hebrew command names, so an English list, table or outline opens right to left",
     run: ["node", "test/rules/docdir.mjs"],
     red: /✗ docdir · (?:org|word) · .* · in English opens ltr/u,
-    steps: [{ replace: "src/interchange.ts", from: "  for (const ch of ink) {", to: "  for (const ch of text) {" }],
+    rebuild: "build:engine",
+    steps: [{ replace: "../engine/src/docmodel.rs", from: "    for c in chars {", to: "    for c in text.chars() {" }],
   },
   {
     id: "messagekeys-refusal-misspelt",
@@ -617,22 +697,24 @@ const MUTANTS = [
     run: ["node", "test/run.mjs", "messagekeys"],
     steps: [{ replace: "src/structure.ts", from: 'why: "why.notIn.list"', to: 'why: "why.notIn.lst"' }],
   },
+  // `messagekeys-style-error-misspelt` mutated `styles.ts`'s `return
+  // "styleNameTaken"`, which is deleted (#442): the styles name-error answer is
+  // the engine's `/styles` service now (`engine/src/docmodel.rs`), and this
+  // harness only rewrites files under `app/src`. The fence still sweeps the
+  // app's runtime keys; the git status key below is one of them.
   {
-    id: "messagekeys-style-error-misspelt",
+    id: "messagekeys-git-status-misspelt",
     fence: "messagekeys",
-    why: "naming a style after one that exists answers with the raw key `styleNameTakn` instead of a sentence",
+    why: "a conflicted file's status key `git.st.conflictd` is in neither dictionary, so the writer reads the raw key instead of a word",
     run: ["node", "test/run.mjs", "messagekeys"],
-    steps: [{ replace: "src/styles.ts", from: 'return "styleNameTaken"', to: 'return "styleNameTakn"' }],
-  },  {
-    id: "typing-enter-splits-inside-a-note",
-    fence: "typing",
-    why: "canSplitItem says yes inside a note in a bullet, so Enter adds `פריט[]` to the bottom of the list and moves the caret there, which is UAT 10 as the writer reported it, while lists.test.mjs's module checks of itemAt stay green",
-    run: ["node", "test/rules/typing.mjs"],
-    red: /✗ typing:/u,
-    needs: ["KSAV_CHROMIUM"],
-    rebuild: "build:wasm",
-    steps: [{ replace: "src/lists.ts", from: "  if (itemAt(list, pos, doc)) return true;\n  return itemAt(list, pos) === null;", to: "  if (itemAt(list, pos, doc)) return true;\n  return itemAt(list, pos) === null || pos >= 0;" }],
+    steps: [{ replace: "src/git.ts", from: 'return "git.st.conflicted"', to: 'return "git.st.conflictd"' }],
   },
+  // `typing-enter-splits-inside-a-note` mutated `lists.ts::canSplitItem`, which
+  // is deleted (#444): whether Enter may split inside a note in a bullet is the
+  // engine's `listedit can` for `splitItem` now (`engine/src/edits.rs`), and
+  // this harness only rewrites files under `app/src`. The check it killed —
+  // `test/rules/typing.mjs` — still runs; what it can no longer be shown to
+  // catch from here is a rule that no longer lives on this side of the wire.
   {
     id: "typing-ctrl-enter-unbound-in-a-note",
     fence: "typing",
@@ -651,7 +733,7 @@ const MUTANTS = [
     red: /✗ typing · the paste button/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/actionsurface.ts", from: "if (view.contentDOM.dispatchEvent(ev)) view.dispatch", to: "if (view.contentDOM.dispatchEvent(ev) || true) view.dispatch" }],
+    steps: [{ replace: "src/actionsurface.ts", from: "if (view.contentDOM.dispatchEvent(ev)) {", to: "if (view.contentDOM.dispatchEvent(ev) || true) {" }],
   },
   {
     id: "typing-paste-takes-the-html",
@@ -662,7 +744,7 @@ const MUTANTS = [
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
     steps: [
-      { replace: "src/editorstate.ts", from: 'const plain = e.clipboardData?.getData("text/plain") ?? "";', to: 'const plain = e.clipboardData?.getData("text/html") || (e.clipboardData?.getData("text/plain") ?? "");' },
+      { replace: "src/editorstate.ts", from: 'const plain = (e.clipboardData?.getData("text/plain") ?? "").replace(/\\r\\n?/g, "\\n");', to: 'const plain = (e.clipboardData?.getData("text/html") || (e.clipboardData?.getData("text/plain") ?? "")).replace(/\\r\\n?/g, "\\n");' },
       { replace: "src/editorstate.ts", from: "if (!sources || !plain) return false;", to: "if (!plain) return false;" },
       { replace: "src/editorstate.ts", from: "          .clipboardSource()", to: "          ?.clipboardSource()" },
     ],
@@ -804,7 +886,7 @@ const MUTANTS = [
     id: "heights-list-cut-at-first-paren",
     fence: "height_spellings",
     why: "The heights list cut at its first `)`, which is #423: a list that starts with a height in lines loses the height after it",
-    run: ["cargo", "test", "--release", "--manifest-path", "../engine/Cargo.toml", "--test", "height_spellings", "heights_list"],
+    run: ["cargo", "test", "--release", "--manifest-path", "../engine/Cargo.toml", "--test", "main", "height_spellings::every_spelling_in_a_heights_list_means_the_same_room"],
     red: /its place does not matter, a new break/u,
     steps: [{ replace: "../engine/src/geometry.rs", from: "fn closing_paren(s: &str) -> Option<usize> {", to: "fn closing_paren(s: &str) -> Option<usize> { return s.find(')');" }],
   },
@@ -887,7 +969,7 @@ const MUTANTS = [
     red: /✗ showing · chabura-aw · narrow throws nothing/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/actionsurface.ts", from: '{ id: "narrow", run: (v) => (narrowHere(v), true) },', to: '{ id: "narrow", run: (v) => { if (v.state.doc.lineAt(v.state.selection.main.head).text.startsWith("#כותרת")) throw new Error("narrow"); return (narrowHere(v), true); } },' }],
+    steps: [{ replace: "src/actionsurface.ts", from: '  { id: "narrow", run: (v) => (voidAction("general", () => narrowHere(v)), true) },', to: '  { id: "narrow", run: (v) => (voidAction("general", () => { if (v.state.doc.lineAt(v.state.selection.main.head).text.startsWith("#כותרת")) throw new Error("narrow"); return narrowHere(v); }), true) },' }],
   },
   {
     id: "drawn-command-name-shown",
@@ -910,7 +992,7 @@ const MUTANTS = [
     red: /✗ drawn · synth-note-in-note · every note is one chip/u,
     needs: ["KSAV_CHROMIUM"],
     rebuild: "build:wasm",
-    steps: [{ replace: "src/ksav-lang.ts", from: "      if (!touchedAt(s.from, s.to) && !opened(s.from, s.to) && !around.typing(s.from, s.to)) {", to: "      if (false) {" }],
+    steps: [{ replace: "src/ksav-lang.ts", from: "      } else if (!own && !around.typing(s.from, nb.closed ? nb.to : text.length + 1)) {", to: "      } else if (false) {" }],
   },
   {
     id: "writer-no-line-below-a-final-table",
@@ -980,6 +1062,42 @@ const MUTANTS = [
   },
 ];
 
+/**
+ * What a `rebuild:` recipe builds, and where the copy of the standing build is
+ * kept while a mutant has replaced it.
+ *
+ * `dist/` for the bundle (`vite build` empties and rewrites it), and the release
+ * binary for the engine — under `CARGO_TARGET_DIR` when the machine sets one,
+ * which is how a shared target directory is spelled.
+ */
+function builtBy(recipe) {
+  if (recipe === "build:wasm") {
+    return { artifact: path.join(APP, "dist"), keep: path.join(APP, ".mutant-dist-keep") };
+  }
+  if (recipe === "build:engine") {
+    const target = (process.env.CARGO_TARGET_DIR ?? "").trim() || path.join(APP, "..", "engine", "target");
+    const binary = path.join(target, "release", process.platform === "win32" ? "ksav.exe" : "ksav");
+    return { artifact: binary, keep: `${binary}.mutant-keep` };
+  }
+  return null;
+}
+
+/** Move the standing build aside so a mutant's own build does not destroy it. */
+function keepBuilt(mutant) {
+  const where = builtBy(mutant.rebuild);
+  if (!where) return null;
+  rmSync(where.keep, { recursive: true, force: true });
+  if (existsSync(where.artifact)) renameSync(where.artifact, where.keep);
+  return where;
+}
+
+/** Put the build that was standing back, in place of whatever the mutant built. */
+function putBuiltBack(where) {
+  if (!where) return;
+  rmSync(where.artifact, { recursive: true, force: true });
+  if (existsSync(where.keep)) renameSync(where.keep, where.artifact);
+}
+
 /** `git status --porcelain` for one path: empty means clean. */
 /**
  * Why this mutant can no longer be applied to the code as it is, or `""`.
@@ -988,8 +1106,26 @@ const MUTANTS = [
  * browser mutant whose line is gone. A mutant like that used to be a skip, and
  * a skip does not fail the gate: four had been testing nothing since the lines
  * they edit were rewritten.
+ *
+ * Exported for `test/mutantanchor.test.mjs`, which asks every mutant the same
+ * question on every run of the suite: a rewritten reader in the engine used to
+ * be found by the mutation job alone, days later, and only because that job
+ * happened to land in the shard the stale mutant was in.
  */
-function outOfDate(mutant) {
+/**
+ * A file's text with Windows' line endings folded to `\n`.
+ *
+ * A mutant writes its anchor with `\n` between the lines. A checkout with
+ * `core.autocrlf` — every Windows one — has `\r\n` in the working tree, so a
+ * multi-line anchor was found nowhere there and the mutant read as out of date
+ * on a machine where the code was fine. Folded on the way in, the same anchor
+ * is the same anchor on both systems.
+ */
+function lf(text) {
+  return text.replace(/\r\n/gu, "\n");
+}
+
+export function outOfDate(mutant) {
   const text = new Map();
   for (const step of mutant.steps) {
     const file = step.replace ?? step.dropLine ?? step.move;
@@ -997,7 +1133,7 @@ function outOfDate(mutant) {
     const abs = path.join(APP, file);
     if (!text.has(abs)) {
       if (!existsSync(abs)) return `${file} does not exist`;
-      text.set(abs, readFileSync(abs, "utf8"));
+      text.set(abs, lf(readFileSync(abs, "utf8")));
     }
     const before = text.get(abs);
     if (step.move) continue;
@@ -1009,6 +1145,16 @@ function outOfDate(mutant) {
     }
   }
   return "";
+}
+
+/** `npm run <script>`: on Windows npm is a .cmd, which CreateProcess only starts through a shell. */
+function npmRun(script) {
+  if (process.platform === "win32") {
+    // One command line, not an argv with shell: Node warns (DEP0190) about the pair.
+    execFileSync(`npm.cmd run ${script}`, { cwd: APP, encoding: "utf8", stdio: "pipe", shell: true });
+    return;
+  }
+  execFileSync("npm", ["run", script], { cwd: APP, encoding: "utf8", stdio: "pipe" });
 }
 
 function dirty(rel) {
@@ -1029,6 +1175,8 @@ function dirty(rel) {
 function apply(mutant) {
   const saved = [];
   const added = [];
+  /** The standing build a `rebuild:` mutant moved aside, and must put back. */
+  let kept = null;
   try {
     for (const step of mutant.steps) {
       const file = step.add ?? step.replace ?? step.move ?? step.dropLine;
@@ -1046,7 +1194,7 @@ function apply(mutant) {
         continue;
       }
       if (!existsSync(abs)) return { red: false, why: `${file} does not exist` };
-      const before = readFileSync(abs, "utf8");
+      const before = lf(readFileSync(abs, "utf8"));
       if (!ours) saved.push([abs, before, statSync(abs)]);
       if (step.replace) {
         if (!before.includes(step.from)) return { red: false, why: `${file} does not contain ${JSON.stringify(step.from)}` };
@@ -1066,13 +1214,15 @@ function apply(mutant) {
     // A fence that measures the **built** application needs the mutation built
     // into it. Without this the browser files skip on a stale `dist/` and the
     // mutant reads as a survivor — a green tick over nothing, which is the fault
-    // this runner exists to find.
+    // this runner exists to find. What stood before is moved aside first, and
+    // put back in the `finally` below instead of being built a second time.
     if (mutant.rebuild) {
       // The heavy lock (`rules/budget.mjs`): a rebuild beside a browser run is what
       // turned five corpus documents red on 2026-12-15, every one green alone.
       const unlockBuild = takeHeavySync({ what: `rebuilding for ${mutant.id}` });
       try {
-        execFileSync("npm", ["run", mutant.rebuild], { cwd: APP, encoding: "utf8", stdio: "pipe" });
+        kept = keepBuilt(mutant);
+        npmRun(mutant.rebuild);
       } catch (e) {
         return { red: false, output: `${e.stdout ?? ""}${e.stderr ?? ""}`, why: `rebuilding ${mutant.rebuild} failed` };
       } finally {
@@ -1101,16 +1251,15 @@ function apply(mutant) {
       writeFileSync(abs, before);
       utimesSync(abs, stat.atime, stat.mtime);
     }
-    // Restoring the source makes it newer than the bundle the mutant built into
-    // it, and every browser fence refuses to measure a stale build — so a run
-    // that rebuilt once and stopped would leave eleven files throwing
-    // "refusing to measure a stale build" for the next person. Build back.
+    // Restoring the source leaves the bundle the mutant built into `dist/`
+    // disagreeing with it, and every browser fence refuses to measure a stale
+    // build — so the build that was standing before the mutant goes back rather
+    // than being rebuilt: the same bytes and the same timestamps a rebuild would
+    // have reproduced, for the price of a rename.
     if (mutant.rebuild) {
-      const unlockBuild = takeHeavySync({ what: `rebuilding after ${mutant.id}` });
+      const unlockBuild = takeHeavySync({ what: `putting back the build ${mutant.id} replaced` });
       try {
-        execFileSync("npm", ["run", mutant.rebuild], { cwd: APP, encoding: "utf8", stdio: "pipe" });
-      } catch {
-        console.log(`  (the rebuild after restoring ${mutant.id} failed — rebuild before trusting a browser fence)`);
+        putBuiltBack(kept);
       } finally {
         unlockBuild();
       }
@@ -1157,8 +1306,41 @@ function namesFence(output, mutant) {
   return pattern.test(output);
 }
 
-const only = process.argv.slice(2).find((a) => a !== "--apart");
-const chosen = only ? MUTANTS.filter((m) => m.id.includes(only) || m.fence.includes(only)) : MUTANTS;
+/** The runner: apply each chosen mutant and expect its fence to go red. */
+function main() {
+const only = process.argv.slice(2).find((a) => a !== "--apart" && !a.startsWith("-"));
+const picked = only ? MUTANTS.filter((m) => m.id.includes(only) || m.fence.includes(only)) : MUTANTS;
+
+/**
+ * The slice of the population this process applies: `KSAV_MUTANTS_SHARD=i/n`.
+ *
+ * CI runs the mutation check as a matrix, because one process applying all of
+ * them is half an hour of a job that has other checks to run. Every `n`th one
+ * goes to each leg — round-robin rather than contiguous, because the engine
+ * mutants (each a rebuild) sit together in the list and would otherwise land in
+ * one shard. Every mutant belongs to exactly one shard, so the union over the
+ * legs is the whole population, which is the property a `--shard` cannot drop.
+ */
+function shardOf(all) {
+  const said = (process.env.KSAV_MUTANTS_SHARD ?? "").trim();
+  if (!said) return { mine: all, label: "" };
+  const m = /^(\d+)\/(\d+)$/u.exec(said);
+  const i = m ? Number(m[1]) : NaN;
+  const n = m ? Number(m[2]) : NaN;
+  if (!m || n < 1 || i < 1 || i > n) {
+    console.error(`KSAV_MUTANTS_SHARD reads i/n with 1 <= i <= n (it is ${JSON.stringify(said)})`);
+    process.exit(2);
+  }
+  return { mine: all.filter((_, k) => k % n === i - 1), label: `shard ${i} of ${n} of ${all.length}` };
+}
+const { mine: chosen, label: shardLabel } = shardOf(picked);
+
+if (process.argv.includes("--list")) {
+  console.log(shardLabel ? `${shardLabel}:` : "all of them:");
+  for (const m of chosen) console.log(`  ${m.id}`);
+  process.exit(0);
+}
+if (shardLabel) console.log(`mutants: ${shardLabel} — ${chosen.length} in this leg`);
 
 let killed = 0;
 const survived = [];
@@ -1218,6 +1400,9 @@ for (const p of leftovers) {
 }
 
 console.log(
-  `\nmutants · ${killed} killed, ${survived.length} survived, ${skipped.length} skipped of ${chosen.length}`,
+  `\nmutants${shardLabel ? ` (${shardLabel})` : ""} · ${killed} killed, ${survived.length} survived, ${skipped.length} skipped of ${chosen.length}`,
 );
 process.exitCode = survived.length ? 1 : 0;
+}
+
+if (isMain(import.meta.url)) main();

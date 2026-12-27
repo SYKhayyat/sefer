@@ -40,14 +40,11 @@
 //   red on `word bold · w:val="1"`, verified 2026-12-15. Pandoc writes a bare
 //   `<w:b/>`, so no corpus .docx says it.
 
-import { build } from "esbuild";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { crc32 } from "node:zlib";
+import { engineServer } from "./engine.mjs";
+import { formatsFor } from "./formats.mjs";
 import { judge } from "./expected.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const APP = path.resolve(HERE, "../..");
 const FILTER = process.argv[2] ?? "";
 
 /**
@@ -178,20 +175,15 @@ function docxOf({ body, styles = "", footnotes = "", endnotes = "" }) {
   });
 }
 
-async function fromDocx() {
-  const out = path.join(APP, ".tmp-test", "spellings-docx.mjs");
-  await build({ entryPoints: [path.join(APP, "src/docx.ts")], outfile: out, bundle: true, format: "esm", platform: "node", logLevel: "error" });
-  return (await import(pathToFileURL(out).href)).importDocx;
-}
-
-async function fromOrg() {
-  const out = path.join(APP, ".tmp-test", "spellings-org.mjs");
-  await build({ entryPoints: [path.join(APP, "src/org.ts")], outfile: out, bundle: true, format: "esm", platform: "node", logLevel: "error" });
-  return (await import(pathToFileURL(out).href)).fromOrg;
-}
-
 async function main() {
-  const read = await fromOrg();
+  const engine = await engineServer();
+  if (!engine) {
+    console.log("✗ spellings: no ksav release binary (cargo build --release in ksav/engine)");
+    process.exit(1);
+  }
+  // The Org reader is the engine's `format` service (#442), not `src/org.ts`.
+  const formats = await formatsFor(engine);
+  const read = (text) => formats.fromOrg(text);
   const results = [];
   const record = (id, ok, detail) => {
     if (FILTER && !id.includes(FILTER)) return;
@@ -201,13 +193,14 @@ async function main() {
   const all = [...FAMILIES, ...WORD_FAMILIES];
   console.log(`spellings: ${all.length} families, ${all.reduce((n, f) => n + Object.keys(f.others).length, 0)} spellings`);
   for (const f of FAMILIES) {
-    const want = read(f.plain).body;
+    const want = (await read(f.plain)).body;
     for (const [name, org] of Object.entries(f.others)) {
-      const got = read(org).body;
+      const got = (await read(org)).body;
       record(`spellings · ${f.name} · ${name}`, got === want, `${JSON.stringify(got)}, where the plain form gives ${JSON.stringify(want)}`);
     }
   }
-  const readDocx = await fromDocx();
+  // The Word reader is the engine's `format` service (#442), not `src/docx.ts`.
+  const readDocx = formats.fromDocx;
   for (const f of WORD_FAMILIES) {
     const want = (await readDocx(docxOf(f.plain))).body;
     for (const [name, parts] of Object.entries(f.others)) {

@@ -240,19 +240,21 @@ const RULES = [
   },
   {
     // **The class: decompression with no ceiling.** Two routes in this
-    // application inflate bytes that came from somebody else — a `.docx` the
-    // writer imported, and the `#ksav=…` fragment of a link a stranger sent — and
-    // both took `DecompressionStream` straight into `new Response(stream)`, which
-    // reads to the end and buffers whatever came out. Deflate's ratio is bounded
-    // only by its window, so the *input* decided how much memory the application
-    // allocated: a tab that dies with no message, or a desktop process that
-    // disappears, and nothing in either trace to connect it to "I opened the file
-    // my colleague sent".
+    // application used to inflate bytes that came from somebody else — a `.docx`
+    // the writer imported, and the `#ksav=…` fragment of a link a stranger sent —
+    // and both took `DecompressionStream` straight into `new Response(stream)`,
+    // which reads to the end and buffers whatever came out. Deflate's ratio is
+    // bounded only by its window, so the *input* decided how much memory the
+    // application allocated: a tab that dies with no message, or a desktop
+    // process that disappears, and nothing in either trace to connect it to "I
+    // opened the file my colleague sent".
     //
-    // `decompress.ts` is the one door now, and it counts bytes as they arrive. A
-    // new call site is not forbidden — a second unbounded one is, which is what
-    // `contains` says: the shapes that mean "read all of it" and "ask the platform
-    // for a decompressor yourself".
+    // `decompress.ts` is the one door in the view now, and it counts bytes as
+    // they arrive. The `.docx` route moved into the engine (#442) where the zip
+    // reader counts the same way (`engine/src/docx.rs`). A new call site is not
+    // forbidden — a second unbounded one is, which is what `contains` says: the
+    // shapes that mean "read all of it" and "ask the platform for a decompressor
+    // yourself".
     what: "nothing decompresses without a ceiling",
     where: /\.(ts|mjs)$/u,
     contains: [
@@ -641,20 +643,111 @@ const RULES = [
     // assembly. What is forbidden is a brace reaching a `[…]` body.
     what: "a value out of a document never reaches a Typst content block unescaped (issue 50)",
     where: /^ksav\/engine\/src\/.*\.rs$/u,
-    match: /#\s*[\p{L}][\p{L}\p{N}_]*\s*\[(?:[^\]"\\\n]|\\.)*\{/gu,
+    // The test module is cut off before scanning, as the TeX rule above cuts
+    // it: a document built inside `mod tests {` from constant strings and loop
+    // counters (`format!("#הערה[{body}]")` over `0..7`) is not a document value
+    // reaching Typst, and a sweep that counted it would forbid every test that
+    // writes a note. The marker itself is a `{` after a `[` on a real call, so
+    // only shipped code can trip it.
+    probe: (body) => {
+      const code = body.split(/^mod tests\s*\{/mu)[0];
+      return /#\s*[\p{L}][\p{L}\p{N}_]*\s*\[(?:[^\]"\\\n]|\\.)*\{/u.test(code);
+    },
     // `include.rs` owns the one legitimate site: the marker, which escapes the
     // name itself before interpolating. The exemption is a claim with a test
     // attached — `engine/tests/includes.rs` proves the marker escapes every
     // character in `escape::MARKUP` — so if the marker ever stops escaping, the
     // Rust suite goes red and this exemption goes with it.
-    allow: ["ksav/engine/src/include.rs"],
+    allow: [
+      "ksav/engine/src/include.rs",
+      // `query_markup` wraps the output of `girsa_ksav::quote_block` and
+      // `to_ksav` in one `#תיבה[…]`; those renderers escape the document's own
+      // text (`girsa-ksav`'s `escape`, which escapes every markup character),
+      // and `smart_navigation.rs`'s combined-sheet test compiles a quote that
+      // carries `]`, `[`, `#` and `\` to prove the box closes around it.
+      "ksav/engine/src/post.rs",
+      // The Org importer (`format`, org → ksav) wraps converted lines in the
+      // note, quote, title and table bodies, and every value it interpolates
+      // has already been through `escape_marked`/`escape::content` — the two
+      // ` ` sentinels in those format strings are where built markup sits,
+      // and prose never is. The claim has a test: `docformat.rs`'s
+      // `org_import_escapes_the_markup_a_document_contains`.
+      "ksav/engine/src/docformat.rs",
+      // The Word importer (`format`, docx → ksav) wraps runs in the emphasis,
+      // script, table and heading calls the same way, and every value it
+      // interpolates has already been through `escape::content` — its
+      // `markup_characters_in_word_text_are_escaped` test proves it.
+      "ksav/engine/src/docx.rs",
+    ],
+  },
+  {
+    // #329, the TeX half of the rule above: **a value out of a document
+    // interpolated into TeX source without passing through an escaper.**
+    //
+    // Both TeX writers built their output with `write!`/`format!`, each site
+    // trusted to have escaped the field it interpolated — so `font` and `lang`
+    // joined `\ksavsetup` unescaped (#322), a channel's name in a `%` comment
+    // was one line break from live TeX, and a paper name was written as it
+    // came. `engine/src/model/tex.rs` makes the answer a type now: `Out`, the
+    // writers' buffer, has no `fmt::Write` and takes a `Tex` (made only by a
+    // named escaper, `Tex::file`, `Tex::key`, `Tex::label`, `Tex::length`, …)
+    // or the writer's own `'static` string. `write!(out, …)` does not compile.
+    //
+    // What the compiler cannot see is a writer module building a string with
+    // `format!`, `write!`, `writeln!` or `push_str` and then handing it through
+    // `Out::own_tex`, the one named door (a document's own `#לטך`/`#קונטקסט`
+    // block), or returning it as emitted source. This rule is that sweep over
+    // the five writer modules; `model/tex.rs` itself is the escaped writer and
+    // is not in the sweep.
+    //
+    // The raw builders left are not TeX, and the `own_tex` calls are the two
+    // doors. Each is named on its own line below — not by file — so a new one
+    // fails until the author names it here and says what it builds:
+    //
+    //   - `font-<hash>.<ext>`: a font's file name, for `Tex::file`.
+    //   - `img-<hash>.<ext>`: an image's file name, for `Tex::file`.
+    //   - `#<rrggbb>`: a colour's hex value, for `Colour.hex`.
+    //   - `p.own_tex(…)`: the preamble loop over `own.latex_sources` /
+    //     `own.context_sources`, the document's own bodies.
+    //   - `self.out.own_tex(&f.source)`: a `Foreign` inline's own source.
+    //
+    // What the sweep does not see: a `String` built with `push(char)` or `+`,
+    // and a writer that calls `Tex::latex` where it means `Tex::context`. The
+    // first is pinned by the `own_tex` lines (their arguments cannot change
+    // without changing the line); the second is a behaviour bug, and
+    // `engine/tests/tex_escaping.rs` holds the behaviour of every field.
+    // The test module is cut off before scanning: a test's assertion message
+    // is not emitted TeX. It is cut at `mod tests {` because `strip` has
+    // already taken `#[cfg(test)]` for a `#` comment.
+    what: "the TeX writers build output only through the escaped Tex writer (issue 329)",
+    where: /^ksav\/engine\/src\/model\/(?:latex|context|heading|paint|channels)\.rs$/u,
+    probe: (body) => {
+      const code = body.split(/^mod tests\s*\{/mu)[0];
+      const allowed = new Set([
+        'format!("font-{hash:016x}.{ext}")',
+        'format!("img-{hash:016x}.{ext}")',
+        'format!("#{r:02x}{g:02x}{b:02x}")',
+        "p.own_tex(source.trim_matches('\\n'));",
+        "Inline::Foreign(f) if f.engine == Engine::Latex => self.out.own_tex(&f.source),",
+        "Inline::Foreign(f) if f.engine == Engine::Context => self.out.own_tex(&f.source),",
+      ]);
+      const offenders = [];
+      for (const line of code.split("\n")) {
+        const t = line.trim();
+        if (!/(?:\b(?:format|write|writeln)!|\.push_str\(|\.own_tex\()/u.test(t)) continue;
+        if (allowed.has(t)) continue;
+        offenders.push(t);
+      }
+      return offenders.join("\n");
+    },
+    allow: [],
   },
   {
     // #53, and the class: **the engine's SVG reaches the DOM through the
     // allow-list, never as a string.**
     //
-    // Three sites did `host.innerHTML = svg`, and `flattenGlyphs` made it
-    // sharper by rewriting `<use>` into `<path>` with string surgery that kept
+    // Three sites did `host.innerHTML = svg`, and the old glyph flattening made
+    // it sharper by rewriting `<use>` into `<path>` with string surgery that kept
     // every attribute the `<use>` carried. A string assigned to `innerHTML` is
     // parsed as markup in the serve origin, so each attribute on it was a
     // decision the application had to get right and had not.
@@ -821,24 +914,17 @@ const RULES = [
     // #169, and the class: **a hot path asks the cache once and takes the answer
     // it already has.**
     //
-    // Profiling the scan at 1,000 pages found `scanUncached` doing
-    // `lexical(text)` and then `delimiters(text)`, which is the *same*
-    // four-slot cache probed a second time — four comparisons of a
-    // half-megabyte string each, on every keystroke — and then spreading ten
-    // arrays into a copy of the object it had just found. On a balanced
-    // document, which is every document that compiles, both answers are the
-    // one in hand.
-    //
-    // So the scan may not reach for `delimiters` at all: it holds the entry, and
-    // asks `recoveryLex` for the recovery pass only when the strict lex says
-    // there is something to recover.
-    what: "the scan takes its delimiters from the lex it already probed (issue 169)",
+    // The TypeScript scanner this rule was written against is gone (#443); the
+    // scan is one wasm call now. What the rule still forbids is a scan that
+    // walks the document a second time for its delimiter list: the facts come
+    // from the module's answer, and `delims` is rebuilt from them on demand.
+    what: "a scan takes its facts from one lexer answer, never a second delimiters() walk (issue 169)",
     where: /^ksav\/app\/src\/spans\.ts$/u,
     probe: (body) => {
-      const inner = functionBody(body, "scanUncached");
-      if (inner == null) return "scanUncached is gone";
+      const inner = functionBody(body, "scanFromImage");
+      if (inner == null) return "scanFromImage is gone";
       return /\bdelimiters\s*\(/u.test(inner)
-        ? "scanUncached calls delimiters() on a cache it has already probed"
+        ? "scanFromImage calls delimiters() for facts it already has"
         : "";
     },
     allow: [],
@@ -875,21 +961,19 @@ const RULES = [
     //
     // `lexCore` allocated one `Delimiter` per bracket — 30,780 of them on a
     // 993-page sefer, 6.2% of the scan plus its garbage — into `Scan.delims`,
-    // which on the keystroke path nobody reads. The three readers are the
-    // bracket lint, compile's heal and the export warning count, and all three
-    // run when the writer pauses. The openers were already in `frames`; the
-    // closers are one packed number each now, and the list is rebuilt on first
-    // read.
+    // which on the keystroke path nobody reads. The wasm lexer records bracket
+    // positions as numbers (frames plus packed closers) and `delimits.ts`
+    // rebuilds the objects on first read.
     //
-    // The rule is the shape rather than the instance: the lexer may record
-    // positions and flags, and may not allocate the objects a later reader wants.
+    // The rule is the shape rather than the instance: the scan assembly may not
+    // build `Delimiter` objects itself for a large document.
     what: "the lexer records bracket positions as numbers, not as objects (issue 182)",
     where: /^ksav\/app\/src\/spans\.ts$/u,
     probe: (body) => {
-      const inner = functionBody(body, "lexCore");
-      if (inner == null) return "lexCore is gone";
-      return /ch\s*:\s*DELIM_CH\[/u.test(inner)
-        ? "lexCore allocates a Delimiter object per bracket on the keystroke path"
+      const inner = functionBody(body, "scanFromImage");
+      if (inner == null) return "scanFromImage is gone";
+      return /\bch\s*:\s*["'`[({]/u.test(inner)
+        ? "scanFromImage allocates a Delimiter object per bracket on the keystroke path"
         : "";
     },
     allow: [],
@@ -1020,7 +1104,12 @@ function hasControlChar(body) {
 /** Does this file break the rule? */
 function breaks(rule, body) {
   if (rule.probe) return rule.probe(body);
-  if (rule.match) return rule.match.test(body);
+  if (rule.match) {
+    // A `/g` regex's `test` starts at `lastIndex`, so a match in one owner left
+    // the position behind for the next file's check.
+    rule.match.lastIndex = 0;
+    return rule.match.test(body);
+  }
   return rule.contains.some((fragment) => body.includes(fragment));
 }
 

@@ -5,8 +5,8 @@
 //! `fixtures/context/model-document.tex`:
 //!
 //! ```text
-//! cargo test --test context                  # is it current?
-//! KSAV_BLESS=1 cargo test --test context     # make it current
+//! cargo test --test main -- context::                  # is it current?
+//! KSAV_BLESS=1 cargo test --test main -- context::     # make it current
 //! ```
 //!
 //! The builds need a TeX Live with ConTeXt beside `lualatex`. Where there is
@@ -137,7 +137,7 @@ fn the_written_context_is_the_golden_file() {
     assert!(
         have == wanted,
         "{} is not what the ConTeXt writer writes; \
-         run `KSAV_BLESS=1 cargo test --test context` and read the diff",
+         run `KSAV_BLESS=1 cargo test --test main -- context::` and read the diff",
         path.display(),
     );
 }
@@ -199,8 +199,31 @@ fn a_note_inside_a_note_follows_the_outer_one() {
              \\setnotetext[ksavnoteA][ksavinner1]{בפנים\\note[ksavinner2]}\
              \\setnotetext[ksavnoteA][ksavinner2]{עמוק}"
         ),
+        "a note in the same class keeps the plain reference form: {body}"
+    );
+}
+
+/// A nested note in another series prints its mark from that series' class,
+/// and the note on a note of a note keeps every level.
+#[test]
+fn a_note_on_a_note_of_its_own_series_keeps_its_class() {
+    let doc = read(
+        "מלים#הערה[חיצוני#הערה_ב[פנימי#הערה_ג[עמוק]]] ועוד.\n",
+        Unprintable::Stop,
+    );
+    let tex = context::emit(&doc);
+    assert!(tex.contains("\\definenote[ksavnoteB]"), "{tex}");
+    assert!(tex.contains("\\definenote[ksavnoteC]"), "{tex}");
+    let body = context::emit_body(&doc.body);
+    assert!(
+        body.contains(
+            "\\ksavnoteA{חיצוני\\note[ksavnoteB][ksavinner1]}\
+             \\setnotetext[ksavnoteB][ksavinner1]{פנימי\\note[ksavnoteC][ksavinner2]}\
+             \\setnotetext[ksavnoteC][ksavinner2]{עמוק}"
+        ),
         "{body}"
     );
+    builds(&doc, &Assets::default());
 }
 
 #[test]
@@ -259,6 +282,67 @@ fn builds(doc: &Document, assets: &Assets) -> Option<tex::Built> {
         ),
         Err(e) => panic!("{e}"),
     }
+}
+
+/// Every body `ksav.sty` has a command for, `ksav-env.tex` has one for too:
+/// the same commands with the same spec (#280).
+#[test]
+fn every_latex_body_has_a_context_body() {
+    let latex = ksav_engine::model::latex::bodies();
+    let context = context::bodies();
+    for (name, b) in latex {
+        assert_eq!(
+            context.get(name),
+            Some(b),
+            "{name} has a LaTeX body {b:?} and no matching ConTeXt body"
+        );
+    }
+    assert_eq!(context.len(), latex.len(), "the two body lists differ");
+}
+
+/// A command the document defines (`#let`) prints in ConTeXt through the body
+/// given in a `#קונטקסט` block, moved into the setup before any call.
+#[test]
+fn a_documents_own_command_prints_through_its_context_body() {
+    let source = "#let שלי(גוף, צבע: \"אדום\") = text(fill: red)[#גוף]\n\n        #קונטקסט(`\\ksavdefine{שלי}{O{}+m}{[#2]}`)\n\n        פסקה #שלי[שלום] ועוד #שלי(צבע: \"כחול\")[עולם].\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    let (before, body) = tex.split_once("\\starttext").unwrap();
+    assert!(before.contains("\\ksavdefine{שלי}"), "{tex}");
+    assert!(!body.contains("\\ksavdefine"), "{body}");
+    assert!(!tex.contains("\\ksavrefused"), "{tex}");
+    assert!(body.contains("\\ksavcall{שלי}[צבע={כחול}]{עולם}"), "{body}");
+    builds(&doc, &Assets::default());
+}
+
+/// A list or map argument reaches a document's own ConTeXt body too (#276).
+#[test]
+fn a_list_and_a_map_argument_reach_a_context_body() {
+    let source = "#let שלי(פריטים, הגדרות) = [#פריטים]\n\n        #קונטקסט(`\\ksavdefine{שלי}{lk}{#1 (#2)}`)\n\n        פסקה #שלי((\"א\", \"ב\"), (שם: \"ערך\", שני: 2)).\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    assert!(!tex.contains("\\ksavrefused"), "{tex}");
+    assert!(
+        context::emit_body(&doc.body).contains("\\ksavcall{שלי}{{א}{ב}}{שם={ערך},שני={2}}"),
+        "{tex}"
+    );
+    builds(&doc, &Assets::default());
+}
+
+/// Every command body `ksav-env.tex` gives is callable and builds (#280).
+#[test]
+fn every_command_body_builds_with_context() {
+    let source = "#שער[שער] #תת_שער[תת שער] #מקור[מקור]\n\n\
+        #הערת_צד[הערה] #אזהרה[אזהרה] #הצלחה[הצלחה] #תיבה(מרווח: 4pt, רדיוס: 0pt)[תיבה]\n\n\
+        #ציטוט[ציטוט] #סעיף(\"א\")[סעיף] #פסוק(\"בראשית א, א\")[בראשית ברא]\n\n\
+        #מרכז[מרכז] #שמאל[שמאל] #משמאל_לימין[left to right] #גדול[גדול] #הזחה[הזחה]\n\n\
+        א#רווח_אופקי(מידה: 2em)ב #מרווח(מידה: 1cm) #חסר() #קו_מפריד #מעבר_פסקה ג #מעבר_טור ד\n\n\
+        #נוסחה_בשורה(\"x\") #נוסחה(\"y\")\n\n\
+        #ברך(רוחב: 40%)[טקסט ראשי ארוך כדי לעטוף][שכן]\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    assert!(!tex.contains("\\ksavrefused"), "{tex}");
+    builds(&doc, &Assets::default());
 }
 
 #[test]
@@ -324,7 +408,7 @@ fn a_sixth_heading_level_has_its_own_head() {
     for line in [
         "\\subsubsubsubsection{חמישית}",
         "\\subsubsubsubsubsection{שישית}",
-        "\\subsubsubsubsubsection{שביעית}",
+        "\\ksavdeepheading{7}{שביעית}",
     ] {
         assert!(tex.contains(line), "{line} is not in\n{tex}");
     }
@@ -370,6 +454,27 @@ fn a_refusal_stops_the_build_and_says_why() {
     }
 }
 
+/// A ConTeXt column set numbers its columns from the left even under `r2l`.
+/// `direction=reverse` is the option that puts them right to left, and the
+/// spike's grid keeps it (#264).
+#[test]
+fn a_column_set_under_r2l_runs_right_to_left() {
+    let grid = include_str!("../../../spike/backends/verify/grid.tex");
+    assert!(
+        grid.contains("\\definecolumnset[daf][n=3,direction=reverse]"),
+        "the spike's grid lost the RTL column-set direction"
+    );
+    let doc = read(
+        "#קונטקסט(`\\definecolumnset[ksavcols][n=3,direction=reverse]`)\n\n\
+         #קונטקסט(`\\startcolumnset[ksavcols]`)\n\nאחד\n\nשנים\n\nשלוש\n\n\
+         #קונטקסט(`\\stopcolumnset`)\n",
+        Unprintable::Stop,
+    );
+    let tex = context::emit(&doc);
+    assert!(tex.contains("direction=reverse"), "{tex}");
+    builds(&doc, &Assets::default());
+}
+
 #[test]
 fn context_headings_are_never_numbered_even_when_page_numbers_are_on() {
     let cfg = DocConfig {
@@ -402,4 +507,209 @@ fn hebrew_lost_to_the_default_face_is_a_failed_build() {
     // The same family named, with no Hebrew to lose, builds.
     let latin = log.lines().next().unwrap_or_default();
     assert!(ksav_engine::tex::lost_to_fallback(latin).is_empty());
+}
+
+/// A knee whose neighbour is a central block (#65) is refused in ConTeXt as it
+/// is in LaTeX: `\starthanging` is one-sided, and a middle span is a page of
+/// columns rather than a knee. The edge knee still prints.
+#[test]
+fn a_central_knee_is_refused_in_context() {
+    let doc = Document::read(
+        "#ברך(\"מילים\", [שכן], מיקום: \"מרכז\")\n\n#ברך(\"מילים\", [שכן])\n",
+        &DocConfig::default(),
+        &Assets::default(),
+    );
+    let tex = context::emit(&doc);
+    assert_eq!(tex.matches("\\ksavrefused{").count(), 1, "{tex}");
+    assert!(
+        tex.contains("ברך with a central block") && tex.contains("hanging indent"),
+        "{tex}"
+    );
+    assert!(tex.contains("\\ksavcall{ברך}[]{"), "{tex}");
+}
+
+/// Five notes on notes, each in its own class, keep every level's mark and
+/// text in order, with niqqud and mixed direction in the prose, and build.
+#[test]
+fn five_deep_notes_keep_every_class_and_level_in_context() {
+    let source = "\u{200e}בְּרֵאשִׁית#הערה[אב#הערה_ב[בן#הערה_ג[גד#הערה_ד[הוי#הערה_ה[זן]]]]] \
+        English (Rashi 12a) -- סוף.\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    for line in [
+        "\\definenote[ksavnoteA]",
+        "\\definenote[ksavnoteB]",
+        "\\definenote[ksavnoteC]",
+        "\\definenote[ksavnoteD]",
+        "\\definenote[ksavnoteE]",
+    ] {
+        assert!(tex.contains(line), "{line} missing:\n{tex}");
+    }
+    assert!(!tex.contains('\u{200e}'), "{tex}");
+    for want in ["בְּרֵאשִׁית", "English (Rashi 12a)", "–", "סוף"] {
+        assert!(tex.contains(want), "{want:?} missing:\n{tex}");
+    }
+    let body = context::emit_body(&doc.body);
+    let want = "\\ksavnoteA{אב\\note[ksavnoteB][ksavinner1]}\
+        \\setnotetext[ksavnoteB][ksavinner1]{בן\\note[ksavnoteC][ksavinner2]}\
+        \\setnotetext[ksavnoteC][ksavinner2]{גד\\note[ksavnoteD][ksavinner3]}\
+        \\setnotetext[ksavnoteD][ksavinner3]{הוי\\note[ksavnoteE][ksavinner4]}\
+        \\setnotetext[ksavnoteE][ksavinner4]{זן}";
+    assert!(body.contains(want), "{body}");
+    assert!(!tex.contains("\\ksavrefused"), "{tex}");
+    builds(&doc, &Assets::default());
+}
+
+/// A stream note on a note, with a tiered note inside it: each names a class
+/// of its own and the hoisted texts follow the outermost note.
+#[test]
+fn a_stream_and_a_tier_on_a_note_keep_their_classes() {
+    let doc = read(
+        "אב#הערה[בן#הערה_זרם(\"מקורות\")[גד#הערה_בדרגה(3)[הוי]]] סוף.\n",
+        Unprintable::Stop,
+    );
+    let tex = context::emit(&doc);
+    for line in [
+        "\\definenote[ksavnoteA]",
+        "\\definenote[ksavnoteB]",
+        "\\definenote[ksavnoteC]",
+    ] {
+        assert!(tex.contains(line), "{line} missing:\n{tex}");
+    }
+    let body = context::emit_body(&doc.body);
+    assert!(
+        body.contains(
+            "\\ksavnoteA{בן\\note[ksavnoteB][ksavinner1]}\
+             \\setnotetext[ksavnoteB][ksavinner1]{גד\\note[ksavnoteC][ksavinner2]}\
+             \\setnotetext[ksavnoteC][ksavinner2]{הוי}"
+        ),
+        "{body}"
+    );
+    builds(&doc, &Assets::default());
+}
+
+/// Depths 10, 12 and 30 keep their number in the ConTeXt emission (#484).
+#[test]
+fn headings_deeper_than_nine_keep_their_depth_in_context() {
+    let mut source = String::new();
+    for lvl in [10, 12, 30] {
+        source.push_str(&format!("#כותרת(רמה: {lvl})[רמה{lvl}]\n\nגוף.\n\n"));
+    }
+    let doc = read(&source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    for lvl in [10, 12, 30] {
+        let want = format!("\\ksavdeepheading{{{lvl}}}{{רמה{lvl}}}");
+        assert!(tex.contains(&want), "{want} is not in\n{tex}");
+    }
+}
+
+/// A merged cell cannot be set by ConTeXt's tabulate: the cell keeps its
+/// text and the writer says what it could not do, instead of dropping the
+/// span in silence.
+#[test]
+fn a_merged_table_cell_is_refused_and_keeps_its_text_in_context() {
+    use ksav_engine::model::capability::{Feature, Report, Support};
+    let source = "#טבלה(עמודות: 2, תא[א], תא[ב], מיזוג(2)[רחב])\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    assert_eq!(tex.matches("\\ksavrefused{").count(), 1, "{tex}");
+    assert!(tex.contains("a merged table cell"), "{tex}");
+    for word in ["א", "ב", "רחב"] {
+        assert!(tex.contains(word), "{word} missing from:\n{tex}");
+    }
+    let report = Report::of(&doc.body, Engine::Context);
+    let gap = report
+        .gaps
+        .iter()
+        .find(|g| g.feature == Feature::TableSpan)
+        .expect("the merged cell is reported");
+    assert!(matches!(gap.support, Support::Refused(_)), "{gap:?}");
+}
+
+/// The rule's colour and alignment are settings of its own, and ConTeXt's
+/// body reads them as LaTeX's does.
+#[test]
+fn context_rule_honours_its_colour_and_alignment() {
+    // The shipped look reaches the rule, and a call's own colour and alignment
+    // are handed to the body rather than dropped on the way.
+    let source = "טקסט #קו_מפריד(צבע: rgb(\"#b91c1c\"), יישור: \"center\") עוד\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    let look = tex
+        .lines()
+        .find(|l| l.starts_with("\\ksavlook{קו_מפריד}"))
+        .unwrap_or_else(|| panic!("no rule look in:\n{tex}"));
+    for want in ["עובי={0.5bp}", "צבע={B4B4B4}", "רוחב={1\\hsize}"] {
+        assert!(look.contains(want), "{want:?} missing from {look}");
+    }
+    assert!(
+        tex.contains("\\ksavcall{קו_מפריד}[צבע={B91C1C},יישור={center}]"),
+        "the call's own settings did not reach the body:\n{tex}"
+    );
+    let env = context::KSAV_ENV;
+    assert!(
+        env.contains("\\ksavcolor{ksavrule}{צבע}") && env.contains(",color=ksavrule"),
+        "the rule body no longer reads its colour"
+    );
+    assert!(
+        env.contains("\\ksavifknob{יישור}{\\ksavflush}{}"),
+        "the rule body no longer reads its alignment"
+    );
+}
+
+/// Right, tiny, right-to-left and a page break are commands of the registry
+/// with bodies of their own beside their siblings.
+#[test]
+fn right_tiny_rtl_and_pagebreak_have_context_bodies() {
+    for name in ["ימין", "קטן", "מימין_לשמאל", "מעבר_עמוד"] {
+        assert!(context::bodies().contains_key(name), "{name} has no body");
+    }
+    let source = "#ימין[א] #קטן[ב] #מימין_לשמאל[ג]\n\n#מעבר_עמוד\n\nד\n";
+    let doc = read(source, Unprintable::Stop);
+    let tex = context::emit(&doc);
+    assert!(!tex.contains("\\ksavrefused"), "{tex}");
+    for word in ["א", "ב", "ג", "ד"] {
+        assert!(tex.contains(word), "{word} missing from:\n{tex}");
+    }
+}
+
+#[test]
+fn a_collected_index_registers_native_index_entries_and_prints_with_placeindex() {
+    let doc = read(
+        "#ערך(\"שבת\")[מלאכת בורר]\n\n#מפתח_ענינים()\n",
+        Unprintable::Omit,
+    );
+    let out = context::emit(&doc);
+    assert!(out.contains("\\index{"), "{out}");
+    assert!(out.contains("שבת"), "{out}");
+    assert!(out.contains("\\placeindex"), "{out}");
+    assert!(out.contains("\\section*{מפתח הענינים}"), "{out}");
+}
+
+/// Notes on notes four deep in ConTeXt: every level below the outermost has
+/// its own reference and its own text set, in order.
+#[test]
+fn a_note_four_deep_keeps_every_level_once_and_in_order() {
+    let doc = read(
+        "מלים#הערה[רמה1#הערה[רמה2#הערה[רמה3#הערה[רמה4]]]] ועוד.\n",
+        Unprintable::Stop,
+    );
+    let body = context::emit_body(&doc.body);
+    assert!(
+        body.contains("ksavnoteA"),
+        "the outermost note is the note: {body}"
+    );
+    let mut last = 0usize;
+    for (level, word) in ["רמה1", "רמה2", "רמה3", "רמה4"].iter().enumerate() {
+        assert_eq!(body.matches(word).count(), 1, "{word} once: {body}");
+        if level > 0 {
+            let reference = format!("ksavinner{level}");
+            let at = body
+                .find(&reference)
+                .unwrap_or_else(|| panic!("{reference} missing: {body}"));
+            assert!(at >= last, "{reference} out of order: {body}");
+            last = at;
+        }
+    }
+    builds(&doc, &Assets::default());
 }

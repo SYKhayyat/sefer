@@ -16,7 +16,7 @@ Your documents stay on your machine. Ksav has no account, no server, and uploads
 | **use it** | [`docs/start-here.md`](docs/start-here.md) |
 | **switch from Word** | [`docs/from-word.md`](docs/from-word.md) |
 | **fix something that went wrong** | [`docs/troubleshooting.md`](docs/troubleshooting.md) |
-| **learn the keyboard** | [`docs/shortcuts.md`](docs/shortcuts.md) — all 109 bindings in both languages, generated from the source |
+| **learn the keyboard** | [`docs/shortcuts.md`](docs/shortcuts.md) — all 110<!--=bindings--> bindings in both languages, generated from the source |
 | **build or change it** | [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`docs/your-first-change.md`](docs/your-first-change.md) |
 | **decide how the shell is shaped** | [`docs/ui-architecture.md`](docs/ui-architecture.md) — menus as the floor, a tab strip as a switch |
 | **understand the architecture** | [`ksav/README.md`](ksav/README.md) |
@@ -74,7 +74,7 @@ Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/girsa) is the library
 
 | Path | Description |
 | --- | --- |
-| [`ksav/`](ksav) | Rust Typst engine, CodeMirror SPA, WASM crate, Tauri shell, and packaging |
+| [`ksav/`](ksav) | Rust Typst engine, CodeMirror SPA, WASM crate, and Tauri shell |
 | [`girsa/`](girsa) | Girsa, the Torah library application |
 | [`sefer-crates/`](sefer-crates) | The shared crates both applications compile |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Setup, verification gate, and contribution rules |

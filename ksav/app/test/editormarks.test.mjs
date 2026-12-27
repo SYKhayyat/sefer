@@ -27,6 +27,7 @@ import { settings } from "../.tmp-test/settings.mjs";
 const DOC = "שורה ראשונה\nשורה שנייה\nשורה שלישית\n";
 
 export async function run() {
+  const wasView = runtime.view;
   const chrome = installChrome();
   try {
     // ------------------------------------------------ the compiler's lines
@@ -72,6 +73,13 @@ export async function run() {
       check("a column past the end clamps to the end", offsetOf(v, 1, 999), DOC.indexOf("\n"));
       check("line 0 is refused", offsetOf(v, 0, 1), null);
       check("and so is a line past the document", offsetOf(v, 99, 1), null);
+
+      // The engine counts columns in characters; CodeMirror indices are UTF-16
+      // code units. An astral character is one column and two units, so adding
+      // the column to the line start put the caret one unit early per emoji.
+      const astral = fakeView("😀 שלום\n", 0);
+      check("column 2 after an astral character is UTF-16 offset 2", offsetOf(astral, 1, 2), 2);
+      check("column 3 lands on the Hebrew letter after it", offsetOf(astral, 1, 3), 3);
     }
 
     // ------------------------------------------------ what changed since Shabbos
@@ -206,5 +214,6 @@ export async function run() {
     }
   } finally {
     chrome.restore();
+    runtime.setView(wasView);
   }
 }

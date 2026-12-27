@@ -16,7 +16,9 @@ import * as docs from "./docs";
 import { settings, docConfig } from "./settings";
 import { currentPages, currentPageText, pageBox, takeKeptPlace } from "./preview";
 import { pixelInPage } from "./jump";
-import { bodyOnScreen } from "./compile";
+import { bodyOnScreen, exportBody, preambleOffset } from "./compile";
+import { emittedLineForSourceLine, hostMap } from "./emittedmap";
+import { lineInDocument } from "./diagview";
 import { printedPrefix, fractionAtLine, lineAtFraction, anchorFor, worthFollowing, withinBlock, interpolateAcrossLine, spotOfLine, firstInkLine, glideEase, endOfScroller } from "./scrollmap";
 import { docTextOf } from "./spans";
 import { alignPads, caretPiece, currentNote, headerAt, leaderCaret, notePieceNear, ownPick, setAlignPads, setLeaderCaret, setLitNote, type Span } from "./narrowing";
@@ -187,9 +189,10 @@ export function wirePaneScroll(pane: panes.Leaf, host: HTMLElement) {
       // "synced scrolling" was the one checkbox in the application that could
       // not turn synced scrolling off.
       if (settings.syncScroll === false) return;
-      // The boxes this one scrolls with: what it follows and what follows
-      // it (`panes.partners`). A box that is neither scrolls alone.
-      for (const other of panes.partners(panestate.paneTree, pane.id)) bookLinkedScroll(pane, other, top, dir);
+      // The boxes that point at this one follow it, and only they do: a box
+      // that follows another is not dragged back when it is scrolled itself,
+      // and a box nobody follows scrolls alone (#460).
+      for (const other of panes.followers(panestate.paneTree, pane.id)) bookLinkedScroll(pane, other, top, dir);
     },
     true,
   );
@@ -220,7 +223,8 @@ export function bookLinkedScroll(from: panes.Leaf, to: panes.Leaf, top: number, 
       // unlinked since the event was booked is not following any more.
       const live = panes.find(panestate.paneTree, job.to.id);
       if (!live || !panes.find(panestate.paneTree, job.from.id)) continue;
-      if (!panes.partners(panestate.paneTree, job.from.id).some((p) => p.id === live.id)) continue;
+      if (exactHeld(live.id)) continue;
+      if (!panes.followers(panestate.paneTree, job.from.id).some((p) => p.id === live.id)) continue;
       const target = panes.drawn(live) === "source" ? panestate.paneViewOf(live.id)?.scrollDOM : panestate.paneHostOf(live.id);
       if (!target) continue;
       syncLinkedScroll(job.from, live, job.top, target, job.dir ?? 0);
@@ -230,10 +234,10 @@ export function bookLinkedScroll(from: panes.Leaf, to: panes.Leaf, top: number, 
       // recognised. See `scrollWritten`.
       scrollWritten.set(live.id, target.scrollTop);
       // **Chains.** Notes on notes follow notes, which follow the body: the
-      // box just moved passes the movement on to its own partners, but never
-      // back to the one it came from. Links form a tree — `linkRefusal`
+      // box just moved passes the movement on to the boxes that follow it, but
+      // never back to the one it came from. Links form a tree — `linkRefusal`
       // refuses a loop — so this ends at the leaves.
-      for (const next of panes.partners(panestate.paneTree, live.id)) {
+      for (const next of panes.followers(panestate.paneTree, live.id)) {
         if (next.id !== job.from.id) bookLinkedScroll(live, next, target.scrollTop, job.dir ?? 0);
       }
     }
@@ -283,6 +287,7 @@ async function settleNow(from: panes.Leaf, to: panes.Leaf, dir: -1 | 0 | 1) {
   const host = panestate.paneHostOf(to.id);
   // The arrangement can change between the gesture and the settle.
   if (!view || !host || !runtime.backend) return;
+  if (exactHeld(to.id)) return;
   if (!panes.find(panestate.paneTree, from.id) || !panes.find(panestate.paneTree, to.id)) return;
   const pages = currentPages();
   if (!pages.length) return;
@@ -292,7 +297,7 @@ async function settleNow(from: panes.Leaf, to: panes.Leaf, dir: -1 | 0 | 1) {
   const anchorY = view.scrollDOM.scrollTop + mp * view.scrollDOM.clientHeight;
   const block = view.lineBlockAtHeight(anchorY);
   const line = view.state.doc.lineAt(block.from);
-  const { body, offset } = bodyOnScreen();
+  const { body, offset } = await bodyOnScreen();
   // Between two paragraphs the anchor is a blank line, and a blank line prints
   // nothing — so the engine's honest answer for it is "nowhere" and the settle
   // did nothing at all going down, while it corrected going up. Ask about the
@@ -328,11 +333,11 @@ async function settleNow(from: panes.Leaf, to: panes.Leaf, dir: -1 | 0 | 1) {
   // Somebody started scrolling while the compiler was thinking. Their gesture
   // wins: a preview that jumps a second after you have moved on is worse than
   // one that is a few pixels out.
-  if (floorAgainst(from.id)) return;
+  if (floorAgainst(from.id) || exactHeld(to.id)) return;
   const node = host.querySelector<HTMLElement>(`.page[data-page="${at.page}"]`);
-  if (!node) return;
+  if (!node || node.hidden) return;
   const spotPx = pixelInPage(at, node.getBoundingClientRect(), box);
-  const y = node.offsetTop + spotPx.y - mp * host.clientHeight;
+  const y = pageTopInScroller(host, node) + spotPx.y - mp * host.clientHeight;
   // At either end the settle answers with the endpoint the follow already chose,
   // so the two never disagree there. See `endOfScroller`.
   const end = endOfScroller(view.scrollDOM.scrollTop, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight, view.documentPadding.top);
@@ -391,6 +396,7 @@ function cancelGlide(paneId?: string) {
  * settling beside the gesture, which is what it is.
  */
 export function glideTo(paneId: string, host: HTMLElement, want: number) {
+  if (exactHeld(paneId)) return;
   cancelGlide(paneId);
   const from = host.scrollTop;
   const delta = want - from;
@@ -451,8 +457,20 @@ export function syncLinkedScroll(
   if (listTo && !listFrom) {
     const view = panestate.paneViewOf(to.id)!;
     const pos = leaderPos(from, top, matchFraction(dir), view.state.doc);
-    const found = listTo.pieces!.findIndex((p) => p.marker >= pos);
-    const i = found < 0 ? listTo.pieces!.length - 1 : found;
+    // A deferred note's marker is in the prose while its body is at the end of
+    // the file, so the pieces' markers are not in the order the pieces are.
+    // Take the first note marked at or after the leader's point by marker
+    // position, and the last marker in the file when none is after it.
+    const pieces = listTo.pieces!;
+    let i = -1;
+    for (let k = 0; k < pieces.length; k++) {
+      const m = pieces[k].marker;
+      if (m >= pos && (i < 0 || m < pieces[i].marker)) i = k;
+    }
+    if (i < 0) {
+      i = 0;
+      for (let k = 1; k < pieces.length; k++) if (pieces[k].marker > pieces[i].marker) i = k;
+    }
     target.scrollTop = clampScroll(pieceTop(view, listTo, i) - matchFraction(dir) * target.clientHeight, target);
     return;
   }
@@ -470,9 +488,62 @@ export function syncLinkedScroll(
     }
     return;
   }
+  const fromEmitted = panes.drawn(from) === "emitted";
+  const toEmitted = panes.drawn(to) === "emitted";
+  if (toEmitted && !fromEmitted) {
+    const emap = hostMap(target);
+    if (!emap || !emap.sourceLines.length) return;
+    const mp = matchFraction(dir);
+    let engineLine: number;
+    if (panes.drawn(from) === "source") {
+      const view = panestate.paneViewOf(from.id)!;
+      const anchorY = top + mp * view.scrollDOM.clientHeight;
+      const block = view.lineBlockAtHeight(anchorY);
+      engineLine = view.state.doc.lineAt(block.from).number + preambleOffset();
+    } else {
+      const host = panestate.paneHostOf(from.id)!;
+      const frac = (top + mp * host.clientHeight) / Math.max(1, host.scrollHeight);
+      engineLine = lineAtFraction(printedMap(), frac) + 1 + preambleOffset();
+    }
+    const line = emittedLineForSourceLine(emap.sourceLines, engineLine);
+    target.scrollTop = clampScroll(line * emittedLineHeight(target) - mp * target.clientHeight, target);
+    return;
+  }
+  if (fromEmitted && !toEmitted) {
+    const fromHost = panestate.paneHostOf(from.id)!;
+    const emap = hostMap(fromHost);
+    if (!emap || !emap.sourceLines.length) return;
+    const mp = matchFraction(dir);
+    const line = Math.max(
+      0,
+      Math.min(
+        emap.sourceLines.length - 1,
+        Math.floor((top + mp * fromHost.clientHeight) / emittedLineHeight(fromHost)),
+      ),
+    );
+    const engineLine = emap.sourceLines[line];
+    if (panes.drawn(to) === "source") {
+      const view = panestate.paneViewOf(to.id)!;
+      const docLine = Math.max(1, Math.min(view.state.doc.lines, engineLine - preambleOffset()));
+      const block = view.lineBlockAt(view.state.doc.line(docLine).from);
+      target.scrollTop = clampScroll(block.top - mp * target.clientHeight, target);
+    } else {
+      const frac = (line + 0.5) / Math.max(1, emap.sourceLines.length);
+      target.scrollTop = clampScroll(frac * target.scrollHeight - mp * target.clientHeight, target);
+    }
+    return;
+  }
   if (panes.drawn(from) === panes.drawn(to)) {
     const src = panes.drawn(from) === "source" ? panestate.paneViewOf(from.id)!.scrollDOM : panestate.paneHostOf(from.id)!;
-    target.scrollTop = (top / Math.max(1, src.scrollHeight)) * target.scrollHeight;
+    // The scrollable range, not the content height: a pane's bottom is
+    // `scrollHeight - clientHeight`, and two panes of one text at different
+    // heights only agree on which fraction of the range they are at. Using
+    // content height alone left the follower short of its own bottom by the
+    // difference in viewport heights.
+    const srcMax = Math.max(0, src.scrollHeight - src.clientHeight);
+    const targetMax = Math.max(0, target.scrollHeight - target.clientHeight);
+    const frac = srcMax > 0 ? Math.min(1, Math.max(0, top / srcMax)) : 0;
+    target.scrollTop = frac * targetMax;
     return;
   }
   // Where the two panes line up — the top, middle or bottom of the viewport.
@@ -509,6 +580,16 @@ export function syncLinkedScroll(
   } else {
     const host = panestate.paneHostOf(from.id)!;
     const view = panestate.paneViewOf(to.id)!;
+    // The ends are clamped here too. A fraction of the preview's content is
+    // never 1 at the bottom — the last screenful is still inside scrollHeight —
+    // so scrolling the preview to its end used to leave the source short of
+    // its own end, and scrolling up left it short of the top by the same
+    // amount. Read the range, not the content.
+    const end = endOfScroller(top, Math.max(0, host.scrollHeight - host.clientHeight));
+    if (end) {
+      target.scrollTop = end === "bottom" ? target.scrollHeight - target.clientHeight : 0;
+      return;
+    }
     const map = printedMap();
     const frac = (top + mp * host.clientHeight) / Math.max(1, host.scrollHeight);
     // The line the fraction reaches, and how far past that line's own printed
@@ -673,9 +754,11 @@ function goToNoteInLeader(list: EditorView): void {
   if (!piece || !leader) return;
   queueMicrotask(() => {
     const doc = leader.state.doc;
-    // The `]` that closes the body, and the caret just past it: beside the chip,
-    // never inside it.
-    const end = Math.min(doc.length, piece.to + 1);
+    // One past the marker's call, and the caret just there: beside the chip,
+    // never inside it. For an inline note this is one past its body too; a
+    // deferred note's body lives at the end of the file, and its marker is the
+    // chip in the body, so the caret goes to the marker and not to the body.
+    const end = Math.min(doc.length, piece.markerTo);
     const from = Math.min(piece.marker, end);
     leader.dispatch({
       selection: { anchor: end },
@@ -725,6 +808,103 @@ export const clampScroll = (y: number, el: HTMLElement) =>
   Math.max(0, Math.min(y, el.scrollHeight - el.clientHeight));
 
 /**
+ * Where a child stands in its scroller's content coordinates.
+ *
+ * `offsetTop` is relative to the nearest *positioned* ancestor, which here is
+ * the pane (`.pane { position: relative }`), not the scrolling host inside it —
+ * so it silently includes the pane's head strip. The rectangles cancel every
+ * position above the scroller and leave only the distance the scroller itself
+ * has moved.
+ */
+export function pageTopInScroller(host: HTMLElement, node: HTMLElement): number {
+  return host.scrollTop + node.getBoundingClientRect().top - host.getBoundingClientRect().top;
+}
+
+/**
+ * The scroll position that puts the last page's foot on the pane's foot.
+ *
+ * `scrollHeight - clientHeight` is the scroller's maximum and leaves its own
+ * bottom padding and the last page's bottom margin below the fold, so the last
+ * page stops short of the pane's foot by that trailing gap — and at a bottom
+ * end the preview should agree with the source pane on the last page, not on
+ * the invisible margin under it. Use the pane's full box height, not
+ * `clientHeight`: a scrollbar inside the box is part of what the writer sees.
+ */
+export function previewBottom(host: HTMLElement): number {
+  const pages = host.querySelectorAll<HTMLElement>(".page");
+  const last = pages[pages.length - 1];
+  const hr = host.getBoundingClientRect();
+  if (!last || !hr.height) return Math.max(0, host.scrollHeight - host.clientHeight);
+  const lr = last.getBoundingClientRect();
+  const contentBottom = lr.bottom - hr.top + host.scrollTop;
+  return clampScroll(contentBottom - hr.height, host);
+}
+
+/**
+ * Where an exact reveal should land, with the source pane's own ends respected.
+ *
+ * The reveal asks the compiler where the line printed and puts that spot at the
+ * pane's match point. When the caret's source pane is itself at one of its ends
+ * — the first line, or the last — the exact spot would scroll the preview past
+ * that same end: at the top, the first heading's own top margin is pushed out
+ * of sight; at the bottom, scrolling to the scroller's very end leaves the last
+ * page short of the pane's foot. The ends are not mapped, they are the ends of
+ * both panes, the same rule `settleNow` applies.
+ */
+export function revealScroll(host: HTMLElement, want: number, src: EditorView | undefined): number {
+  if (src) {
+    const scroller = src.scrollDOM;
+    const end = endOfScroller(
+      scroller.scrollTop,
+      scroller.scrollHeight - scroller.clientHeight,
+      src.documentPadding.top,
+    );
+    if (end === "top") return 0;
+  }
+  // Never scroll past the point where the last page's foot is on the pane's
+  // foot: beyond it the writer is looking at the trailing padding under the
+  // document, not at anything the caret printed.
+  return Math.min(clampScroll(want, host), previewBottom(host));
+}
+
+/**
+ * Panes an exact reveal has just moved, and the time it stops answering to the
+ * estimates around it.
+ */
+let exactHold: { ids: ReadonlySet<string>; until: number } | null = null;
+
+/**
+ * An exact reveal outranks the linked-scroll estimate and its settle.
+ *
+ * An outline click moves the source caret in the same gesture, and that fires
+ * the linked-scroll machinery: its follow writes the preview a frame later and
+ * books an exact settle behind it. When the reveal's own answer arrives in
+ * between, whichever lands last wins — measured, the last heading stopped at
+ * the scroller's very bottom one run and at the heading other another, and the
+ * first heading at 109px or 0. An exact answer is not a guess to be corrected:
+ * hold those panes briefly so the estimate and the settle stand aside while it
+ * lands and its smooth scroll runs.
+ */
+export function holdExactScroll(paneIds: readonly string[], ms = 1200): void {
+  if (!paneIds.length) return;
+  for (const id of paneIds) {
+    cancelGlide(id);
+    const timer = settleTimers.get(id);
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      settleTimers.delete(id);
+    }
+  }
+  exactHold = { ids: new Set(paneIds), until: performance.now() + ms };
+  scrollFloor = { pane: "caret", until: performance.now() + ms, wrote: [...paneIds] };
+}
+
+/** Is an exact reveal standing in for the panes' own scroll just now? */
+function exactHeld(_id: string, now = performance.now()): boolean {
+  return exactHold !== null && now < exactHold.until;
+}
+
+/**
  * Move the preview to where the caret is — *"if the cursor is somewhere, that is
  * what should match."*
  *
@@ -740,19 +920,9 @@ export const clampScroll = (y: number, el: HTMLElement) =>
  */
 let caretFollowTimer = 0;
 
-/** Every box that scrolls with `id`, directly or through a chain of links, `id` included. */
-function linkGroup(tree: panes.PaneNode, id: string): Set<string> {
-  const seen = new Set([id]);
-  const queue = [id];
-  for (const at of queue) {
-    for (const p of panes.partners(tree, at)) {
-      if (!seen.has(p.id)) {
-        seen.add(p.id);
-        queue.push(p.id);
-      }
-    }
-  }
-  return seen;
+/** Every box that follows `id`, directly or through a chain, `id` included. */
+function followerGroup(tree: panes.PaneNode, id: string): Set<string> {
+  return new Set([id, ...panes.followersDeep(tree, id).map((p) => p.id)]);
 }
 
 /**
@@ -777,17 +947,67 @@ function linkGroup(tree: panes.PaneNode, id: string): Set<string> {
  * `panehost.ts` writes when it renders the leaf (`pane-host-${pane.id}`).
  */
 export function followedPreviews(tree: panes.PaneNode, caretPane: string | null): panes.Leaf[] {
-  const linked = panes.leaves(tree).filter((l) => panes.drawn(l) === "preview" && panes.partners(tree, l.id).length > 0);
-  if (linked.length <= 1) return linked;
-  if (!caretPane || !panes.find(tree, caretPane)) return [];
-  const group = linkGroup(tree, caretPane);
-  return linked.filter((l) => group.has(l.id));
+  const linked = panes.leaves(tree).filter((l) => panes.drawn(l) === "preview" && panes.leaderOf(tree, l.id) !== undefined);
+  // With a caret pane to ask about, only the previews that scroll with it are
+  // the ones showing what is being typed — a single preview belonging to the
+  // other source is still somebody else's. Without one (or with a stale id),
+  // one linked preview keeps the historical behaviour; several cannot say
+  // which, so none is the only honest answer.
+  if (caretPane && panes.find(tree, caretPane)) {
+    const group = followerGroup(tree, caretPane);
+    return linked.filter((l) => group.has(l.id));
+  }
+  return linked.length <= 1 ? linked : [];
 }
 
 function followedPreviewHosts(): HTMLElement[] {
   return followedPreviews(panestate.paneTree, panestate.focusedPane)
     .map((pane) => document.getElementById(`pane-host-${pane.id}`))
     .filter((host): host is HTMLElement => !!host);
+}
+
+function followedEmittedHosts(): HTMLElement[] {
+  const tree = panestate.paneTree;
+  const linked = panes
+    .leaves(tree)
+    .filter((l) => panes.drawn(l) === "emitted" && panes.leaderOf(tree, l.id) !== undefined);
+  if (!linked.length) return [];
+  let chosen = linked;
+  if (linked.length > 1) {
+    if (!panestate.focusedPane || !panes.find(tree, panestate.focusedPane)) return [];
+    const group = followerGroup(tree, panestate.focusedPane);
+    chosen = linked.filter((l) => group.has(l.id));
+  }
+  return chosen
+    .map((pane) => document.getElementById(`pane-host-${pane.id}`))
+    .filter((host): host is HTMLElement => !!host);
+}
+
+function emittedLineHeight(host: HTMLElement): number {
+  const first = host.querySelector<HTMLElement>(".emitted-line");
+  return first?.getBoundingClientRect().height || 18;
+}
+
+/** The source box a box follows, directly or up its chain, when it follows one. */
+export function sourceLeaderOf(id: string): panes.Leaf | undefined {
+  return panes.leaders(panestate.paneTree, id).find((l) => panes.drawn(l) === "source");
+}
+
+/** Put the writer's caret at the document line an emitted line came from (#271). */
+export function jumpToSourceOffset(offset: number, fromPaneId?: string): void {
+  const pane = fromPaneId ? panes.find(panestate.paneTree, fromPaneId) : undefined;
+  const lead = pane ? sourceLeaderOf(pane.id) : undefined;
+  const view = (lead && panestate.paneViewOf(lead.id)) || runtime.view;
+  if (!view) return;
+  const screen = exportBody();
+  const engineLine = screen.body.slice(0, Math.max(0, Math.min(offset, screen.body.length))).split("\n").length;
+  const docLine = lineInDocument(engineLine, screen.offset);
+  if (docLine == null) return;
+  const line = Math.max(1, Math.min(docLine, view.state.doc.lines));
+  const pos = view.state.doc.line(line).from;
+  claimFloor(fromPaneId ?? "");
+  view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+  view.focus();
 }
 
 /**
@@ -806,7 +1026,7 @@ function lineTopInPreview(host: HTMLElement, line: number): number | null {
   // a blank source line prints nothing, so ask the next line that can.
   const doc = runtime.view?.state.doc;
   const asking = doc ? firstInkLine(line + 1, doc.lines, (n) => doc.line(n).text) : line + 1;
-  const want = asking + bodyOnScreen().offset;
+  const want = asking + preambleOffset();
   for (let i = 0; i < text.length; i++) {
     const hit = text[i].find((p) => p.file == null && p.line === want);
     if (!hit) continue;
@@ -827,6 +1047,10 @@ export function followCaretInPreview() {
   if (settings.followCaret === false) return;
   clearTimeout(caretFollowTimer);
   caretFollowTimer = window.setTimeout(() => {
+    // An exact reveal is answering this caret's move: the line-fraction
+    // estimate is not just deferred, it is superseded, and running it after
+    // the reveal lands would drag the preview off the compiler's spot.
+    if (exactHold !== null && performance.now() < exactHold.until) return;
     // Not while a pane is being scrolled by hand: that is the writer reading
     // somewhere the caret is not, and yanking the preview back is the opposite
     // of help.
@@ -840,7 +1064,8 @@ export function followCaretInPreview() {
       return;
     }
     const hosts = followedPreviewHosts();
-    if (!hosts.length) return;
+    const emittedHosts = followedEmittedHosts();
+    if (!hosts.length && !emittedHosts.length) return;
     const view = runtime.view;
     if (!view) return;
     // Select All puts the head at the end of the document; that is not a caret
@@ -851,6 +1076,7 @@ export function followCaretInPreview() {
     if (!sel.empty && sel.from === 0 && sel.to === view.state.doc.length) return;
     const head = sel.head;
     const lineNo = view.state.doc.lineAt(head).number - 1;
+    const caretLine = lineNo + 1;
     const map = printedMap();
     // Interpolate between this line and the next by how far down the line
     // block the caret *visually* sits — the same currency `syncLinkedScroll`
@@ -883,12 +1109,22 @@ export function followCaretInPreview() {
     // One fraction, and each preview's own pixels: two previews of one source
     // differ in height and zoom, so the same `scrollTop` would be two different
     // places in the sefer.
-    const wrote = hosts.map((host) => host.id.replace("pane-host-", ""));
+    const wrote = [...hosts, ...emittedHosts].map((host) => host.id.replace("pane-host-", ""));
     scrollFloor = { pane: "caret", until: performance.now() + SCROLL_FLOOR_MS, wrote };
     hosts.forEach((host, i) => {
       const placed = lineTopInPreview(host, lineNo);
       const at = placed ?? clampScroll(frac * host.scrollHeight - mp * host.clientHeight, host);
       scrollWritten.set(wrote[i], at);
+      host.scrollTop = at;
+    });
+    emittedHosts.forEach((host, j) => {
+      const emap = hostMap(host);
+      if (!emap || !emap.sourceLines.length) return;
+      const engineLine = caretLine + preambleOffset();
+      const line = emittedLineForSourceLine(emap.sourceLines, engineLine);
+      const at = clampScroll(line * emittedLineHeight(host) - mp * host.clientHeight, host);
+      const id = wrote[hosts.length + j];
+      scrollWritten.set(id, at);
       host.scrollTop = at;
     });
   }, 100);

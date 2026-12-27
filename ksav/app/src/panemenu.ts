@@ -103,7 +103,7 @@ export function openPaneMenu(pane: panes.Leaf, at: HTMLElement, actions: PaneMen
             if (view) paneview.widenHere(view);
           })
         : actRow(t("sc.narrow"), hintFor("narrow"), { "data-pane-act": "narrow" }, () => {
-            if (view) paneview.narrowHere(view);
+            if (view) voidAction("general", () => paneview.narrowHere(view));
           }),
     );
   }
@@ -209,6 +209,9 @@ export function openPaneMenu(pane: panes.Leaf, at: HTMLElement, actions: PaneMen
   box.style.left = `${left}px`;
   box.style.top = `${top}px`;
   box.style.visibility = "";
+  // `focus()` on a visibility-hidden button does nothing, so the row that takes
+  // the keyboard is focused here, once the menu is actually visible.
+  box.querySelector<HTMLElement>("button:not([disabled])")?.focus();
 }
 
 /** Shut the pane menu, from a row that has just done something. */

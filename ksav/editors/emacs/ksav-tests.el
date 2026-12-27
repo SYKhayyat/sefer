@@ -127,6 +127,20 @@ reported as one."
   (cl-letf (((symbol-function 'ksav-call) (lambda (&rest _) '((ok . t) (told . t)))))
     (should (eq t (alist-get 'told (ksav-ask "saved-here" nil))))))
 
+(ert-deftest ksav-inbox-reads-the-arrivals-under-their-own-name ()
+  "The inbox answer is an envelope whose `inbox' field holds the arrivals.
+The service wraps the drained rows in the envelope since the wire took one
+shape per service; reading the envelope itself as a list of sources inserted
+nothing and reported zero sources from Girsa."
+  (with-temp-buffer
+    (cl-letf (((symbol-function 'ksav-ask)
+               (lambda (&rest _)
+                 '((ok . t)
+                   (inbox . (((markup . "#הדגשה[א]") (reference . "x"))
+                             ((markup . "ב"))))))))
+      (ksav-inbox))
+    (should (equal (buffer-string) "#הדגשה[א]ב"))))
+
 ;;;; ------------------------------------------------------------------- git
 
 (ert-deftest ksav-git-operations-are-the-engines ()
@@ -234,20 +248,56 @@ The `false' and the empty array are not decoration: reading JSON false as nil
 and writing it back gives `null', which is how a two-sided document would
 quietly stop being one.")
 
+(defun ksav-tests--read-container (text)
+  "Stand in for the engine's `docfile' read service in the offline half.
+The engine strips a leading BOM before reading the wrapper, so this does too."
+  (let ((clean (string-remove-prefix "\uFEFF" text)))
+    (let ((trimmed (string-trim-left clean)))
+      (if (and (string-prefix-p "{" trimmed)
+               (let ((v (ignore-errors (json-parse-string clean :object-type 'alist))))
+                 (and (listp v) (equal (alist-get 'format v) "ksav-document")
+                      v)))
+        (let* ((v (json-parse-string clean :object-type 'alist))
+               (custom (or (alist-get 'customCommands v) ""))
+               (trimmed-custom (string-trim custom))
+               (names nil)
+               (at 0))
+          (while (string-match "\\(?:#\\)?let[ \t]+\\([[:alnum:]_]+\\)" trimmed-custom at)
+            (push (match-string 1 trimmed-custom) names)
+            (setq at (match-end 0)))
+          `((wrapped . t)
+            (raw . ,text)
+            (body . ,(or (alist-get 'body v) ""))
+            (customCommands . ,custom)
+            (config . ,(alist-get 'config v))
+            (assets . ,(alist-get 'assets v))
+            (preambleNames . ,(nreverse names))
+            (preambleLines . ,(if (string-empty-p trimmed-custom) 0
+                                (length (split-string trimmed-custom "\n"))))))
+        `((wrapped . :false) (body . ,text))))))
+
+(defun ksav-tests--write-container (container body)
+  "Stand in for the engine's `docfile' write service in the offline half."
+  (let* ((out (copy-alist (json-parse-string (alist-get 'raw container) :object-type 'alist))))
+    (setf (alist-get 'body out) body)
+    (json-serialize out)))
+
 (defun ksav-tests--in-a-file (text body)
   "Visit a real `.ksav' holding TEXT, in `ksav-mode', and call BODY.
 A real file rather than a temp buffer, because unwrapping happens on the way in
 and wrapping happens on the way out, and neither is reachable without one."
-  (let ((file (make-temp-file "ksav-form-" nil ".ksav")))
-    (unwind-protect
-        (progn
-          (let ((coding-system-for-write 'utf-8-unix))
-            (write-region text nil file nil 'silent))
-          (with-current-buffer (find-file-noselect file)
-            (unwind-protect (funcall body file)
-              (set-buffer-modified-p nil)
-              (kill-buffer))))
-      (ignore-errors (delete-file file)))))
+  (cl-letf (((symbol-function 'ksav--docfile-read) #'ksav-tests--read-container)
+            ((symbol-function 'ksav--docfile-write) #'ksav-tests--write-container))
+    (let ((file (make-temp-file "ksav-form-" nil ".ksav")))
+      (unwind-protect
+          (progn
+            (let ((coding-system-for-write 'utf-8-unix))
+              (write-region text nil file nil 'silent))
+            (with-current-buffer (find-file-noselect file)
+              (unwind-protect (funcall body file)
+                (set-buffer-modified-p nil)
+                (kill-buffer))))
+        (ignore-errors (delete-file file))))))
 
 (ert-deftest ksav-mode-shows-the-document-not-its-wrapper ()
   "The finding, stated as a test: the writer edits the sefer, not the JSON."
@@ -277,6 +327,51 @@ and wrapping happens on the way out, and neither is reachable without one."
                           (insert-file-contents file))
                         (buffer-string))
                       (concat text "עוד שורה.\n")))))))
+
+(ert-deftest ksav-mode-unwraps-a-wrapper-that-starts-with-a-bom ()
+  "A wrapped document saved with a UTF-8 signature still opens as its body.
+The engine's docfile reader strips the BOM before it looks for the magic, so
+`ksav--unwrap' has to strip it before deciding whether to ask the engine at all."
+  (cl-letf (((symbol-function 'ksav--docfile-read) #'ksav-tests--read-container))
+    (with-temp-buffer
+      (insert (concat "\uFEFF" ksav-tests--wrapped))
+      (ksav-mode)
+      (should (equal (buffer-string) "#כותרת1[פרק א]\n\nשלום.\n"))
+      (should ksav--container))))
+
+(ert-deftest ksav-mode-asks-the-engine-only-for-text-that-opens-with-a-brace ()
+  "A plain-text `.ksav' opens without calling the engine at all.
+Most seforim are bare text, and the engine has nothing to say about one: it is
+the magic inside the JSON that decides what a wrapper is, so the client only
+has to know that text not opening with a brace cannot be one."
+  (let ((asked 0))
+    (cl-letf (((symbol-function 'ksav--docfile-read)
+               (lambda (text)
+                 (setq asked (1+ asked))
+                 `((wrapped . :false) (body . ,text)))))
+      (let ((visit (lambda (text expected-asks)
+                     (setq asked 0)
+                     (let ((file (make-temp-file "ksav-brace-" nil ".ksav")))
+                       (unwind-protect
+                           (progn
+                             (let ((coding-system-for-write 'utf-8-unix))
+                               (write-region text nil file nil 'silent))
+                             (with-current-buffer (find-file-noselect file)
+                               (unwind-protect
+                                   (progn
+                                     (should (eq major-mode 'ksav-mode))
+                                     (should (equal (buffer-string) text))
+                                     (should (= asked expected-asks)))
+                                 (set-buffer-modified-p nil)
+                                 (kill-buffer))))
+                         (ignore-errors (delete-file file)))))))
+        (funcall visit "#כותרת1[פרק א]\n\nשלום.\n" 0)
+        ;; A brace is not a wrapper, and the client does not decide that
+        ;; either: prose that opens with one goes to the engine, which reads
+        ;; the magic and leaves it alone.
+        (funcall visit "{ this is prose }\n" 1)
+        ;; A wrapper the last save pretty-printed opens with whitespace.
+        (funcall visit "\n\n  {\"format\":\"ksav-document\",\"body\":\"x\"}" 1)))))
 
 (ert-deftest ksav-mode-puts-the-document-back-in-its-wrapper ()
   "Saving must not cost the sefer its pictures, its page setup, or its title."
@@ -359,6 +454,36 @@ compile at all."
       (should (equal request '((body . "שלום.\n"))))
       (should (= 0 (ksav--preamble-lines))))))
 
+(ert-deftest ksav-request-is-the-whole-document-even-when-narrowed ()
+  "Narrowing, as `ksav-narrow-to-notes' does, must not send only the notes.
+`buffer-substring-no-properties' respects the visible region, so compiling or
+saving a narrowed buffer used to read only the narrowed part."
+  (with-temp-buffer
+    (ksav-mode)
+    (insert "א\n#הערה[ב]\nג\n")
+    (goto-char (point-min))
+    (search-forward "ב")
+    (narrow-to-region (line-beginning-position) (line-end-position))
+    (should (equal (alist-get 'body (ksav-request)) "א\n#הערה[ב]\nג\n"))))
+
+(ert-deftest ksav-saving-a-narrowed-buffer-keeps-the-whole-document ()
+  "A narrowed buffer saves the whole body, not just what is visible."
+  (ksav-tests--in-a-file
+   ksav-tests--wrapped
+   (lambda (file)
+     (goto-char (point-min))
+     (search-forward "#כותרת1")
+     (narrow-to-region (line-beginning-position) (line-end-position))
+     (set-buffer-modified-p t)
+     (save-buffer)
+     (widen)
+     (let* ((on-disk (with-temp-buffer
+                       (let ((coding-system-for-read 'utf-8))
+                         (insert-file-contents file))
+                       (buffer-string)))
+            (v (json-parse-string on-disk :object-type 'alist)))
+       (should (equal (alist-get 'body v) "#כותרת1[פרק א]\n\nשלום.\n"))))))
+
 (ert-deftest ksav-a-diagnostic-names-the-writers-line ()
   "The engine counts lines in what it was sent, and says so.
 A document with a two-line preamble in front of it reports line 5 for the
@@ -391,19 +516,134 @@ character."
 
 ;;;; ------------------------------------------------- the insertion convention
 
+(defun ksav-tests--engine-insert-answer (snippet)
+  "Stand in for the engine's `insertedit plan' over SNIPPET with a `|'.
+The answer is the snippet without the marker and the UTF-16 caret where the
+marker stood, which is the shape the engine answers for an ordinary splice."
+  (let* ((at (string-match-p "|" snippet))
+         (plain (if at
+                    (concat (substring snippet 0 at)
+                            (substring snippet (1+ at)))
+                  snippet))
+         (before (if at (substring snippet 0 at) plain)))
+    `((ok . t)
+      (result . ((kind . "edit")
+                 (text . ,plain)
+                 (cursor . ,(apply #'+ (mapcar (lambda (c) (if (> c #xFFFF) 2 1))
+                                                before))))))))
+
 (ert-deftest ksav-insert-template-leaves-point-in-the-hole ()
-  "A command's `insert' carries a `|' where the caret belongs."
+  "A command's `insert' is planned by the engine, not by elisp's own `|' reader."
   (with-temp-buffer
-    (ksav-insert-template "#הדגשה[|]")
-    (should (string= (buffer-string) "#הדגשה[]"))
-    ;; Between the brackets, which is the whole point of the marker.
-    (should (string= (buffer-substring (point) (point-max)) "]"))))
+    (let ((asked nil))
+      (cl-letf (((symbol-function 'ksav-ask)
+                 (lambda (service payload)
+                   (setq asked (list service payload))
+                   (ksav-tests--engine-insert-answer (alist-get 'snippet payload)))))
+        (ksav-insert-template "#הדגשה[|]"))
+      (should (equal "insertedit" (car asked)))
+      (should (equal "#הדגשה[|]" (alist-get 'snippet (cadr asked))))
+      ;; The marker is gone and point is between the brackets.
+      (should (string= "#הדגשה[]" (buffer-string)))
+      (should (string= "]" (buffer-substring (point) (point-max)))))))
 
 (ert-deftest ksav-insert-template-with-no-marker-lands-at-the-end ()
   (with-temp-buffer
-    (ksav-insert-template "#קו_מפריד")
-    (should (string= (buffer-string) "#קו_מפריד"))
+    (cl-letf (((symbol-function 'ksav-ask)
+               (lambda (_ payload)
+                 (ksav-tests--engine-insert-answer (alist-get 'snippet payload)))))
+      (ksav-insert-snippet "#קו_מפריד"))
+    (should (string= "#קו_מפריד" (buffer-string)))
     (should (= (point) (point-max)))))
+
+(ert-deftest ksav-insert-sends-utf16-offsets-with-hebrew-nikud-and-astral ()
+  "The caret is sent as UTF-16, as the engine counts it.
+A combining mark and a Hebrew letter are each one unit; a character outside the
+BMP is two."
+  (with-temp-buffer
+    (insert "אָ 𝔸")
+    (goto-char (point-max))
+    (let ((payload nil))
+      (cl-letf (((symbol-function 'ksav-ask)
+                 (lambda (_ p)
+                   (setq payload p)
+                   '((ok . t) (result . ((kind . "edit") (text . "") (cursor . 0)))))))
+        (ksav-insert-snippet "#x[|]"))
+      ;; א 1, ָ 2, space 3, 𝔸 4–5 in UTF-16: offset is 5.
+      (should (= 5 (alist-get 'pos payload)))
+      (should (= 5 (alist-get 'to payload))))))
+
+(ert-deftest ksav-insert-snippet-applies-a-rewrite-answer-whole ()
+  "A rewrite is the whole document, and an edit is only the splice."
+  (with-temp-buffer
+    (insert "טקסט")
+    (goto-char 3)
+    (cl-letf (((symbol-function 'ksav-ask)
+               (lambda (&rest _)
+                 '((ok . t)
+                   (result . ((kind . "rewrite")
+                              (text . "שלום עולם")
+                              (caret . 5)))))))
+      (should (ksav-insert-snippet "#x")))
+    (should (string= "שלום עולם" (buffer-string)))
+    ;; UTF-16 caret 5 is after the fifth character of the new text.
+    (should (= 6 (point)))))
+
+(ert-deftest ksav-a-range-edit-from-a-command-operation-is-applied ()
+  "A hide or a fold answers with a range at the root, not an `edit' object.
+`ksav-doc--apply' read the range's text out of `edit', which is nil for
+such an answer, so the branch that replaces a range was dead and a fold or
+a hide silently changed nothing."
+  (with-temp-buffer
+    (ksav-mode)
+    (insert "abc\ndef\n")
+    (cl-letf (((symbol-function 'ksav-ask)
+               (lambda (&rest _)
+                 '((ok . t)
+                   (text . "/* abc */")
+                   (from . 0) (to . 3)
+                   (select . (3 6))))))
+      (ksav-command-edit "hide-block"))
+    (should (equal (buffer-string) "/* abc */\ndef\n"))
+    ;; `select' is in UTF-16 offsets of the new text: here the label `abc'.
+    (should (= (point) 4))
+    (should (= (mark) 7))))
+
+(ert-deftest ksav-insert-snippet-does-not-apply-a-refusal ()
+  (with-temp-buffer
+    (insert "טקסט")
+    (let ((said nil))
+      (cl-letf (((symbol-function 'ksav-ask)
+                 (lambda (&rest _)
+                   '((ok . t) (result . ((kind . "refuse") (reason . "כאן אין רשימה"))))))
+                ((symbol-function 'message)
+                 (lambda (fmt &rest args) (setq said (apply #'format fmt args)))))
+        (ksav-insert-snippet "#פריט"))
+      (should (string= "טקסט" (buffer-string)))
+      (should (string-match-p "כאן אין רשימה" said)))))
+
+(ert-deftest ksav-a-table-insert-happens-at-the-caret-row-and-column ()
+  "`tableedit' inserts after the `index' it is given, and the default is 0.
+`ksav-table-edit' sent no index at all, so `insert-row' always inserted after
+the first row and `insert-column' after the first column, wherever the caret
+was. The caret's own row and column are asked of the engine and sent with the
+operation."
+  (dolist (pair '(("insert-row" . row) ("insert-column" . col)))
+    (with-temp-buffer
+      (insert "#טבלה(תא[א], תא[ב])")
+      (goto-char (point-min))
+      (let ((sent nil))
+        (cl-letf (((symbol-function 'ksav-ask)
+                   (lambda (_service payload)
+                     (cond
+                      ((equal (alist-get 'op payload) "at")
+                       '((ok . t) (row . 2) (col . 1)))
+                      (t
+                       (setq sent payload)
+                       '((ok . t) (edit . ((text . "x")))))))))
+          (ksav-table-edit (car pair)))
+        (should (= (if (eq (cdr pair) 'row) 2 1)
+                   (alist-get 'index sent)))))))
 
 ;;;; ------------------------------------------------------------- refusals
 
@@ -504,6 +744,131 @@ mark is drawn into the SVG in the coordinates the answer came back in."
   ;; Something that is not an SVG comes back untouched rather than corrupted.
   (should (string= "not a page" (ksav--svg-marked "not a page" 1 1))))
 
+;;;; --------------------------------------------------------- offsets and columns
+
+(ert-deftest ksav-doc-offsets-cross-between-buffer-and-utf16 ()
+  "Hebrew points and astral characters are counted as the engine counts them.
+Every offset on the wire is UTF-16, while Emacs counts characters in the
+buffer: a combining point is one unit on both sides, and an astral character is
+two units on one side and one on the other."
+  (let ((text "אָ 𝔸ב"))
+    ;; Buffer positions: 1 before א, 2 before ָ, 3 before space, 4 before 𝔸, 5 before ב, 6 after ב.
+    (should (= 0 (ksav-doc--offset text 1)))
+    (should (= 2 (ksav-doc--offset text 3)))
+    (should (= 5 (ksav-doc--offset text 5)))
+    (should (= 1 (ksav-doc--position text 0)))
+    (should (= 3 (ksav-doc--position text 2)))
+    ;; A UTF-16 offset inside the surrogate pair lands before the character, not
+    ;; in the middle of it — the best boundary there is.
+    (should (= 4 (ksav-doc--position text 3)))
+    (should (= 4 (ksav-doc--position text 4)))
+    (should (= 5 (ksav-doc--position text 5)))))
+
+(ert-deftest ksav-preview-sends-a-character-column-not-a-display-column ()
+  "`current-column' counts width; the engine counts characters.
+A Hebrew point has no width and a tab has several, so the two disagree on the
+kernel of a Hebrew document."
+  (with-temp-buffer
+    (insert "אָ\t𝔸x")
+    (goto-char (point-min))
+    (forward-char 2)                 ; after א and its point
+    (should (= 3 (ksav-preview--character-column)))
+    (forward-char 1)                 ; after the tab
+    (should (= 4 (ksav-preview--character-column)))
+    (forward-char 1)                 ; after the astral character
+    (should (= 5 (ksav-preview--character-column)))))
+
+(ert-deftest ksav-reveal-and-places-count-absolute-lines-under-narrowing ()
+  "A narrowed buffer still speaks of lines in the whole document.
+The engine counts lines in the body it is sent, and that body is the whole
+buffer; `line-number-at-pos' counts from the start of the narrowed region
+unless told otherwise."
+  (let ((sent nil))
+    (with-temp-buffer
+      (ksav-mode)
+      (insert "line 1\nline 2\nline 3\nline 4\n")
+      (narrow-to-region (save-excursion (goto-char (point-min)) (forward-line 2) (point))
+                        (point-max))
+      (goto-char (point-min))
+      (cl-letf (((symbol-function 'ksav-call)
+                 (lambda (service payload)
+                   (cond
+                    ((equal service "reveal")
+                     (setq sent payload)
+                     '((ok . t) (points . (((page . 0) (x_pt . 1) (y_pt . 1))))))
+                    ((equal service "compile") '((ok . t) (pages_svg . ())))
+                    (t '((ok . t)))))))
+        (ksav-reveal))
+      (should (= 3 (alist-get 'line sent)))))
+  (let ((sent nil))
+    (with-temp-buffer
+      (ksav-mode)
+      (insert "line 1\nline 2\nline 3\nline 4\n")
+      (narrow-to-region (save-excursion (goto-char (point-min)) (forward-line 2) (point))
+                        (point-max))
+      (goto-char (point-min))
+      (cl-letf (((symbol-function 'ksav-call)
+                 (lambda (service payload)
+                   (when (equal service "places")
+                     (setq sent payload)
+                     '((ok . t) (places . (1)))))))
+        (ksav-places))
+      (should (= 3 (alist-get 'line sent))))))
+
+(ert-deftest ksav-spell-and-refresh-read-the-whole-document-when-narrowed ()
+  "Checking spelling or refreshing sources on a narrowed buffer checks it all.
+`buffer-string' respects the visible region, as `ksav-narrow-to-notes' makes
+it, so both sent only the notes."
+  (let ((spelled nil)
+        (refreshed nil))
+    (with-temp-buffer
+      (ksav-mode)
+      (insert "א\nשגוי\nג\n")
+      (narrow-to-region (save-excursion (goto-char (point-min)) (forward-line) (point))
+                        (save-excursion (goto-char (point-max)) (forward-line -1) (point)))
+      (cl-letf (((symbol-function 'ksav-call)
+                 (lambda (_service payload)
+                   (setq spelled (alist-get 'text payload))
+                   '((ok . t) (misspellings . nil))))
+                ((symbol-function 'ksav-ask)
+                 (lambda (_service payload)
+                   (setq refreshed (alist-get 'markup payload))
+                   '((ok . t) (quotes . nil)))))
+        (ksav-spell-buffer)
+        (ksav-refresh-sources)))
+    (should (equal spelled "א\nשגוי\nג\n"))
+    (should (equal refreshed "א\nשגוי\nג\n"))))
+
+(ert-deftest ksav-format-to-says-what-the-conversion-could-not-keep ()
+  "The engine's export warnings are shown, not swallowed.
+The format answer carries `warnings' (feature and detail), while the client
+read a `dropped' field only an import answer has, so every lost construct in an
+export was silent."
+  (let ((said nil))
+    (cl-letf (((symbol-function 'ksav-ask)
+               (lambda (service _)
+                 (should (equal service "format"))
+                 '((ok . t) (text . "out")
+                   (warnings . (((feature . "underline")
+                                  (detail . "underlined text cannot be carried")))))))
+              ((symbol-function 'message)
+               (lambda (fmt &rest args) (push (apply #'format fmt args) said))))
+      (with-temp-buffer (ksav-format-to "markdown")))
+    (should (cl-some (lambda (m) (string-match-p "underline" m)) said))))
+
+(ert-deftest ksav-validity-sends-a-json-false-as-false ()
+  "The page setup's `:false' is `false' on the wire, not the keyword string.
+`json-encode' writes `:false' as a keyword, which the engine declines as a
+boolean and lays the document out with the shipped default instead."
+  (let ((ksav--container '((config . ((two_sided . :false)))))
+        (sent nil))
+    (cl-letf (((symbol-function 'ksav-ask)
+               (lambda (_ payload)
+                 (setq sent (alist-get 'setup payload))
+                 '((ok . t) (valid . t) (refusals . nil) (spec_refusals . nil)))))
+      (with-temp-buffer (ksav-validity)))
+    (should (eq json-false (alist-get 'two_sided sent)))))
+
 ;;;; -------------------------------------------------------------- the sefarim
 
 (defmacro ksav-tests--with-catalogue (&rest body)
@@ -551,7 +916,7 @@ who read the source."
                      ksav-new-from-template ksav-insert-command ksav-insert-sefer
                      ksav-spell-buffer ksav-correct-word ksav-reveal
                      ksav-inbox ksav-yank-source ksav-mekoros ksav-search-in-girsa
-                     ksav-linkify ksav-refresh-sources
+                     ksav-linkify ksav-refresh-sources ksav-quote
                      ksav-git-status ksav-git-commit ksav-git-log ksav-git))
     (should (where-is-internal command ksav-mode-map))))
 
@@ -784,6 +1149,22 @@ longer exists."
       ;; surface still pointing at them.
       (should-not (cl-some (lambda (c) (eq t (alist-get 'deprecated c))) commands)))))
 
+(ert-deftest ksav-live-notes-lists-each-notes-own-prose ()
+  "A note's body is this buffer's text between the offsets the answer carries.
+
+`ksav-notes' read a `text' field the answer no longer sends (#325), and listed
+notes with no words; the body is sliced from our own text, in UTF-16 offsets."
+  (ksav-tests--with-engine
+    (let ((source (generate-new-buffer " ksav-notes-source")))
+      (unwind-protect
+          (with-current-buffer source
+            (insert "𝔸\n#הערה[גוף ההערה]")
+            (ksav-notes)
+            (with-current-buffer "*ksav notes*"
+              (should (string-match-p "גוף ההערה" (buffer-string)))))
+        (when (get-buffer "*ksav notes*") (kill-buffer "*ksav notes*"))
+        (when (buffer-live-p source) (kill-buffer source))))))
+
 (ert-deftest ksav-live-spells-hebrew ()
   (ksav-tests--with-engine
     (let ((answer (ksav-call "spell" '((text . "שלום עולם קשקשתיבלגז") (user_words . "")))))
@@ -955,7 +1336,7 @@ checkout."
         (ignore-errors (delete-directory dir t))))))
 
 (ert-deftest ksav-live-every-errand-answers-or-says-why ()
-  "The six services that need the library beside Ksav, with no library there.
+  "The seven services that need the library beside Ksav, with no library there.
 
 This is the state almost every reader is in — Girsa closed, or not installed —
 and what it must never produce is silence.  Each of these either answers or
@@ -967,6 +1348,7 @@ outcome that is worse than either."
                       ("mekoros" . ((phrase . "בראשית ברא")))
                       ("linkify" . ((text . "עיין בבא מציעא נט.")))
                       ("refresh" . ((markup . "שלום.\n")))
+                      ("quote" . ((query . "berachos 2a")))
                       ("saved-here" . ((path . "/tmp/a-sefer.ksav")))))
       (let* ((name (car errand))
              (said nil))
@@ -1096,15 +1478,17 @@ is no `with-message-to-string' — the name sounds right and does not exist."
 
 This package was silent about that while rendering a preview of whatever the
 preamble produced, and a `.ksav' is a file people are sent. The engine says the
-same thing for the CLI in `DocFile::advisories'; these are the editor's half."
-  (should (equal (ksav--preamble-names "#let mine(x) = strong(x)") '("mine")))
-  (should (equal (ksav--preamble-names "let bare = 1\n#let dashed = 2")
-                 '("bare" "dashed")))
-  (should (equal (ksav--preamble-names "#let דגש(x) = strong(x)") '("דגש")))
-  ;; `letter` is not a `let`, and `mine(x)` binds `mine` — a pattern that ran to
-  ;; the whitespace announced a command the writer never defined and would go
-  ;; looking for.
-  (should (equal (ksav--preamble-names "#letter = 3") nil)))
+same thing for the CLI in `DocFile::advisories'; these are the editor's half,
+and the names and line count arrive from the `docfile' service rather than a
+second elisp reader."
+  (let* ((container (ksav-tests--read-container
+                     (json-serialize
+                      '((format . "ksav-document")
+                        (body . "x")
+                        (customCommands . "#let דגש(x) = strong(x)\nlet bare = 1")))))
+         (msg (ksav--say (lambda () (ksav--announce-preamble container)))))
+    (should (string-match-p "דגש, bare" msg))
+    (should (string-match-p "2 lines" msg))))
 
 (ert-deftest ksav-the-announcement-names-the-commands-and-their-size ()
   "The sentence has to be the small true one.
@@ -1114,13 +1498,45 @@ forecloses — packages are bundled and never fetched, the resolver's root is th
 package directory, and the compile sits behind a timeout — and would make the
 real and much smaller fact easy to wave away. So the wording is pinned."
   (let* ((container '((format . "ksav-document")
-                       (customCommands . "#let דגש(x) = strong(x)\n#let mine(y) = y")))
+                       (customCommands . "#let דגש(x) = strong(x)\n#let mine(y) = y")
+                       (preambleNames . ("דגש" "mine"))
+                       (preambleLines . 2)))
          (msg (ksav--say (lambda () (ksav--announce-preamble container)))))
     (should (string-match-p "compiled with it" msg))
     (should (string-match-p "דגש, mine" msg))
     (should (string-match-p "2 lines" msg))
     (dolist (overclaim '("arbitrary" "malicious" "untrusted" "attack" "exploit"))
       (should-not (string-match-p overclaim msg)))))
+
+(ert-deftest ksav-a-save-writes-beside-and-renames-over ()
+  "A save must not truncate the file it replaces if the write fails half-way.
+
+`write-region' truncates the target and then writes, so a full disk or a crash
+mid-write leaves a truncated sefer.  The wrapped-file save writes a neighbour
+and renames over it — the shape the desktop shell already uses for Ksav's own
+saves — and it keeps the document's own permissions and leaves no neighbour
+behind."
+  (let* ((dir (make-temp-file "ksav-save-" t))
+         (file (expand-file-name "sefer.ksav" dir)))
+    (unwind-protect
+        (progn
+          ;; Fixed coding, or an Emacs whose locale is not UTF-8 stops in batch
+          ;; to ask which coding system can hold these letters.
+          (let ((coding-system-for-write 'utf-8-unix))
+            (with-temp-file file (insert "ישן\n")))
+          (set-file-modes file #o640)
+          (let ((buffer-file-name file))
+            (ksav--write-file-atomically "חדש\n"))
+          (should (equal (with-temp-buffer
+                           (insert-file-contents file)
+                           (buffer-string))
+                         "חדש\n"))
+          ;; Windows does not keep Unix permission bits; this half can only be
+          ;; measured where the filesystem has them.
+          (unless (eq system-type 'windows-nt)
+            (should (equal (file-modes file) #o640)))
+          (should (equal (directory-files dir nil "^\\.ksav-saving-") nil)))
+      (delete-directory dir t))))
 
 (ert-deftest ksav-a-plain-document-is-not-announced ()
   "Most `.ksav' files are plain text with no preamble at all.
@@ -1171,7 +1587,7 @@ half is asserted as firmly as the positive one."
         (with-temp-buffer
           (insert-file-contents file)
           (goto-char (point-min))
-          (while (re-search-forward "(ksav-call \"\\([a-z-]+\\)\"" nil t)
+          (while (re-search-forward "(ksav-\\(?:call\\|ask\\) \"\\([a-z-]+\\)\"" nil t)
             (cl-pushnew (match-string 1) names :test #'equal)))))
     names))
 
@@ -1212,7 +1628,7 @@ in `#234`: nothing raised, because an alist of two conses is a good alist."
           ;; `ok' is a **boolean** — `t' or, parsed, `nil' — and never a second
           ;; payload wearing the same name. A service that answered a string or a
           ;; list here would be answering a shape this client cannot read.
-          (should (memq (cdr ok) '(t nil)))
+          (should (memq (cdr ok) '(t nil :false)))
           ;; A refusal says why. `#215`'s whole argument is that a refusal with no
           ;; sentence is a failure a writer cannot act on.
           (when (null (cdr ok))

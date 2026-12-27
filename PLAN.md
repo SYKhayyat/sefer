@@ -5,7 +5,7 @@ its exit test is true. Decision gates (◆) are not code work: when the queue
 reaches one, stop and ask the owner. Don't decide a gate from inside a worker
 session.
 
-Worker loop (see `AI_ISSUE_ROUTING.md`): take the top unchecked item that is
+Worker loop: take the top unchecked item that is
 not behind an open gate. **Clearing technical debt always comes first:** the
 Debt section sits above every milestone, and new debt is filed there, not
 deferred behind a pay condition.
@@ -83,7 +83,7 @@ path, under a comment that said the trim made it affordable.
       **Closed**: the markup of a scan is worked out once and kept with it
       (`markupOf`), an argument list finds its groups by search, and a range is
       a search into the merged list. After, at the same five sizes: 0.6, 0.8,
-      1.6, 3.0 and 12.5 ms. Fenced by `app/test/plaintextcost.test.mjs` — a
+      1.6, 3.0 and 12.5 ms. Fenced by `ksav/engine/src/words.rs` — a
       scan whose lists count what is taken from them (600 notes read the markup
       35,426 times over before, under 8 after), and the words of 1,800 random
       ranges held against the definition written out the long way. The count
@@ -211,8 +211,8 @@ path, under a comment that said the trim made it affordable.
       itself). The fix is to skip a group that starts before the current
       position — it is inside the one just handled — which was tried and
       reverted here: one line, and the sentence above comes back whole. The
-      resolving test is that sentence plus the same shape two levels deep. `plaintextcost.test.mjs` holds the present
-      answer in its long-way definition (`wordsTheLongWay`), which has to change
+      resolving test is that sentence plus the same shape two levels deep. `ksav/engine/src/words.rs` holds the present
+      answer in its long-way definition (`long_way`), which has to change
       in the same commit — it was written to hold a refactor still, not to
       bless this.
 - [x] **no issue filed yet** — dimming outside the tag copied the document on
@@ -359,7 +359,7 @@ path, under a comment that said the trim made it affordable.
       deferred body. Measured with `app/tools/bench-keystroke.mjs --window
       all`, the bundles alternated five times: **7.54 → 6.45 ms** in the
       default window and 4.75 → 3.64 in a box of raw text; the page is the
-      same in every window. Fenced in `app/test/noteindexcost.test.mjs`;
+      same in every window. Fenced in `app/test/indexmirror.test.mjs`;
       twenty-two of twenty-three mutants red, the other out of a test's
       sight. P20 in `NOTES-PERF-FINDINGS.md`, which was O4.
 - [x] **the windows that are not the default, benched** —
@@ -648,8 +648,8 @@ waiting on a feature.
 - [x] **#208** the speller does not know 117 Hebrew words the interface itself
 - [x] #209 the Linux apt dependency list is written three times and kept equal by a
       comment in each copy. Found by the `lamdan` triage. The fence is a set comparison
-      across `packaging/linux.Dockerfile`, `ci.yml` and `release.yml`, with the
-      Dockerfile's build-only packages named as the allowed difference. **Closed**
+      across the packaging Dockerfile (since deleted), `ci.yml` and `release.yml`,
+      with its build-only packages named as the allowed difference. **Closed**
       (`app/test/aptdeps.test.mjs`): seven core packages asserted in all three,
       every extra named with its reason, and the reasons asserted not to outlive the
       packages. Mutation-tested by adding `libfoo-dev` to CI (named, `["ci"]` is
@@ -796,7 +796,7 @@ the real app.
 - [x] #194 the NSIS installer cannot be driven from Git Bash: `/S` is mangled, the run hangs with no output and installs nothing. Fixed (`67b165e`): `gate.test.mjs` refuses a bare invocation and `docs/troubleshooting.md` says what to run instead.
 - [x] #196 the render check calls a single-instance handover "the webview did not start": a clean exit 0 is read as a webview fault, and that is the same sentence #189 is open about.
 - [x] #195 a stale shortcut or `ksav://` registration pointing at a deleted binary is silent — the measured shape of UAT 28's "the shortcut did not open Ksav".
-- [ ] Generic Linux artifact from `ksav/packaging/build-linux.sh` (AppImage or tarball), tested on a non-Nix distro.
+- [ ] Linux artifacts from `release.yml` (`.deb`, `.AppImage`), tested on a non-Nix distro.
 - [ ] Windows NSIS installer built by `release.yml` and attached to the release.
 - [ ] Tag v0.2.0. **Notes written** — `docs/release-notes-v0.2.0.md`, linked from the
       README's "Where to go". What remains is the tag itself, which waits on the two
@@ -820,7 +820,7 @@ and Windows, for **two weeks** without losing text, and the second UAT pass
       acceptance checks assert the idempotence in the assembled app.
 - [ ] #128 document identity: one Documents menu instead of two (Documents and File), and labelled rows instead of icon-only rows. Keep the shape compatible with #117. **Code done** (`84b11be`, `eea216b`): one `docTitle()` for the name line, `docFileState` for its honest suffixes, the Documents taxonomy as data with a persistent `⧉ / ⌄ / ×` legend, and *File ▸ New document* removed rather than marked, on the owner's call. Open for the owner's reading pass — the last acceptance line is a judgement about reading on screen, which no tool here can make.
 - [x] #127 native PDF destination picker on export — every export asks `saveExportAs` (#127), desktop dialog + browser fallback, cancel silent.
-- [ ] #126 semantic navigation: word and paragraph motion skips Typst markup. **Code done** (`4283990`, `6cb2029`): `motion.ts` (the boundary function, fenced row by row from the spec) and `sourcemotion.ts` (the `sourceMotions` setting, `Ctrl`+arrows, `Alt`+arrows as the raw escape, `Shift` on the same stops). Shipped as `"raw"` on purpose — flipping the default is a felt judgement, and it is one line once the owner has arrowed around a document with it on.
+- [ ] #126 semantic navigation: word and paragraph motion skips Typst markup. **Superseded; nothing left to build** (`decisions/2026-11-23-frontends-are-views-in-boxes.md`, which narrows #126 to raw source). The semantic `motion.ts` and `sourcemotion.ts` (`4283990`, `6cb2029`) went with the setting in step 9a: source is raw by definition, and writer mode — prose with atomic scaffolding over the body (`writerAtomic`, step 4) — is the surface that skips markup without a second motion keymap. Open only until the owner confirms writer mode's stops feel right.
 - [x] #183 `assembleScan` allocates on every keystroke. Measured 2026-11-17: 3.3 ms per keystroke at a 235-page sefer and 18 ms at 993 pages, and removing the report's top line (`byStart.set`, 15,390 insertions) moves the scan by less than the noise in either direction — so the cost is allocation across the whole scan and `lexCore`, not the assembly's structures. No lag at any realistic size; not rewritten.
 - [ ] Data safety, verified on both platforms: save, autosave, crash recovery, a full disk, a read-only file, and a file changed outside ksav. File an issue for each failure here.
   **Windows pass, first half done** (`ced99ae`, #201): a save the disk refused reported
@@ -923,7 +923,8 @@ section at the top of this plan.
   *panicking* compile was reported to the writer as a slow compile still running in the
   background, and it left its slot charged forever, so a few bad documents turned every
   later keystroke into "the server is busy" (`e70ca9f`). Correctness and export fidelity:
-  `ksav/app/test/integrity.test.mjs` (#199), the measured SVG vocabulary in `svg_output.rs`, the
+  the word-for-word export round trip (#199; `ksav/app/test/rules/roundtrip.mjs` now, the
+  format conversions being `ksav/engine/src/docformat.rs`'s), the measured SVG vocabulary in `svg_output.rs`, the
   deferred-note resolver tests. Nesting depth on pathological input is stated in
   `hostile.rs` as an open question rather than run — a stack overflow is an abort no test
   can catch.
@@ -944,26 +945,30 @@ section at the top of this plan.
   arrive (`e4e5b88`). Unverified and recorded there: where a link goes in the installed
   build, and the runtime CSP header.
 - [x] Data integrity: round-trip every saved format; check that nothing is silently dropped.
-  The seven formats, and which code owns each. **Org, Markdown, plain text** are
-  `ksav/app/src/interchange.ts`'s: `ksav/app/test/integrity.test.mjs` compares every word
-  of the engine's own 14 documents against a *masked* oracle, and found two silent losses
+  The seven formats, and which code owns each. **Org, Markdown, plain text** are the
+  engine's `format` service since #442 (`ksav/engine/src/docformat.rs`; they were the
+  view's own converters): `ksav/app/test/rules/roundtrip.mjs` compares the imported
+  document against the Org it came from, and the first word-for-word comparison against
+  a *masked* oracle found two silent losses
   (#199: `inner()` read `bodies[0]` only; a quoted note name never matched its body).
-  **HTML and Word** are Typst's HTML backend under two extensions: the structural claims
+  **HTML** is Typst's HTML backend, and **Word** is the engine's own OOXML writer
+  (`engine/src/model/docx.rs`, #482), not HTML under a `.doc` name; the structural claims
   are in `engine/tests/assets.rs` (`<h1>`, `<strong>`, `lang`, `dir`, no `<svg` fallback)
   and `every_body_of_a_multi_body_command_reaches_the_word_export` asks each multi-body
   command for its *last* body — a verse, a definition, a second header cell, a note — in
   one document, which is the shape that would lose a body if the prelude's rendering
   drifted. **PDF** is Typst's own and needs no fidelity test. **`.ksav` itself** round-trips
   through `engine/tests/docfile_oracle.rs`, and the `.docx` import route is fenced in
-  `ksav/app/test/docx.test.mjs`.
+  `ksav/engine/src/docx.rs`.
   Started from the export side (`3662bb4`, #199): a comparison of every prose word a
   document prints against the words an export contains, over the engine's own 14
   documents, found two silent-loss defects — `#פסוק[ref][verse]` and
   `#הגדרה[term][definition]` exported only their first body, and a quoted
   `#note_named["…"]` kept its quotes where its `#note_body["…"]` did not, so the note
-  was deleted on export and called broken by the lint. Both fixed, fenced in
-  `ksav/app/test/integrity.test.mjs`. The **import** half is fenced command by
-  command — `docx.test.mjs` and `org.test.mjs` over constructed XML and Org, not a
+  was deleted on export and called broken by the lint. Both fixed; the export is fenced in
+  `ksav/engine/src/docformat.rs`'s tests and the import in `ksav/app/test/rules/roundtrip.mjs`.
+  The **import** half is fenced command by
+  command — `ksav/engine/src/docx.rs`'s tests and `ksav/engine/src/docformat.rs`'s over constructed XML and Org, not a
   file saved by Word. The document-level check on that side now exists as an
   **out-and-back**: every engine document exported to Org and re-imported, word for
   word. It found **#206** — an uncited Org note was deleted with its paragraph, and

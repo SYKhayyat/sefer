@@ -12,6 +12,7 @@ import * as modeline from "../.tmp-test/modeline.mjs";
 import * as panes from "../.tmp-test/panes.mjs";
 import * as panestate from "../.tmp-test/panestate.mjs";
 import * as views from "../.tmp-test/views.mjs";
+import { inline, install } from "./noterows.mjs";
 
 /** The least document `el()` needs, keeping attributes and children. */
 function fakeDom() {
@@ -24,7 +25,10 @@ function fakeDom() {
       setAttribute(k, v) {
         this.attrs[k] = String(v);
       },
-      addEventListener() {},
+      listeners: {},
+      addEventListener(type, fn) {
+        this.listeners[type] = [...(this.listeners[type] ?? []), fn];
+      },
       append(...c) {
         this.children.push(...c);
       },
@@ -79,6 +83,12 @@ export async function run() {
   // ------------------------------------------------------------ "this note"
   {
     const doc = "א #הערה[ראשונה] ב #הערה(מזהה: \"n7\")[שנייה] ג.";
+    // The note index is the engine's (#443); the node suite has no engine, so
+    // the two rows it would answer are installed for this document.
+    install(doc, [
+      inline(doc, "#הערה[", "ראשונה"),
+      inline(doc, '#הערה(מזהה: "n7")[', "שנייה"),
+    ]);
     const at = (w) => doc.indexOf(w) + 1;
     const fresh = modeline.thisNoteScope(doc, at("ראשונה"));
     ok("the caret's note opens as one pinned note", fresh.scope?.part === "notes" && /^n[0-9a-f]{5}$/.test(fresh.scope.under), fresh);
@@ -105,6 +115,15 @@ export async function run() {
     check("a box's head has its three parts, in the order they are read", parts, ["scope", "mode", "link"]);
     const link = all(head).find((n) => n.attrs?.["data-ml"] === "link");
     ok("the link part names the box it follows", textOf(link).includes(`→ ${panestate.paneNumberOf(src.id)}`), textOf(link));
+    for (const part of ["scope", "mode", "link"]) {
+      const node = all(head).find((n) => n.attrs?.["data-ml"] === part);
+      check(`the ${part} part is reachable by Tab`, node?.attrs?.tabindex, "0");
+      ok(
+        `the ${part} part answers Enter and Space`,
+        (node?.listeners?.keydown ?? []).length > 0,
+        `no keydown listener on ${part}`,
+      );
+    }
     check("…and the kind of link", link.attrs["data-link"], "scroll");
     const mode = all(head).find((n) => n.attrs?.["data-ml"] === "mode");
     check("the mode part re-localises by its key", mode.attrs["data-i18n"], "viewMode.preview");
@@ -113,6 +132,24 @@ export async function run() {
     const leadLink = all(lead).find((n) => n.attrs?.["data-ml"] === "link");
     check("a leader follows nothing itself", leadLink.attrs["data-link"], "unlinked");
     notOk("…so it names no leader", textOf(leadLink).includes("→"));
+
+    // #460: the link menu points at one box or none — not a matrix of every
+    // mode against every box. A preview is offered "follows none" and one row
+    // for each other box; only a notes box is also offered the aligned link.
+    const notesLeaf = panes.leaf({ scope: { part: "notes" }, mode: "source" });
+    const three = panes.split(tree, prev.id, "col", notesLeaf);
+    const choices = modeline.linkChoices(three, panes.find(three, prev.id));
+    check("the first row is always follows none", [choices[0].key, choices[0].mode, choices[0].leader], ["link.unlinked", "unlinked", null]);
+    check("a preview has one row per other box and nothing else", choices.map((c) => `${c.mode}:${c.leader ? panestate.paneNumberOf(c.leader) : ""}`), [
+      "unlinked:",
+      `scroll:${panestate.paneNumberOf(src.id)}`,
+      `scroll:${panestate.paneNumberOf(notesLeaf.id)}`,
+    ]);
+    check("the box it already follows is the current row", choices.filter((c) => c.current).map((c) => c.mode), ["scroll"]);
+    const notesChoices = modeline.linkChoices(three, panes.find(three, notesLeaf.id));
+    ok("a notes box is also offered aligned with each box", notesChoices.some((c) => c.key === "ml.alignedPane" && c.mode === "aligned"));
+    ok("…aligned with a source box is allowed", notesChoices.some((c) => c.mode === "aligned" && c.leader === src.id && c.refused === null));
+    ok("…and aligned with a preview is refused in words, not left out", notesChoices.some((c) => c.mode === "aligned" && c.leader === prev.id && c.refused?.key));
 
     panestate.setPaneTree(src);
     const alone = modeline.modeLine(src, { relinked() {} });

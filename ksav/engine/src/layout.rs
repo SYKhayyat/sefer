@@ -36,7 +36,8 @@ use crate::lang::commands::{
     bundled_italic_families, calls_with_name, families_with_italic, first_italic,
 };
 use crate::lang::prelude::{
-    assemble_source, grow_inline_reserve, inline_reserve_cm_sheet, main_source, prelude_source,
+    assemble_source, grow_inline_reserve, inline_reserve_cm_sheet, main_source, package_resolvers,
+    prelude_file_source, PreludePackage,
 };
 // Native only, with the package roots it reads: the browser build has no disk.
 #[cfg(not(target_arch = "wasm32"))]
@@ -177,23 +178,28 @@ pub(crate) fn engine_for(
     // So the two gates answer two different questions and neither substitutes for
     // the other: the reader's gate is what lets a *writer* be told their file was
     // refused, and this one is what makes the panic unreachable at all.
-    let files: Vec<(&str, &[u8])> = assets
-        .files
-        .iter()
-        .filter(|a| assets::diagnose_name(&a.name).is_none())
-        .map(|a| (a.name.as_str(), a.bytes.as_slice()))
-        .collect();
+    // The document's own files, served at the project root **and** under the
+    // `@ksav/he` package root: a relative path a writer types inside a prelude
+    // command resolves against the prelude's own directory now that the prelude
+    // is a package (#306), and that directory is not the writer's. See
+    // [`assets::DocumentFiles`].
+    let files = assets::DocumentFiles::new(&assets.files);
     // A font is not resolved by name — it is handed to the shaper as bytes — so
     // the gate does not apply to one, and `..` in a font's name is not a panic.
     let mut builder = TypstEngine::builder()
         .main_file(source)
         .fonts(fonts)
-        // The prelude, as a file the document imports. `Source` is `Arc`-backed,
-        // so this is a pointer copy into a one-entry map — the 111 KB parse
-        // behind it happened at the first compile of the process and will not
-        // happen again. See `prelude_source`.
-        .with_static_source_file_resolver([prelude_source().clone()])
-        .with_static_file_resolver(files);
+        // The prelude as the **package** the document imports (`@ksav/he:1.0.0`,
+        // #306): `PreludePackage` answers the manifest and the entrypoint from
+        // the parse this process already made, so the compile pays a pointer
+        // copy and no second parse. See `prelude_source`.
+        .add_file_resolver(PreludePackage)
+        // …and the same prelude as the sibling file `ksav.typ`, which is the
+        // arrangement before #306 and the one a compact export writes. Served
+        // second so the package is what an injected import resolves against and
+        // the file is what a document that names it by hand resolves against.
+        .with_static_source_file_resolver([prelude_file_source().clone()])
+        .add_file_resolver(files);
     // Bundled packages, off disk. Last in the chain, so nothing a document
     // carries with it can be shadowed by one. A `@local` root, if the shell set
     // one at startup, is a second resolver after it — see `package_resolvers`,
@@ -247,11 +253,12 @@ pub(crate) fn engine_for(
 /// So the question is asked of the whole document at compile time, where both
 /// halves are visible, and the answer names the name.
 pub(crate) fn dangling_references(root: &typst::syntax::SyntaxNode, body: &str) -> Vec<Diagnostic> {
-    let anchors: std::collections::BTreeSet<String> = calls_with_name(root, &["סמן", "anchor"])
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect();
-    calls_with_name(root, &["הפניה", "xref"])
+    let anchors: std::collections::BTreeSet<String> =
+        calls_with_name(root, body, &["סמן", "anchor"])
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+    calls_with_name(root, body, &["הפניה", "xref"])
         .into_iter()
         .filter(|(name, _)| !anchors.contains(name))
         .map(|(name, at)| {
@@ -384,13 +391,11 @@ pub(crate) fn unknown_destinations(body: &str, shape: &parse::ApparatusShape) ->
 /// The same convention `Diagnostic` states: a Hebrew letter is two bytes and no
 /// writer counts in bytes.
 pub(crate) fn line_column(body: &str, offset: usize) -> (usize, usize) {
-    let upto = &body[..offset.min(body.len())];
+    let at = crate::diagnostics::floor_boundary(body, offset);
+    let upto = &body[..at];
     let line = upto.matches('\n').count() + 1;
     let start = upto.rfind('\n').map_or(0, |i| i + 1);
-    (
-        line,
-        body[start..offset.min(body.len())].chars().count() + 1,
-    )
+    (line, body[start..at].chars().count() + 1)
 }
 
 /// The warning a document earns by asking **Typst itself** for a face its font
@@ -447,6 +452,47 @@ pub(crate) fn italic_warning(
     // The command it is about, so the diagnostics view can name it the way it
     // names every other one.
     said.about = Some(format!("#{command}"));
+    Some(said)
+}
+
+/// The characters the laid-out pages could not find a glyph for.
+///
+/// Typst draws `.notdef` for a character no face has, and says nothing about
+/// it: an emoji, a rare symbol or a letter from a script none of the bundled
+/// fonts covers comes out as an empty box with no diagnostic. The writer is
+/// entitled to know which character did it and that choosing or attaching a
+/// font that has it is the fix.
+pub(crate) fn missing_glyph_warning(doc: &PagedDocument, body: &str) -> Option<Diagnostic> {
+    let missing = crate::probe::missing_glyphs(doc);
+    if missing.is_empty() {
+        return None;
+    }
+    let list = missing
+        .iter()
+        .map(|c| format!("'{c}' (U+{:04X})", *c as u32))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut said = Diagnostic::ours(
+        "warning",
+        format!(
+            concat!(
+                "התווים האלה אינם קיימים באף אחד מהגופנים הזמינים ולכן יודפסו כמשבצות ריקות: {list}. ",
+                "צרפו גופן שיש בו אותם או החליפו אותם · ",
+                "These characters are not in any available font and will print as empty boxes: {list}. ",
+                "Attach a font that has them, or replace them",
+            ),
+            list = list,
+        ),
+    );
+    // A character the source itself carries can be pointed at; one the prelude
+    // or a template added has no line of the writer's to name.
+    if let Some(c) = missing.first() {
+        if let Some(at) = body.find(*c) {
+            let (line, column) = line_column(body, at);
+            said.line = Some(line);
+            said.column = Some(column);
+        }
+    }
     Some(said)
 }
 
@@ -615,6 +661,11 @@ pub(crate) fn layout_document(
     cfg: &DocConfig,
     assets: &Assets,
 ) -> Result<PagedDocument, Vec<Diagnostic>> {
+    // The export's cleaning — nikud, taamim and the sacred names — happens on
+    // a copy, before anything reads the body, so the source in the editor is
+    // untouched and every measurement below is of what will actually print.
+    let body = crate::print::clean(body, cfg);
+    let body = body.as_str();
     // **The shape, before the work** (#213). Typst's markup parse is
     // superquadratic in bracket characters, and nothing used to bound how much
     // of it a single request could ask for: a 166 KB body of stray `]` held a
@@ -736,6 +787,8 @@ pub fn compile_parts(
     // `Compiled`. Pass an empty set to get every page.
     have: &std::collections::HashSet<String>,
 ) -> Compiled {
+    let body = crate::print::clean(body, cfg);
+    let body = body.as_str();
     let source = main_source(body, cfg);
     // The clone is for Typst, which takes the source by value. `source` itself
     // stays here so `Located` has something to parse if it is needed.
@@ -768,7 +821,8 @@ pub fn compile_parts(
     // got — asked of the other place a name can be wrong, and the scan is over
     // the partition `show_rule` already built for the reserve, so it costs
     // nothing extra.
-    let stray = unknown_destinations(body, &parse::apparatus_shape(body));
+    let shape = parse::apparatus_shape(body);
+    let stray = unknown_destinations(body, &shape);
     // A bare `#חסר` / `#blank` prints the function's name instead of a blank,
     // with no diagnostic (#435). A question about the writer's text, so it is a
     // warning said beside the others rather than an error that stops the page.
@@ -781,10 +835,22 @@ pub fn compile_parts(
             // the bottom of the sheet with nothing reported (#74). The document
             // compiled, so this is the only place the loss is visible.
             diagnostics.extend(crate::diagnostics::overflow_audit(&doc, body));
+            // A character no available font can draw is a `.notdef` box on the
+            // page and nothing in Typst's own warnings. Say which one.
+            diagnostics.extend(missing_glyph_warning(&doc, body));
             diagnostics.extend(italic.clone());
             diagnostics.extend(dangling.clone());
             diagnostics.extend(stray.clone());
             diagnostics.extend(bare.clone());
+            // A note whose entry printed before its marker's page (#386/#387).
+            // Both are Typst layout faults, and the printed text is right but
+            // on the wrong page; saying so is the only way the writer can see
+            // it without reading every page against the source.
+            if crate::notepages::may_have_notes(&shape) {
+                let main = typst::syntax::Source::detached(source.clone());
+                let root = typst::syntax::LinkedNode::new(&body_tree);
+                diagnostics.extend(crate::notepages::misplaced_notes(&doc, &main, body, &root));
+            }
             // What the request asked for and did not get. The document compiled;
             // a setting in it did not take effect. A writer who changed a margin
             // and got the old page back has to be told that here rather than
@@ -981,9 +1047,17 @@ pub(crate) fn pdf_bytes(
         Ok(v) => v,
         Err(m) => return (None, vec![Diagnostic::ours("error", m)]),
     };
-    match typst_pdf::pdf(doc, &opts) {
-        Ok(bytes) => (Some(bytes), notes),
-        Err(diags) => {
+    // The PDF writer has panicked inside a dependency on hostile text shapes
+    // (a paragraph longer than 65,535 bytes splits a glyph range mid-character
+    // in krilla). A panic on the compile path would take down the worker
+    // thread and, on the desktop, the window: answer a diagnostic instead, as
+    // the page serialiser already does for its own panics.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| typst_pdf::pdf(doc, &opts))) {
+        // Typst's writer gives a split cluster its whole text on every glyph
+        // that started its own text object, so pointed Hebrew copies twice
+        // (#425). Printing is unaffected; this corrects the copy/search map.
+        Ok(Ok(bytes)) => (Some(crate::pdftext::dedupe_mark_glyphs(&bytes)), notes),
+        Ok(Err(diags)) => {
             // Export diagnostics carry spans into the assembled source, but they
             // are about the *document as a whole* far more often than about one
             // line of it ("the document title is empty", "this font cannot be
@@ -994,6 +1068,13 @@ pub(crate) fn pdf_bytes(
                     .iter()
                     .map(|d| Diagnostic::ours("error", d.message.to_string())),
             );
+            (None, notes)
+        }
+        Err(_) => {
+            notes.push(Diagnostic::ours(
+                "error",
+                "כתיבת ה-PDF נכשלה · the PDF writer failed on this document".to_string(),
+            ));
             (None, notes)
         }
     }

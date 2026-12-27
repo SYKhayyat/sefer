@@ -9,7 +9,7 @@
 // service reaches all four builds by being added once, in Rust.
 
 /** Every service the engine can be asked for. A typo here is a `tsc` error. */
-export type ServiceName = "compile" | "assemble" | "settings" | "build" | "build-tex" | "jump" | "reveal" | "places" | "spell" | "suggest" | "scan" | "notes" | "commands" | "templates" | "sefarim" | "inbox" | "mekoros" | "linkify" | "refresh" | "clipboard-source" | "saved-here" | "git" | "tex";
+export type ServiceName = "compile" | "assemble" | "settings" | "build" | "build-tex" | "report" | "docx" | "odt" | "epub" | "jump" | "reveal" | "places" | "spell" | "suggest" | "scan" | "docfile" | "words" | "direction" | "outline" | "marks" | "numbering" | "deferred" | "tags" | "validity" | "brackets" | "headingedit" | "narrowing" | "styles" | "format" | "listedit" | "tableedit" | "structure" | "commandedit" | "noteflow" | "insertedit" | "linked" | "notes" | "commands" | "templates" | "sefarim" | "inbox" | "mekoros" | "linkify" | "refresh" | "quote" | "clipboard-source" | "saved-here" | "git" | "tex";
 
 export interface ServiceDef {
   readonly name: ServiceName;
@@ -29,12 +29,37 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "settings", method: "POST", path: "/settings", cost: "quick", nativeOnly: false },
   { name: "build", method: "POST", path: "/build", cost: "work", nativeOnly: false },
   { name: "build-tex", method: "POST", path: "/build-tex", cost: "work", nativeOnly: true },
+  { name: "report", method: "POST", path: "/report", cost: "work", nativeOnly: false },
+  { name: "docx", method: "POST", path: "/docx", cost: "work", nativeOnly: false },
+  { name: "odt", method: "POST", path: "/odt", cost: "work", nativeOnly: false },
+  { name: "epub", method: "POST", path: "/epub", cost: "work", nativeOnly: false },
   { name: "jump", method: "POST", path: "/jump", cost: "layout", nativeOnly: false },
   { name: "reveal", method: "POST", path: "/reveal", cost: "layout", nativeOnly: false },
   { name: "places", method: "POST", path: "/places", cost: "layout", nativeOnly: false },
   { name: "spell", method: "POST", path: "/spell", cost: "work", nativeOnly: false },
   { name: "suggest", method: "POST", path: "/suggest", cost: "work", nativeOnly: false },
   { name: "scan", method: "POST", path: "/scan", cost: "work", nativeOnly: false },
+  { name: "docfile", method: "POST", path: "/docfile", cost: "quick", nativeOnly: false },
+  { name: "words", method: "POST", path: "/words", cost: "work", nativeOnly: false },
+  { name: "direction", method: "POST", path: "/direction", cost: "work", nativeOnly: false },
+  { name: "outline", method: "POST", path: "/outline", cost: "work", nativeOnly: false },
+  { name: "marks", method: "POST", path: "/marks", cost: "work", nativeOnly: false },
+  { name: "numbering", method: "POST", path: "/numbering", cost: "work", nativeOnly: false },
+  { name: "deferred", method: "POST", path: "/deferred", cost: "work", nativeOnly: false },
+  { name: "tags", method: "POST", path: "/tags", cost: "work", nativeOnly: false },
+  { name: "validity", method: "POST", path: "/validity", cost: "work", nativeOnly: false },
+  { name: "brackets", method: "POST", path: "/brackets", cost: "work", nativeOnly: false },
+  { name: "headingedit", method: "POST", path: "/headingedit", cost: "work", nativeOnly: false },
+  { name: "narrowing", method: "POST", path: "/narrowing", cost: "work", nativeOnly: false },
+  { name: "styles", method: "POST", path: "/styles", cost: "work", nativeOnly: false },
+  { name: "format", method: "POST", path: "/format", cost: "work", nativeOnly: false },
+  { name: "listedit", method: "POST", path: "/listedit", cost: "work", nativeOnly: false },
+  { name: "tableedit", method: "POST", path: "/tableedit", cost: "work", nativeOnly: false },
+  { name: "structure", method: "POST", path: "/structure", cost: "work", nativeOnly: false },
+  { name: "commandedit", method: "POST", path: "/commandedit", cost: "work", nativeOnly: false },
+  { name: "noteflow", method: "POST", path: "/noteflow", cost: "work", nativeOnly: false },
+  { name: "insertedit", method: "POST", path: "/insertedit", cost: "work", nativeOnly: false },
+  { name: "linked", method: "POST", path: "/linked", cost: "work", nativeOnly: false },
   { name: "notes", method: "POST", path: "/notes", cost: "work", nativeOnly: false },
   { name: "commands", method: "GET", path: "/commands", cost: "quick", nativeOnly: false },
   { name: "templates", method: "GET", path: "/templates", cost: "quick", nativeOnly: false },
@@ -43,6 +68,7 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "mekoros", method: "POST", path: "/mekoros", cost: "work", nativeOnly: true },
   { name: "linkify", method: "POST", path: "/linkify", cost: "work", nativeOnly: true },
   { name: "refresh", method: "POST", path: "/refresh", cost: "work", nativeOnly: true },
+  { name: "quote", method: "POST", path: "/quote", cost: "work", nativeOnly: true },
   { name: "clipboard-source", method: "POST", path: "/clipboard-source", cost: "quick", nativeOnly: true },
   { name: "saved-here", method: "POST", path: "/saved-here", cost: "work", nativeOnly: true },
   { name: "git", method: "POST", path: "/git", cost: "work", nativeOnly: true },

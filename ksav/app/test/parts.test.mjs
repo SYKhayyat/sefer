@@ -73,6 +73,35 @@ export async function run() {
   );
   check("and each named once", referenced('#כלול("א")\n#כלול("א")'), ["א"]);
 
+  // ------------------------------------------- parallel declarations (#277)
+  //
+  // A parallel text names its other side the same way `#כלול` names a chapter,
+  // and the body has to travel on the request too. The declaration is a real
+  // Typst call, so its argument list may wrap across lines; a reader that only
+  // matched one line sends no right side and the engine pairs the document with
+  // nothing.
+  check("a parallel declaration names its other side", referenced('#מקביל("translation.ksav")'), ["translation.ksav"]);
+  check(
+    "…with its settings",
+    referenced('#מקביל("translation.ksav", פריסה: "עמודים", עיגון: "עוגנים")'),
+    ["translation.ksav"],
+  );
+  check(
+    "…and when the argument list wraps across lines",
+    referenced('#מקביל("translation.ksav",\n  פריסה: "עמודים",\n  עיגון: "עוגנים")'),
+    ["translation.ksav"],
+  );
+  check(
+    "…in the English spelling too",
+    referenced('#parallel("translation.ksav",\n  layout: "pages")'),
+    ["translation.ksav"],
+  );
+  check(
+    "a commentary wrapper is not a parallel declaration",
+    referenced('#עם_פירוש[עיקר]\n[פירוש]'),
+    [],
+  );
+
   // --------------------------------------------------------------- collecting
   {
     const got = await collectAsync('#כלול("א")', from({ א: "שלום" }));
@@ -110,10 +139,22 @@ export async function run() {
     check("and nothing was looked up", asked, 0);
   }
   {
-    // Depth is bounded, so a chain long enough to be a mistake cannot run away.
+    // There is no depth cap (#484): every link of the chain is collected, so
+    // the engine gets the whole sefer. The `seen` set is what terminates a loop.
     const chain = {};
     for (let i = 0; i < 30; i++) chain[`p${i}`] = `#כלול("p${i + 1}")`;
     const got = await collectAsync('#כלול("p0")', from(chain));
-    notOk("a runaway chain is cut", got.length > 20);
+    check("a chain of thirty is followed whole", got.length, 30);
+    check("and in order", got[29].name, "p29");
+  }
+  {
+    // A diamond — two paths to the same chapter — sends it once, and the walk
+    // reaches the bottom of both arms.
+    const got = await collectAsync('#כלול("א")\n#כלול("ב")', from({
+      א: '#כלול("ג")',
+      ב: '#כלול("ג")',
+      ג: "עלה",
+    }));
+    check("a diamond sends each name once", got.map((p) => p.name), ["א", "ג", "ב"]);
   }
 }

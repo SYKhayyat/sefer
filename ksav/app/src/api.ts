@@ -16,8 +16,8 @@
 // This file refuses to answer for: how any transport honours the contract
 // (`transports.ts`), or the per-backend caches (`compilecache.ts`).
 
-import { SERVICE, type GitOp } from "./services.gen";
-import { type Scan, type ScanWire } from "./spans";
+import type { GitOp } from "./services.gen";
+import { type Scan, type ScanDocAnswer, type ScanDocRequest, type ScanWire } from "./spans";
 import type { NotesAnswer, NotesRequest } from "./noteindex";
 
 export interface DocConfig {
@@ -156,6 +156,55 @@ export interface DocConfig {
    * the document, so it is set at the moment of exporting and never persisted.
    */
   pdf_pages?: string;
+  /**
+   * Take the vowel points off the printed page, leaving the source pointed.
+   * Per-export, like `pdf_pages`, and never persisted.
+   */
+  strip_nikud?: boolean;
+  /** Take the cantillation accents off the printed page. */
+  strip_taamim?: boolean;
+  /**
+   * Replace sacred names on the printed page. The legacy one-word style is
+   * `"he"` (the four-letter name as ה׳) or `"yod"` (as י״י), both with the
+   * Elokim family as אלקים; empty leaves everything written. The granular form
+   * is the five built-in rules — switched on one by one, each with a changeable
+   * replacement — plus the writer's own "this becomes that" table. Per-export,
+   * like `strip_nikud`, and never persisted.
+   */
+  shemos?: ShemosStyle | ShemosRules;
+}
+
+/** The legacy one-word sacred-name style: ה׳ or י״י. Empty means as written. */
+export type ShemosStyle = "" | "he" | "yod";
+
+/** One built-in sacred-name rule: on or off, and what it prints instead. */
+export interface ShemosRule {
+  /** True or absent-with-a-replacement switches the rule on; false keeps it off. */
+  on?: boolean;
+  /** What the name prints as. For `elokim` this replaces the letter He. */
+  replacement?: string;
+}
+
+/** One pair of the writer's own replacement table. */
+export interface PrintReplacement {
+  from: string;
+  to: string;
+}
+
+/**
+ * The five built-in rules and the writer's replace table, all off by default.
+ *
+ * `adnus` is `אדני`, `elokim` the `אלהים` family, `shakai` is `שדי`, and
+ * `tzevakos` is `צבאות` only after a divine name (`יהוה צבאות`); `צבאות` alone
+ * is "armies" and is never touched. Ambiguous words such as `אל` are not rules.
+ */
+export interface ShemosRules {
+  havayah?: boolean | ShemosRule;
+  adnus?: boolean | ShemosRule;
+  elokim?: boolean | ShemosRule;
+  shakai?: boolean | ShemosRule;
+  tzevakos?: boolean | ShemosRule;
+  replace?: PrintReplacement[];
 }
 
 /**
@@ -777,6 +826,53 @@ export interface ClipboardSource {
   markup: string | null;
 }
 
+/** One place in a smart-navigation answer (#66). The library answers either
+ *  with the words and how the citation prints, or with why it would not. */
+export interface QuotePlace {
+  /** The `girsa:` ref the place was asked for by. */
+  ref: string;
+  /** The citation as it prints, when the library answered. */
+  display?: string;
+  /** The words, when the library answered. */
+  text?: string;
+  /** Why the library would not answer this place. */
+  trouble?: string;
+}
+
+/** How a piece of the query failed to name a place. */
+export type QuoteUnreadWhy = "unknown" | "whichSefer" | "notOnShelf";
+
+/** A piece of the query that named no place, and which way it failed. */
+export interface QuoteUnread {
+  text: string;
+  why: QuoteUnreadWhy;
+}
+
+/** The question a daf with no masechet leaves open. */
+export interface QuoteAsk {
+  kind: "whichSefer";
+  daf: string;
+}
+
+/** The markup for each amount of the source, rendered once in Rust. */
+export interface QuoteForms {
+  both: string;
+  words: string;
+  citation: string;
+}
+
+/**
+ * What `quote` answers (#66): the places a free-form reference names, and the
+ * markup for each amount of them the writer may insert.
+ */
+export interface QuoteAnswer {
+  form: "one" | "blocks" | "combined";
+  places: QuotePlace[];
+  unread: QuoteUnread[];
+  ask: QuoteAsk | null;
+  forms: QuoteForms;
+}
+
 /** One row of `services`: the registry describing itself, so a caller can ask
  *  rather than keep a copy. Generated into `services.gen.ts` as well — this is
  *  the shape of what the engine puts on the wire, and that is the shape the
@@ -948,6 +1044,18 @@ export interface BuildGap {
 }
 
 /**
+ * `/report`'s answer: the compatibility report — what each engine prints of
+ * this document as written, and where it refuses or approximates
+ * (`BACKENDS.md` §2). `portable` names the engines that refuse nothing; the
+ * gaps under `engines` are the same rows `/build` reports for that engine.
+ * Nothing is laid out to answer it.
+ */
+export interface CompatAnswer {
+  portable: Engine[];
+  engines: Record<Engine, BuildGap[]>;
+}
+
+/**
  * `/build`'s answer: the document printed by its own engine. `report` is there
  * whether or not the build succeeded — it is the reason a stopped build stopped.
  */
@@ -957,8 +1065,13 @@ export interface BuildResult {
   unprintable: Unprintable;
   report: BuildGap[];
   pdf_base64?: string | null;
+  /** The built PDF's pages as SVG, in page order (#273). */
+  pages_svg?: string[];
+  /** Why the PDF could not be turned into SVG pages, when it could not. */
+  pages_error?: string | null;
   /** `format: "source"`: the files the engine reads — text, or bytes as base64. */
   files?: { name: string; text?: string; base64?: string }[];
+  line_map?: number[];
   errors?: string[];
   /** Set when no installation of this engine was found: which one to offer. */
   install?: Engine;
@@ -966,6 +1079,41 @@ export interface BuildResult {
   missing?: string[];
   passes?: number;
   cancelled?: boolean;
+}
+
+/** A construct the export format has no equivalent for, and what became of its text (#482). */
+export interface DocxWarning {
+  feature: string;
+  detail: string;
+  line?: number;
+}
+
+/** `/docx`'s answer: a real OOXML package (base64) and its warnings (#482). */
+export interface DocxAnswer {
+  ok: boolean;
+  mime: string;
+  docx_base64: string;
+  warnings: DocxWarning[];
+  /** The engine's refusal sentence when `ok` is false. */
+  error?: string;
+}
+
+/** `/odt`'s answer: an OpenDocument package (base64) and its warnings. */
+export interface OdtAnswer {
+  ok: boolean;
+  mime: string;
+  odt_base64: string;
+  warnings: DocxWarning[];
+  error?: string;
+}
+
+/** `/epub`'s answer: an EPUB package (base64) and its warnings. */
+export interface EpubAnswer {
+  ok: boolean;
+  mime: string;
+  epub_base64: string;
+  warnings: DocxWarning[];
+  error?: string;
 }
 
 /** Where the TeX that `/build` uses came from (§8). */
@@ -999,8 +1147,479 @@ export interface TexStatus {
 
 export type TexAction = "status" | "install" | "cancel" | "remove";
 
+export interface OutlineRow {
+  level: number;
+  title: string;
+  from: number;
+  section: boolean;
+}
+
+export interface MarkSpan {
+  cls: string;
+  command: string;
+  from: number;
+  to: number;
+  text: string;
+}
+
+export interface NumberedSpan {
+  name: string;
+  from: number;
+  to: number;
+  written: string;
+  wanted: string;
+}
+
+export interface DeferredAnswer {
+  refs?: unknown[];
+  defs?: unknown[];
+  region?: unknown;
+  jump?: unknown;
+  anchor?: number | null;
+  body?: string | null;
+}
+
+export interface TagAnswer {
+  tag: unknown;
+}
+
+export interface ValidityAnswer {
+  valid: boolean;
+  refusals: { key: string; asked: number; used: number }[];
+  spec_refusals: { key: string; asked: string; used: string }[];
+}
+
+/** One unbalanced delimiter the engine's `brackets analyze` reports. */
+export interface BracketProblem {
+  kind: "unclosed" | "stray" | "unterminatedComment";
+  /** Offset of the delimiter (or of the unterminated comment's opener). */
+  pos: number;
+  /** Which delimiter, for `unclosed` and `stray`. */
+  ch?: string;
+  /** What would close it, for `unclosed`. */
+  closer?: string;
+  /** The `#command` the opener belongs to, for a lint message. */
+  cmd?: string | null;
+  /** Where a missing closer belongs, for `unclosed`. */
+  healAt?: number;
+}
+
+/** A list written in body brackets, as the engine's `brackets analyze` names it. */
+export interface BracketList {
+  from: number;
+  to: number;
+  name: string;
+  text: string;
+}
+
+/** A structural child with no list or table around it, as `brackets analyze` names it. */
+export interface BracketOrphan {
+  from: number;
+  to: number;
+  name: string;
+}
+export interface BracketsAnswer {
+  groups?: { opener: number; ch: string; closer: string }[];
+  target?: number | null;
+  problems?: BracketProblem[];
+  edits?: { from: number; to: number; insert: string }[];
+  healed?: string;
+  orphans?: BracketOrphan[];
+  lists?: BracketList[];
+}
+
+/** What `headingedit` can be asked (#444). */
+export type HeadingEditOp =
+  | "promote"
+  | "demote"
+  | "set-level"
+  | "move"
+  | "delete"
+  | "unwrap"
+  | "make"
+  | "level-under"
+  | "in-contents"
+  | "toggle-in-contents"
+  | "contents-depth"
+  | "set-contents-depth"
+  | "can"
+  | "headings";
+
+/** One heading, with where its command, its arguments and its title are. */
+export interface HeadingRow {
+  /** Range of the whole call. */
+  from: number;
+  to: number;
+  /** Range of the title, inside the brackets. */
+  bodyFrom: number;
+  bodyTo: number;
+  level: number;
+  /** The prelude pins this level and no rewrite can change it (`#סימן`). */
+  levelFixed: boolean;
+  /** The command as written, so a rewrite keeps the document's language. */
+  name: string;
+  lang: "he" | "en";
+  /** One past the command's name — where an argument list would start. */
+  nameTo: number;
+  /** Inside the `(…)`, when the call has one; null when it does not. */
+  argsFrom: number | null;
+  argsTo: number | null;
+  /** Where this heading's section ends: the next same-or-higher heading or its container's close. */
+  sectionEnd: number;
+}
+
+export interface HeadingEditAnswer {
+  edit?: { text: string; caret: number } | null;
+  level?: number;
+  /** `in-contents`: whether this heading enters the table of contents. */
+  inContents?: boolean | null;
+  /** `contents-depth`: how many levels enter it, or null for every level. */
+  depth?: number | null;
+  /** `can`: whether the caret could run the operation named. */
+  enabled?: boolean;
+  /** `headings`: every heading in the document, in source order. */
+  headings?: HeadingRow[];
+}
+
+/** `narrowing`: the span of the notes a scope takes, or the pinned note (#442). */
+export interface NarrowingAnswer {
+  span: Record<string, unknown>;
+  length?: number;
+}
+
+/** `styles`: the custom styles a document defines, or the one at a caret (#442). */
+export interface StylesAnswer {
+  styles?: Record<string, unknown>[];
+  style?: Record<string, unknown> | null;
+  error?: string | null;
+}
+
+/**
+ * `format`: a document in another dialect, or the result of reading one (#442).
+ *
+ * `body` and `dropped` are the import answers (Org or Word in); `text` is the
+ * export answer (`ksav` out to Markdown, plain text or Org) and is echoed beside
+ * `body` on an import. For `docx` in, the request's `text` is the `.docx` file's
+ * bytes in base64 — the service is JSON, and a Word document is a zip of binary
+ * (`engine/src/docx.rs`).
+ */
+export interface FormatAnswer {
+  /** The envelope's verdict: `false` is a refusal, with the sentence in `error`. */
+  ok?: boolean;
+  error?: string;
+  text?: string;
+  body?: string;
+  dir?: "rtl" | "ltr";
+  dropped?: string[];
+}
+
+/**
+ * What an import route hands back: the Ksav body, and what did not come across.
+ *
+ * Shared rather than per-format because one sentence reports the gaps for every
+ * import route there is. The direction is not here: which way the prose runs is
+ * the engine's answer (`direction`), asked of the converted text.
+ */
+export interface ImportResult {
+  body: string;
+  /** What was in the file and did not come across, for the writer to be told. */
+  dropped: string[];
+}
+
+/** An edit a service decided, as the text it leaves and where the caret goes. */
+export interface EditAnswer {
+  text: string;
+  caret: number;
+  to?: number;
+  change?: { from: number; to: number; insert: string };
+}
+
+/** One item of a list, as `listedit` reports it. */
+export interface ListItemInfo {
+  from: number;
+  to: number;
+  bodyFrom: number;
+  bodyTo: number;
+}
+
+/** A list around a caret, as `listedit at` reports it. */
+export interface ListInfoAnswer {
+  from: number;
+  to: number;
+  argsFrom: number;
+  argsTo: number;
+  /** `bullets` | `numbered` | `hebrew` — what the list numbers with. */
+  kind: string;
+  /** The name it was written with, so a rewrite keeps its language. */
+  name: string;
+  lang: "he" | "en";
+  /** Nesting depth among lists, 0 for one that is not inside another. */
+  depth: number;
+  indent: string;
+  items: ListItemInfo[];
+}
+
+/** A list written in body brackets, and the same list as an argument list. */
+export interface BracketListAnswer {
+  from: number;
+  to: number;
+  name: string;
+  text: string;
+}
+
+/** `listedit`: a list around a caret, or the edit an operation means (#444). */
+export interface ListEditAnswer {
+  list?: ListInfoAnswer | null;
+  /** The item the caret is in, and its index in the list. */
+  item?: { item: ListItemInfo; index: number } | null;
+  enabled?: boolean;
+  edit?: EditAnswer | null;
+  lists?: BracketListAnswer[];
+}
+
+/** One cell of a table, as `tableedit at` reports it. */
+export interface TableCellAnswer {
+  from: number;
+  to: number;
+  body: string;
+  header: boolean;
+  /** How many columns it spans. */
+  span: number;
+}
+
+/** The table around a caret, laid out, as `tableedit at` reports it. */
+export interface TableInfoAnswer {
+  from: number;
+  to: number;
+  argsFrom: number;
+  argsTo: number;
+  cols: number;
+  rows: number;
+  /** The declared track widths, or null when the columns are `auto`. */
+  widths: string[] | null;
+  options: string[];
+  names: { table: string; cell: string; header: string; merge: string; cols: string };
+  cells: TableCellAnswer[];
+}
+
+/** `tableedit`: the table around a caret and its grid (#444). */
+export interface TableEditAnswer {
+  table?: TableInfoAnswer | null;
+  /** The cell the caret is in, or null between cells. */
+  cellIndex?: number | null;
+  row?: number;
+  col?: number;
+  /** Where `caret-in`, `step-cell` and `step-grid` say to go. */
+  caret?: number | null;
+  edit?: { text: string } | null;
+  enabled?: boolean;
+}
+
+/** `structure`: which structure the caret is in and where it stands (#444). */
+/** Where the caret stands in the structure it is in: which row, of how many. */
+export interface StructureWhere {
+  structure: string;
+  row: number;
+  rows: number;
+  col: number;
+  cols: number;
+}
+
+export interface StructureAnswer {
+  structure: string | null;
+  /** `near`: the position just inside the structure the caret stepped out of. */
+  at?: number;
+  where?: StructureWhere | null;
+}
+
+/** `commandedit`: a document command's rewrite of a range (#444). */
+export interface CommandEditAnswer {
+  text?: string;
+  from?: number;
+  to?: number;
+  select?: [number, number];
+  edit?: EditAnswer | { insert: string; caret: number } | null;
+  node?: Record<string, unknown> | null;
+  headings?: { from: number; level: number }[];
+  lines?: number[];
+}
+
+/** `noteflow`: where a note goes, and what deleting one takes with it (#444). */
+export interface NoteFlowAnswer {
+  note?: Record<string, unknown> | null;
+  inBody?: Record<string, unknown> | null;
+  scope?: Record<string, unknown> | null;
+  edit?: EditAnswer | null;
+  select?: { anchor: number; head: number };
+  hint?: string;
+  hold?: boolean;
+  /** `para-in-note`: whether the caret is inside a note body. */
+  enabled?: boolean;
+}
+
+/** `insertedit plan-many`: one answer per snippet at the same caret. */
+export interface InsertEditManyAnswer {
+  results?: InsertEditAnswer[];
+  ok?: boolean;
+  error?: string;
+}
+
+/** `insertedit`: what a command or snippet becomes at the caret (#444). */
+export interface InsertEditAnswer {
+  command?: string | null;
+  snippet?: string;
+  lang?: string;
+  /** `edge-at`: which edge the paragraph is already aligned to, or null. */
+  edge?: "left" | "center" | "right" | null;
+  result?:
+    | { kind: "refuse"; reason: string }
+    | { kind: "note"; pick: Record<string, unknown>; marker?: string }
+    | { kind: "edit"; text: string; cursor: number }
+    | { kind: "rewrite"; text: string; caret: number };
+}
+
+/** One heading in a base text's reference order (#64). */
+export interface LinkedHeading {
+  level: number;
+  title: string;
+  key: string;
+  from: number;
+  to: number;
+  titleFrom: number;
+  titleTo: number;
+  levelFixed: boolean;
+}
+
+/** One place in a base text a commentary unit can be ordered by (#64). */
+export interface LinkedReference {
+  key: string;
+  title: string;
+  rank: number;
+  /** Source range in the base text; -1 for an explicit order. */
+  from: number;
+  to: number;
+  /** The place it ranks at: its marker's when it stands in a deferred footnote's body. */
+  rankFrom: number;
+  kind: "anchor" | "heading" | "explicit";
+  level: number | null;
+  inNote: number | null;
+  path: LinkedHeading[];
+}
+
+/** A note of the base text, in source order (#64). */
+export interface LinkedNote {
+  index: number;
+  from: number;
+  to: number;
+  command: string;
+  channel: string;
+  depth: number;
+  parent: number | null;
+}
+
+/** A base text's reference order and its notes (#64). */
+export interface LinkedOrder {
+  references: LinkedReference[];
+  notes: LinkedNote[];
+  headings: LinkedHeading[];
+}
+
+/** One commentary unit as a sort reports it (#64). */
+export interface LinkedUnit {
+  index: number;
+  from: number;
+  to: number;
+  key: string | null;
+  source: "set" | "anchor" | "heading" | "none";
+  rank: number | null;
+  inScope: boolean;
+  placed: number;
+  moved: boolean;
+}
+
+/** One note as the combined document places and numbers it (#64). */
+export interface LinkedPlannedNote {
+  side: "base" | "commentary";
+  unit: number | null;
+  from: number;
+  to: number;
+  command: string;
+  series: string;
+  number: number;
+  under: number | null;
+  placement: "foot" | "end" | "unchanged";
+}
+
+/** One heading a transfer placed, with where it landed (#68). */
+export interface LinkedPlacedHeading {
+  from: number;
+  to: number;
+  level: number;
+  title: string;
+  baseFrom: number;
+  baseTo: number;
+  unit: number;
+}
+
+/** What a `linked` request may ask (#64, #68). */
+export interface LinkedRequest {
+  op: "base-order" | "explicit-order" | "sort" | "note-plan" | "transfer-headings" | "write-declaration";
+  /** The commentary text, for `sort`, `note-plan` and `transfer-headings`. */
+  commentary?: string;
+  /** The document text, for `write-declaration`. */
+  text?: string;
+  /** The channel and declaration line to write, for `write-declaration`. */
+  channel?: string;
+  declaration?: string | null;
+  /** The base text, or a list of titles for an explicit order. */
+  base?: string | string[];
+  /** The titles an explicit order is made of. */
+  titles?: string[];
+  options?: {
+    scope?: { from?: number; to?: number };
+    level?: number;
+    linkers?: (string | null)[];
+    levels?: number[];
+    shift?: number;
+    interweave?: "reserve" | "append";
+    channel?: string;
+    lang?: "he" | "en";
+  };
+}
+
+/** What `linked` answers; which keys are present depends on the `op` (#64, #68). */
+export interface LinkedAnswer {
+  references?: LinkedReference[];
+  notes?: LinkedNote[];
+  headings?: LinkedHeading[];
+  text?: string;
+  moved?: number;
+  units?: LinkedUnit[];
+  unlinked?: LinkedUnit[];
+  order?: LinkedOrder;
+  interweave?: "reserve" | "append";
+  channel?: string;
+  base?: LinkedPlannedNote[];
+  commentary?: LinkedPlannedNote[];
+  declarations?: string[];
+  inserted?: LinkedPlacedHeading[];
+  skipped?: number;
+  /** Whether `write-declaration` wrote or rewrote the declaration line. */
+  declared?: boolean;
+  error?: string | null;
+}
+
 export interface Backend {
-  readonly kind: string; // "server" | "wasm"
+  /** For the engine badge only; behaviour asks the capability flags below. */
+  readonly kind: "server" | "wasm" | "desktop";
+  /** This build has the Girsa half, so `sourcesOf` answers with a client. */
+  readonly hasSources: boolean;
+  /** This build queues a job marked `background` behind foreground work. */
+  readonly background: boolean;
+  /** This build reaches the machine: git, TeX, local files, the loopback. */
+  readonly hasMachine: boolean;
+  /** This build is the installed desktop shell rather than a served page. */
+  readonly isDesktop: boolean;
   compile(body: string, cfg: DocConfig, assets?: RequestAssets, opts?: CompileOpts): Promise<CompileResult>;
   /**
    * The document as Typst source — prelude, page setup, chapters expanded —
@@ -1033,6 +1652,21 @@ export interface Backend {
    * wasm build answers with a sentence saying so.
    */
   build(body: string, cfg: DocConfig, assets?: RequestAssets, format?: "pdf" | "source"): Promise<BuildResult>;
+  /**
+   * The compatibility report: which engines print this document as written,
+   * and what each of the others refuses or approximates (`BACKENDS.md` §2).
+   * It runs no engine and lays nothing out, so every target answers it.
+   */
+  report(body: string, cfg: DocConfig, assets?: RequestAssets): Promise<CompatAnswer>;
+  /**
+   * The document as a real Word package (`.docx`), written from the model.
+   * `warnings` names what Word has no equivalent for; its text is kept.
+   */
+  docx(body: string, cfg: DocConfig, assets?: RequestAssets): Promise<DocxAnswer>;
+  /** The document as an OpenDocument text (`.odt`), written from the model. */
+  odt(body: string, cfg: DocConfig, assets?: RequestAssets): Promise<OdtAnswer>;
+  /** The document as an EPUB book (`.epub`), written from the model. */
+  epub(body: string, cfg: DocConfig, assets?: RequestAssets): Promise<EpubAnswer>;
   jump(body: string, cfg: DocConfig, at: PagePoint, assets?: RequestAssets): Promise<Located | null>;
   /**
    * Forward search: where on the page did this land?
@@ -1059,6 +1693,122 @@ export interface Backend {
   places(body: string, cfg: DocConfig, at: BodySpot, assets?: RequestAssets): Promise<Places>;
   /** Structural facts from the Rust scanner, for consumers that can await. */
   scan(text: string, opts?: { signal?: AbortSignal }): Promise<ScanResult>;
+  /**
+   * The stateful scan: open a document once, then send one edit at a time and
+   * receive the changed window's facts to splice (#238).
+   */
+  scanDoc(req: ScanDocRequest): Promise<ScanDocAnswer>;
+  /** The words a range prints, with the markup taken out (#373). */
+  words(text: string, from?: number, to?: number, opts?: { signal?: AbortSignal }): Promise<string>;
+  /**
+   * The words of many ranges of one text, from one scan.
+   *
+   * The notes pane needs the words of every note in the sefer — a few thousand
+   * of them. Asking once per note was a few thousand round trips per redraw;
+   * this is one request with an answer per range.
+   */
+  wordsMany(
+    text: string,
+    ranges: readonly (readonly [number, number])[],
+    opts?: { signal?: AbortSignal },
+  ): Promise<string[]>;
+  /** Which way the prose runs (#442). */
+  direction(text: string): Promise<"rtl" | "ltr">;
+  /** Where the headings are, in order (#442). */
+  outline(text: string): Promise<OutlineRow[]>;
+  /** Which ranges are the document's collected marks (#442). */
+  marks(text: string): Promise<MarkSpan[]>;
+  /** How the numbered series count (#442). */
+  numbering(text: string): Promise<NumberedSpan[]>;
+  /** The snippet with its series member continued from what precedes the caret (#442). */
+  numberingContinue(text: string, pos: number, snippet: string): Promise<string>;
+  /** Every series member renumbered to its place, and the caret moved by what changed (#442). */
+  numberingResequence(
+    text: string,
+    caret?: number,
+  ): Promise<{ text: string; caret?: number | null; changed: number }>;
+  /** Where a deferred note's other half is (#442). */
+  deferred(
+    text: string,
+    op: "scan" | "jump" | "anchor" | "body",
+    pos?: number,
+    name?: string,
+  ): Promise<DeferredAnswer>;
+  /** Which tag the caret is on or inside (#442). */
+  tags(text: string, pos: number, op?: "at-opener" | "containing"): Promise<TagAnswer>;
+  /** Whether a page setup is acceptable, and what was refused (#442). */
+  validity(setup: Record<string, unknown>): Promise<ValidityAnswer>;
+  /** What brackets enclose a caret, where move-out lands, what is unbalanced (#444). */
+  brackets(
+    text: string,
+    op?: "enclosing" | "move-out" | "analyze",
+    pos?: number,
+    mode?: "innermost" | "outermost",
+    structure?: boolean,
+    echoHealed?: boolean,
+  ): Promise<BracketsAnswer>;
+  /**
+   * Every heading rule: what promoting, demoting, moving, deleting, making or
+   * unmarking a heading does, how deep the contents goes, and the level under
+   * the caret (#444). `pos` is null for the two that read no caret.
+   */
+  headingEdit(
+    text: string,
+    pos: number | null,
+    op?: HeadingEditOp,
+    args?: Record<string, unknown>,
+  ): Promise<HeadingEditAnswer>;
+  /** Which note the caret is inside, or the span a notes scope takes (#442). */
+  narrowing(text: string, op?: "notes" | "note", args?: Record<string, unknown>): Promise<NarrowingAnswer>;
+  /** What the document's custom styles are, and which one a caret is in (#442). */
+  styles(text: string, op?: "customs" | "at" | "name-error", args?: Record<string, unknown>): Promise<StylesAnswer>;
+  /**
+   * The document in another format, in or out (#442).
+   *
+   * For `from: "docx"`, `text` is the `.docx` file's bytes in base64: the one
+   * service whose input is not text.
+   */
+  format(
+    text: string,
+    from: string,
+    to: string,
+    opts?: { markup?: boolean; parts?: { name: string; body: string }[] },
+  ): Promise<FormatAnswer>;
+  /** What Enter, Tab and Backspace mean in a list (#444). */
+  listEdit(text: string, op: string, args?: Record<string, unknown>): Promise<ListEditAnswer>;
+  /** What a table cell edit means, and what a row is (#444). */
+  tableEdit(text: string, op: string, args?: Record<string, unknown>): Promise<TableEditAnswer>;
+  /**
+   * Which structure the caret is in (#444).
+   *
+   * `doc` is the editor document's key in the engine (#238): with it the answer
+   * is read from the document's held scan and note index, without it the engine
+   * builds both from the text.
+   */
+  structure(text: string, pos: number, op?: "at" | "near", doc?: string): Promise<StructureAnswer>;
+  /** Which document commands a key may run over a range (#444). */
+  commandEdit(text: string, op: string, args?: Record<string, unknown>): Promise<CommandEditAnswer>;
+  /** Where a note goes when it is hung, moved or split (#444). */
+  noteFlow(text: string, op: string, args?: Record<string, unknown>): Promise<NoteFlowAnswer>;
+  /** What a command or snippet becomes at the caret (#444). */
+  insertEdit(
+    text: string,
+    op: "plan-many",
+    args?: Record<string, unknown>,
+    opts?: { signal?: AbortSignal },
+  ): Promise<InsertEditManyAnswer>;
+  insertEdit(
+    text: string,
+    op: string,
+    args?: Record<string, unknown>,
+    opts?: { signal?: AbortSignal },
+  ): Promise<InsertEditAnswer>;
+  /**
+   * Linked commentary (#64, #68): the reference order of a base text, a
+   * commentary sorted into it, the note flow when the two are laid side by side,
+   * and the base text's headings mirrored into the sorted units.
+   */
+  linked(req: LinkedRequest): Promise<LinkedAnswer>;
   /** The engine's note index for an open document, kept edit by edit (#238). */
   notes(req: NotesRequest): Promise<NotesAnswer>;
   /**
@@ -1114,6 +1864,27 @@ export interface Backend {
    * tab has no machine to install on, and the wasm build refuses.
    */
   tex(action: TexAction): Promise<TexStatus>;
+  /** Read or rewrite the `.ksav` container without every client parsing it. */
+  docfile(req: DocfileRequest): Promise<DocfileAnswer>;
+}
+
+/** The `.ksav` container service's request. */
+export type DocfileRequest =
+  | { op: "read"; text: string }
+  | { op: "write"; original: string; body: string };
+
+/** What reading a `.ksav` says: its body, whether it was wrapped, and the
+ *  wrapper fields a compile request carries. */
+export interface DocfileAnswer {
+  wrapped: boolean;
+  body: string;
+  raw?: string;
+  customCommands?: string;
+  config?: Record<string, unknown>;
+  assets?: unknown[];
+  preambleNames?: string[];
+  preambleLines?: number;
+  text?: string;
 }
 
 /** One shared scan for lints, preview and export warnings —
@@ -1212,6 +1983,21 @@ export interface Sources {
    * must never fail because the sibling application is closed.
    */
   savedHere(path: string, name?: string, forget?: boolean): Promise<boolean>;
+  /**
+   * The shelf's text for a free-form reference — smart navigation (#66).
+   *
+   * One box, one query: `berachos 2a`, `ברכות ב א`, `rambam hilchos teshuva
+   * 3:4`, `mishnayos peah 1:2`, and a list of them. The engine parses it, turns
+   * each place into the ref the library knows, and asks Girsa's `/quote` for
+   * the words. The answer carries each place for the preview and the three
+   * amounts of markup — words and citation, the words alone, the citation
+   * alone — so the writer chooses each time how much goes in.
+   *
+   * Rejects when the engine refuses the request itself; a place the library
+   * would not answer for travels in `places[].trouble`, so one bad member of a
+   * list does not lose the others.
+   */
+  quote(query: string, style?: string): Promise<QuoteAnswer>;
 }
 
 /** One citation, as the library has it now. */
@@ -1270,19 +2056,14 @@ export interface Refreshed {
  * it had just claimed. A required `kind` makes the assignment legal and the
  * optional half readable.
  */
-type Probe<T> = Partial<T> & { kind: Backend["kind"] };
+type Probe<T> = Partial<T> & { readonly kind: Backend["kind"] };
+
+function isSources(b: Backend | undefined): b is Backend & Sources {
+  return !!b?.hasSources;
+}
 
 export function sourcesOf(b: Backend | undefined): Sources | null {
-  // Declared as the probe rather than asserted into it: every backend has a
-  // `kind`, so `Backend` is assignable to `Probe<Sources>` and the annotation
-  // is the whole widening. A cast here would be the shape #221 was about — and
-  // a plain `Partial<Sources>` is a *weak* type, which `Backend` shares no
-  // members with, so the annotation needs the one field both ends agree on.
-  const s: Probe<Sources> | undefined = b;
-  if (!s || typeof s.inbox !== "function") return null;
-  // A browser tab has no loopback, and no amount of duck-typing changes that.
-  if (SERVICE.inbox.nativeOnly && s.kind === "wasm") return null;
-  return s as Sources;
+  return isSources(b) ? b : null;
 }
 
 /**

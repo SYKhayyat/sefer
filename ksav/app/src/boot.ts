@@ -16,6 +16,7 @@
 // Nothing in this file decides what the window looks like; `render()` does that,
 // and this calls it at the one moment there is something to draw.
 
+import { engineArrived } from "./indexmirror";
 import { makeWiring } from "./wiring";
 
 import * as crash from "./crash";
@@ -31,12 +32,13 @@ import { createBackend } from "./transports";
 import { docTextNow, showChromeNotice } from "./ribbon";
 import { getLang, setLang, t, tf } from "./i18n";
 import { gotoPart } from "./panehost";
-import { installGirsaPoll } from "./girsa";
+import { installGirsaArrivals } from "./girsa";
 import { installScrollPolicy } from "./scrollpolicy";
 import { noteAt } from "./notes";
 import { offerRecovery, maybeCheckForUpdate, registerServiceWorker, showCrashPanel } from "./applifecycle";
 import { onGoToPart } from "./diagview";
 import { openPalette } from "./palette";
+import { troubleSaid } from "./diagnostics";
 import { refreshBaseline, updateTitleBar } from "./docswitch";
 import { render } from "./layout";
 import { runCompile } from "./compile";
@@ -48,6 +50,8 @@ import { reportSaveFailure } from "./save";
 import { starterDoc } from "./starter";
 import { takeSnapshot } from "./snapshots";
 import { voidAction } from "./asyncaction";
+import { toggleMinimap, minimapDeps } from "./actionsurface";
+import { minimapIsOpen, wireMinimapPanel } from "./minimapstrip";
 
 /** What boot reaches for that the shell still owns. */
 export interface BootWiring {
@@ -63,6 +67,25 @@ export interface BootWiring {
   adoptDictionary(): Promise<void>;
   /** Fetch the command and template registries, with their retry. */
   loadRegistries(): Promise<void>;
+}
+
+/**
+ * #89 — open the strip if it was left open.
+ *
+ * `setSetting` is the only thing that drives the per-key chain, and it runs on a
+ * **change**. A `minimap: true` restored from `localStorage` at startup therefore never
+ * reaches the `key === "minimap"` branch, so the setting says the minimap is on, the
+ * canvas draws in the gutter, and **no strip appears** — a screenshot of which is
+ * indistinguishable from the feature being broken.
+ *
+ * Which is the third time in this project that a saved preference is read by a handler
+ * that only runs on change. The setting is honoured here, once, after boot.
+ */
+export function openMinimapIfSaved(): void {
+  // Wired before the strip is ever opened, because the registry's own close — the
+  // `×` and Escape both go through it — is what has to run this teardown.
+  wireMinimapPanel(minimapDeps());
+  if (settings.minimap && !minimapIsOpen()) toggleMinimap();
 }
 
 const bootWire = makeWiring<BootWiring>("wireBoot");
@@ -124,6 +147,18 @@ export async function boot() {
   // It is decided here and applied below, after the document exists. Deciding
   // and applying have to be the same expression or this happens again.
   const englishStarter = getLang() === "en" && !localStorage.getItem("ksav.onboarded");
+  // The unload guard goes in before anything is awaited, so a slow engine start
+  // cannot leave a window that would discard work on close. It used to sit
+  // just before `createBackend()`; it is earlier now only because the desktop
+  // engine is picked before the store opens (below), and the order it protects
+  // is the same one.
+  save.wireUnloadGuard();
+  // The desktop engine is in-process and answers at once, so a file-backed
+  // document that states no page setup can be read with its direction asked of
+  // the engine (`docs.inferredDir`, #442). The web builds keep the probe below,
+  // after the first paint: their documents live in the store and carry their
+  // own setup.
+  if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) runtime.setBackend(await createBackend());
   // Whether a durable store is available. When it is not — a private window, or
   // storage blocked — the fix is to lose *persistence* and nothing else. The old
   // fallback returned early here, and in doing so skipped the command/template
@@ -142,6 +177,13 @@ export async function boot() {
   // …and now there is a document to put it on. `dir` is page setup, so it belongs
   // to the starter rather than to the application — see the note above.
   if (englishStarter) setPageSetup({ dir: "ltr" });
+  // A desktop document whose file could not be read is a sentence, not a silent
+  // skip to the next one: the writer's sefer is in the library and the reason it
+  // did not open is on screen.
+  const initFailed = docs.initFailure();
+  if (initFailed) {
+    showChromeNotice(`${t("openFailed")} — ${troubleSaid(initFailed, "general").said}`);
+  }
   if (durable) {
     // A binding lives in the store, so there is nothing to recall without one.
     void files.bindingFor(runtime.currentDoc.id).then((b) => {
@@ -165,10 +207,10 @@ export async function boot() {
   reportSettingsWriteFailures((why: string) => showChromeNotice(tf("settingsNotKept", why)));
   render();
   wiring().wireKeys();
-  save.wireUnloadGuard();
   const status = document.getElementById("status")!;
   status.textContent = t("rendering");
-  runtime.setBackend(await createBackend());
+  if (!runtime.backend) runtime.setBackend(await createBackend());
+  engineArrived();
   const badge = document.getElementById("engine-badge");
   if (badge) {
     const labels: Record<string, string> = {
@@ -320,9 +362,9 @@ export async function boot() {
   // tab, a laptop on battery — with no guard against a slow call overlapping
   // itself. See `installBackgroundTimers`.
   installBackgroundTimers();
-  // The Girsa handoff poll is girsa.ts's now (spec.md §10.6); same install
-  // moment, its own file.
-  installGirsaPoll();
+  // The Girsa handoff is girsa.ts's now (spec.md §10.6): a desktop event or
+  // the HTTP poll; same install moment, its own file.
+  installGirsaArrivals();
   // The floating surfaces' scroll policy — native deltas, one honest
   // conversion, and the writer's own multiplier (#120), wired once at boot
   // because the document-level listener needs no rebuild after it.

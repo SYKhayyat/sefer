@@ -31,7 +31,7 @@
 //! would be a second renderer in TypeScript and the two would drift.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use girsa_post::desk::{Desk, Reply};
 use girsa_post::routes;
@@ -262,6 +262,29 @@ fn recover() {
     }
 }
 
+/// A listener told when a source lands, for a desktop shell that pushes
+/// instead of polling.
+///
+/// One hook here rather than an event at each entry point: both the loopback
+/// `POST /insert` and `ksav://insert` reach [`wait`], and a push wired into
+/// only one of them would leave the other arrival sitting in the inbox until
+/// something else looked.
+static ARRIVAL_NOTICE: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
+
+/// Register the one listener notified when a source arrives in the inbox.
+pub fn on_arrival(f: impl Fn() + Send + Sync + 'static) {
+    if let Ok(mut slot) = ARRIVAL_NOTICE.lock() {
+        *slot = Some(Arc::new(f));
+    }
+}
+
+fn notify_arrival() {
+    let f = ARRIVAL_NOTICE.lock().ok().and_then(|slot| slot.clone());
+    if let Some(f) = f {
+        f();
+    }
+}
+
 /// Put one arrival in the inbox, or say why not.
 ///
 /// One place, so the two errands that take sources cannot disagree about the
@@ -300,6 +323,8 @@ fn wait_in(arrival: Arrival, room: usize) -> Reply {
             }
             inbox.push(arrival);
             persist(&inbox);
+            drop(inbox);
+            notify_arrival();
             Reply::ok(r#"{"taken":true}"#)
         }
         Err(_) => Reply::refused(500, "the inbox is wedged"),
@@ -350,10 +375,23 @@ fn take(body: &str) -> Reply {
     // UTF-8 and valid JSON, so it deserializes cleanly and only shows up as
     // garbage once it is in the document. Caught here for the same reason the
     // schema is — a quote that is quietly wrong is the worst thing to deliver.
+    // All three strings that become the document. `note` is written in as
+    // literally as the quote is (as an editor's comment), and it used to be
+    // the one skipped.
     if crate::source::looks_double_encoded(&packet.text)
         || crate::source::looks_double_encoded(&packet.display)
+        || packet
+            .note
+            .as_deref()
+            .is_some_and(crate::source::looks_double_encoded)
     {
         return Reply::refused(422, crate::source::DOUBLE_ENCODED);
+    }
+    // The other half of the handshake: `from_json` checks the schema, and the
+    // ref has to be one the shared grammar reads or the citation is a name
+    // nothing can follow.
+    if let Err(e) = packet.reference() {
+        return Reply::refused(400, e.to_string());
     }
     let arrival = Arrival {
         id: mint_id(),
@@ -425,8 +463,16 @@ pub fn drain(took: &[String]) -> Vec<Arrival> {
     // source offered twice, and inserted twice by an idempotent-only-in-one-
     // direction client — and walked an acknowledged arrival through a moment
     // where it sat in neither list.
-    match (HANDED.lock(), INBOX.lock()) {
-        (Ok(mut handed), Ok(mut inbox)) => {
+    //
+    // **`INBOX` first, then `HANDED`, here as everywhere.** `wait_in` holds the
+    // inbox while `persist` takes the handed-out list, so the order there is
+    // `INBOX` → `HANDED`. This was `(HANDED, INBOX)` — the opposite — so an
+    // arrival writing the inbox file while a poll walked the handed-out list
+    // left each holding the lock the other was waiting for: the desk listener
+    // and the server worker both wedged, for good, with nothing to break the
+    // tie. One order for the two lists is the whole of the fix.
+    match (INBOX.lock(), HANDED.lock()) {
+        (Ok(mut inbox), Ok(mut handed)) => {
             // Acknowledged: gone, from memory and from the file below.
             handed.retain(|a| !took.contains(&a.id));
             // Not acknowledged: handed out again. The client is idempotent about
@@ -494,6 +540,113 @@ pub fn search_in_girsa(phrase: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// How much of a source the writer chose to put into the document (#66).
+///
+/// The owner's ruling was that the writer chooses each time, with a preview —
+/// so the engine renders all three and the box offers them, rather than this
+/// side deciding that a citation always arrives with its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Amount {
+    /// The words and the mareh makom, which is what a source handed over from
+    /// Girsa has always been.
+    Both,
+    /// The words alone, as a quote block.
+    Words,
+    /// The mareh makom alone — the ref and the printed citation.
+    Citation,
+}
+
+impl Amount {
+    /// The spelling the wire uses, or `None` for anything else.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        match name {
+            "both" => Some(Self::Both),
+            "words" => Some(Self::Words),
+            "citation" => Some(Self::Citation),
+            _ => None,
+        }
+    }
+}
+
+/// The shelf text of one place, as the library has it now (#66).
+///
+/// `POST /quote` on Girsa's loopback: `{ref, style}`. Girsa answers with a
+/// Source Packet — the same shape a handover carries — so the words, the
+/// printed citation and the ref all come from the library, which is the only
+/// side that has the corpus.
+///
+/// # Errors
+///
+/// If Girsa is not running, or refuses — a sefer not on the shelf, a place the
+/// corpus has no such address for — or answers something unreadable.
+pub fn quote(reference: &str, style: Option<&str>) -> Result<String, String> {
+    let errand = quote_errand(reference, style);
+    girsa_post::send(App::Girsa, "/quote", Some(&errand)).map_err(|e| e.to_string())
+}
+
+/// The errand body for [`quote`], on its own so it can be asserted on.
+fn quote_errand(reference: &str, style: Option<&str>) -> String {
+    let mut errand = serde_json::Map::new();
+    errand.insert("ref".into(), reference.into());
+    // Absent rather than null: Girsa reads absence as the reader's own setting,
+    // as `refresh`'s errand does.
+    if let Some(style) = style {
+        errand.insert("style".into(), style.into());
+    }
+    serde_json::Value::Object(errand).to_string()
+}
+
+/// One source at one amount, as real Ksav markup.
+///
+/// Rendered here rather than in the client, for the reason `post::take` gives:
+/// there is one renderer, in Rust, so a quote a writer looked up and a quote
+/// Girsa handed over are the same markup.
+#[must_use]
+pub fn markup_at(packet: &SourcePacket, amount: Amount) -> String {
+    match amount {
+        Amount::Both => to_ksav(packet, CitationPlacement::Mekor),
+        Amount::Words => {
+            if packet.text.trim().is_empty() {
+                String::new()
+            } else {
+                // `escape::backticks`: the pinned `girsa-ksav` revision does not
+                // escape a backtick, and one unpaired one is an `unclosed raw
+                // text` error for the whole document (#519).
+                format!(
+                    "{}\n",
+                    crate::escape::backticks(&girsa_ksav::quote_block(&packet.text))
+                )
+            }
+        }
+        Amount::Citation => format!(
+            "{}\n",
+            crate::escape::backticks(&girsa_ksav::mekor(
+                &packet.display,
+                Some(&packet.reference),
+                packet.range
+            ))
+        ),
+    }
+}
+
+/// The markup for a whole query, once each of its places has been fetched.
+///
+/// Each source is its own block, except in the parenthesised form, which is
+/// one combined source sheet: the same sources inside one `#תיבה`.
+#[must_use]
+pub fn query_markup(packets: &[SourcePacket], combined: bool, amount: Amount) -> String {
+    let inner: String = packets
+        .iter()
+        .map(|packet| markup_at(packet, amount))
+        .collect();
+    if combined {
+        format!("#תיבה[\n{inner}]\n")
+    } else {
+        inner
+    }
+}
+
 /// Turn the citations in a piece of prose into live refs (spec.md §10.5).
 ///
 /// Girsa finds them — it has the lexicon — and the rewriting happens **here**,
@@ -533,9 +686,10 @@ pub fn linkify(prose: &str) -> Result<String, String> {
         if link.to > chars.len() || link.from >= link.to {
             continue;
         }
-        let markup: Vec<char> = girsa_ksav::live_citation(&link.text, &link.reference)
-            .chars()
-            .collect();
+        let markup: Vec<char> =
+            crate::escape::backticks(&girsa_ksav::live_citation(&link.text, &link.reference))
+                .chars()
+                .collect();
         chars.splice(link.from..link.to, markup);
     }
     Ok(chars.into_iter().collect())
@@ -776,6 +930,21 @@ mod tests {
     }
 
     #[test]
+    fn a_quote_errand_names_the_place_and_only_the_style_it_was_told() {
+        // Girsa reads absence as the reader's own citation style; a `none`
+        // here would be this editor overriding a preference nobody asked about.
+        let plain = quote_errand("girsa:bavli/berakhot/2a", None);
+        assert!(
+            plain.contains("\"ref\":\"girsa:bavli/berakhot/2a\""),
+            "{plain}"
+        );
+        assert!(!plain.contains("style"), "{plain}");
+
+        let styled = quote_errand("girsa:bavli/berakhot/2a", Some("hebrew-short"));
+        assert!(styled.contains("\"style\":\"hebrew-short\""), "{styled}");
+    }
+
+    #[test]
     fn a_document_full_of_markup_travels_as_one_string() {
         // The whole document, escaped as JSON — quote marks and backslashes in
         // a `מקור:` argument included. A body assembled with `format!` would
@@ -901,6 +1070,44 @@ mod tests {
             DEFAULT_WAITING_ROOM,
             "refusing the last one must not cost the ones already waiting"
         );
+    }
+
+    /// An arrival and a poll must take the two lists in one order.
+    ///
+    /// `wait_in` holds `INBOX` while `persist` takes `HANDED`, so the order is
+    /// `INBOX` → `HANDED`. `drain` used to take them the other way round, and
+    /// then an arrival that was writing the inbox file while a poll walked the
+    /// handed-out list left each holding what the other was waiting for: the
+    /// desk listener and the server worker both wedged, with nothing to break
+    /// the tie.
+    ///
+    /// This holds `INBOX` as `wait_in` does, starts a poll, and then asks for
+    /// `HANDED` as `persist` does. With the orders opposed the poll is inside
+    /// `HANDED` and the ask cannot be granted; with one order it is granted at
+    /// once.
+    #[test]
+    fn a_poll_and_an_arrival_take_the_two_lists_in_the_same_order() {
+        let _alone = alone();
+        let inbox_held = INBOX
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (arrival, reached) = std::sync::mpsc::channel();
+        let poll = std::thread::spawn(move || {
+            let _ = arrival.send(());
+            let _ = drain(&[]);
+        });
+        reached.recv().expect("the poll started");
+        // Long enough for the poll to reach its first lock.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let handed = HANDED.try_lock();
+        assert!(
+            handed.is_ok(),
+            "the poll holds HANDED while it waits for INBOX — the two lists are \
+             taken in opposite orders, which deadlocks an arrival against a poll"
+        );
+        drop(handed);
+        drop(inbox_held);
+        poll.join().expect("the poll finishes once INBOX is free");
     }
 
     /// The refusal names the queue, not a guess about a process (#114).

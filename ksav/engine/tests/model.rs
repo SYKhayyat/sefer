@@ -268,19 +268,176 @@ fn the_acceptance_document_is_the_same_pages_written_from_the_model() {
     same_pages("UAT.ksav", &source, &doc.cfg, &doc.assets);
 }
 
+/// The acceptance workbook is the workbook and nothing else (#483).
+///
+/// `UAT.ksav` is compiled to the PDF a reader proofs, so text pasted into the
+/// file is printed on the page. It once ended with the tail of the shell
+/// session that compiled it — a bare `EOF` and the absolute command line —
+/// after the `]` that closes `#document(…)[…]`. Typst treats text outside a
+/// call as content, so both lines printed on the last page as though they were
+/// part of the workbook, and the test above was green because it compared the
+/// footer against itself.
+///
+/// So the workbook is read twice here: the source must end at its closing `]`
+/// and stand as its numbered sections at the top level, and the pages it lays
+/// out must print those sections and the conclusion without a line of shell
+/// output.
+#[test]
+fn the_acceptance_document_is_only_its_numbered_sections() {
+    const SECTIONS: usize = 15;
+    let text = std::fs::read_to_string(engine_dir().join("../../UAT.ksav")).expect("UAT.ksav");
+
+    // 1. The source ends at the closing bracket of its document call.
+    let last = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty());
+    assert_eq!(
+        last,
+        Some("]"),
+        "UAT.ksav must end at the `]` that closes #document(…)[…]; anything after it prints as prose"
+    );
+
+    // 2. A shell session is not workbook prose. Each shape is one the footer
+    //    had: a heredoc terminator on its own line, an absolute path, a
+    //    redirection or a pipeline.
+    let leftover: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            *line == "EOF"
+                || line.contains("2>&1")
+                || line.contains("| head")
+                || line.starts_with("~/")
+                || line.starts_with("/home/")
+        })
+        .collect();
+    assert!(
+        leftover.is_empty(),
+        "UAT.ksav carries shell lines: {leftover:?}"
+    );
+
+    // 3. The top-level headings are the numbered sections, 1..=15 in order,
+    //    and the conclusion — nothing else stands at that level.
+    let headings: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter_map(|line| {
+            let rest = line.strip_prefix("#hlevel(level: 1)[")?;
+            Some(
+                rest.strip_suffix(']')
+                    .unwrap_or_else(|| {
+                        panic!("a level-1 heading is not closed on its line: {line}")
+                    })
+                    .to_string(),
+            )
+        })
+        .collect();
+    let (conclusion, numbered) = headings.split_last().expect("UAT.ksav has headings");
+    assert_eq!(
+        numbered.len(),
+        SECTIONS,
+        "the workbook has {} numbered sections, expected {SECTIONS}: {headings:?}",
+        numbered.len()
+    );
+    for (n, heading) in numbered.iter().enumerate() {
+        let prefix = format!("{}. ", n + 1);
+        assert!(
+            heading.starts_with(&prefix),
+            "section {} of the workbook is {heading:?}, which does not begin with {prefix:?}",
+            n + 1
+        );
+    }
+    assert_eq!(
+        conclusion, "Conclusion",
+        "the last level-1 heading is not the conclusion"
+    );
+
+    // 4. It still compiles to its workbook pages, and they print the sections
+    //    and the conclusion — and no footer.
+    let doc = docfile::read(&text);
+    let out = compile_parts(
+        &doc.source(),
+        &doc.cfg,
+        &doc.assets,
+        Wants {
+            pdf: true,
+            text: true,
+            ..Wants::default()
+        },
+        &HashSet::new(),
+    );
+    assert!(out.ok(), "UAT.ksav does not compile: {:?}", out.diagnostics);
+    assert!(!out.pages_text.is_empty(), "UAT.ksav laid out no pages");
+    let page_text = |page: &[ksav_engine::pagetext::PageLine]| {
+        page.iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let printed = out
+        .pages_text
+        .iter()
+        .map(|page| page_text(page))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for heading in &headings {
+        assert!(
+            printed.contains(heading.as_str()),
+            "the workbook pages do not print {heading:?}"
+        );
+    }
+    for shell in ["EOF", "2>&1", "target/release/ksav"] {
+        assert!(
+            !printed.contains(shell),
+            "the printed workbook carries {shell:?}, which is not its text"
+        );
+    }
+    let last_page = out
+        .pages_text
+        .last()
+        .map(|p| page_text(p))
+        .unwrap_or_default();
+    assert!(
+        last_page.contains("Conclusion"),
+        "the workbook's conclusion is not on its last page"
+    );
+}
+
 /// The notes corpus is where the raw Typst is: `#let`, `#show`, `#context`.
 #[test]
 fn the_notes_corpus_is_the_same_pages_written_from_the_model() {
     let cfg = DocConfig::default();
-    let mut compared = 0;
-    for (name, body) in corpus() {
-        reads_back(&name, &body);
-        // A corpus document that is there to show a refusal has no pages to
-        // compare; written from the model it must be refused as well.
-        if same_pages_or_refused_alike(&name, &body, &cfg, &Assets::default()) {
-            compared += 1;
-        }
-    }
+    let corpus = corpus();
+    let workers = test_workers();
+    let compared: usize = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|first| {
+                let cfg = &cfg;
+                let corpus = &corpus;
+                scope.spawn(move || {
+                    let mut compared = 0;
+                    for (name, body) in corpus.iter().skip(first).step_by(workers) {
+                        reads_back(name, body);
+                        // A corpus document that is there to show a refusal has no pages to
+                        // compare; written from the model it must be refused as well.
+                        if same_pages_or_refused_alike(name, body, cfg, &Assets::default()) {
+                            compared += 1;
+                        }
+                    }
+                    compared
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| match h.join() {
+                Ok(n) => n,
+                Err(payload) => std::panic::resume_unwind(payload),
+            })
+            .sum()
+    });
     assert!(
         compared >= 75,
         "only {compared} corpus documents were compared"
@@ -370,6 +527,7 @@ fn a_note_keeps_its_channel_and_its_nesting() {
         model::lower("א#הערה(ערוץ: \"ביאור\")[ב#fnote(channel: \"שער\", name: \"פלוני\")[ג]] ד");
     let inner = Note {
         channel: Some("שער".to_string()),
+        tier: None,
         region: None,
         name: Some("פלוני".to_string()),
         options: Vec::new(),
@@ -377,6 +535,7 @@ fn a_note_keeps_its_channel_and_its_nesting() {
     };
     let outer = Note {
         channel: Some("ביאור".to_string()),
+        tier: None,
         region: None,
         name: None,
         options: Vec::new(),
@@ -393,6 +552,79 @@ fn a_note_keeps_its_channel_and_its_nesting() {
         paragraph(&flow),
         [text("א"), Inline::Note(outer), Inline::Space, text("ד")]
     );
+}
+
+/// The tier and stream spellings of a note lower to the same `Note` node as
+/// `#הערה`, carrying the channel or tier the spelling fixes, and write back to
+/// a body that lowers to the same node again.
+#[test]
+fn the_tier_and_stream_spellings_are_notes() {
+    let note_of = |source: &str| -> Note {
+        paragraph(&model::lower(source))
+            .iter()
+            .find_map(|i| match i {
+                Inline::Note(n) => Some(n.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no note in {source}"))
+    };
+    let channel = |source: &str| {
+        let n = note_of(source);
+        (n.channel, n.tier)
+    };
+    assert_eq!(channel("א#הערה_ב[ב] ד"), (Some("הערה_ב".to_string()), None));
+    assert_eq!(channel("א#הערה_ג[ב] ד"), (Some("הערה_ג".to_string()), None));
+    assert_eq!(channel("א#הערה_על_הערה[ב] ד"), (None, Some(2)));
+    assert_eq!(channel("א#הערה_בדרגה(3)[ב] ד"), (None, Some(3)));
+    assert_eq!(
+        channel("א#הערה_זרם(\"מקורות\")[ב] ד"),
+        (Some("מקורות".to_string()), None)
+    );
+    assert_eq!(
+        channel("א#הערת_תוכן[ב] ד"),
+        (Some("תוכן".to_string()), None)
+    );
+    assert_eq!(
+        channel("א#הערת_מקור[ב] ד"),
+        (Some("מקורות".to_string()), None)
+    );
+    for source in [
+        "א#הערה_ב[ב] ד",
+        "א#הערה_על_הערה[ב] ד",
+        "א#הערה_בדרגה(3)[ב] ד",
+        "א#הערה_זרם(\"מקורות\")[ב] ד",
+    ] {
+        let flow = model::lower(source);
+        let written = emit(&flow);
+        assert_eq!(model::lower(&written), flow, "{source} wrote {written}");
+    }
+}
+
+/// A stream note whose name has a channel declaration is no longer outside
+/// what the reserve reader measures alike: the stream spelling and the
+/// channel spelling lower to the same note and measure the same page foot, so
+/// the body is taken apart rather than kept whole as `Raw`.
+#[test]
+fn a_stream_note_under_its_channel_declaration_is_not_kept_whole() {
+    for source in [
+        "#ערוץ(\"מקורות\", מיקום: \"רגל\", גובה: 2cm)\n\nמקור#הערת_מקור[הערת מקור]\n",
+        "#ערוץ(\"מקורות\", מיקום: \"רגל\", גובה: 2cm)\n\nמקור#הערה_זרם(\"מקורות\")[הערת מקור]\n",
+        "#ערוץ(\"מקורות\", מיקום: \"סוף\")\n\nמקור#הערת_מקור[הערת מקור]\n",
+    ] {
+        assert_eq!(kept_whole(source), None, "kept whole: {source}");
+        let flow = model::lower(source);
+        let has_note = flow.blocks.iter().any(|block| {
+            matches!(&block.kind, BlockKind::Paragraph(inlines)
+                if inlines.iter().any(|i| matches!(i, Inline::Note(_))))
+        });
+        assert!(has_note, "the stream note was not typed: {source}");
+        let written = emit(&flow);
+        assert!(written.contains("#ערוץ("), "{written}");
+        assert!(
+            model::lower(&written) == flow,
+            "the body does not read back from the model: {written}"
+        );
+    }
 }
 
 #[test]
@@ -1614,39 +1846,73 @@ const GENERATED: u64 = 400;
 /// put together by a seeded generator. Every defect the tests above name was
 /// found by this and not by the documents that ship, which do not put a
 /// comment before a list marker.
+/// How many threads one of the large sweeps uses.
+///
+/// The sweeps are hundreds of independent layouts; running them one after the
+/// next left a single test on one core for most of a minute. A small pool
+/// keeps the rest of the test binary's own parallel tests a share of the box.
+fn test_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(2, 8)
+}
+
 #[test]
 fn generated_documents_are_the_same_pages_written_from_the_model() {
     let (cfg, assets) = (DocConfig::default(), generated_assets());
-    let (mut compared, mut taken_apart) = (0, 0);
-    for seed in 0..GENERATED {
-        let body = generate(seed);
-        let what = format!("generated document {seed}:\n{body}\n");
-        let flow = reads_back(&what, &body);
-        // A panic in the PDF writer is a refusal, and has to be one both ways.
-        let pages =
-            std::panic::catch_unwind(|| same_pages_or_refused_alike(&what, &body, &cfg, &assets));
-        match pages {
-            Ok(true) => {
-                compared += 1;
-                let whole = matches!(
-                    flow.blocks.as_slice(),
-                    [Block { kind: BlockKind::Raw(raw), .. }] if raw.shape == RawShape::Whole
-                );
-                if !whole {
-                    taken_apart += 1;
-                }
-            }
-            Ok(false) => {}
-            Err(panic) => {
-                let said = panic
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied())
-                    .unwrap_or("");
-                assert!(!said.contains("generated document"), "{said}");
-            }
-        }
-    }
+    let workers = test_workers();
+    let (compared, taken_apart): (usize, usize) = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|first| {
+                let cfg = &cfg;
+                let assets = &assets;
+                scope.spawn(move || {
+                    let (mut compared, mut taken_apart) = (0, 0);
+                    for seed in (first as u64..GENERATED).step_by(workers) {
+                        let body = generate(seed);
+                        let what = format!("generated document {seed}:
+{body}
+");
+                        let flow = reads_back(&what, &body);
+                        // A panic in the PDF writer is a refusal, and has to be one both ways.
+                        let pages = std::panic::catch_unwind(|| {
+                            same_pages_or_refused_alike(&what, &body, cfg, assets)
+                        });
+                        match pages {
+                            Ok(true) => {
+                                compared += 1;
+                                let whole = matches!(
+                                    flow.blocks.as_slice(),
+                                    [Block { kind: BlockKind::Raw(raw), .. }] if raw.shape == RawShape::Whole
+                                );
+                                if !whole {
+                                    taken_apart += 1;
+                                }
+                            }
+                            Ok(false) => {}
+                            Err(panic) => {
+                                let said = panic
+                                    .downcast_ref::<String>()
+                                    .map(String::as_str)
+                                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                                    .unwrap_or("");
+                                assert!(!said.contains("generated document"), "{said}");
+                            }
+                        }
+                    }
+                    (compared, taken_apart)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| match h.join() {
+                Ok(v) => v,
+                Err(payload) => std::panic::resume_unwind(payload),
+            })
+            .fold((0, 0), |(c, t), (dc, dt)| (c + dc, t + dt))
+    });
     // The sweep is worth what it compared: bodies that compile, and that the
     // model took apart rather than kept whole.
     assert!(
@@ -1968,6 +2234,20 @@ fn a_command_as_an_argument_is_typed() {
     assert!(table.rows[0][1].header, "{:?}", table.rows[0][1]);
     assert_eq!(table.rows[1][0].span, 2, "{:?}", table.rows[1][0]);
 
+    // The shape the palette inserts: a column track list, not a count.
+    let body =
+        "#טבלה(עמודות: (1fr, 1fr),\n  כותרת_תא[א], כותרת_תא[],\n  תא[], תא[],\n  תא[], תא[],\n)";
+    let flow = model::lower(body);
+    let census = Census::of(&flow);
+    assert_eq!(census.raw_nodes(), 0, "{body}");
+    assert_eq!(census.typed.get("table"), Some(&1), "{body}");
+    let BlockKind::Table(table) = &flow.blocks[0].kind else {
+        panic!("{flow:?}")
+    };
+    assert_eq!(table.columns, 2, "{body}");
+    assert_eq!(table.rows.len(), 3, "{body}");
+    assert!(table.rows[0][0].header, "{:?}", table.rows[0][0]);
+
     let body = "#צבע(קו_מפריד)[א]";
     let flow = model::lower(body);
     let census = Census::of(&flow);
@@ -2124,4 +2404,117 @@ fn a_documents_own_command_is_a_definition_and_its_calls_are_typed() {
         let all = format!("{flow:?}");
         assert!(!all.contains("Own(\"שלי\")"), "{all}");
     }
+}
+
+/// Notes on notes several levels deep, through a tier, an undeclared channel
+/// and a stream, with niqqud and mixed direction in the prose: the model keeps
+/// every level in order, writes the same body back, and Typst lays out the same
+/// pages from what was written.
+#[test]
+fn deep_notes_on_notes_with_tiers_and_streams_round_trip_on_typst() {
+    let body = "פְּתִיחָה#הערה[ראשונה#הערה_ב[שנייה#הערה_ג[שלישית\
+        #הערה_על_הערה[רביעית#הערה(ערוץ: \"ערוץ_עמוק\")[חמישית]]]]] \
+        English (Rashi 12a) -- סוף. #הערת_מקור[מקור ראשי#הערה_ב[פנימי במקורות]]\n";
+    let flow = reads_back("deep notes on notes", body);
+    assert_eq!(
+        Census::of(&flow).raw_nodes(),
+        0,
+        "a note that should be typed came back as raw Typst"
+    );
+    let pages = same_pages(
+        "deep notes on notes",
+        body,
+        &DocConfig::default(),
+        &Assets::default(),
+    );
+    assert!(pages >= 1, "no page was laid out");
+    let doc = ksav_engine::probe::layout(body, &DocConfig::default())
+        .unwrap_or_else(|d| panic!("compile failed: {d:?}"));
+    let runs = ksav_engine::probe::text_runs(&doc);
+    let printed: String = runs.iter().map(|r| r.text.as_str()).collect();
+    for want in [
+        "פְּתִיחָה",
+        "ראשונה",
+        "שנייה",
+        "שלישית",
+        "רביעית",
+        "חמישית",
+        "מקור ראשי",
+        "פנימי במקורות",
+        "English",
+        "12a",
+        "סוף",
+    ] {
+        assert!(printed.contains(want), "{want:?} did not print: {printed}");
+    }
+}
+
+#[test]
+fn contents_is_a_typed_block_and_keeps_its_call() {
+    let flow = model::lower("#תוכן()\n\n#כותרת1[א]\n");
+    assert!(matches!(
+        flow.blocks.first().map(|b| &b.kind),
+        Some(BlockKind::Contents(_))
+    ));
+    let written = emit(&flow);
+    assert!(written.contains("#תוכן()"), "{written}");
+    assert_eq!(model::lower(&written), flow);
+
+    let bare = model::lower("#תוכן\n");
+    assert!(matches!(
+        bare.blocks.first().map(|b| &b.kind),
+        Some(BlockKind::Contents(c)) if c.bare
+    ));
+    assert_eq!(model::lower(&emit(&bare)), bare);
+}
+
+#[test]
+fn each_collected_list_is_a_typed_block_and_round_trips() {
+    let cases = [
+        ("#מפתח_ענינים(טורים: 1)\n", "מפתח_ענינים"),
+        ("#מפתח_מקורות(קבוצות: false)\n", "מפתח_מקורות"),
+        ("#מראה_מקומות()\n", "מראה_מקומות"),
+        ("#רשימת_סימונים(\"גמרא\", מיון: true)\n", "רשימת_סימונים"),
+    ];
+    for (source, command) in cases {
+        let flow = model::lower(source);
+        assert!(
+            matches!(
+                flow.blocks.first().map(|b| &b.kind),
+                Some(BlockKind::Index(_))
+            ),
+            "{command} did not lower to an index block: {source}"
+        );
+        let written = emit(&flow);
+        assert!(written.contains(&format!("#{command}(")), "{written}");
+        assert_eq!(model::lower(&written), flow, "{command} did not round-trip");
+    }
+
+    let bare = model::lower("#מראה_מקומות\n");
+    assert!(matches!(
+        bare.blocks.first().map(|b| &b.kind),
+        Some(BlockKind::Index(_))
+    ));
+    assert_eq!(model::lower(&emit(&bare)), bare);
+
+    // A class that is not a literal string cannot be a typed block: the call
+    // stays as written inside its paragraph, and nothing is collected.
+    let refused = model::lower("#רשימת_סימונים(סוג)\n");
+    assert!(
+        !matches!(
+            refused.blocks.first().map(|b| &b.kind),
+            Some(BlockKind::Index(_))
+        ),
+        "a class that is not a quoted name became a typed list: {}",
+        emit(&refused)
+    );
+    let raw = matches!(
+        refused.blocks.first().map(|b| &b.kind),
+        Some(BlockKind::Paragraph(inlines)) if matches!(inlines.first(), Some(Inline::Raw(_)))
+    );
+    assert!(
+        raw,
+        "the refused call was not kept as raw: {}",
+        emit(&refused)
+    );
 }

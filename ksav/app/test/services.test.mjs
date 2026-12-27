@@ -23,7 +23,8 @@
 import { check, ok, notOk } from "./harness.mjs";
 import { sourcesOf } from "../.tmp-test/api.mjs";
 import { HttpBackend, TauriBackend, WasmBackend } from "../.tmp-test/transports.mjs";
-import { scanWire } from "../.tmp-test/spans.mjs";
+import { scanFromScratch } from "../.tmp-test/spans.mjs";
+import { serviceOf } from "../tools/scanwire.mjs";
 
 /**
  * Let every pending microtask run.
@@ -89,8 +90,33 @@ const CALLS = [
   ["places", (b) => b.places("שלום", {}, { line: 1 }), { places: [3, 7], first: 3 }],
   ["spell", (b) => b.spell("שלום", ""), { misspellings: [] }],
   ["suggest", (b) => b.suggest("שלום", ""), { suggestions: [] }],
-  ["scan", (b) => b.scan("abc#f[x]"), scanWire("abc#f[x]")],
+  ["scan", (b) => b.scan("abc#f[x]"), serviceOf(scanFromScratch("abc#f[x]"))],
+  ["scan", (b) => b.scanDoc({ doc: "a", text: "abc#f[x]" }), serviceOf(scanFromScratch("abc#f[x]"))],
+  ["words", (b) => b.words("abc"), { words: "abc" }],
+  ["words", (b) => b.wordsMany("abc#f[x]", [[0, 3], [4, 5]]), { words: ["abc", "x"] }],
+  ["direction", (b) => b.direction("abc"), { dir: "ltr" }],
+  ["outline", (b) => b.outline("#כותרת1[א]"), { rows: [] }],
+  ["marks", (b) => b.marks("#ציון[א]"), { marks: [] }],
+  ["numbering", (b) => b.numbering("#סימן[א]"), { sequence: [] }],
+  ["numbering", (b) => b.numberingContinue("#סימן[א]", 4, "#סימן[|]"), { snippet: "#סימן[ב׳][|]" }],
+  ["numbering", (b) => b.numberingResequence("#סימן[א]", 0), { text: "#סימן[א]", caret: 0, changed: 0 }],
+  ["deferred", (b) => b.deferred("א", "scan"), { refs: [], defs: [], region: null }],
+  ["tags", (b) => b.tags("#הערה[א]", 5, "containing"), { tag: null }],
+  ["validity", (b) => b.validity({ size_pt: 12 }), { valid: true, refusals: [], spec_refusals: [] }],
+  ["brackets", (b) => b.brackets("א [ב", "analyze"), { problems: [], edits: [], healed: "א [ב" }],
+  ["headingedit", (b) => b.headingEdit("#כותרת2[א]", 2, "promote"), { edit: null }],
+  ["narrowing", (b) => b.narrowing("#הערה[א]"), { span: { from: 0, to: 0 } }],
+  ["styles", (b) => b.styles("#let עיצוב(תוכן) = עיצוב()"), { styles: [] }],
+  ["format", (b) => b.format("#כותרת1[א]", "ksav", "markdown"), { text: "" }],
+  ["listedit", (b) => b.listEdit("#רשימה(פריט[א],)", "at", { pos: 8 }), { list: null }],
+  ["tableedit", (b) => b.tableEdit("#טבלה(עמודות: 2, תא[א])", "at", { pos: 3 }), { table: null }],
+  ["structure", (b) => b.structure("#רשימה(פריט[א],)", 8), { structure: null }],
+  ["commandedit", (b) => b.commandEdit("#הדגשה[א]", "entity-at", { pos: 3 }), { node: null }],
+  ["noteflow", (b) => b.noteFlow("#הערה[א]", "at", { pos: 3 }), { note: null }],
+  ["insertedit", (b) => b.insertEdit("#הדגשה[|]", "plan", { pos: 0 }), { result: null }],
+  ["linked", (b) => b.linked({ op: "base-order", base: "#כותרת1[א]" }), { references: [], notes: [], headings: [] }],
   ["notes", (b) => b.notes({ doc: "a", text: "#הערה[x]" }), { length: 8, notes: [] }],
+  ["docfile", (b) => b.docfile({ op: "read", text: "שלום" }), { wrapped: false, body: "שלום" }],
   // The engine's own envelope, not the shape the client hopes for. A registry is a
   // *list*, and the body's one shape is an object, so the list travels under its
   // own name (#228). This row used to answer `[]` — the empty array a healthy
@@ -107,6 +133,13 @@ const CALLS = [
   // it is not a failure. The row drives the *service*, which is what this file
   // is about; what a `null` means to a paste is `main.ts`'s business.
   ["refresh", (b) => b.refresh("#מראה_מקום(מקור: \"girsa:x/1:1\")[שו״ע]"), { quotes: [] }],
+  // Smart navigation (#66): the shelf's text for a typed reference. The row
+  // drives the door, which is what this file asserts on every method.
+  [
+    "quote",
+    (b) => b.quote("berachos 2a"),
+    { form: "one", places: [], unread: [], ask: null, forms: { both: "", words: "", citation: "" } },
+  ],
   ["clipboard-source", (b) => b.clipboardSource(), { markup: null }],
   // `told: false` is the ordinary answer — Girsa is not open — and is not a
   // failure. A save must never fail because the sibling application is closed.
@@ -129,6 +162,46 @@ const CALLS = [
   // The TeX PDF door is separate from `/build` because only it starts LuaLaTeX
   // or ConTeXt (#324); the same method chooses it by the document's engine.
   ["build-tex", (b) => b.build("שלום", { engine: "latex" }), { ok: true, engine: "latex", unprintable: "stop", report: [], files: [] }],
+  // The compatibility report (BACKENDS.md §2): what each engine prints of the
+  // document, with no engine run. Every target answers it.
+  [
+    "report",
+    (b) => b.report("שלום", {}),
+    { portable: ["typst", "latex", "context"], engines: { typst: [], latex: [], context: [] } },
+  ],
+  // #482: a real Word package from the model, and the list of what Word has
+  // no equivalent for.
+  [
+    "docx",
+    (b) => b.docx("שלום", {}),
+    {
+      ok: true,
+      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      docx_base64: "",
+      warnings: [],
+    },
+  ],
+  // The other two office formats, written from the same document model.
+  [
+    "odt",
+    (b) => b.odt("שלום", {}),
+    {
+      ok: true,
+      mime: "application/vnd.oasis.opendocument.text",
+      odt_base64: "",
+      warnings: [],
+    },
+  ],
+  [
+    "epub",
+    (b) => b.epub("שלום", {}),
+    {
+      ok: true,
+      mime: "application/epub+zip",
+      epub_base64: "",
+      warnings: [],
+    },
+  ],
 ];
 
 export async function run() {
@@ -466,84 +539,110 @@ export async function run() {
 
   // ------------------------------------------- what a timeout is allowed to say
   //
-  // #54. One event, two builds, and **the two sentences were both wrong about
-  // their own build**.
-  //
   // The browser kills the Worker to escape a runaway, and the compute dies with
-  // it — so "was stopped" is true there. The desktop races the layout against a
-  // deadline and lets the overran compile finish on tokio's blocking pool — so
-  // "was abandoned, it will finish in the background" is true there, and its own
-  // comment says that is what it relies on. Both builds were sending the *same*
-  // constant, so the desktop told a writer its compile had been cancelled while
-  // it was still running and still holding a slot. A writer who believed it would
-  // wait for a page that was never coming.
-  //
-  // The engine's own sentence is the third one in the set, and it agrees with the
-  // desktop: `server.rs` says *"abandoned — it will finish in the background"*.
-  // So the contradiction the issue opened on was real, and it was between the
-  // app and the engine it is supposed to be describing.
+  // it — so "was stopped" is true there. The engine and the desktop abandon a
+  // layout and let it finish in the background, so that is the engine's
+  // sentence. The desktop no longer carries a second race in TypeScript.
   {
     const api = readFileSync(path.join(APP, "src", "transports.ts"), "utf8");
-
-    // Two constants, because two true things. The cross-build agreement with the
-    // engine is asserted on the **engine** side — `server.rs`'s own test says a
-    // compile is abandoned and keeps running, and `engine/tests/` holds the
-    // sentence the app must agree with. It is not asserted here, because reading
-    // the engine's Rust out of an app test is exactly what `runner.test.mjs`
-    // prohibits: `wire.test.mjs` and `skips.test.mjs` are allowed to read it and
-    // only ever to *refuse*, and *"if it ever reads a value out of a `.rs` file,
-    // this prohibition is right"*. Comparing two sentences across the boundary is
-    // reading two values.
     ok(
-      "the app has a distinct sentence for a compile it stopped",
+      "the browser has a distinct sentence for a compile it stopped",
       api.includes("COMPILE_TIMEOUT_MESSAGE") && api.includes("was stopped"),
     );
-    ok(
-      "and a distinct one for a compile it abandoned",
-      api.includes("COMPILE_ABANDONED_MESSAGE") && api.includes("was abandoned"),
-    );
-
-    // **The desktop abandons.** It races a deadline and leaves the compute on the
-    // blocking pool, so it must not be the build saying "stopped". Held on the
-    // call site rather than on the constant, because a constant used by both
-    // backends would pass a check on the constant alone — which is the bug.
+    notOk("the app has no second abandoned-compile race", api.includes("COMPILE_ABANDONED_MESSAGE"));
     const desktop = api.slice(api.indexOf("class TauriBackend"));
     ok(
-      "the desktop reports an abandoned compile, not a stopped one",
-      desktop.includes("COMPILE_ABANDONED_MESSAGE") &&
-        !desktop.includes("COMPILE_TIMEOUT_MESSAGE"),
+      "the desktop leaves the deadline to the engine",
+      !desktop.includes("Promise.race") && !desktop.includes("COMPILE_TIMEOUT_MESSAGE"),
     );
-    // The browser kills the worker, so it is the build that may say "stopped".
-    const wasm = api.slice(
-      api.indexOf("class WasmBackend"),
-      api.indexOf("class TauriBackend"),
-    );
-    ok(
-      "the browser reports a stopped compile",
-      wasm.includes("COMPILE_TIMEOUT_MESSAGE"),
-    );
-
-    // A timeout is recognised by **type**, not by string matching. The old test
-    // was `e.message === "timeout"`, which is one rename away from silently
-    // degrading every runaway into "the compile engine stopped: timeout" — a
-    // message that blames the engine for a document at fault and drops the only
-    // part of the message that helps.
+    ok("…and sends the deadline with the call", desktop.includes("deadlineMs"));
     ok("a worker death is a typed error", api.includes("class WorkerGoneError"));
     ok("and the compile path branches on the type", api.includes("e instanceof WorkerGoneError"));
-    // …and never on the message. Read from the **code**, not the file: the
-    // literal `message === "timeout"` is quoted in the comment explaining why it
-    // went away, so a bare `includes` over the text would fail on its own
-    // reasoning. Stripping comments first is what makes this the assertion it
-    // claims to be.
     const code = api
       .replace(/\/\*[\s\S]*?\*\//g, "")
       .split("\n")
       .filter((l) => !l.trim().startsWith("//"))
       .join("\n");
-    notOk(
-      "and no longer on the message",
-      code.includes('message === "timeout"'),
+    notOk("and no longer on the message", code.includes('message === "timeout"'));
+  }
+
+  // ------------------------------------- a panic in the wasm engine is not fatal to the editor
+  //
+  // A Rust panic aborts the wasm instance and poisons it — every later call on
+  // the same module trapped with `unreachable`, so one bad document took every
+  // later export with it. The worker now marks the reply fatal; the host throws
+  // that worker away and tells the writer plainly, and the next request boots a
+  // fresh module.
+  {
+    const { ENGINE_CRASHED_MESSAGE } = await import("../.tmp-test/diagnostics.mjs");
+    const backend = new WasmBackend();
+    let terminated = false;
+    const first = {
+      onmessage: null,
+      onerror: null,
+      sent: null,
+      postMessage(m) {
+        this.sent = m;
+      },
+      terminate() {
+        terminated = true;
+      },
+    };
+    backend.attach(first);
+    const crashed = backend.call("words", "{}").catch((e) => e);
+    await settle();
+    const firstId = first.sent.id;
+    first.onmessage({ data: { id: firstId, ok: false, error: "unreachable", fatal: true } });
+    const err = await crashed;
+    check("a trapped call rejects with the plain sentence", err.message, ENGINE_CRASHED_MESSAGE);
+    check("the poisoned worker is terminated", terminated, true);
+    check("and forgotten so the next call boots a fresh one", backend.worker, null);
+
+    let spawned = 0;
+    const second = {
+      onmessage: null,
+      onerror: null,
+      sent: null,
+      postMessage(m) {
+        this.sent = m;
+      },
+      terminate() {},
+    };
+    backend.spawn = async () => {
+      spawned++;
+      return backend.attach(second);
+    };
+    const next = backend.call("words", "{}");
+    await settle();
+    check("the next request spawns a new worker", spawned, 1);
+    const secondId = second.sent.id;
+    second.onmessage({ data: { id: secondId, ok: true, output: "{}" } });
+    check("and works", await next, "{}");
+
+    // The worker side of the same contract: a trap is fatal, and a poisoned
+    // module takes no more calls.
+    const worker = await readFile(path.join(APP, "src", "wasm-worker.ts"), "utf8");
+    ok("the worker marks a trapped call fatal", worker.includes("fatal: true"));
+    ok("and stops taking calls on the poisoned module", worker.includes("poisoned"));
+    ok("the plain sentence names the restart", ENGINE_CRASHED_MESSAGE.includes("restarted"));
+  }
+
+  // ----------------------------------------------- capabilities, not kind strings
+  {
+    const server = new HttpBackend();
+    const tab = new WasmBackend();
+    const desktop = new TauriBackend();
+    check("the server has Girsa and a machine", [server.hasSources, server.hasMachine], [true, true]);
+    check("the desktop does too", [desktop.hasSources, desktop.hasMachine, desktop.isDesktop], [true, true, true]);
+    check("the browser has neither", [tab.hasSources, tab.hasMachine, tab.isDesktop], [false, false, false]);
+    ok("only the browser has a background lane", tab.background && !server.background && !desktop.background);
+    const inherited = ["inbox", "mekoros", "searchInGirsa", "linkify", "refresh", "quote", "savedHere", "clipboardSource"];
+    check(
+      "the browser inherits no Girsa method",
+      inherited.filter((m) => typeof tab[m] === "function"),
+      [],
     );
+    ok("the server has them all", inherited.every((m) => typeof server[m] === "function"));
   }
 
   // --------------------------------------------- nobody re-spells the list

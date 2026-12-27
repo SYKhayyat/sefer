@@ -2,6 +2,9 @@
 name = "ksav-engine"
 version = "0.1.1"
 edition = "2021"
+# One integration test binary instead of one per file under tests/.
+# 124 separate binaries statically linked the whole Typst compiler each.
+autotests = false
 description = "Hebrew-first typesetting engine built on real Typst compilation"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/SYKhayyat/ksav"
@@ -16,7 +19,34 @@ path = "src/lib.rs"
 name = "ksav"
 path = "src/main.rs"
 
+[[test]]
+name = "main"
+path = "tests/main.rs"
+
+[[test]]
+name = "isolated"
+path = "tests/isolated.rs"
+
+# Wall-clock and scaling measurements (compile curve, linearity ceilings).
+# A separate binary because Cargo runs test binaries one at a time, so these
+# measure on a machine running none of the 1,293 tests in `main`; inside the
+# binary each measurement takes `timing_lock()` so they do not overlap there.
+[[test]]
+name = "timing"
+path = "tests/timing.rs"
+
+# A server of its own in a fresh process: the in-flight compile count is
+# process-wide, and an abandoned compile from another test in `isolated`
+# would hold the one slot this test asks for.
+[[test]]
+name = "oversized_body"
+path = "tests/oversized_body.rs"
+
 [dependencies]
+# The one lexer: `ksav-lex` is the lexical core of `src/scan.rs`, shared with
+# the small in-editor wasm module (`ksav/lexwasm`) so the editor's synchronous
+# scanner is the engine's own code rather than a second implementation.
+ksav-lex = { path = "../lex" }
 typst = "0.15"
 typst-layout = "0.15"
 typst-pdf = "0.15"
@@ -26,12 +56,18 @@ typst-html = "0.15"
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
 krilla-svg = "0.8"
 usvg = "0.47"
+# PDF pages back to SVG for `/build`'s `pages_svg` (#273); already in the tree
+# through `typst-svg`, so the lock does not move.
+hayro-svg = "0.7"
 typst-as-lib = { version = "0.16", features = ["typst-html"] }
 ecow = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
 sha2 = "0.10"
+# The PDF text-layer pass (#425) decompresses and rewrites ToUnicode CMap streams.
+# Already in the tree through typst-pdf, so the lock does not move.
+flate2 = "1.1"
 
 # What is a Hebrew mark, a Hebrew letter, a prefix, a geresh — for `src/spell/`.
 #
@@ -115,7 +151,25 @@ girsa-ref = { version = "=0.5.6", path = "../../sefer-crates/crates/girsa-ref" }
 embed-ui = ["dep:include_dir"]
 
 [profile.dev]
-opt-level = 1        # typst is slow to run unoptimized; keep dev builds usable
+# The engine crate itself compiles at opt-level 0 so a one-file edit relinks
+# quickly. The Typst compiler is the slow part to *run*, so dependencies keep
+# one level of optimisation; that is the per-package setting this profile exists
+# for, and debug info is off because test failures point at source lines anyway.
+opt-level = 0
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = 0
+
+[profile.test]
+inherits = "dev"
+opt-level = 0
+debug = 0
+
+[profile.test.package."*"]
+opt-level = 1
+debug = 0
 
 [profile.release]
 opt-level = 3
@@ -169,3 +223,14 @@ lto = "thin"
 [profile.bench]
 inherits = "release"
 lto = false
+
+# The vendored typst-layout: upstream 0.15.0 plus the two fixes upstream has not
+# released yet (Ksav #386, #387 — upstream typst/typst#5314). The changes are
+# kept as a patch against the pristine crate in
+# `vendor/typst-layout.patch`; `vendor/README.md` says why and how to re-apply
+# them on a new version. All three Cargo roots (engine, wasm, app/src-tauri)
+# carry this same block so they compile one copy of the crate, and
+# `tests/vendored_layout.rs` fails if any lock file resolves typst-layout from
+# anywhere else.
+[patch.crates-io]
+typst-layout = { path = "vendor/typst-layout" }

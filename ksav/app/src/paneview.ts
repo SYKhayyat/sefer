@@ -11,14 +11,17 @@
 
 import { EditorView } from "@codemirror/view";
 import { EditorState, Transaction, type StateCommand } from "@codemirror/state";
-import { undo, redo } from "@codemirror/commands";
-import { forwardedEdit } from "./ksav-lang";
+import { undo, redo, isolateHistory } from "@codemirror/commands";
+import { forwardedEdit, withoutTyping } from "./ksav-lang";
 import * as panestate from "./panestate";
 import { narrowedTo, narrowAnchor, sameNarrow, changeReachesOut, spanAt, insideSpan, setNarrow, type NarrowTo } from "./narrowing";
 import { notesList, onePinned, type Scope } from "./views";
 import { docTextOf, holdsTextOf } from "./spans";
 import { t, tf } from "./i18n";
 import { setStatus } from "./runtime";
+import { revealNoteAt } from "./notenav";
+import { headingsNow } from "./headings";
+import { shelfState } from "./edits";
 
 /**
  * Put a change into every other source pane, without recording it again.
@@ -67,7 +70,9 @@ function inHistory(command: StateCommand, v: EditorView): boolean {
   if (!primary || primary === v || !panestate.paneViewsAll().includes(v)) return command(v);
   panestate.setForwarding(true);
   try {
-    if (!command(primary)) return false;
+    // The primary is not the box being typed in: the undo the writer asked
+    // for here must not leave a note open as raw markup in the body's box.
+    if (!withoutTyping(() => command(primary))) return false;
   } finally {
     panestate.setForwarding(false);
   }
@@ -131,7 +136,10 @@ export function makePaneView(host: HTMLElement, state: EditorState): EditorView 
       // is pulled back to the piece it left before it is applied.
       if (tr.selection && !tr.docChanged && !panestate.mirroring && !panestate.forwarding) {
         const span = narrowedTo(view.state);
-        if (span?.pieces?.length) {
+        // A pending list does not hold the note just inserted, so clamping the
+        // caret into its pieces put the writer's next letters into the last
+        // note the old index knew about.
+        if (span?.pieces?.length && !span.pending) {
           const main = tr.state.selection.main;
           const head = insideSpan(span, main.head);
           const piece = span.pieces.find((p) => head >= p.from && head <= p.to) ?? span.pieces[0];
@@ -145,17 +153,35 @@ export function makePaneView(host: HTMLElement, state: EditorState): EditorView 
             });
             return;
           }
+        } else if (span && span.kind === "note" && !span.empty && !span.gone && !span.away) {
+          // A box pinned to one note: the hidden text around it shares the
+          // same line, so a click beside the note or an End lands outside the
+          // span, where every keystroke was refused as "not the note". Keep
+          // the caret in the note the box is pinned to.
+          const main = tr.state.selection.main;
+          const clamp = (p: number) => Math.max(span.from, Math.min(span.to, p));
+          const head = clamp(main.head);
+          const anchor = clamp(main.anchor);
+          if (head !== main.head || anchor !== main.anchor) {
+            view.update([tr]);
+            view.dispatch({
+              selection: { anchor, head },
+              annotations: Transaction.addToHistory.of(false),
+            });
+            return;
+          }
         }
       }
       const primary = panestate.primaryView();
       if (tr.docChanged && !panestate.mirroring && !panestate.forwarding && primary && primary !== view) {
         const was = tr.annotation(Transaction.userEvent);
+        const iso = tr.annotation(isolateHistory);
         panestate.setForwarding(true);
         try {
           primary.dispatch({
             changes: tr.changes,
             selection: tr.selection,
-            annotations: forwardedEdit.of(true),
+            annotations: iso ? [forwardedEdit.of(true), isolateHistory.of(iso)] : forwardedEdit.of(true),
             ...(was ? { userEvent: was } : {}),
           });
         } finally {
@@ -185,6 +211,13 @@ export function makePaneView(host: HTMLElement, state: EditorState): EditorView 
       }
       view.update([tr]);
       mirrorChange(view, tr);
+      // A find that lands inside a note the box hides shows the note: the same
+      // door the note's own key opens, so the writer reads the match instead of
+      // seeing a caret in text the box does not draw.
+      const userEvent = tr.annotation(Transaction.userEvent);
+      if (!tr.docChanged && tr.selection && userEvent?.startsWith("select.search")) {
+        void revealNoteAt(view, view.state.selection.main.head);
+      }
     },
   });
   return view;
@@ -243,13 +276,27 @@ export function narrowToScope(v: EditorView, scope: Scope): void {
  * that this feature exists to make impossible, and it would be visible for a
  * frame every single time.
  */
-export function narrowHere(v: EditorView): void {
+export async function narrowHere(v: EditorView): Promise<void> {
   if (scopeDriven(v.state.field(narrowAnchor, false))) {
     setStatus(t("noteBoxIsOneNote"), "warn");
     return;
   }
   const at = v.state.selection.main.head;
-  const span = spanAt(docTextOf(v.state.doc), at);
+  const doc = docTextOf(v.state.doc);
+  // The context strip asks for the heading rows as soon as the text changes, so
+  // the answer is normally already on the shelf: reading it there makes
+  // narrowing the one synchronous transaction it always was, and the pane's
+  // chip is drawn in the frame of the click. Only while the answer is still out
+  // (or has never been asked) is there anything to wait for — and then waiting
+  // is the right thing, because the synchronous read would say "there is no
+  // section here" about the section the writer is standing in.
+  if (shelfState("headingedit:headings", doc) !== "hit") {
+    await headingsNow(doc).catch(() => null);
+    // An edit in between makes this answer about a text nobody is looking at
+    // any more.
+    if (docTextOf(v.state.doc) !== doc) return;
+  }
+  const span = spanAt(doc, at);
   // Above the first heading there is no section, and saying so is the answer.
   // "Narrow to the whole document" would be a narrowing that narrows nothing,
   // reported as success.

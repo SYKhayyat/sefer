@@ -200,7 +200,7 @@ export interface Settings {
    * off and left off.
    */
   minimapAt?: { x: number; y: number };
-  /** Spaces of indent per level. `2`, matching `table.ts:258`. */
+  /** Spaces of indent per level. `2`, the engine's own table indent. */
   indentAmount?: number;
   /** Bodies below this many words are left completely alone. */
   indentMinWords?: number;
@@ -290,7 +290,7 @@ export interface Settings {
    */
   tabStrip?: "always" | "auto" | "never";
   /**
-   * Whether two linked panes scroll together.
+   * Whether a box that points at another scrolls when that box scrolls.
    *
    * This is a correction, and it is worth stating what it used to be. The
    * setting was labelled *"synced scrolling"* and gated two things: the preview
@@ -306,9 +306,9 @@ export interface Settings {
    * each independently"*, and that is only answerable once each of them is a
    * separate thing to disable.
    *
-   * Both this and a pane's own `linked` flag have to be on. They are not
-   * duplicates: the flag says *these two panes are a pair*, which is an
-   * arrangement, and this says *pairs follow each other*, which is a habit.
+   * Both this and a box's own link have to be on. They are not duplicates: the
+   * link says *this box points at that one*, which is an arrangement (#460),
+   * and this says *following scrolls at all*, which is a habit.
    */
   syncScroll?: boolean;
   /**
@@ -562,6 +562,35 @@ export interface Settings {
    * group: the filing rule is not abandoned, it is applied per block.
    */
   deferGrouped?: boolean;
+
+  /**
+   * How a sorted commentary's own notes are numbered when it is laid beside its
+   * base text (#64): `reserve` gives them a channel of their own at the page
+   * foot, `append` collects them at the end. The document's own `#ערוץ`
+   * declaration is what a sort reads; this is the answer the next sort is asked
+   * with, so a writer who wants one answer says it once.
+   */
+  linkedInterweave?: "reserve" | "append";
+
+  /**
+   * Whether a sort also copies the base text's headings into the commentary
+   * (#68). Off unless the writer ticked it once; the dialog remembers the
+   * answer, so a transfer is one tick away rather than a form filled again.
+   */
+  linkedHeadings?: boolean;
+
+  /**
+   * Which base heading levels a transfer copies (#68), written as the field
+   * reads it — `1, 2`. Empty means every level; `2` copies the chapters only.
+   */
+  linkedHeadingLevels?: string;
+
+  /**
+   * How far a copied heading is moved down (positive) or up (negative) in
+   * levels (#68). `1` turns the base's `כותרת1` into the commentary's `כותרת2`,
+   * so the commentary can keep a title of its own at level 1.
+   */
+  linkedHeadingShift?: number;
 
   /**
    * How many restore points one document keeps, and how much room they may take.
@@ -1127,11 +1156,24 @@ export function ownPageSetup(own: PageSetup | undefined): PageSetup {
  * ever having validated it. A field that fails is dropped rather than defaulting
  * the whole document: one bad key must not cost a writer the other twenty.
  *
- * The four per-edge margins and the note region are **absent** from the shipped
- * defaults — absent means "follow the uniform margin", which is a different
- * instruction from any number — so there is no default to compare their type
- * against and they are checked against what JSON can carry instead.
+ * The four per-edge margins, the custom page size and the note region are
+ * **absent** from the shipped defaults — absent means "follow the uniform
+ * margin", which is a different instruction from any number — so there is no
+ * default to compare their type against. They are all numbers, and their type
+ * is named below rather than left as "anything JSON can carry": a hand-edited
+ * `margin_top_cm: "wide"` used to pass this validation and reach the compile
+ * request as a string where the engine reads a number.
  */
+const OPTIONAL_PAGE_FIELDS: Readonly<Record<string, "number">> = {
+  page_width_cm: "number",
+  page_height_cm: "number",
+  margin_top_cm: "number",
+  margin_bottom_cm: "number",
+  margin_inner_cm: "number",
+  margin_outer_cm: "number",
+  notes_region_cm: "number",
+};
+
 export function readPageSetup(raw: unknown): PageSetup | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const src = raw as Record<string, unknown>;
@@ -1144,7 +1186,9 @@ export function readPageSetup(raw: unknown): PageSetup | undefined {
     const strings = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
     const ok =
       want === undefined
-        ? typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+        ? OPTIONAL_PAGE_FIELDS[key] === "number" &&
+          typeof value === "number" &&
+          Number.isFinite(value)
         : Array.isArray(want)
           ? strings(value)
           : typeof value === typeof want && !Array.isArray(value) && value !== null;
@@ -1210,11 +1254,15 @@ export interface StyleUndo {
   /** What **this document** said before the skin, so the undo puts it back on the
    * document and not on the application (B26). */
   before: PageSetup;
+  /** Which document it displaced, so the undo cannot land on another sefer. */
+  docId?: string;
 }
 
 let styleUndo: StyleUndo | null = null;
 
 export function pendingUndo(): StyleUndo | null {
+  if (!styleUndo) return null;
+  if (styleUndo.docId !== runtime.currentDoc?.id) return null;
   return styleUndo;
 }
 
@@ -1240,13 +1288,13 @@ export function applyPreset(name: string, onto: (change: PageSetup) => void) {
     (before as Record<string, unknown>)[key] = live[key as string];
     (change as Record<string, unknown>)[key] = (preset as Record<string, unknown>)[key];
   }
-  styleUndo = { name, before };
+  styleUndo = { name, before, docId: runtime.currentDoc?.id };
   onto(change);
 }
 
 /** Put back whatever the last preset displaced, on the document it displaced it in. */
 export function undoPreset(onto: (change: PageSetup) => void): boolean {
-  if (!styleUndo) return false;
+  if (!styleUndo || styleUndo.docId !== runtime.currentDoc?.id) return false;
   onto(styleUndo.before);
   styleUndo = null;
   return true;

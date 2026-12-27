@@ -13,12 +13,10 @@
 
 import * as files from "./files";
 import * as save from "./save";
-import { flushSaves } from "./save";
+import { flushSaves, saveBeforeLeaving } from "./save";
 import * as docs from "./docs";
 import * as watch from "./watch";
-import * as interchange from "./interchange";
-import * as docx from "./docx";
-import * as org from "./org";
+import type { ImportResult } from "./api";
 import * as share from "./share";
 import * as runtime from "./runtime";
 import { setStatus, holdStatus, closeMenus } from "./runtime";
@@ -29,7 +27,7 @@ import { enterDoc } from "./tabstrip";
 import { loadBody, updateTitleBar } from "./docswitch";
 import { ask, askText } from "./formmodal";
 import { clearChromeNotice } from "./ribbon";
-import { takeSnapshot } from "./snapshots";
+import { takeSnapshot, keepCurrentText } from "./snapshots";
 import { gitMayHaveChanged, forgetGit } from "./gitui";
 import { tellGirsaWhereItIs } from "./girsa";
 import * as layouts from "./layouts";
@@ -85,7 +83,9 @@ export async function openFile() {
     holdStatus(`${t("openIsAnImport")} ${t("openUseInstead")} ${t(door)}`, "warn");
     return;
   }
-  await flushSaves();
+  // Opening another file leaves the one on screen. It does not replace a
+  // document whose changes could not be saved, and the failure banner says why.
+  if (!(await saveBeforeLeaving())) return;
   // Opening the same file twice used to make a second document bound to the same
   // path, filling the library with duplicates of one sefer. If one is already
   // open, switch to it instead of cloning it.
@@ -113,7 +113,10 @@ export async function openFile() {
     parsed.body,
     parsed.assets,
     parsed.customCommands,
-    parsed.config ?? { dir: docs.inferredDir(parsed.body) },
+    parsed.config ?? { dir: await docs.inferredDir(parsed.body) },
+    // Desktop: the file just opened *is* the store (#309). The library gets a
+    // metadata record — the path and the title — not a second copy of the text.
+    { fileBacked: opened.binding.kind === "tauri" },
   );
   await docs.setFileName(doc.id, opened.binding.name);
   await files.rememberBinding(doc.id, opened.binding);
@@ -165,22 +168,92 @@ async function keepLayout(binding: files.FileBinding | null) {
  * to compare against and `checkFile` correctly says `unknown`. Here there is
  * something better than a stamp — both texts.
  */
+/**
+ * Show a body the writer just chose, when its document is already the open one.
+ *
+ * `enterDoc` returns without doing anything when the document on screen is the
+ * one it was asked to enter, which is right for switching and wrong here: the
+ * store had been given the disk's copy while the editor kept Ksav's older text,
+ * so the next autosave wrote the old text straight back over the file the
+ * writer had just chosen to take.
+ */
+function showChosenBody(id: string, body: string) {
+  if (runtime.currentDoc?.id !== id || runtime.docText() === body) return;
+  runtime.currentDoc.body = body;
+  loadBody(body);
+}
+
+/**
+ * Keep the version about to be replaced in that document's history.
+ *
+ * `id` may be a document other than the one on screen (`openBound` is reached
+ * from Open, which can match a library entry that is not the current tab), so
+ * the text is passed rather than read off the editor, and the current-document
+ * path keeps the baseline refresh only when it really is the current one.
+ */
+async function keepBeforeReplace(id: string, body: string): Promise<boolean> {
+  if (runtime.currentDoc?.id === id) return keepCurrentText();
+  try {
+    await docs.pushSnapshot(id, body);
+    return true;
+  } catch (e) {
+    save.reportSaveFailure(e);
+    return false;
+  }
+}
+
 async function openBound(id: string, opened: { text: string; binding: files.FileBinding }) {
   await takeLayoutBeside(id, opened.binding);
   const stored = await docs.getDoc(id);
   const onDisk = docs.parseDoc(opened.text, "");
-  if (stored && stored.body !== onDisk.body) {
+  // On the desktop the file is the store: there is no second copy to disagree
+  // with, and the copy just read is the document.
+  if (!stored || stored.fileBacked) {
+    await enterDoc(id);
+    if (stored) {
+      if (runtime.currentDoc?.id === id && runtime.docText() !== stored.body) {
+        // Replacing the editor's own text with the file's is the same
+        // destructive act as reload-from-disk, and gets the same safety copy.
+        if (!(await keepBeforeReplace(id, stored.body))) return;
+        showChosenBody(id, stored.body);
+      }
+      save.markFileSaved(id);
+      await watch.markInSync(id, opened.binding);
+    }
+    return;
+  }
+  const sameAssets =
+    (stored.assets ?? []).length === onDisk.assets.length &&
+    (stored.assets ?? []).every(
+      (a, i) => a.name === onDisk.assets[i].name && a.kind === onDisk.assets[i].kind && a.data === onDisk.assets[i].data,
+    );
+  const sameContent =
+    stored.body === onDisk.body &&
+    sameAssets &&
+    (stored.customCommands ?? "") === (onDisk.customCommands ?? "") &&
+    JSON.stringify(ownPageSetup(stored.config ?? {})) ===
+      JSON.stringify(ownPageSetup(onDisk.config ?? {}));
+  if (!sameContent) {
     if (await ask(tf("fileChangedSinceOpen", opened.binding.name))) {
       // Take the file. The library entry keeps its identity, its history and its
       // binding — this is the same document, with what is actually on disk in it.
-      await docs.putDoc({
+      // The text being replaced is kept first: taking the file is destructive,
+      // and the history is the only thing that makes it reversible (the same
+      // rule `reloadFromDisk` follows).
+      if (!(await keepBeforeReplace(id, stored.body))) return;
+      const merged = {
         ...stored,
         body: onDisk.body,
         assets: onDisk.assets,
         customCommands: onDisk.customCommands,
         ...(onDisk.config ? { config: onDisk.config } : {}),
-      });
+      };
+      if (opened.binding.kind === "tauri") await docs.adoptFileBacked(merged);
+      else await docs.putDoc(merged);
       await enterDoc(id);
+      showChosenBody(id, merged.body);
+      save.markFileSaved(id);
+      await watch.markInSync(id, opened.binding);
       setStatus(t("loadedFromDisk"), "ok");
       return;
     }
@@ -191,6 +264,9 @@ async function openBound(id: string, opened: { text: string; binding: files.File
     setStatus(t("keptEditorCopy"), "warn");
     return;
   }
+  // Same text on both sides, and the path is admitted: this document moves onto
+  // the file store from here (the one-time migration of a bound doc).
+  if (opened.binding.kind === "tauri") await docs.adoptFileBacked(stored);
   await enterDoc(id);
 }
 
@@ -208,8 +284,45 @@ export async function fileText(): Promise<string> {
  * tested. This is the shell's half — the dialogs, the conflict question and the
  * status line — and it deliberately does not re-derive the decision.
  */
+/**
+ * A manual Save of a desktop document whose file is its store (#309).
+ *
+ * The questions come first — may Ksav write here, and did somebody else change
+ * the file — because `fileText` flushes, and a flush that ran before the
+ * conflict question would overwrite the other copy before the writer answered.
+ * `force` is the writer's yes to the second question.
+ */
+async function saveBoundFile(doc: docs.KsavDoc, binding: files.FileBinding) {
+  await takeSnapshot(true);
+  if (!(await files.ensureWritable(binding, confirmWriteWords()))) {
+    setStatus(t("permissionDenied"), "warn");
+    await saveFileAs();
+    return;
+  }
+  if ((await watch.checkFile(doc.id, binding)) === "changed") {
+    if (!(await ask(tf("fileChangedOnDisk", binding.name)))) {
+      setStatus(t("saveCancelled"), "warn");
+      return;
+    }
+  }
+  if (!(await save.saveNow({ force: true }))) {
+    const failed = save.currentFailure();
+    if (failed) setStatus(failed, "err");
+    return;
+  }
+  await keepLayout(binding);
+  tellGirsaWhereItIs();
+  gitMayHaveChanged();
+  setStatus(tf("savedTo", binding.name), "ok");
+}
+
 export async function saveFile() {
   closeMenus();
+  const binding = runtime.currentBinding;
+  if (runtime.currentDoc?.fileBacked && binding?.kind === "tauri") {
+    await saveBoundFile(runtime.currentDoc, binding);
+    return;
+  }
   await takeSnapshot(true);
   const text = await fileText();
   const route = save.saveRoute(runtime.currentBinding, files.supportsRealFiles());
@@ -251,6 +364,11 @@ export async function saveFile() {
       await keepLayout(runtime.currentBinding);
       save.markFileSaved();
       await watch.markInSync(runtime.currentDoc.id, runtime.currentBinding);
+      // A desktop file written by hand is the document's store from now on: the
+      // legacy IndexedDB copy goes (one-time migration of a bound doc).
+      if (runtime.currentBinding.kind === "tauri") {
+        await docs.adoptFileBacked(runtime.currentDoc);
+      }
       tellGirsaWhereItIs();
       // The document on disk just moved out from under `git status`. Re-read
       // it, if anybody is looking.
@@ -274,6 +392,15 @@ export async function saveFile() {
   // document to a file on disk is a deliberate act with its own door — File →
   // Save as… — and is not what Ctrl+S is for.
   await keepLayout(null);
+  // `fileText` flushed the library copy, and a failed flush has already raised
+  // the banner — but the status line below used to say *saved* regardless, so a
+  // full store looked like a save in the one sentence the writer reads. The
+  // banner is still the durable notice; the status must not contradict it.
+  const failed = save.currentFailure();
+  if (failed) {
+    setStatus(failed, "err");
+    return;
+  }
   if (route === "pickAFile") {
     setStatus(t("savedToLibrary"), "ok", t("savedToLibraryWhy"));
     return;
@@ -297,7 +424,9 @@ export async function reloadFromDisk() {
   const binding = runtime.currentBinding;
   if (!binding) return;
   if (!(await ask(t("confirmReloadFromDisk"), { danger: true }))) return;
-  await takeSnapshot(true);
+  // The snapshot is what makes this reversible; if it cannot be kept, the text
+  // it was taken for stays on screen (and the failure banner says why).
+  if (!(await keepCurrentText())) return;
   const opened = await files.reread(binding);
   if (opened === null) {
     setStatus(t("rereadFailed"), "err");
@@ -333,7 +462,7 @@ export async function reloadFromDisk() {
  */
 export async function importAs(
   extension: string,
-  convert: (file: File) => Promise<interchange.ImportResult>,
+  convert: (file: File) => Promise<ImportResult>,
 ) {
   closeMenus();
   const picked = await new Promise<File | null>((resolve) => {
@@ -359,9 +488,10 @@ export async function importAs(
   }
   const title = picked.name.replace(new RegExp(`\\${extension}$`, "i"), "") || t("untitled");
   const created = await docs.createDoc(title, result.body);
-  // The direction is read off the text rather than guessed, and written onto the
-  // document's own page setup — where it belongs since B26.
-  await docs.rememberConfig(created.id, { dir: result.dir });
+  // The direction is read off the text by the engine (`direction`), for every
+  // route alike, and written onto the document's own page setup — where it
+  // belongs since B26.
+  await docs.rememberConfig(created.id, { dir: await docs.inferredDir(result.body) });
   await enterDoc(created.id);
   // **Held, not merely set** (#231). An import compiles the document it just
   // created, and the compile's `✓ N pages` landed in this same slot a few
@@ -408,10 +538,55 @@ function droppedLabel(reason: string): string {
   return reason;
 }
 
-export const importWord = async () =>
-  importAs(".docx", async (f) => docx.importDocx(new Uint8Array(await f.arrayBuffer())));
+/**
+ * A file's bytes as base64, for the one service whose input is not text.
+ *
+ * The engine's `format` service is JSON: a `.docx` arrives in its `text` field
+ * as the file's bytes in base64 (`engine/src/docx.rs`). Chunked because
+ * `String.fromCharCode(...bytes)` on a whole sefer is one call with a
+ * hundred thousand arguments, which is a stack overflow in every engine.
+ */
+function base64Of(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const end = Math.min(i + chunk, bytes.length);
+    let part = "";
+    for (let j = i; j < end; j++) part += String.fromCharCode(bytes[j]);
+    parts.push(part);
+  }
+  return btoa(parts.join(""));
+}
 
-export const importOrg = async () => importAs(".org", async (f) => org.fromOrg(await f.text()));
+/**
+ * Read an Org or Word file as Ksav, through the engine's `format` service (#442).
+ *
+ * Both readers used to live in the view — `org.ts` and `docx.ts`, two
+ * implementations of conversions the engine now performs — and a refusal is
+ * thrown with the engine's own sentence so `importAs` reports it like any
+ * other failed import. The `.docx` file's bytes travel as base64: the service
+ * is JSON, and a Word document is a zip of binary.
+ */
+async function importThroughFormat(
+  text: string,
+  from: "org" | "docx",
+): Promise<ImportResult> {
+  const backend = runtime.backend;
+  if (!backend) throw new Error(t("networkError"));
+  const answer = await backend.format(text, from, "ksav");
+  if (answer.ok === false || typeof answer.body !== "string") {
+    throw new Error(answer.error ?? t("networkError"));
+  }
+  return { body: answer.body, dropped: answer.dropped ?? [] };
+}
+
+export const importWord = async () =>
+  importAs(".docx", async (f) =>
+    importThroughFormat(base64Of(new Uint8Array(await f.arrayBuffer())), "docx"),
+  );
+
+export const importOrg = async () =>
+  importAs(".org", async (f) => importThroughFormat(await f.text(), "org"));
 
 /**
  * The door a file name belongs to, when it is not a Ksav document at all.
@@ -495,7 +670,7 @@ export async function copyShareLink(forReview: boolean) {
   // mode this whole feature was written to avoid (see `share.TOO_LONG`), and a
   // link to a dead host does not even nearly work.
   const hosted = __PUBLIC_BASE__;
-  const local = runtime.backend?.kind === "desktop" || location.protocol === "file:";
+  const local = !!runtime.backend?.isDesktop || location.protocol === "file:";
   if (local && !hosted) {
     setStatus(t("shareNoHost"), "err");
     return;
@@ -542,6 +717,17 @@ function confirmWriteWords(): files.ConfirmWords {
   };
 }
 
+/**
+ * And the words for re-admitting a bound path this session so a file-backed
+ * document can be read: the same native yes, asked about reading and saving.
+ */
+files.onAskForAccess(() => ({
+  title: t("confirmAccessTitle"),
+  message: t("confirmAccessMessage"),
+  ok: t("confirmAccessOk"),
+  cancel: t("cancel"),
+}));
+
 export async function saveFileAs() {
   closeMenus();
   const text = await fileText();
@@ -561,6 +747,9 @@ export async function saveFileAs() {
   runtime.setCurrentBinding(binding);
   await docs.setFileName(runtime.currentDoc.id, binding.name);
   await files.rememberBinding(runtime.currentDoc.id, binding);
+  // A desktop path is the file store now; the copy in IndexedDB is dropped for
+  // the metadata record. `files.saveAs` already wrote the text to the new file.
+  if (binding.kind === "tauri") await docs.adoptFileBacked(runtime.currentDoc);
   await keepLayout(binding);
   save.markFileSaved();
   updateTitleBar();

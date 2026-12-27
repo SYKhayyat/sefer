@@ -6,9 +6,11 @@
 // # Why
 //
 // Org and Word imports, and a plain `.ksav` opened without a setup line, all
-// choose the document's direction with one rule, `mostlyHebrew` in
-// `src/interchange.ts`: more Hebrew letters than Latin ones means RTL. It counts
-// the letters of the *converted* text. The converted text is ksav markup, and
+// choose the document's direction with one rule — the engine's `direction`
+// service (#442; it was `mostlyHebrew` in `src/interchange.ts` until the
+// conversion moved to the engine and that module was deleted): more Hebrew
+// letters than Latin ones means RTL. It counts the letters of the *converted*
+// text. The converted text is ksav markup, and
 // ksav's command names are Hebrew: `#כותרת1[…]`, `#טבלה(…)`, `תא[…]`,
 // `פריט[…]`, `#הערה[…]`. So every heading, cell, list item and note an
 // importer writes adds Hebrew letters that the writer never typed. An English
@@ -27,8 +29,8 @@
 //      population is the shapes, Org and Word, not one example.
 //
 // The rule belongs to the model (TEST-STAGES 2 G: "direction is a fact the model
-// reports, not one the view guesses"). Today it is TypeScript. When it moves to
-// the engine, this file is the comparison that proves the move.
+// reports, not one the view guesses"). It is the engine's now, and this file is
+// the comparison over the corpus and the shapes that proves the move.
 //
 // A shape that fails is listed in `expected.mjs` under its issue, or it is red.
 //
@@ -43,15 +45,12 @@
 //     counted, and the English shapes made of structure open right to left.
 //   Executable: `node test/mutants.mjs docdir`.
 
-import { build } from "esbuild";
 import { readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { corpus } from "./corpus.mjs";
+import { engineServer } from "./engine.mjs";
+import { formatsFor } from "./formats.mjs";
 import { judge } from "./expected.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const APP = path.resolve(HERE, "../..");
 const FILTER = process.argv[2] ?? "";
 
 /**
@@ -85,7 +84,7 @@ const run = (text, pPr = "") => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}<w:r>
 const style = (s) => `<w:pStyle w:val="${s}"/>`;
 const cell = (t) => `<w:tc>${run(t)}</w:tc>`;
 
-/** Word: the same, as WordprocessingML for `convertDocument`. */
+/** Word: the same, as WordprocessingML for the engine's Word reader (`format`, docx → ksav). */
 const WORD = {
   prose: (w) => run(w.s) + run(w.s),
   "prose quoting the other language": (w) => run(`${w.s} ${w.o}`),
@@ -97,15 +96,48 @@ const WORD = {
 const wordDocument = (body) =>
   `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`;
 
-async function bundle(entry, name) {
-  const out = path.join(APP, ".tmp-test", `docdir-${name}.mjs`);
-  await build({ entryPoints: [path.join(APP, entry)], outfile: out, bundle: true, format: "esm", platform: "node", logLevel: "error" });
-  return import(pathToFileURL(out).href);
+/** A stored (uncompressed) .docx around one `word/document.xml`, for the engine's reader. */
+function docxOf(documentXml) {
+  const enc = new TextEncoder();
+  const name = enc.encode("word/document.xml");
+  const data = enc.encode(documentXml);
+  const local = new Uint8Array(30 + name.length + data.length);
+  const lv = new DataView(local.buffer);
+  lv.setUint32(0, 0x04034b50, true);
+  lv.setUint32(18, data.length, true);
+  lv.setUint32(22, data.length, true);
+  lv.setUint16(26, name.length, true);
+  local.set(name, 30);
+  local.set(data, 30 + name.length);
+  const dir = new Uint8Array(46 + name.length);
+  const dv = new DataView(dir.buffer);
+  dv.setUint32(0, 0x02014b50, true);
+  dv.setUint32(20, data.length, true);
+  dv.setUint32(24, data.length, true);
+  dv.setUint16(28, name.length, true);
+  dir.set(name, 46);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, 1, true);
+  ev.setUint16(10, 1, true);
+  ev.setUint32(12, dir.length, true);
+  ev.setUint32(16, local.length, true);
+  const out = new Uint8Array(local.length + dir.length + eocd.length);
+  out.set(local, 0);
+  out.set(dir, local.length);
+  out.set(eocd, local.length + dir.length);
+  return out;
 }
 
 async function main() {
-  const { fromOrg } = await bundle("src/org.ts", "org");
-  const { convertDocument } = await bundle("src/docx.ts", "docx");
+  const engine = await engineServer();
+  if (!engine) {
+    console.log("✗ docdir: no ksav release binary (cargo build --release in ksav/engine)");
+    process.exit(1);
+  }
+  // The Org and Word readers and the direction are the engine's now (#442).
+  const formats = await formatsFor(engine);
   const results = [];
   const record = (id, ok, detail) => {
     if (FILTER && !id.includes(FILTER)) return;
@@ -118,23 +150,28 @@ async function main() {
 
   // 1. the corpus
   for (const d of docs) {
-    const got = fromOrg(readFileSync(d.org, "utf8")).dir;
+    const got = (await formats.fromOrg(readFileSync(d.org, "utf8"))).dir;
     record(`docdir · corpus · ${d.name} opens ${d.dir}`, got === d.dir, `opens ${got}`);
   }
 
   // 2. the shapes
+  //
+  // What is asked is the direction the view would write onto the imported
+  // document: `docs.inferredDir` over the converted body, which asks the
+  // engine's `direction` service — the same ask for every import route.
   const shapes = [
-    ["org", ORG, (doc) => fromOrg(doc)],
-    ["word", WORD, (body) => convertDocument(wordDocument(body))],
+    ["org", ORG, async (doc) => (await formats.fromOrg(doc)).body],
+    ["word", WORD, async (body) => (await formats.fromDocx(docxOf(wordDocument(body)))).body],
   ];
   for (const [format, table, read] of shapes) {
     for (const [shape, write] of Object.entries(table)) {
       for (const [lang, want] of [["en", "ltr"], ["he", "rtl"]]) {
-        const got = read(write(WORDS[lang]));
+        const body = await read(write(WORDS[lang]));
+        const got = await formats.direction(body);
         record(
           `docdir · ${format} · ${shape} · in ${lang === "en" ? "English" : "Hebrew"} opens ${want}`,
-          got.dir === want,
-          `opens ${got.dir}: ${JSON.stringify(got.body)}`,
+          got === want,
+          `opens ${got}: ${JSON.stringify(body)}`,
         );
       }
     }

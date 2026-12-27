@@ -28,11 +28,6 @@
 /** @type {{ id: string, issue: number, why: string, steps?: string, start?: string, match?: string }[]} */
 export const EXPECTED = [
   // ---- popups.mjs: #438, #440 and #441 are fixed; the note menu is clamped at the pointer. ----
-  {
-    id: "engines · avodah-zarah-mishnayos · typst · every note starts on its anchor\'s page or the next",
-    issue: 387,
-    why: "a line with seven notes moves to p7 after a relayout and leaves note 123 on p6; again on p12-13",
-  },
   // ---- diagnostics.mjs: #464 is fixed; every source pane carries the error mark. ----
   // ---- owners.mjs (#442, #443, #444) ----
   //
@@ -41,48 +36,11 @@ export const EXPECTED = [
   // still makes, and it goes green only when the service is built (#442), the
   // client's copy is deleted (#443), or the editing rule moves into the engine
   // (#444). The count is the distance; the target is zero.
-  { id: "owners · what the document's markup is · the view does not answer it too", issue: 443, why: "spans.ts (a second lexer, 2,533 lines)" },
-  { id: "owners · which notes it has, and where each one stands · the view does not answer it too", issue: 443, why: "notes.ts (the note index, rebuilt per keystroke)" },
-  { id: "owners · the words a range holds · the core answers it", issue: 442, why: "no service answers this; the view does (plaintext.ts:170 countsOf (#373))" },
-  { id: "owners · the words a range holds · the view does not answer it too", issue: 442, why: "plaintext.ts:170 countsOf (#373)" },
-  { id: "owners · where the headings are, in order · the core answers it", issue: 442, why: "no service answers this; the view does (ksav-lang.ts:1267 outline)" },
-  { id: "owners · where the headings are, in order · the view does not answer it too", issue: 442, why: "ksav-lang.ts:1267 outline" },
-  { id: "owners · which ranges are notes, headings, emphasis — and of which kind · the core answers it", issue: 442, why: "no service answers this; the view does (marks.ts:266 marksIn)" },
-  { id: "owners · which ranges are notes, headings, emphasis — and of which kind · the view does not answer it too", issue: 442, why: "marks.ts:266 marksIn" },
-  { id: "owners · which note the caret is inside · the core answers it", issue: 442, why: "no service answers this; the view does (narrowing.ts:146 notesSpan)" },
-  { id: "owners · which note the caret is inside · the view does not answer it too", issue: 442, why: "narrowing.ts:146 notesSpan" },
-  { id: "owners · which way the prose runs · the core answers it", issue: 442, why: "no service answers this; the view does (interchange.ts:227 mostlyHebrew (#404))" },
-  { id: "owners · which way the prose runs · the view does not answer it too", issue: 442, why: "interchange.ts:227 mostlyHebrew (#404)" },
-  { id: "owners · how a numbered list counts · the core answers it", issue: 442, why: "compile decides it and does not hand it over" },
-  { id: "owners · how a numbered list counts · the view does not answer it too", issue: 442, why: "numbering.ts:297 sequence" },
-  { id: "owners · which page a deferred note prints on · the core answers it", issue: 442, why: "compile decides it and does not hand it over" },
-  { id: "owners · which page a deferred note prints on · the view does not answer it too", issue: 442, why: "deferred.ts:465 jump" },
-  { id: "owners · where in the pages a source position lands · the view does not answer it too", issue: 443, why: "preview.ts (the caret's page, computed beside the layout)" },
-  { id: "owners · what the document is in another format, in and out · the core answers it", issue: 442, why: "no service answers this; the view does (interchange.ts, org.ts, docx.ts, markdown.ts (882 code lines))" },
-  { id: "owners · what the document is in another format, in and out · the view does not answer it too", issue: 442, why: "interchange.ts, org.ts, docx.ts, markdown.ts (882 code lines)" },
-  { id: "owners · what Enter, Tab and Backspace do in a list · the core answers it", issue: 444, why: "no service answers this; the view does (lists.ts:234 addItem · :286 splitItem · indent · outdent · move · setKind · deleteItem)" },
-  { id: "owners · what Enter, Tab and Backspace do in a list · the view does not answer it too", issue: 444, why: "lists.ts:234 addItem · :286 splitItem · indent · outdent · move · setKind · deleteItem" },
-  { id: "owners · what a command or snippet becomes at the caret · the core answers it", issue: 444, why: "no service answers this; the view does (insert.ts:93 plan · :226 tieredNoteHere · :59 commandOf)" },
-  { id: "owners · what a command or snippet becomes at the caret · the view does not answer it too", issue: 444, why: "insert.ts:93 plan · :226 tieredNoteHere · :59 commandOf" },
-  { id: "owners · which bracket closes which, and when a closer is refused · the core answers it", issue: 444, why: "no service answers this; the view does (brackets.ts:124 enclosingGroups · :186 moveOutTarget · bracket-lint.ts)" },
-  { id: "owners · which bracket closes which, and when a closer is refused · the view does not answer it too", issue: 444, why: "brackets.ts:124 enclosingGroups · :186 moveOutTarget · bracket-lint.ts" },
-  { id: "owners · what promoting or demoting a heading does to its subtree · the core answers it", issue: 444, why: "no service answers this; the view does (headings.ts:208 promote · :213 demote · :622 levelUnder)" },
-  { id: "owners · what promoting or demoting a heading does to its subtree · the view does not answer it too", issue: 444, why: "headings.ts:208 promote · :213 demote · :622 levelUnder" },
-  { id: "owners · which operation is available at this caret · the core answers it", issue: 444, why: "no service answers this; the view does (structure.ts:1056 structureAt)" },
-  { id: "owners · which operation is available at this caret · the view does not answer it too", issue: 444, why: "structure.ts:1056 structureAt" },
-  { id: "owners · whether a parameter, a height or a page-setup value is acceptable · the core answers it", issue: 442, why: "compile decides it and does not hand it over" },
-  { id: "owners · whether a parameter, a height or a page-setup value is acceptable · the view does not answer it too", issue: 442, why: "settings.ts, pagefields, styles.ts (refusals computed beside the compile)" },
-  { id: "owners · what is wrong, where, and in which words · the view does not answer it too", issue: 443, why: "bracket-lint.ts (a linter over the client's own parse)" },
-  // ---- incremental.mjs (#445) ----
+  // ---- incremental.mjs (#445 is fixed) ----
   //
   // Work, not time: the typing path re-derives the document instead of being told
-  // what changed. Measured 2026-12-15 on gittin-perek-1 (120 KB): six characters,
-  // six whole-document scans.
-  {
-    id: "incremental · typing takes no whole-document scan",
-    issue: 445,
-    why: "the client re-scans from scratch per keystroke (spans.ts:1495 scanMissCount); the engine's incremental note index (#238) is not what the typing path uses",
-  },
+  // what changed. `scanMissCount` counted the windowed rescan as a whole-document
+  // scan; it counts a scan from nothing now, and a keystroke takes none.
   // ---- minigui.mjs (#442) ----
   //
   // Nothing listed here on purpose: `minigui.mjs` computes its own expectation from
@@ -92,21 +50,8 @@ export const EXPECTED = [
   // ---- previewreload.mjs (#433) ----
   // ---- doors.mjs (#430, #431) ----
   // ---- linegaps.mjs (#424) ----
-  // ---- marksprint.mjs (#425) ----
-  {
-    id: "marksprint · template kesubah · every bold word prints bold",
-    issue: 425,
-    why: "Typst puts a mark glyph set off the baseline in its own text object without ActualText, so בן, בת, והכל read back with the cluster doubled",
-  },
-  // ---- interference.mjs (#452, #453: both need verification) ----
-  {
-    id: "interference · undo during a compile · the source goes back exactly",
-    issue: 453,
-    why:
-      "one Ctrl+Z after typing removes the typing *and* the whole-document replacement the fence made " +
-      "first, landing on the stored copy — measured three runs, and the setup is not yet the writer's " +
-      "own route (#453 says what would settle it)",
-  },
+  // ---- marksprint.mjs (#425 is fixed: the PDF's ToUnicode maps a split cluster once) ----
+  // ---- interference.mjs (#452: needs verification; #453 is fixed and its line is gone) ----
   {
     id: "interference · a second window · the edit lands in the first window",
     issue: 452,
@@ -122,12 +67,6 @@ export const EXPECTED = [
   // The seven model modules that no question named now have questions (#446);
   // the client's answers are the debt of #442 and #444, one row each.
   ...[
-    ["what a table cell edit means, and what a row is", 444, "table.ts (cells, rows, and structural table edits)", null],
-    ["which document commands a key may run over a range", 444, "editorcommands.ts (the editor command set)", null],
-    ["where a note goes when it is hung, moved or split, and what deleting one takes with it", 444, "noteflow.ts (note placement on edit), notedelete.ts (the bytes a note deletion takes)", null],
-    ["which tag a selection may be marked with", 442, "tagselect.ts (tag classes at the caret)", null],
-    ["what a style class means, and which paragraph style a line has", 442, "styles.ts (style classes and paragraph styles)", null],
-    ["what a command is called, in both languages", 443, "actionsurface.ts (a second command vocabulary beside /commands)", "commands"],
   ].flatMap(([question, issue, view, engine]) => [
     ...(engine === null
       ? [{ id: `owners · ${question} · the core answers it`, issue, why: `no service answers this; the view does (${view})` }]
@@ -137,23 +76,15 @@ export const EXPECTED = [
   // ---- engines.mjs (#358) ----
 
   ...[
-    ["typst", "every note starts on its anchor's page or the next", 386, "6 of 116 placed notes print a page before their anchor"],
+    ["typst", "every note starts on its anchor's page or the next", 386, "1 of 116 placed notes prints a page before its anchor"],
   ].map(([engine, what, issue, why]) => ({
     id: `engines · biurim-tos · ${engine} · ${what}`,
     issue,
     why,
   })),
-  ...[["latex", 32], ["context", 34]].map(([engine, pages]) => ({
-    id: `engines · sikkum-basar-chalav · ${engine} · page count is within reach of Typst's`,
-    issue: 386,
-    why: `${pages} pages; Typst takes 72, most of them left part empty by headings that migrate`,
-  })),
-  {
-    id: "engines · sikkum-basar-chalav · typst · every note starts on its anchor\'s page or the next",
-    issue: 386,
-    why: "a run of headings migrates to the next page and leaves its notes' entries behind",
-  },
-
+  // #386's heading-run fix took Typst from 70 pages to the TeX writers' own
+  // length, so the page-count entries for sikkum-basar-chalav's latex and
+  // context are gone: the rule now passes on its own.
   // ---- engines, the note apparatus and the numbering knob (#370) ----
   //
   // The first run of the placement rules found Typst, the reference, putting

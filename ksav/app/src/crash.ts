@@ -98,6 +98,21 @@ export function clearRecovery(): void {
 }
 
 /**
+ * Drop a rescue once its text is safely written somewhere.
+ *
+ * The leaving hooks stash the text synchronously, because an IndexedDB write
+ * started on the way out can be abandoned by the browser. That rescue is a
+ * snapshot of a moment, not a permanent copy: once a save for that document
+ * lands, the stash is older than the document and offering it on the next boot
+ * would be a notice about text that was never lost. A rescue from a *different*
+ * document is left alone — this only clears the one that has just been saved.
+ */
+export function clearFor(id: string): void {
+  const r = recovery();
+  if (r && r.id === id) clearRecovery();
+}
+
+/**
  * A one-line description of what went wrong, and the detail beneath it.
  *
  * Kept apart because they go to different places: the sentence goes on screen
@@ -151,8 +166,11 @@ export function install(
   show: Reporter,
 ): () => void {
   const handle = (error: unknown) => {
-    if (reported) return;
-    reported = true;
+    // Rescue first, on **every** report. The once-per-process flag is about the
+    // panel, which a render loop can otherwise stack sixty high — not about the
+    // stash. Skipping the stash after the first error meant that text typed
+    // after a recovered crash was never parked, so a second crash lost exactly
+    // the writing the rescue exists to keep.
     try {
       const { title, body, id } = text();
       stash(title, body, id);
@@ -161,6 +179,8 @@ export function install(
       // learns that something is wrong before they type another paragraph into
       // an editor that is not saving it.
     }
+    if (reported) return;
+    reported = true;
     const { detail } = describe(error);
     try {
       show(error, detail);

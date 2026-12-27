@@ -15,7 +15,7 @@ limits, and what is still unfinished.
 This pass was **not** about features. It built the machinery that finds defects, and
 filed what the machinery found; nothing in `src/` was changed to fix a reported bug.
 
-**What was built** (all in `gate`, 73 checks):
+**What was built** (all in `gate`, 76 checks):
 `test/rules/budget.mjs` (population tiers + rotation + the heavy lock + `loadFactor`),
 `registries.mjs` (settings keys and interface strings walked as populations),
 `readers.mjs` (every module that reads a document, classified), `incremental.mjs` with
@@ -723,7 +723,7 @@ whatever else is open.
 ## 3 · Running it
 
 ```sh
-cd ksav && node tools/gate.mjs            # the whole gate, 73 checks
+cd ksav && node tools/gate.mjs            # the whole gate, 80 checks
 cd ksav && node tools/gate.mjs engine     # one tree — includes its formatting
 cd ksav/app && npm test -- panels spans   # the inner loop, by substring
 ```
@@ -747,7 +747,7 @@ cd ksav/app && npm run accept
   `exec-path` rather than at a path you can pass, so the whole line is:
 
   ```sh
-  cd ksav/editors/emacs && PATH="$PWD/../../engine/target/release:$PATH"     KSAV_EMACS_LIVE=1 /c/msys64/mingw64/bin/emacs -Q --batch -L .     -l ksav-tests.el -f ert-run-tests-batch-and-exit
+  PATH="$PWD/ksav/engine/target/release:$PATH" KSAV_EMACS_LIVE=1 node ksav/tools/gate.mjs emacs
   ```
 
   Without the `PATH`, the sixteen live tests fail rather than skip — which is
@@ -825,7 +825,8 @@ specified for them turned out not to exist, are
 ### The audits of 23 August 2026
 
 Two passes ran on this date and their findings live in
-[`AUDIT-code-audit-2026-08-23.md`](AUDIT-code-audit-2026-08-23.md): a render
+`AUDIT-code-audit-2026-08-23.md` (retired with the other process logs — read it
+with `git show 12a81fdc:AUDIT-code-audit-2026-08-23.md`): a render
 stress pass over footnotes and sidenotes (thirteen new documents through a
 fresh build, read back through `probe`), and a full code audit graded by
 lens — bugs, inefficiencies, confusing behavior, missing features. The three

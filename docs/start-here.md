@@ -65,7 +65,7 @@ Hebrew one:
 #נוסחה[x^2 + y^2 = z^2]
 ```
 
-The registry declares 169 commands and `#` in the editor offers all 166 of them
+The registry declares 171<!--=commands--> commands and `#` in the editor offers all 168<!--=offered--> of them
 that are still current, with what each one does, so none is worth memorising.
 The rest still compile, so an older document keeps working; they are not offered.
 
@@ -407,9 +407,9 @@ it, on `Ctrl+S` and on its own every thirty seconds.
 
 A `.ksav` is **text**: your words, your markup, and this document's page setup, in
 one readable file. It diffs, it goes in git, and somebody can read it with `cat` in
-ten years. Export to PDF for reading and `.docx` for somebody who needs Word — with
-the caveat that the `.docx` is Typst's HTML in a Word envelope and the footnote
-apparatus flattens, which the app tells you when you do it.
+ten years. Export to PDF for reading and `.docx` for somebody who needs Word — the
+`.docx` is a real Word package written from the document model, with the caveat
+that the footnote apparatus flattens, which the app tells you when you do it.
 
 **Every export asks where the file should go**, in the desktop app: the same save
 dialog a document gets, with the right extension and a name taken from the sefer.
@@ -441,7 +441,7 @@ machine, rather than the way the person opening it likes new documents.
 ## Spell-check
 
 Hebrew and English, both at once, in one document. It knows which script a word is
-in and checks it against the right lexicon — 262,648 Hebrew entries and 96,184 English
+in and checks it against the right lexicon — 262,648<!--=hebrewEntries--> Hebrew entries and 96,184<!--=englishEntries--> English
 ones.
 
 The Hebrew dictionary is two vocabularies, and each is a switch in the settings
@@ -480,7 +480,7 @@ like a transposition, then by how common the word is. `teh` gives you `the`.
 
 ## Next
 
-- [`shortcuts.md`](shortcuts.md) — all 109 bindings, both languages, generated from
+- [`shortcuts.md`](shortcuts.md) — all 110<!--=bindings--> bindings, both languages, generated from
   the source so it cannot drift.
 - [`from-word.md`](from-word.md) — what is better and what is worse, in a table.
 - [Girsa's own start-here](https://github.com/SYKhayyat/girsa/blob/main/docs/start-here.md) — the loop, which is

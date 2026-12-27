@@ -27,7 +27,7 @@ import * as panes from "../.tmp-test/panes.mjs";
  * left out, so the same window built from the other end is the same shape.
  */
 function shapeOf(node, root = node) {
-  if (node.kind === "leaf") return panes.drawn(node)[0] + (panes.partners(root, node.id).length ? "" : "!");
+  if (node.kind === "leaf") return panes.drawn(node)[0] + (panes.leaderOf(root, node.id) || panes.followers(root, node.id).length ? "" : "!");
   return `(${node.dir}${shapeOf(node.a, root)}${shapeOf(node.b, root)})`;
 }
 
@@ -191,8 +191,14 @@ export async function run() {
     t = f2.tree;
     check("its leader is the box it names", panes.leaderOf(t, notes.id).id, prev.id);
     check("a leader knows its followers", panes.followers(t, src.id).map((l) => l.id), [prev.id]);
-    check("partners are the leader and the followers", panes.partners(t, prev.id).map((l) => l.id), [src.id, notes.id]);
-    check("a lone box has none", panes.partners(panes.leaf("source"), "nope"), []);
+    // #460: a box points at one box or none, and following is one-way. The
+    // preview's scroll moves the notes box that follows it, and not the source
+    // it points at; the chain up from the notes box is the two leaders.
+    check("a box's scroll moves what follows it, not what it follows", panes.followers(t, prev.id).map((l) => l.id), [notes.id]);
+    check("the chain it points up is its leaders, nearest first", panes.leaders(t, notes.id).map((l) => l.id), [prev.id, src.id]);
+    check("every box following this one, directly or through a chain", panes.followersDeep(t, src.id).map((l) => l.id), [prev.id, notes.id]);
+    check("the head of the chain has no leader", panes.leaderOf(t, src.id), undefined);
+    check("a lone box follows none and is followed by none", [panes.leaderOf(panes.leaf("source"), "nope"), panes.followers(panes.leaf("source"), "nope")], [undefined, []]);
 
     const loop = panes.follow(t, src.id, notes.id, "scroll");
     check("closing the chain into a loop is refused, with the reason", loop.refused?.key, "view.linkCycle");
@@ -234,8 +240,29 @@ export async function run() {
     check("so is anything else", panes.validTree("nope"), null);
     const twice = { ...stored, b: { ...stored.b, id: stored.a.id } };
     check("…and a tree with one id twice", panes.validTree(twice), null);
+    // A split share has to leave both boxes on screen. A stored 0 or 1 hides one
+    // of them, and a share past the edge puts the other off the window.
+    for (const frac of [0, 1, 1.5, -0.2, Number.NaN]) {
+      check(`a split with share ${frac} is refused`, panes.validTree({ ...stored, frac }), null);
+    }
     const dangling = { ...stored, b: { ...stored.b, link: { leader: "p999", mode: "scroll" } } };
     check("a link to a box not in the tree comes back unlinked", panes.validTree(dangling).b.link.mode, "unlinked");
+    // A saved layout from a broken or hostile file must be refused, not blow
+    // the stack while it is being read.
+    let deep = "";
+    const leaf = JSON.stringify({ kind: "leaf", id: "p1", view: { scope: { part: "body" }, mode: "writer" }, link: { leader: null, mode: "unlinked" }, scrollTop: 0 });
+    for (let i = 0; i < 20000; i++) deep += `{"kind":"split","id":"s${i}","dir":"row","frac":0.5,"a":`;
+    deep += leaf;
+    for (let i = 19999; i >= 0; i--) deep += `,"b":${leaf}}`;
+    let refused = false;
+    let refusedAs = "threw";
+    try {
+      refusedAs = panes.validTree(JSON.parse(deep));
+      refused = refusedAs === null;
+    } catch {
+      refused = false;
+    }
+    ok("a stored layout with twenty thousand nested splits is refused, not a stack overflow", refused, refusedAs);
 
     const fresh = panes.freshIds(t);
     notOk("fresh ids are fresh", panes.leaves(fresh).some((l) => panes.find(t, l.id)));
@@ -387,9 +414,6 @@ export async function run() {
     // guessing where in it somebody else's region belonged.
     check("a foreign region restarts the walk", panes.nextZoom(outer, src.id, "p999"), src.id);
 
-    // Any node, not just a leaf, which is the whole reason `find` was not enough.
-    check("a split can be looked up by id", panes.nodeById(outer, inner.id).kind, "split");
-    check("and a pane still can", panes.nodeById(outer, src.id).id, src.id);
     check("the split holding a pane", panes.parentOf(outer, src.id).id, inner.id);
     check("and nothing above the root", panes.parentOf(outer, outer.id), undefined);
   }

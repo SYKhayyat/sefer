@@ -341,8 +341,13 @@ service, so a typo here is an error at the call rather than a 404 nobody reads."
               (json-parse-string (decode-coding-string body 'utf-8)
                                  :object-type 'alist
                                  :array-type 'list
+                                 ;; False is its own value here: a document's
+                                 ;; `two_sided: false' and an absent field both
+                                 ;; read as nil otherwise, and re-encoding the
+                                 ;; first wrote null.  `ksav--for-json-encode'
+                                 ;; maps this back to `json-false'.
                                  :null-object nil
-                                 :false-object nil)))
+                                 :false-object :false)))
         (kill-buffer)))))
 
 (defun ksav-ask (service payload)
@@ -397,6 +402,77 @@ would be handed, rules and read report included."
       (special-mode)
       (display-buffer (current-buffer)))))
 
+(defun ksav-docx (body)
+  "The document BODY as a real Word package, base64, with any warnings.
+
+The answer is the engine's alist: `docx_base64' is the `.docx' zip and
+`warnings' names what in the document Word has no equivalent for."
+  (ksav-ask "docx" `((body . ,body))))
+
+(defun ksav-odt (body)
+  "The document BODY as an OpenDocument text package, base64, with warnings.
+
+`odt_base64' is the `.odt' zip and `warnings' names what ODF has no equivalent
+for."
+  (ksav-ask "odt" `((body . ,body))))
+
+(defun ksav-epub (body)
+  "The document BODY as an EPUB 3 book, base64, with any warnings.
+
+`epub_base64' is the `.epub' zip and `warnings' names what EPUB has no
+equivalent for."
+  (ksav-ask "epub" `((body . ,body))))
+
+(defun ksav-report ()
+  "The compatibility report for this buffer: what each engine prints of it.
+
+The answer is the engine's alist: `portable' names the engines that refuse
+nothing, and `engines' (keyed `typst', `latex', `context') is each engine's
+gaps, row for row as `build' reports them.  No engine runs and nothing is laid
+out, so a buffer with no TeX beside it still answers."
+  (ksav-ask "report" (ksav-request)))
+
+(defun ksav-words (text)
+  "The words TEXT prints, with Ksav's markup taken out.
+
+Asked of the engine's `words' service, which is the one answer the desktop
+application's word count and the notes pane's gist share: every comment, call,
+argument list and content-group bracket becomes one space, runs of whitespace
+collapse, and Typst's native heading markers go.  A command name is therefore
+not a word, and this client does not carry a second parser to say so."
+  (alist-get 'words (ksav-ask "words" `((text . ,text)))))
+
+;;;###autoload
+(defun ksav-count-words ()
+  "Say how many words and characters this buffer prints.
+
+The number is counted off the plain text `ksav-words' returns: whitespace is
+already collapsed to single spaces and trimmed, so the words are what lies
+between them and the characters are the plain text's length — the same
+arithmetic as the desktop application's status bar."
+  (interactive)
+  (let* ((text (save-restriction
+                 (widen)
+                 (buffer-substring-no-properties (point-min) (point-max))))
+         (plain (or (ksav-words text) ""))
+         (words (length (split-string plain " " t))))
+    (message "Ksav: %d word%s · %d character%s"
+             words (if (= words 1) "" "s")
+             (length plain) (if (= (length plain) 1) "" "s"))))
+
+(defun ksav-linked (request)
+  "Ask the engine the linked-commentary service (#64, #68).
+
+REQUEST is an alist: `op' is one of \"base-order\", \"explicit-order\",
+\"sort\", \"note-plan\", \"write-declaration\" or \"transfer-headings\",
+with `base' (the base text, or a list of titles for an explicit
+order), `commentary' and optional
+`options' as the engine's `linked' service takes them.  The answer is the
+reference order of a base text, a commentary sorted into its base's order,
+the note flow when the two are laid side by side, or the base's headings
+mirrored into the sorted units."
+  (ksav-ask "linked" request))
+
 (defun ksav--utf16-positions (text)
   "A function from a UTF-16 offset in TEXT to its buffer position.
 
@@ -442,8 +518,13 @@ the engine keeps nothing for a buffer that is not asking."
         (dolist (note notes)
           (let* ((from (funcall at (alist-get 'from note)))
                  (deferred (alist-get 'deferred note))
+                 ;; The answer carries offsets, not prose (#325); `at' answers a
+                 ;; 1-based buffer position and `substring' counts from 0.
                  (body (replace-regexp-in-string
-                        "[ \t\n]+" " " (or (alist-get 'text note) ""))))
+                        "[ \t\n]+" " "
+                        (substring text
+                                   (1- (funcall at (alist-get 'bodyFrom note)))
+                                   (1- (funcall at (alist-get 'bodyTo note)))))))
             (insert (make-string (* 2 (or (alist-get 'depth note) 0)) ?\s))
             (insert-text-button
              (format "%s %s" (alist-get 'series note) (alist-get 'command note))
@@ -487,7 +568,7 @@ reached only when there really is nothing else."
      ;; changed, so it is corrected rather than deleted: absent `ok' is still not
      ;; a refusal, for services that have no diagnostics to offer and for an
      ;; engine older than this package.
-     ((and ok (null (cdr ok)) (null (alist-get 'diagnostics answer)))
+     ((and ok (memq (cdr ok) '(nil :false)) (null (alist-get 'diagnostics answer)))
       "the engine refused and said nothing about why")
      (t nil))))
 
@@ -516,12 +597,11 @@ The engine counts a diagnostic's line in the body it was handed, and says so:
   "VALUE, respelt for `json-encode'.
 
 Two JSON libraries meet here and they do not spell the same things the same
-way.  The container is read with `json-parse-string', which writes false as
-`:false' and null as `:null'; the request goes out through `json-encode', which
-reads `json-false' and `json-null' — `:json-false' and nil.  Hand it `:false'
-and it encodes the **keyword**, so `\"two_sided\": false' arrives at the engine
-as a string, `as_bool' declines it, and the document is laid out single-sided
-with nothing said anywhere.
+way.  `ksav-call' reads JSON with `:false-object :false'; the request goes out
+through `json-encode', which reads `json-false' and `json-null' — `:json-false'
+and nil.  Hand it `:false' and it encodes the **keyword**, so
+`\"two_sided\": false' arrives at the engine as a string, `as_bool' declines it,
+and the document is laid out single-sided with nothing said anywhere.
 
 Which is the bug this whole file is being changed for, one library boundary
 further in, and it would have been just as quiet."
@@ -545,7 +625,9 @@ The page-setup fields go at the **root** of the request, which is where
 `DocConfig::from_json' reads them — the same place the browser client puts
 them.  The assets are one array in the file and two lists on a request, split
 on `kind', exactly as `requestAssets' splits them."
-  (let* ((body (buffer-substring-no-properties (point-min) (point-max)))
+  (let* ((body (save-restriction
+                 (widen)
+                 (buffer-substring-no-properties (point-min) (point-max))))
          (pre (ksav--preamble))
          (assets (and ksav--container (alist-get 'assets ksav--container)))
          (files nil)

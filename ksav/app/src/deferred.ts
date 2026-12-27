@@ -20,13 +20,15 @@
 //     marker with no body, a body no marker points at — and both are silent on
 //     the page. They are not silent here.
 //
-// Pure and dependency-free (text in, findings and edits out), like `brackets.ts`
-// and for the same reason: it can be tested without a browser. The CodeMirror
+// Pure and dependency-free (text in, findings and edits out), for the same
+// reason: it can be tested without a browser. The CodeMirror
 // wiring is in `deferred-editor.ts`.
 
-import { headingsFromScan, sectionAt, sectionEnd, type HeadingInfo } from "./headings";
+import { headings, sectionAt, sectionEnd, type HeadingInfo } from "./headings";
 import {
   assertScanText,
+  commandAt,
+  nameEnd,
   nodesNamed,
   langOf,
   scan as scanSpans,
@@ -40,6 +42,7 @@ import {
   DEFER_REGION_COMMANDS,
   NOTE_BODY_COMMANDS,
 } from "./note-commands";
+import * as runtime from "./runtime";
 
 // ---------------------------------------------------------------- the commands
 //
@@ -164,25 +167,6 @@ function skipSpace(text: string, i: number): number {
   return i;
 }
 
-/**
- * Split an argument list at top-level commas, segments kept verbatim.
- *
- * This used to carry its own walk with a "quotes count only where a value
- * starts" rule — a *third* answer about `"`, invented so that a gershayim in
- * prose (`עיין רש"י`) could not swallow the rest of the list while
- * `#הערה_בשם("א, ב")` still read as one argument. `spans.ts` gets both without
- * the heuristic, because it knows whether it is in code or in content.
- *
- * The empty final segment a trailing comma produces is kept — the callers below
- * index into these positions — except when it is the only one, which is what
- * `#הערה_בשם()` looks like.
- */
-function splitArgs(inner: string): string[] {
-  const groups = splitArgsRaw(inner, 0, inner.length);
-  if (groups.length === 1 && inner.slice(groups[0].from, groups[0].to).trim() === "") return [];
-  return groups.map((g) => inner.slice(g.from, g.to));
-}
-
 /** `"א"` → `א`; `[א]` → `א`; anything else → itself, trimmed. */
 function unquote(raw: string): string {
   const s = raw.trim();
@@ -193,8 +177,61 @@ function unquote(raw: string): string {
 
 /** Is `arg` a named argument, and if so which name? */
 function argName(arg: string): string | null {
-  const m = /^\s*([A-Za-z0-9֐-׿_]+)\s*:/.exec(arg);
-  return m ? m[1] : null;
+  let i = 0;
+  while (i < arg.length && /\s/.test(arg[i])) i++;
+  const e = nameEnd(arg, i);
+  if (e === i) return null;
+  let j = e;
+  while (j < arg.length && /\s/.test(arg[j])) j++;
+  return arg[j] === ":" ? arg.slice(i, e) : null;
+}
+
+/** The fields a deferred marker's argument list carries, in its own coordinates. */
+interface RefArgs {
+  name: string | null;
+  /** Offset of the name inside the argument list. */
+  at: number;
+  /** The name as written, trimmed. */
+  bare: string;
+  kind: string | null;
+  rest: string[];
+}
+
+/** The paren form of a marker: the first positional argument is the name. */
+function parseRefArgs(inner: string): RefArgs {
+  let nameArg: { text: string; at: number } | null = null;
+  let kind: string | null = null;
+  const rest: string[] = [];
+  for (const g of splitArgsRaw(inner, 0, inner.length)) {
+    const a = inner.slice(g.from, g.to);
+    if (a.trim() === "") continue;
+    const named = argName(a);
+    if (named === "סוג" || named === "kind") {
+      kind = a.slice(a.indexOf(":") + 1).trim();
+    } else if (named === "שם" || named === "name") {
+      nameArg = { text: a.slice(a.indexOf(":") + 1), at: g.from + a.indexOf(":") + 1 };
+    } else if (!named && !nameArg) {
+      nameArg = { text: a, at: g.from };
+    } else {
+      rest.push(a.trim());
+    }
+  }
+  if (!nameArg) return { name: null, at: 0, bare: "", kind, rest };
+  const lead = nameArg.text.length - nameArg.text.trimStart().length;
+  const bare = nameArg.text.trim();
+  return { name: unquote(bare), at: nameArg.at + lead, bare, kind, rest };
+}
+
+/**
+ * The name and layout a deferred marker's argument list carries.
+ *
+ * `scan` reads the same fields through the same `parseRefArgs`. This is how a
+ * caller holding a marker's arguments but not the whole document (prose mode)
+ * asks, rather than parsing the list a second time with its own regexes (#304).
+ */
+export function markerFields(inner: string): { name: string; kind: string | null } {
+  const f = parseRefArgs(inner);
+  return { name: f.name ?? inner.split(",")[0].trim(), kind: f.kind };
 }
 
 /** Find `#name` occurrences that are real calls, outside comments. */
@@ -290,36 +327,16 @@ export function scan(text: string, spans: SpanScan = scanSpans(text)): Scan {
 
     // The paren form: the first *positional* argument is the name; `סוג:` (or
     // `kind:`) is the layout; everything else passes through untouched.
-    const args = splitArgs(inner);
-    let nameArg: { text: string; at: number } | null = null;
-    let kind: string | null = null;
-    const rest: string[] = [];
-    let cursor = open + 1;
-    for (const a of args) {
-      const at = cursor;
-      cursor += a.length + 1;
-      const named = argName(a);
-      if (named === "סוג" || named === "kind") {
-        kind = a.slice(a.indexOf(":") + 1).trim();
-      } else if (named === "שם" || named === "name") {
-        nameArg = { text: a.slice(a.indexOf(":") + 1), at: at + a.indexOf(":") + 1 };
-      } else if (!named && !nameArg) {
-        nameArg = { text: a, at };
-      } else {
-        rest.push(a.trim());
-      }
-    }
-    if (!nameArg) continue;
-    const lead = nameArg.text.length - nameArg.text.trimStart().length;
-    const bare = nameArg.text.trim();
+    const f = parseRefArgs(inner);
+    if (f.name === null) continue;
     refs.push({
-      name: unquote(bare),
+      name: f.name,
       from: start,
       to: close + 1,
-      nameFrom: nameArg.at + lead,
-      nameTo: nameArg.at + lead + bare.length,
-      kind,
-      rest: rest.join(", "),
+      nameFrom: open + 1 + f.at,
+      nameTo: open + 1 + f.at + f.bare.length,
+      kind: f.kind,
+      rest: f.rest.join(", "),
       lang,
       hash,
     });
@@ -455,83 +472,31 @@ function within(pos: number, from: number, to: number): boolean {
 }
 
 /**
- * Where this position's other half is.
+ * Is the caret inside a deferred note's marker or body at all?
+ *
+ * The cheap synchronous question the key handler needs to decide whether it
+ * handles the event; the answer of *where* it goes is the engine's `jump`
+ * operand (#442), which is asynchronous. It reads the scan the editing half of
+ * this module already keeps and decides only presence, not the jump.
+ */
+export function deferredNear(text: string, pos: number): boolean {
+  const { refs, defs } = scan(text);
+  return refs.some((r) => within(pos, r.from, r.to)) || defs.some((d) => within(pos, d.from, d.to));
+}
+
+/**
+ * Where this position's other half is — the engine's `deferred` answer (#442).
  *
  * One key does all of it, like `C-c C-c`: the direction follows from where the
  * caret already is, so there is nothing to remember and nothing to choose.
  * Innermost wins, so a marker written *inside* a body jumps to its own body
  * rather than back out to the enclosing one.
  */
-export function jump(text: string, pos: number): Jump | null {
-  const { refs, defs } = scan(text);
-
-  const ref = refs
-    .filter((r) => within(pos, r.from, r.to))
-    .sort((a, b) => b.from - a.from)[0];
-  if (ref) {
-    const def = defs.find((d) => d.name === ref.name);
-    return def
-      ? { kind: "toBody", pos: def.bodyFrom, name: ref.name }
-      : { kind: "bodyMissing", name: ref.name, ref };
-  }
-
-  const def = defs
-    .filter((d) => within(pos, d.from, d.to))
-    .sort((a, b) => b.from - a.from)[0];
-  if (def) {
-    const marker = refs.find((r) => r.name === def.name);
-    return marker
-      ? { kind: "toMarker", pos: marker.from, name: def.name }
-      : { kind: "markerMissing", name: def.name, def };
-  }
-  return null;
-}
-
-/**
- * A position the engine can actually show, for a caret that is on a deferred note.
- *
- * `revealCursor` asks the compiler where the caret's text printed. For most of a
- * document that question answers itself, and on a deferred note it does not:
- *
- *   - A marker, `#הערה_בשם("א")`, is a call. Not one character of it reaches the
- *     page — what reaches the page is a superscript the prelude draws and the
- *     body's prose at the foot of the sheet — so the reveal comes back empty and
- *     clicking a footnote marker, the single most obvious thing to click, does
- *     nothing at all.
- *   - A body's head, `#גוף_הערה("א")[`, is the same story with the prose sitting
- *     right beside it. The caret has to be *inside the brackets* for the reveal
- *     to work, which is a rule about bracket positions that no reader knows.
- *
- * So answer with a position that does print and lands where the reader means:
- * the body's prose, which the engine sets at the foot of the marker's page. From
- * a marker that is the note the marker summons; from a body's head it is that
- * body's own first character, a few columns away.
- *
- * `null` when the caret is on neither, when the marker has no body yet, or when
- * the body is empty — all of which mean "nothing printed for this", and the
- * caller already knows how to say that.
- */
-export function printingAnchor(text: string, pos: number): number | null {
-  const { refs, defs } = scan(text);
-
-  // Innermost first, for the same reason `jump` sorts this way: a marker written
-  // inside another note's body belongs to its own note.
-  const ref = refs.filter((r) => within(pos, r.from, r.to)).sort((a, b) => b.from - a.from)[0];
-  const def = defs.filter((d) => within(pos, d.from, d.to)).sort((a, b) => b.from - a.from)[0];
-
-  // Already inside a body's prose: that text prints, and the engine's own answer
-  // about it beats a guess. Only the head is remapped.
-  if (def && !ref && pos >= def.bodyFrom && pos <= def.bodyTo) return null;
-
-  const target = ref ? defs.find((d) => d.name === ref.name) : def;
-  if (!target || target.bodyTo <= target.bodyFrom) return null;
-  return target.bodyFrom;
-}
-
-/** The body defined for `name`, as text — for a hover preview. */
-export function bodyOf(text: string, name: string): string | null {
-  const d = scan(text).defs.find((x) => x.name === name);
-  return d ? text.slice(d.bodyFrom, d.bodyTo) : null;
+export async function jump(text: string, pos: number): Promise<Jump | null> {
+  const backend = runtime.backend;
+  if (!backend) return null;
+  const answer = await backend.deferred(text, "jump", pos);
+  return (answer.jump as Jump | null) ?? null;
 }
 
 // ---------------------------------------------------------------- editing
@@ -542,6 +507,32 @@ export interface Change {
   caret: number;
 }
 
+/** First marker per name and the apparatuses in reading order, built once per scan. */
+interface RefIndex {
+  first: Map<string, Ref>;
+  order: string[];
+}
+const REF_INDEX = new WeakMap<Scan, RefIndex>();
+
+function refIndex(s: Scan): RefIndex {
+  const hit = REF_INDEX.get(s);
+  if (hit) return hit;
+  const first = new Map<string, Ref>();
+  const order: string[] = [];
+  const kinds = new Set<string>();
+  for (const r of s.refs) {
+    if (!first.has(r.name)) first.set(r.name, r);
+    const k = kindOf(r);
+    if (!kinds.has(k)) {
+      kinds.add(k);
+      order.push(k);
+    }
+  }
+  const made = { first, order };
+  REF_INDEX.set(s, made);
+  return made;
+}
+
 /**
  * Where this note's marker sits, for the two bodies it has to be filed between.
  *
@@ -549,7 +540,7 @@ export interface Change {
  * reading order, so it sorts to the end rather than to an arbitrary middle.
  */
 function markerOf(s: Scan, name: string): number {
-  return s.refs.find((r) => r.name === name)?.from ?? Infinity;
+  return refIndex(s).first.get(name)?.from ?? Infinity;
 }
 
 /**
@@ -579,18 +570,36 @@ function neighbours(
 ): { after: Def | null; before: Def | null } {
   const last = s.defs.length ? s.defs[s.defs.length - 1] : null;
   if (name == null) return { after: last, before: null };
-  const mine = s.refs.find((r) => r.name === name)?.from;
+  const ix = refIndex(s);
+  const mine = ix.first.get(name)?.from;
   if (mine == null) return { after: last, before: null };
-  const order = apparatusOrder(s);
+  // The apparatuses in reading order are few; the ranks are indexed once so
+  // filing a document full of notes does not re-walk every marker for every
+  // body it puts down.
+  const ranks = new Map<string, number>();
+  if (grouped) {
+    for (const k of ix.order) ranks.set(k, ranks.size);
+  }
   const rank = (n: string) => {
     if (!grouped) return 0;
-    const kind = apparatusOf(s, n);
-    return kind === null ? Infinity : order.indexOf(kind);
+    const ref = ix.first.get(n);
+    if (!ref) return Infinity;
+    return ranks.get(kindOf(ref)) ?? Infinity;
   };
   // Where this note sits, on both keys.
   const myRank = rank(name);
   let after: Def | null = null;
   let before: Def | null = null;
+  if (!grouped) {
+    for (const d of s.defs) {
+      if (d.name === name) continue;
+      const ref = ix.first.get(d.name);
+      const pos = ref ? ref.from : Infinity;
+      if (pos < mine) after = d;
+      else if (!before) before = d;
+    }
+    return { after, before };
+  }
   for (const d of s.defs) {
     if (d.name === name) continue;
     const r = rank(d.name);
@@ -660,18 +669,28 @@ export interface Errand {
 }
 
 /** `#כלול("name")`, on a line of its own — the form the engine reads. */
-export function includeLine(name: string): string {
-  return '#כלול("' + name + '")';
+export function includeLine(name: string, lang: "he" | "en" = "he"): string {
+  return `#${lang === "en" ? "include_part" : "כלול"}("${name}")`;
 }
 
 /** Does this document already include that one? */
 export function includes(text: string, name: string): boolean {
-  return text
-    .split("\n")
-    .some((line) => {
-      const m = /^\s*#(?:כלול|include_part)\(\s*"([^"]*)"\s*\)\s*$/u.exec(line);
-      return m?.[1]?.trim() === name;
-    });
+  const s = scanSpans(text);
+  for (const n of nodesNamed(s, ["כלול", "include_part"])) {
+    if (!n.args) continue;
+    // On a line of its own — the form the engine reads.
+    const lineStart = text.lastIndexOf("\n", n.from - 1) + 1;
+    const nl = text.indexOf("\n", n.to);
+    const lineEnd = nl < 0 ? text.length : nl;
+    if (text.slice(lineStart, n.from).trim() || text.slice(n.to, lineEnd).trim()) continue;
+    // Its one argument is a string literal, found by the scan rather than by a
+    // regex over quotes (#304).
+    const str = s.strings.find((g) => g.from > n.args!.from && g.to < n.args!.to);
+    if (!str || text[str.from - 1] !== '"' || text[str.to] !== '"') continue;
+    if (text.slice(n.args.from, str.from - 1).trim() || text.slice(str.to + 1, n.args.to).trim()) continue;
+    if (text.slice(str.from, str.to).trim() === name) return true;
+  }
+  return false;
 }
 
 /** The places a deferred body can be filed. */
@@ -754,8 +773,9 @@ export function fileNewBody(
   home: BodyHome = "file",
   near = -1,
   companion = COMPANION,
+  heads: HeadingInfo[] | null = null,
 ): { text: string; at: number; errand?: Errand; insertAt?: number; definitionFrom?: number } {
-  return fileBody(text, entry, name, grouped, home, near, companion);
+  return fileBody(text, entry, name, grouped, home, near, companion, undefined, heads);
 }
 
 interface FilingSource {
@@ -764,10 +784,14 @@ interface FilingSource {
   headings: HeadingInfo[];
 }
 
-function filingSource(text: string, includeHeadings = false): FilingSource {
+function filingSource(
+  text: string,
+  includeHeadings = false,
+  heads: HeadingInfo[] | null = null,
+): FilingSource {
   if (!includeHeadings) return { text, notes: scan(text), headings: [] };
   const spans = scanSpans(text);
-  return { text, notes: scan(text, spans), headings: headingsFromScan(spans) };
+  return { text, notes: scan(text, spans), headings: heads ?? headings(text) };
 }
 
 function fileBody(
@@ -779,6 +803,7 @@ function fileBody(
   near: number,
   companion: string,
   known?: FilingSource,
+  heads: HeadingInfo[] | null = null,
 ): { text: string; at: number; errand?: Errand; insertAt?: number; definitionFrom?: number } {
   // A document of its own. The body does not go into this file at all: it goes
   // beside the returned text as an errand for the caller to run, and this file
@@ -786,9 +811,12 @@ function fileBody(
   // nothing includes is a body nothing prints, and adding the line is the
   // difference between a home and a hiding place.
   if (home === "companion") {
+    // The include is written in the language of the document, read off the
+    // definition the caller is filing (which is spelled in that language).
+    const lang = langOf(commandAt(entry)?.name ?? "");
     const withInclude = includes(text, companion)
       ? text
-      : text.replace(/s*$/u, "") + "\n\n" + includeLine(companion) + "\n";
+      : text.replace(/\s*$/u, "") + "\n\n" + includeLine(companion, lang) + "\n";
     return {
       text: withInclude,
       // The caret stays where the marker was written. There is nothing in this
@@ -798,7 +826,7 @@ function fileBody(
       errand: { file: companion, entry },
     };
   }
-  const source = known ?? filingSource(text, home === "section");
+  const source = known ?? filingSource(text, home === "section", heads);
   if (home === "section" && near >= 0) {
     const filed = fileInSection(text, entry, name, grouped, near, source);
     // A document with no headings has no sections, and filing at the foot of the
@@ -895,42 +923,12 @@ function referenceText(
  * prose yet does not report an error, it writes the line and takes you there.
  * The body is spelled the way its marker is — the pair is one note.
  */
-export function createBody(
-  text: string,
-  name: string,
-  grouped = false,
-  home: BodyHome = "file",
-): Change {
-  const ref = scan(text).refs.find((r) => r.name === name);
-  // The body is filed at top level, which is never code mode, so it keeps its `#`.
-  const entry = definitionText(name, "", ref?.lang ?? "he");
-  const { text: out, at } = fileNewBody(text, entry, name, grouped, home, ref?.from ?? -1);
-  // Inside the body brackets: `#גוף_הערה("name")[` is the prefix.
-  return { text: out, caret: at + entry.length - 1 };
-}
-
 /**
  * Insert a fresh deferred note at `pos`: a marker here, its body at the end.
  *
  * `lang` is the document's, not the interface's: there is no note here to take
  * a spelling from, so this is the one case that has to be told.
  */
-export function insertDeferred(
-  text: string,
-  pos: number,
-  kind: string | null = null,
-  lang: Lang = "he",
-  grouped = false,
-  home: BodyHome = "file",
-): Change {
-  const name = nextName(text);
-  const marker = referenceText(name, kind, "", lang);
-  const withMarker = text.slice(0, pos) + marker + text.slice(pos);
-  const entry = definitionText(name, "", lang);
-  const { text: out, at } = fileNewBody(withMarker, entry, name, grouped, home, pos);
-  return { text: out, caret: at + entry.length - 1 };
-}
-
 /**
  * Turn a chooser snippet into its deferred pair.
  *
@@ -945,13 +943,13 @@ export function insertDeferred(
  * quietly turn something else into a note.
  */
 export function deferSnippet(insert: string, name: string): { marker: string; body: string } | null {
-  const m = /^#([A-Za-z0-9֐-׿_]+)/.exec(insert.trim());
-  if (!m || !NOTE_COMMANDS.includes(m[1])) return null;
-  const cmd = m[1];
-  const lang = langOf(cmd);
-  let i = m[0].length;
-  let args = "";
   const s = insert.trim();
+  const head = commandAt(s);
+  if (!head || !NOTE_COMMANDS.includes(head.name)) return null;
+  const cmd = head.name;
+  const lang = langOf(cmd);
+  let i = head.to;
+  let args = "";
   const spanScan = scanSpans(s);
   if (s[i] === "(") {
     const close = spanScan.closes.get(i);
@@ -976,56 +974,6 @@ function isDefaultKind(cmd: string): boolean {
 }
 
 /**
- * The innermost note command whose body contains `pos`.
- *
- * `#הערה[א #הערה[ב]]` with the caret in ב must exile ב, not the note that
- * contains it — the writer is pointing at the one they are looking at.
- */
-export function inlineNoteAt(
-  text: string,
-  pos: number,
-  spanScan: SpanScan = scanSpans(text),
-): {
-  cmd: string;
-  from: number;
-  to: number;
-  args: string;
-  bodyFrom: number;
-  bodyTo: number;
-  /** Written with a leading `#` — see `Ref.hash`. */
-  hash: boolean;
-} | null {
-  assertScanText(text, spanScan);
-  let best: ReturnType<typeof inlineNoteAt> = null;
-  for (const { from: start, nameTo: j, hash } of callsOf(spanScan, NOTE_COMMANDS)) {
-    const cmd = text.slice(start, j).replace(/^#/, "");
-    let args = "";
-    let k = skipSpace(text, j);
-    if (text[k] === "(") {
-      const close = spanScan.closes.get(k);
-      if (close == null) continue;
-      args = text.slice(k + 1, close).trim();
-      k = skipSpace(text, close + 1);
-    }
-    if (text[k] !== "[") continue;
-    const bodyClose = spanScan.closes.get(k);
-    if (bodyClose == null) continue;
-    if (!within(pos, start, bodyClose + 1)) continue;
-    const found = {
-      cmd,
-      from: start,
-      to: bodyClose + 1,
-      args,
-      hash,
-      bodyFrom: k + 1,
-      bodyTo: bodyClose,
-    };
-    if (!best || found.from > best.from) best = found;
-  }
-  return best;
-}
-
-/**
  * Send the prose of the inline note at `pos` to the end, leaving a marker.
  *
  * The layout is preserved exactly — `#מדף_בדרגה(2)[…]` becomes
@@ -1033,33 +981,6 @@ export function inlineNoteAt(
  * live in the file* and nothing else. Any other extra arguments ride along
  * verbatim rather than being interpreted.
  */
-export function deferInlineNote(
-  text: string,
-  pos: number,
-  grouped = false,
-  home: BodyHome = "file",
-): Change | null {
-  const note = inlineNoteAt(text, pos);
-  if (!note) return null;
-  const name = nextName(text);
-  const body = text.slice(note.bodyFrom, note.bodyTo);
-  const lang = langOf(note.cmd);
-  const kind = isDefaultKind(note.cmd) ? null : note.cmd;
-  const marker = referenceText(name, kind, note.args, lang, note.hash);
-  const withMarker = text.slice(0, note.from) + marker + text.slice(note.to);
-  const { text: out } = fileNewBody(
-    withMarker,
-    definitionText(name, body, lang),
-    name,
-    grouped,
-    home,
-    note.from,
-  );
-  // The caret stays where the note was — the writer is still writing the
-  // sentence, not the note.
-  return { text: out, caret: note.from + marker.length };
-}
-
 /**
  * The inverse: bring a deferred body back inline, and delete its definition.
  *
@@ -1067,44 +988,6 @@ export function deferInlineNote(
  * more than one marker — inlining then would have to duplicate the prose, and
  * silently doubling a note is worse than declining.
  */
-export function inlineDeferredNote(text: string, pos: number): Change | null {
-  const { refs, defs } = scan(text);
-  const ref = refs
-    .filter((r) => within(pos, r.from, r.to))
-    .sort((a, b) => b.from - a.from)[0];
-  if (!ref) return null;
-  if (refs.filter((r) => r.name === ref.name).length > 1) return null;
-  const def = defs.find((d) => d.name === ref.name);
-  if (!def) return null;
-
-  const body = text.slice(def.bodyFrom, def.bodyTo);
-  const cmd = ref.kind ?? DEFAULT_KIND[ref.lang];
-  // The marker's own form, put back the way it was found. A marker inside an
-  // argument list has no `#` — Typst is already in code there — and writing one
-  // back is *"the character `#` is not valid in code"*, produced by the button
-  // that recalls the note rather than by the writer.
-  const call = `${ref.hash ? "#" : ""}${cmd}${ref.rest ? `(${ref.rest})` : ""}[${body}]`;
-
-  // Two edits at known offsets; apply the later one first so the earlier keeps
-  // its position. The definition's own line goes with it, so removing a body
-  // does not leave a blank line behind in the region.
-  const defFrom = lineStartIfAlone(text, def.from, def.to);
-  const defTo = lineEndIfAlone(text, def.from, def.to);
-  const edits = [
-    { from: ref.from, to: ref.to, insert: call },
-    { from: defFrom, to: defTo, insert: "" },
-  ].sort((a, b) => b.from - a.from);
-
-  let out = text;
-  for (const e of edits) out = out.slice(0, e.from) + e.insert + out.slice(e.to);
-  // Recalling the last body leaves the blank line that separated the region from
-  // the text. Tidy it, so defer-then-recall gives the document back rather than
-  // slowly growing a tail of empty lines.
-  if (!scan(out).defs.length) out = out.replace(/\s*$/, "\n");
-  const caret = ref.from < defFrom ? ref.from + call.length : ref.from + call.length - (defTo - defFrom);
-  return { text: out, caret: Math.min(caret, out.length) };
-}
-
 /** The start of the line, if nothing but whitespace precedes the span on it. */
 function lineStartIfAlone(text: string, from: number, to: number): number {
   const ls = text.lastIndexOf("\n", from - 1) + 1;
@@ -1123,86 +1006,6 @@ function lineEndIfAlone(text: string, from: number, to: number): number {
   return end;
 }
 
-/**
- * Advance the small deferred model after a body was inserted.
- *
- * Bulk filing already knows the inserted entry and position. Rebuilding a
- * source scan just to rediscover the entries it is appending would restore the
- * per-note lex that this module's shared scan seam is meant to remove.
- */
-function afterBodyInsertion(
-  source: FilingSource,
-  text: string,
-  entry: string,
-  insertAt: number,
-  definitionFrom: number,
-): FilingSource {
-  const delta = text.length - source.text.length;
-  const from = (pos: number) => (pos >= insertAt ? pos + delta : pos);
-  const to = (pos: number) => (pos > insertAt ? pos + delta : pos);
-  const refAt = (r: Ref, start: (pos: number) => number, end = start): Ref => ({
-    ...r, from: start(r.from), to: end(r.to), nameFrom: start(r.nameFrom), nameTo: end(r.nameTo),
-  });
-  const defAt = (d: Def, start: (pos: number) => number, end = start): Def => ({
-    ...d, from: start(d.from), to: end(d.to), nameFrom: start(d.nameFrom), nameTo: end(d.nameTo),
-    bodyFrom: start(d.bodyFrom), bodyTo: end(d.bodyTo),
-  });
-  const headingAt = (h: HeadingInfo, start: (pos: number) => number, end = start): HeadingInfo => ({
-    ...h, from: start(h.from), to: end(h.to), bodyFrom: start(h.bodyFrom), bodyTo: end(h.bodyTo),
-    nameTo: end(h.nameTo), argsFrom: h.argsFrom == null ? null : start(h.argsFrom),
-    argsTo: h.argsTo == null ? null : end(h.argsTo),
-  });
-  const nameOpen = entry.indexOf('"');
-  const nameClose = entry.indexOf('"', nameOpen + 1);
-  // `entry` is generated as `#גוף_הערה("name")[body]`. The first bracket
-  // after the name is the definition's body opener; the body itself may carry
-  // arbitrary nested commands with more brackets.
-  const bodyOpen = entry.indexOf("[", nameClose + 1);
-  const definition: Def = {
-    name: entry.slice(nameOpen + 1, nameClose),
-    from: definitionFrom,
-    to: definitionFrom + entry.length,
-    nameFrom: definitionFrom + nameOpen,
-    nameTo: definitionFrom + nameClose + 1,
-    bodyFrom: definitionFrom + bodyOpen + 1,
-    bodyTo: definitionFrom + entry.length - 1,
-    lang: langOf(entry.slice(1, entry.indexOf("("))),
-    hash: entry.startsWith("#"),
-  };
-  const region = source.notes.region
-    ? {
-        from: from(source.notes.region.from),
-        to: from(source.notes.region.to),
-        innerFrom: from(source.notes.region.innerFrom),
-        innerTo: from(source.notes.region.innerTo),
-      }
-    : null;
-  const ordered = <T extends { from: number }>(rows: T[]) => rows.sort((a, b) => a.from - b.from);
-  return {
-    text,
-    notes: {
-      refs: source.notes.refs.map((r) => refAt(r, from, to)),
-      defs: ordered([...source.notes.defs.map((d) => defAt(d, from, to)), definition]),
-      region,
-    },
-    headings: ordered(source.headings.map((h) => headingAt(h, from, to))),
-  };
-}
-
-/**
- * Point a marker at a different layout, leaving the prose where it is.
- *
- * The deferred spelling of "convert this note to an endnote". `סוג` is the
- * whole of where a deferred note prints, so that argument is the entire edit —
- * the name and any extra positional arguments ride along, which is what keeps a
- * tier or a stream through the change.
- *
- * `rest` defaults to what the marker already carried, because keeping it is the
- * point. It is an argument rather than a fixed rule so that a caller that *is*
- * changing one of those arguments — sending the note to another destination —
- * can do it in the same edit, without this module having to learn a vocabulary
- * that belongs to `channels.ts`.
- */
 export function retargetRef(text: string, ref: Ref, command: string, rest = ref.rest): Change {
   const marker = referenceText(ref.name, command, rest, ref.lang, ref.hash);
   return {
@@ -1250,12 +1053,12 @@ export function removePair(text: string, ref: Ref, def: Def | null): Change {
  * A body may reference another body, so substitution recurses into what it
  * pastes rather than running the whole document again: a second document pass
  * would already have deleted the definitions the first pass's output still
- * needs. `MAX_DEPTH` is the guard for the pathological document whose note
- * refers to itself, which Typst also declines to expand.
+ * needs. **Nesting is unlimited** (#484): a note inside a note inside a note
+ * expands as deep as it goes. A **cycle** — a body that leads back to itself —
+ * is refused and named in `problems`, rather than silently cut at a depth
+ * nobody can see. A marker with no body still has nothing to print.
  */
-const MAX_DEPTH = 8;
-
-export function resolveDeferred(text: string): string {
+export function resolveDeferred(text: string, problems: string[] = []): string {
   const { refs, defs } = scan(text);
   if (!refs.length && !defs.length) return text;
 
@@ -1265,23 +1068,28 @@ export function resolveDeferred(text: string): string {
   }
 
   /** A marker as the note it stands for, with its own body already expanded. */
-  const render = (r: Ref, depth: number): string => {
+  const render = (r: Ref, stack: readonly string[]): string => {
     const body = bodies.get(r.name);
-    // A dangling marker and a cycle both come out as nothing: there is no note
-    // to print, and an export has no way to say "this one is broken".
-    if (body == null || depth >= MAX_DEPTH) return "";
+    if (body == null) return "";
+    if (stack.includes(r.name)) {
+      const msg =
+        `הערת סיום מעגלית: "${r.name}" כולל את עצמו · ` +
+        `Circular deferred note: "${r.name}" includes itself`;
+      if (!problems.includes(msg)) problems.push(msg);
+      return "";
+    }
     const cmd = r.kind ?? DEFAULT_KIND[r.lang];
-    return `#${cmd}${r.rest ? `(${r.rest})` : ""}[${expand(body, depth + 1)}]`;
+    return `#${cmd}${r.rest ? `(${r.rest})` : ""}[${expand(body, [...stack, r.name])}]`;
   };
 
   /** Every marker in a fragment replaced. Markers cannot nest, so this is flat. */
-  const expand = (s: string, depth: number): string => {
+  const expand = (s: string, stack: readonly string[]): string => {
     const rs = scan(s).refs;
     if (!rs.length) return s;
     let out = "";
     let cursor = 0;
     for (const r of rs) {
-      out += s.slice(cursor, r.from) + render(r, depth);
+      out += s.slice(cursor, r.from) + render(r, stack);
       cursor = r.to;
     }
     return out + s.slice(cursor);
@@ -1294,7 +1102,7 @@ export function resolveDeferred(text: string): string {
 
   const edits: { from: number; to: number; insert: string }[] = [];
   for (const r of refs) {
-    if (!buried(r)) edits.push({ from: r.from, to: r.to, insert: render(r, 0) });
+    if (!buried(r)) edits.push({ from: r.from, to: r.to, insert: render(r, []) });
   }
   // The definitions go with their own line, so the export does not end in a run
   // of blank lines where the region used to be.
@@ -1311,195 +1119,6 @@ export function resolveDeferred(text: string): string {
   for (const e of edits) out = out.slice(0, e.from) + e.insert + out.slice(e.to);
   if (top.length) out = out.replace(/\s*$/, "\n");
   return out;
-}
-
-/**
- * Send *every* inline note in the document to the end, in one pass.
- *
- * The bulk form of `deferInlineNote`, for the document that already exists.
- * Notes nested inside other notes are left where they are: their prose is
- * already travelling with the body that contains them, and hoisting both would
- * put a marker inside a body that is itself about to move.
- */
-export function deferAllInlineNotes(
-  text: string,
-  grouped = false,
-  home: BodyHome = "file",
-): { text: string; moved: number } {
-  const spanScan = scanSpans(text);
-  const spans: {
-    from: number;
-    to: number;
-    cmd: string;
-    args: string;
-    body: string;
-    hash: boolean;
-  }[] = [];
-  for (const { from: start, nameTo: j, hash } of callsOf(spanScan, NOTE_COMMANDS)) {
-    const cmd = text.slice(start, j).replace(/^#/, "");
-    let args = "";
-    let k = skipSpace(text, j);
-    if (text[k] === "(") {
-      const close = spanScan.closes.get(k);
-      if (close == null) continue;
-      args = text.slice(k + 1, close).trim();
-      k = skipSpace(text, close + 1);
-    }
-    if (text[k] !== "[") continue;
-    const bodyClose = spanScan.closes.get(k);
-    if (bodyClose == null) continue;
-    spans.push({ from: start, to: bodyClose + 1, cmd, args, hash, body: text.slice(k + 1, bodyClose) });
-  }
-  // Outermost only: a span contained in another is a note inside a note.
-  const top = spans.filter((s) => !spans.some((o) => o !== s && o.from <= s.from && o.to >= s.to));
-  if (!top.length) return { text, moved: 0 };
-
-  // Names must not collide with each other or with anything already deferred,
-  // so they are drawn once, up front, against the original document.
-  const taken = new Set<string>();
-  const existing = scan(text, spanScan);
-  for (const r of existing.refs) taken.add(r.name);
-  for (const d of existing.defs) taken.add(d.name);
-  let next = 1;
-  const nameFor = () => {
-    while (taken.has(String(next))) next++;
-    taken.add(String(next));
-    return String(next);
-  };
-
-  // Named, not just spelled: these are filed one at a time, and a document that
-  // already had deferred bodies has to interleave the new ones among them rather
-  // than pile them all on the end. Without the name `fileNewBody` can only
-  // append, which is exactly the disorder this pass is supposed not to create.
-  const bodies: { name: string; entry: string; near: number }[] = [];
-  let out = "";
-  let cursor = 0;
-  for (const s of top.sort((a, b) => a.from - b.from)) {
-    const name = nameFor();
-    const lang = langOf(s.cmd);
-    const kind = isDefaultKind(s.cmd) ? null : s.cmd;
-    out += text.slice(cursor, s.from);
-    const near = out.length;
-    out += referenceText(name, kind, s.args, lang, s.hash);
-    cursor = s.to;
-    bodies.push({ name, entry: definitionText(name, s.body, lang), near });
-  }
-  out += text.slice(cursor);
-
-  // This one scan describes the assembled marker text. The model is advanced
-  // structurally after each insertion below, so ordinary file/region filing
-  // does not lex the evolving document once per note.
-  let working = filingSource(out, home === "section");
-  for (let i = 0; i < bodies.length; i++) {
-    const b = bodies[i];
-    const before = out;
-    const filed = fileBody(
-      out,
-      b.entry,
-      b.name,
-      grouped,
-      home,
-      b.near,
-      COMPANION,
-      working,
-    );
-    out = filed.text;
-    // `fileNewBody` reports where it inserted the entry. Keep the marker
-    // positions for later bodies in the same evolving text without rescanning
-    // that text for each name.
-    if (filed.insertAt != null) {
-      const delta = out.length - before.length;
-      for (let j = i + 1; j < bodies.length; j++) {
-        if (bodies[j].near >= filed.insertAt) bodies[j].near += delta;
-      }
-    }
-    if (filed.insertAt != null && filed.definitionFrom != null) {
-      working = afterBodyInsertion(
-        working,
-        out,
-        b.entry,
-        filed.insertAt,
-        filed.definitionFrom,
-      );
-    }
-  }
-  return { text: out, moved: top.length };
-}
-
-/**
- * The inverse in bulk: bring *every* deferred note back into its sentence.
- *
- * The bulk form of `inlineDeferredNote`, and the half that was missing. The
- * decision record asks that where note bodies live be *"changeable after notes
- * already exist"*, and it was changeable in one direction only: a document could
- * be swept to the org-mode arrangement with one press and could not be swept
- * back. A switch that goes one way is not a switch, and a writer who tried it on
- * a finished sefer and disliked it had three hundred notes to move by hand.
- *
- * Conservative in the two places it can be:
- *
- * - **A name with more than one marker is left alone.** Inlining would have to
- *   put the same prose in two places, and silently doubling a note is worse than
- *   declining to move it — the same rule `inlineDeferredNote` applies one note
- *   at a time.
- * - **A marker with no body is left alone**, and the lint keeps reporting it.
- *   That is a note the writer has not finished writing, not a note to delete.
- *
- * Both leave a document that is *partly* deferred, which is a legal document —
- * the per-note override is exactly that — so the count says how many moved and
- * the ones that did not stay where they are.
- */
-export function inlineAllDeferredNotes(text: string): { text: string; moved: number } {
-  const { refs, defs } = scan(text);
-  if (!refs.length) return { text, moved: 0 };
-
-  const seen = new Map<string, number>();
-  for (const r of refs) seen.set(r.name, (seen.get(r.name) ?? 0) + 1);
-  const bodyOfName = new Map<string, Def>();
-  for (const d of defs) if (!bodyOfName.has(d.name)) bodyOfName.set(d.name, d);
-
-  /** Every edit this makes, as (from, to, insert) over the *original* offsets. */
-  const edits: { from: number; to: number; insert: string }[] = [];
-  let moved = 0;
-  for (const r of refs) {
-    if ((seen.get(r.name) ?? 0) > 1) continue;
-    const def = bodyOfName.get(r.name);
-    if (!def) continue;
-    const body = text.slice(def.bodyFrom, def.bodyTo);
-    const cmd = r.kind ?? DEFAULT_KIND[r.lang];
-    edits.push({
-      from: r.from,
-      to: r.to,
-      // The marker's own form — see `inlineDeferredNote`. A `#` written back
-      // into an argument list is a document that stops compiling.
-      insert: `${r.hash ? "#" : ""}${cmd}${r.rest ? `(${r.rest})` : ""}[${body}]`,
-    });
-    edits.push({
-      from: lineStartIfAlone(text, def.from, def.to),
-      to: lineEndIfAlone(text, def.from, def.to),
-      insert: "",
-    });
-    moved++;
-  }
-  if (!moved) return { text, moved: 0 };
-
-  // Applied back to front, so an earlier edit keeps the offsets a later one was
-  // measured against. A body nested inside another body cannot be reached from
-  // here — its definition is inside a span this loop may also be replacing — so
-  // overlapping edits are dropped rather than allowed to interleave and produce
-  // a document neither half of the pair meant.
-  edits.sort((a, b) => b.from - a.from);
-  let out = text;
-  let last = Infinity;
-  for (const e of edits) {
-    if (e.to > last) continue;
-    out = out.slice(0, e.from) + e.insert + out.slice(e.to);
-    last = e.from;
-  }
-  // The last body taken away leaves the blank line that separated the region
-  // from the text, as recalling one note does.
-  if (!scan(out).defs.length) out = out.replace(/\s*$/, "\n");
-  return { text: out, moved };
 }
 
 // ---------------------------------------------------------------- normalising
@@ -1607,7 +1226,7 @@ export function kindOf(ref: Ref): string {
 
 /** The apparatus a body belongs to, via its marker. `null` for an orphan. */
 export function apparatusOf(s: Scan, name: string): string | null {
-  const ref = s.refs.find((r) => r.name === name);
+  const ref = refIndex(s).first.get(name);
   return ref ? kindOf(ref) : null;
 }
 
@@ -1620,12 +1239,7 @@ export function apparatusOf(s: Scan, name: string): string | null {
  * would move somebody's text on the strength of a guess.
  */
 function apparatusOrder(s: Scan): string[] {
-  const seen: string[] = [];
-  for (const r of s.refs) {
-    const k = kindOf(r);
-    if (!seen.includes(k)) seen.push(k);
-  }
-  return seen;
+  return refIndex(s).order;
 }
 
 /** The separator line written above each block, and the shape that finds it. */

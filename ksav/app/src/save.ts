@@ -23,12 +23,13 @@ import * as runtime from "./runtime";
 import { settings } from "./settings";
 import { troubleSaid } from "./diagnostics";
 import * as watch from "./watch";
+import * as crash from "./crash";
 
 const SAVE_DEBOUNCE_MS = 600;
 
 let saveTimer: number | undefined;
 /** Resolves when no save is in flight — awaited before anything reads storage. */
-let savePending: Promise<void> = Promise.resolve();
+let savePending: Promise<boolean> = Promise.resolve(true);
 /** True while the editor holds text that has not reached durable storage. */
 let unsavedChanges = false;
 /**
@@ -74,6 +75,20 @@ function docId(id?: string): string | undefined {
 }
 /** The failure currently on screen, so it is only rendered once. */
 let saveFailure: string | null = null;
+
+/**
+ * The bound file changed on disk before this save could write it.
+ *
+ * A background write stands down silently (the watcher raises its own notice),
+ * but a save the writer asked for by leaving the document has to say why it did
+ * not happen, through the same failure banner as a full store or a conflict.
+ */
+export class FileChangedOnDiskError extends Error {
+  constructor(name: string) {
+    super(`the file "${name}" changed on disk since Ksav opened it`);
+    this.name = "FileChangedOnDiskError";
+  }
+}
 
 export function hasUnsavedChanges(): boolean {
   return unsavedChanges;
@@ -164,13 +179,22 @@ export function scheduleSave() {
  * Serialised through `savePending` so two saves can never interleave, and so
  * callers that need the stored copy to be current (export, Save-to-file, opening
  * another document) can simply await it.
+ *
+ * On the desktop a bound document's **file** is its store (#309): `putDoc` writes
+ * the file and leaves only metadata in IndexedDB, so "saved" in the UI means the
+ * file on disk, not a browser database a thirty-second timer copies out later.
+ * The browser build keeps its IndexedDB record unchanged.
+ *
+ * `force` is a manual Save that has already asked the writer about a file that
+ * changed outside Ksav: an automatic save must stand down, but the writer has
+ * answered the question and the overwrite is theirs to choose.
  */
-export function saveNow(): Promise<void> {
+export function saveNow(opts: { force?: boolean } = {}): Promise<boolean> {
   clearTimeout(saveTimer);
   if (!runtime.currentDoc || runtime.switching) return savePending;
   savePending = savePending.then(async () => {
     const doc = runtime.currentDoc;
-    if (!doc || runtime.switching) return;
+    if (!doc || runtime.switching) return true;
     doc.body = runtime.view ? runtime.docText() : doc.body;
     // A document the writer never renamed takes its title from its own first
     // heading, so the library is readable either way.
@@ -186,19 +210,106 @@ export function saveNow(): Promise<void> {
       // this write actually carried. A keystroke after this point bumps it and
       // the flag stays set (#177).
       const gen = editGeneration;
+      if (doc.fileBacked) {
+        // `openDoc` recalls the binding a moment after the text is on screen;
+        // a save scheduled right then still knows which file the document is.
+        let binding = runtime.currentBinding;
+        if (!binding || binding.kind !== "tauri") binding = await files.bindingFor(doc.id);
+        if (!binding || !files.canWriteBack(binding)) {
+          reportSaveFailure(
+            new Error("NotAllowedError: this document is bound to a file that cannot be written"),
+          );
+          return false;
+        }
+        // A background write must never resolve a conflict: the file moved
+        // underneath, so stand down and leave it to the writer (the watcher's
+        // notice and the unsaved dot are both up). A save that stands down with
+        // unsaved text in hand also has to say why through the failure banner,
+        // or leaving the document would look as if it had succeeded.
+        if (!opts.force && (await watch.checkFile(doc.id, binding)) === "changed") {
+          if (unsavedChanges || hasUnsavedFileChanges(doc.id)) {
+            reportSaveFailure(new FileChangedOnDiskError(binding.name));
+          }
+          return false;
+        }
+        await docs.putDoc(doc);
+        if (editGeneration === gen) {
+          unsavedChanges = false;
+          markFileSaved(doc.id);
+          updateTitleBar();
+        }
+        await watch.markInSync(doc.id, binding);
+        fileWritten();
+        clearSaveFailure();
+        crash.clearFor(doc.id);
+        return true;
+      }
       await docs.putDoc(doc);
-      if (editGeneration === gen) unsavedChanges = false;
+      if (editGeneration === gen) {
+        unsavedChanges = false;
+        // A document with no writable file has nothing for the dot to be
+        // behind. `scheduleSave` marked it dirty to show the dot for a bound
+        // file, but this write is its whole store — leaving the id in
+        // `dirtyDocs` made a saved library document claim unsaved file changes
+        // forever, so the leaving hooks kept stashing it as a recovery and
+        // could overwrite the rescue of a document that really was in danger.
+        if (!files.canWriteBack(runtime.currentBinding)) markFileSaved(doc.id);
+      }
       clearSaveFailure();
+      crash.clearFor(doc.id);
+      return true;
     } catch (e) {
       reportSaveFailure(e);
+      return false;
     }
   });
   return savePending;
 }
 
 /** Everything that must be in the store before we read it back out. */
-export function flushSaves(): Promise<void> {
-  return saveNow();
+export async function flushSaves(): Promise<void> {
+  await saveNow();
+}
+
+/**
+ * May the writer leave this document?
+ *
+ * Tries the save the same way `flushSaves` does and answers whether the document
+ * is safe to leave behind. A clean document may always be left: there is nothing
+ * for a stand-down (a file that moved, say) to lose. A document with unsaved
+ * changes is held where it is when the save failed, and the failure banner is
+ * already up from `reportSaveFailure` so the writer is told why.
+ */
+export async function saveBeforeLeaving(): Promise<boolean> {
+  const landed = await saveNow();
+  if (landed) return true;
+  return !unsavedChanges && !hasUnsavedFileChanges();
+}
+
+/**
+ * Run a document write in the same queue the saves use.
+ *
+ * `saveNow` serialises itself through `savePending` so two saves cannot
+ * interleave, and a write that goes straight to `docs.putDoc` — attaching an
+ * asset does — stands outside that queue. The two then land in whatever order
+ * the store answers: the asset write carries the body the document object held
+ * when the image was picked, which the 600 ms debounce had not yet caught up
+ * with, and if it lands after the save that carried the newer text it puts the
+ * older body back. Every character typed since the previous save was gone,
+ * which is the same loss `store.update` closed for page-setup and layout writes.
+ *
+ * The caller is expected to have put the live text on the document first (what
+ * `saveNow` does from the view); this only orders the write.
+ */
+export function serialized<T>(work: () => Promise<T>): Promise<T> {
+  const mine = savePending.then(work, work);
+  // The queue carries on either way: a write that failed has been reported to
+  // its own caller, and the next save must not be blocked behind it.
+  savePending = mine.then(
+    () => true,
+    () => false,
+  );
+  return mine;
 }
 
 /** The shell's title bar, refreshed when a document is auto-titled. */
@@ -295,37 +406,59 @@ export const FILE_AUTOSAVE_MS = 30_000;
  * would be its own bug.
  */
 export async function autosaveToFile(enabled: boolean, text: () => Promise<string>) {
+  const doc = runtime.currentDoc;
   const binding = runtime.currentBinding;
-  if (!hasUnsavedFileChanges() || !enabled || !binding || !files.canWriteBack(binding)) return false;
+  if (!doc || !hasUnsavedFileChanges(doc.id) || !enabled || !binding || !files.canWriteBack(binding)) {
+    return false;
+  }
+  const docId = doc.id;
+  // The document and its binding can both move while this is awaiting: the
+  // timer fires every thirty seconds, and opening another sefer does not wait
+  // for it. A write that captured A's binding and then read B's text puts one
+  // sefer's words into another sefer's file, and clears B's dirty mark. So the
+  // identity is checked again on the far side of every await that could have
+  // let a switch in, and the write only lands if both still name the same doc.
+  const samePlace = () => runtime.currentDoc?.id === docId && runtime.currentBinding === binding;
   if (!(await files.hasWritePermission(binding))) return false;
+  if (!samePlace()) return false;
   // The check this whole module was missing. A background timer overwriting a
   // file that somebody else changed is the quietest data loss there is: no
   // error, no prompt, nothing in the log, and the other copy simply gone. An
   // *automatic* write must never resolve a conflict — it stands down and leaves
   // it to the writer, who is told by the watcher.
-  const docId = runtime.currentDoc?.id;
-  if (docId && (await watch.checkFile(docId, binding)) === "changed") {
+  if ((await watch.checkFile(docId, binding)) === "changed") {
     return false;
   }
+  if (!samePlace()) return false;
   try {
     const gen = editGeneration;
-    if (!(await files.saveTo(binding, await text()))) return false;
+    const body = await text();
+    if (!samePlace()) return false;
+    if (!(await files.saveTo(binding, body))) return false;
     // The dot in the title bar means *the file is behind the editor*, and an
     // edit that arrived while this write was in flight is behind too — so the
     // dot stays. Same race as the library copy's flag, same counter (#177).
     const moved = editGeneration !== gen;
-    if (!moved) markFileSaved();
-    await watch.markInSync(docId ?? "", binding);
+    // Named, not the current doc: this write belongs to `docId` whatever the
+    // window switched to while it was in flight.
+    if (!moved) markFileSaved(docId);
+    await watch.markInSync(docId, binding);
     if (!moved) updateTitleBar(); // the background write cleared the file: drop the dot
+    clearSaveFailure();
+    crash.clearFor(docId);
     // …and the library learns where the document is, on an autosave as much as
     // on a Ctrl+S. A registry that only heard about the saves a writer made by
     // hand would answer *nothing cites this* for every document they left the
     // autosave to look after — which is most of them.
     fileWritten();
     return true;
-  } catch {
-    // silent: a background save that fails must not steal the writer's attention; the
-    // next manual Save will report it properly.
+  } catch (e) {
+    // A background save that cannot write is still a save that failed. It used
+    // to be swallowed here, so a full disk or a lapsed permission looked like a
+    // quiet thirty-second timer while the bound file fell further behind the
+    // editor. The failure banner is the same one a manual save raises, and it
+    // stays until a later write lands (`clearSaveFailure` above).
+    reportSaveFailure(e);
     return false;
   }
 }
@@ -343,10 +476,36 @@ export async function autosaveToFile(enabled: boolean, text: () => Promise<strin
  * to lose them with no prompt at all.
  */
 export function wireUnloadGuard() {
+  /**
+   * Park the unsaved text in localStorage before anything asynchronous runs.
+   *
+   * `saveNow` on the way out starts an IndexedDB transaction, and the browser is
+   * free to abandon it when the page goes away — so the flush is best effort and
+   * this is the copy that survives. It is synchronous on purpose, the same
+   * reason `crash.ts`'s rescue is. `crash.clearFor` removes it once a real save
+   * lands, and `worthOffering` refuses to offer text the document already has.
+   */
+  const stashLeaving = () => {
+    if (!unsavedChanges && !hasUnsavedFileChanges()) return;
+    const doc = runtime.currentDoc;
+    if (!doc) return;
+    crash.stash(doc.title, runtime.docText(), doc.id);
+  };
   window.addEventListener("beforeunload", (e) => {
+    stashLeaving();
     if (unsavedChanges) void saveNow();
     const binding = runtime.currentBinding;
-    if (saveFailure || (hasUnsavedFileChanges() && binding && files.canWriteBack(binding))) {
+    // The asynchronous save above cannot be awaited before the page goes away,
+    // so a document the editor still holds — even in the 600 ms debounce, and
+    // especially when the last save failed — is a close or reload the browser
+    // has to ask about. The library copy is not lost on the ordinary path (the
+    // flush runs on its own), but a full store or a conflict is exactly the
+    // moment the flush may not land and the rescue stash is the only copy.
+    if (
+      saveFailure ||
+      unsavedChanges ||
+      (hasUnsavedFileChanges() && binding && files.canWriteBack(binding))
+    ) {
       e.preventDefault();
       // Browsers ignore the string and show their own wording, but returnValue
       // still has to be set for the prompt to appear at all.
@@ -358,9 +517,12 @@ export function wireUnloadGuard() {
   // `beforeunload` is not guaranteed on mobile or when a tab is discarded;
   // `pagehide` is the one that actually fires there.
   window.addEventListener("pagehide", () => {
+    stashLeaving();
     if (unsavedChanges) void saveNow();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden" && unsavedChanges) void saveNow();
+    if (document.visibilityState !== "hidden") return;
+    stashLeaving();
+    if (unsavedChanges) void saveNow();
   });
 }

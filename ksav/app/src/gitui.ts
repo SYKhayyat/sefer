@@ -18,7 +18,7 @@ import * as runtime from "./runtime";
 import { setStatus, rerenderChrome } from "./runtime";
 import { closeMenus, isPanelOpen, openPanel } from "./panels";
 import { voidAction } from "./asyncaction";
-import { takeSnapshot } from "./snapshots";
+import { keepCurrentText } from "./snapshots";
 import { setBaseline } from "./changes";
 import * as header from "./header";
 
@@ -68,7 +68,7 @@ let gitRemotes: api.GitRemote[] = [];
 
 /** Where version control stands for the document that is open now. */
 function gitStanding(): git.Standing {
-  return git.standing(runtime.currentBinding, runtime.backend?.kind ?? "");
+  return git.standing(runtime.currentBinding, runtime.backend?.hasMachine ?? false);
 }
 
 /**
@@ -289,8 +289,9 @@ async function restoreCommit(c: api.GitCommit): Promise<void> {
   const stamp = git.when(c.when, getLang());
   if (!(await ask(tf("git.confirmRestore", stamp), { danger: true }))) return;
   // A snapshot first, exactly as restoring a snapshot takes one: whatever is in
-  // the editor now must survive being replaced.
-  await takeSnapshot(true);
+  // the editor now must survive being replaced — and if it cannot be kept, the
+  // restore does not happen.
+  if (!(await keepCurrentText())) return;
   const answer = await askGit("show", { rev: c.hash });
   if (!answer || answer.ok === false || typeof answer.text !== "string") {
     gitSaid = git.outcome(answer).said;

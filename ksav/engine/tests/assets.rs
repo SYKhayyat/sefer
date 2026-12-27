@@ -22,6 +22,48 @@ fn png() -> Asset {
     }
 }
 
+fn png_named(name: &str) -> Asset {
+    let mut asset = png();
+    asset.name = name.to_string();
+    asset
+}
+
+fn file_asset(name: &str, bytes: &[u8]) -> Asset {
+    Asset {
+        name: name.to_string(),
+        bytes: std::sync::Arc::new(bytes.to_vec()),
+    }
+}
+
+/// The text that actually landed on the page, for the file-loading tests.
+fn rendered_text(body: &str, assets: &Assets) -> String {
+    let doc = ksav_engine::compile_doc_with(body, &DocConfig::default(), assets)
+        .unwrap_or_else(|d| panic!("layout failed: {d:?}"));
+    ksav_engine::probe::text_runs(&doc)
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect()
+}
+
+/// Compile a whole `.typ` the way a writer's own Typst would: no Ksav
+/// assembly, no engine resolvers — only the sibling sources and the files
+/// beside the document it was exported with.
+fn layout_typed(
+    source: &str,
+    files: &[(&str, &[u8])],
+    siblings: &[(&str, &str)],
+) -> Result<typst_layout::PagedDocument, String> {
+    let font = std::fs::read("assets/fonts/DavidLibre-Regular.ttf").expect("read test font");
+    let engine = typst_as_lib::TypstEngine::builder()
+        .main_file(source.to_string())
+        .fonts([font.as_slice()])
+        .with_static_source_file_resolver(siblings.iter().map(|(n, t)| (*n, *t)))
+        .with_static_file_resolver(files.iter().copied())
+        .build();
+    let typst::diag::Warned { output, .. } = engine.compile::<typst_layout::PagedDocument>();
+    output.map_err(|e| format!("{e:?}"))
+}
+
 #[test]
 fn an_image_sent_with_the_request_renders() {
     let assets = Assets {
@@ -64,6 +106,140 @@ fn a_missing_image_fails_with_a_useful_diagnostic_not_a_panic() {
     assert!(
         !out.diagnostics.is_empty(),
         "a missing image produced no diagnostic at all"
+    );
+}
+
+// ── every path family, against the writer's document (#306) ───────────────
+
+/// An asset in a subfolder, reached through the prelude command.
+#[test]
+fn a_prelude_image_path_resolves_against_the_writers_document() {
+    let assets = Assets {
+        files: vec![png_named("images/logo.png")],
+        fonts: vec![],
+    };
+    let out = compile_with(
+        "#תמונה(\"images/logo.png\", רוחב: 2cm)",
+        &DocConfig::default(),
+        &assets,
+    );
+    assert!(out.ok(), "diagnostics: {:?}", out.diagnostics);
+}
+
+/// A `path(…)` the writer resolved at their own call site passes through the
+/// prelude unchanged — the Typst spelling for a path handed to a package.
+#[test]
+fn an_image_given_a_writer_resolved_path_renders() {
+    let assets = Assets {
+        files: vec![png()],
+        fonts: vec![],
+    };
+    let out = compile_with(
+        "#תמונה(path(\"logo.png\"), רוחב: 2cm)",
+        &DocConfig::default(),
+        &assets,
+    );
+    assert!(out.ok(), "diagnostics: {:?}", out.diagnostics);
+}
+
+#[test]
+fn a_read_path_resolves_against_the_writers_document() {
+    let assets = Assets {
+        files: vec![file_asset("notes/hello.txt", b"hello from the document")],
+        fonts: vec![],
+    };
+    let body = "#read(\"notes/hello.txt\")";
+    let out = compile_with(body, &DocConfig::default(), &assets);
+    assert!(out.ok(), "diagnostics: {:?}", out.diagnostics);
+    assert!(
+        rendered_text(body, &assets).contains("hello from the document"),
+        "the read text did not reach the page"
+    );
+}
+
+#[test]
+fn a_json_path_resolves_against_the_writers_document() {
+    let assets = Assets {
+        files: vec![file_asset("data/meta.json", br#"{"message":"hello json"}"#)],
+        fonts: vec![],
+    };
+    let body = "#json(\"data/meta.json\").message";
+    let out = compile_with(body, &DocConfig::default(), &assets);
+    assert!(out.ok(), "diagnostics: {:?}", out.diagnostics);
+    assert!(
+        rendered_text(body, &assets).contains("hello json"),
+        "the JSON value did not reach the page"
+    );
+}
+
+#[test]
+fn a_bibliography_path_resolves_against_the_writers_document() {
+    let bib = br"@article{knuth1984,
+  author = {Knuth, Donald},
+  title = {The Art of Computer Programming},
+  year = {1984}
+}
+";
+    let assets = Assets {
+        files: vec![file_asset("refs/works.bib", bib)],
+        fonts: vec![],
+    };
+    let body = "@knuth1984\n\n#bibliography(\"refs/works.bib\")";
+    let out = compile_with(body, &DocConfig::default(), &assets);
+    assert!(out.ok(), "diagnostics: {:?}", out.diagnostics);
+    let text = rendered_text(body, &assets);
+    assert!(
+        text.contains("Knuth") || text.contains("Art"),
+        "the bibliography entries did not reach the page: {text:?}"
+    );
+}
+
+#[test]
+fn an_include_path_resolves_against_the_writers_document() {
+    let assets = Assets {
+        files: vec![file_asset("chapters/one.typ", b"included words")],
+        fonts: vec![],
+    };
+    let body = "#include \"chapters/one.typ\"";
+    let out = compile_with(body, &DocConfig::default(), &assets);
+    assert!(out.ok(), "diagnostics: {:?}", out.diagnostics);
+    assert!(
+        rendered_text(body, &assets).contains("included words"),
+        "the included text did not reach the page"
+    );
+}
+
+/// The same image path, in the two files an export hands the writer's own
+/// Typst: the self-contained one (prelude inlined) and the compact pair
+/// (`ksav.typ` beside the document).
+#[test]
+fn an_image_path_resolves_beside_the_exported_typ() {
+    let cfg = DocConfig::default();
+    let bytes = png().bytes.as_ref().clone();
+    let whole = ksav_engine::assemble_source("#תמונה(\"logo.png\", רוחב: 2cm)", &cfg);
+    assert!(
+        layout_typed(&whole, &[("logo.png", bytes.as_slice())], &[]).is_ok(),
+        "the self-contained export did not resolve the picture beside it"
+    );
+
+    let request = serde_json::json!({
+        "body": "#תמונה(\"logo.png\", רוחב: 2cm)",
+        "compact": true,
+    });
+    let answer: serde_json::Value =
+        serde_json::from_str(&ksav_engine::assemble_request(&request.to_string()).json()).unwrap();
+    assert_eq!(answer["ok"], true, "{answer:?}");
+    let document = answer["typst_source"].as_str().expect("compact source");
+    let prelude = answer["prelude"].as_str().expect("compact prelude");
+    let name = answer["prelude_name"].as_str().expect("prelude name");
+    assert!(
+        layout_typed(
+            document,
+            &[("logo.png", bytes.as_slice())],
+            &[(name, prelude)]
+        )
+        .is_ok(),
+        "the compact export did not resolve the picture beside the pair"
     );
 }
 
@@ -763,6 +939,175 @@ fn an_aligned_title_survives_html_export() {
             .iter()
             .any(|d| d.message.contains("align was ignored")),
         "the export still reports align as ignored: {warnings:?}"
+    );
+}
+
+#[test]
+fn html_export_keeps_grid_layouts_and_renders_the_contents() {
+    // A parallel text and a side-note section were laid out with a grid, and
+    // Typst's HTML backend ignores grid elements and drops their content. The
+    // words must survive as selectable text.
+    let parallel = "לפני\n\n#מקביל(פריסה: \"עמודים\", עיגון: \"בלוקים\")[צד א][צד ב]\n\nאחרי";
+    let (html, warnings) =
+        ksav_engine::compile_html(parallel, &DocConfig::default(), &Assets::default())
+            .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(html.contains("צד א"), "first side lost: {html}");
+    assert!(html.contains("צד ב"), "second side lost: {html}");
+    assert!(
+        !warnings
+            .iter()
+            .any(|d| d.message.contains("grid was ignored")),
+        "the export still reports grid as ignored: {warnings:?}"
+    );
+
+    let side = "#עם_הערות_צד[טקסט עם #הערת_גיליון[הערת צד].]";
+    let (html, warnings) =
+        ksav_engine::compile_html(side, &DocConfig::default(), &Assets::default())
+            .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(html.contains("טקסט"), "the section text was lost: {html}");
+    assert!(html.contains("הערת צד"), "the side note was lost: {html}");
+    assert!(
+        !warnings
+            .iter()
+            .any(|d| d.message.contains("grid was ignored")),
+        "the export still reports grid as ignored: {warnings:?}"
+    );
+
+    // A bare `#תוכן` is what the writer enters; it must be a list of headings,
+    // not the function name as a code block.
+    let contents = "#תוכן\n\n#כותרת1[פרק א]\n\nטקסט";
+    let (html, _) = ksav_engine::compile_html(contents, &DocConfig::default(), &Assets::default())
+        .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(
+        !html.contains("<code data-lang=\"typc\">תוכן</code>"),
+        "the contents came out as a code block: {html}"
+    );
+    assert!(
+        html.contains("<ol") && html.contains("פרק א"),
+        "no contents list in: {html}"
+    );
+
+    // Everything nests without limit: a parallel inside a note inside a table
+    // cell still reaches the export.
+    let nested = "#טבלה(עמודות: 1,\n  תא[#הערה[בהערה #מקביל[צד א][צד ב]]],\n)";
+    let (html, _) = ksav_engine::compile_html(nested, &DocConfig::default(), &Assets::default())
+        .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(html.contains("צד א"), "nested first side lost: {html}");
+    assert!(html.contains("צד ב"), "nested second side lost: {html}");
+    assert!(html.contains("בהערה"), "nested note body lost: {html}");
+}
+
+#[test]
+fn a_columns_block_survives_html_export() {
+    // `#טורים_בלוק` (and `#cols`) is Typst's `columns` element, and the HTML
+    // backend ignores it and drops the element with its content — the same way
+    // it ignored `grid` before the rule above. A columns block is a layout, so
+    // the words belong in the reflowable export in document order.
+    let block = "לפני\n\n#טורים_בלוק(2)[אלף בית גימל]\n\nאחרי";
+    let (html, warnings) =
+        ksav_engine::compile_html(block, &DocConfig::default(), &Assets::default())
+            .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    for word in ["אלף", "בית", "גימל"] {
+        assert!(
+            html.contains(word),
+            "{word} lost from the columns block: {html}"
+        );
+    }
+    assert!(
+        !warnings
+            .iter()
+            .any(|d| d.message.contains("columns was ignored")),
+        "the export still reports columns as ignored: {warnings:?}"
+    );
+
+    let english = "#cols(2)[Aleph Beis Gimmel]";
+    let (html, _) = ksav_engine::compile_html(english, &DocConfig::default(), &Assets::default())
+        .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(
+        html.contains("Aleph") && html.contains("Gimmel"),
+        "the English spelling lost the block too: {html}"
+    );
+}
+
+#[test]
+fn an_indent_block_keeps_its_words_in_html_export() {
+    // `#הזחה` is `pad(right: 1.5em, …)`, and Typst's HTML backend ignores `pad`
+    // and drops the element with its content — so every word of an indented
+    // block left the reflowable export. The shipped `letter.ksav` template wraps
+    // its two paragraphs in `#הזחה`, and both were missing from its HTML.
+    let block = "לפני\n\n#הזחה[אלף בית גימל]\n\nאחרי";
+    let (html, warnings) =
+        ksav_engine::compile_html(block, &DocConfig::default(), &Assets::default())
+            .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    for word in ["אלף", "בית", "גימל"] {
+        assert!(
+            html.contains(word),
+            "{word} lost from the indent block: {html}"
+        );
+    }
+    assert!(
+        !warnings
+            .iter()
+            .any(|d| d.message.contains("pad was ignored")),
+        "the export still reports pad as ignored: {warnings:?}"
+    );
+
+    let english = "#indent_[Aleph Beis Gimmel]";
+    let (html, _) = ksav_engine::compile_html(english, &DocConfig::default(), &Assets::default())
+        .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(
+        html.contains("Aleph") && html.contains("Gimmel"),
+        "the English spelling lost the block too: {html}"
+    );
+}
+
+#[test]
+fn a_channel_note_body_reaches_the_html_export() {
+    // A note routed to a declared channel goes through `_ap_note`, which keeps
+    // its body in `box(place(hide(body)))` for the paged band. Typst's HTML
+    // backend ignores `place`, so the marker printed and the note's words
+    // left the export with nothing said.
+    let doc = "#ערוץ(\"פירוש\", מיקום: \"רגל\")\n\nטקסט#הערה(ערוץ: \"פירוש\")[גוף הפירוש] סוף.";
+    let (html, warnings) =
+        ksav_engine::compile_html(doc, &DocConfig::default(), &Assets::default())
+            .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(
+        html.contains("גוף הפירוש"),
+        "the channel note's body is lost: {html}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|d| d.message.contains("place was ignored")),
+        "the export still reports place as ignored: {warnings:?}"
+    );
+}
+
+#[test]
+fn a_deferred_note_body_reaches_the_html_export() {
+    // `#גופי_הערות[…]` holds the definitions of the notes whose bodies are
+    // written at the end of the document, and it is `place(block(height: 0pt,
+    // …))`. Typst's HTML backend ignores `place`, and with it the definitions —
+    // so `#הערה_בשם("א")` found no body and printed a red `?`, and the note's
+    // words left the export. The shipped `article.ksav` template writes its
+    // closing note this way.
+    let doc = "טקסט#הערה_בשם(\"א\") סוף.\n\n#גופי_הערות[#גוף_הערה(\"א\")[גוף ההערה]]";
+    let (html, warnings) =
+        ksav_engine::compile_html(doc, &DocConfig::default(), &Assets::default())
+            .unwrap_or_else(|d| panic!("html export failed: {d:?}"));
+    assert!(
+        html.contains("גוף ההערה"),
+        "the deferred note's body is lost: {html}"
+    );
+    assert!(
+        !html.contains('?'),
+        "the note still prints its dangling ? mark: {html}"
+    );
+    assert!(
+        !warnings
+            .iter()
+            .any(|d| d.message.contains("place was ignored")),
+        "the export still reports place as ignored: {warnings:?}"
     );
 }
 

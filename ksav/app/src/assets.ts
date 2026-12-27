@@ -17,10 +17,11 @@ import * as runtime from "./runtime";
 import * as save from "./save";
 import { reportSaveFailure, saveNow } from "./save";
 import { setStatus, closeMenus, rerenderChrome } from "./runtime";
-import { t, tf } from "./i18n";
-import { insertSnippet } from "./insert";
+import { tf } from "./i18n";
+import { insertSnippet } from "./insertion";
 import { scheduleCompile } from "./compile";
 import { pickFile, readAsDataUrl, humanSize } from "./dom";
+import { typstString } from "./typst-escape";
 // ---------------------------------------------------------------- assets
 //
 // An image belongs to the document, not to a path on someone's disk: the engine
@@ -56,23 +57,40 @@ async function roomFor(bytes: number): Promise<boolean> {
 }
 
 export async function attachAsset(f: File, kind: DocAsset["kind"]): Promise<string | null> {
+  // The document the picker was opened for, named once. Reading the file and
+  // waiting in the save queue are awaits, and either can outlive a document
+  // switch: using `runtime.currentDoc` after them put the attachment on the
+  // *arriving* document (or saved it there) and left the document the writer
+  // attached to without its image.
+  const doc = runtime.currentDoc;
+  if (!doc) return null;
   if (f.size > MAX_ASSET_BYTES) {
     setStatus(tf("assetTooBig", humanSize(f.size), humanSize(MAX_ASSET_BYTES)), "err");
     return null;
   }
   if (!(await roomFor(f.size))) {
-    setStatus(t("storageFull"), "err");
+    // Not `storageFull`: that says "your text is not being saved", which is
+    // true of a failing save and false of an image attach — the document's
+    // text was never in danger here. Nothing was attached, and it says so.
+    setStatus(tf("assetNoRoom", f.name), "err");
     return null;
   }
-  const name = docs.uniqueAssetName(runtime.currentDoc.assets, f.name);
+  const name = docs.uniqueAssetName(doc.assets, f.name);
   const added: DocAsset = { name, data: await readAsDataUrl(f), kind };
-  runtime.currentDoc.assets.push(added);
+  doc.assets.push(added);
   try {
-    await docs.putDoc(runtime.currentDoc);
+    // The live text, and in the same queue the saves use. This write used to
+    // carry `doc.body` as it stood when the file was picked — behind the editor
+    // whenever typing was still inside the save debounce — and to run beside
+    // the save queue rather than in it: a save that carried the newer text
+    // could land first and be overwritten by this older copy, losing every
+    // character typed since the previous save.
+    if (runtime.view && runtime.currentDoc === doc) doc.body = runtime.docText();
+    await save.serialized(() => docs.putDoc(doc));
   } catch (e) {
     // Take the attachment back out rather than leaving the in-memory document
     // referring to bytes that were never stored.
-    runtime.currentDoc.assets = runtime.currentDoc.assets.filter((a) => a !== added);
+    doc.assets = doc.assets.filter((a) => a !== added);
     reportSaveFailure(e);
     return null;
   }
@@ -88,8 +106,22 @@ export async function attachAsset(f: File, kind: DocAsset["kind"]): Promise<stri
   //
   // Here rather than in `addFont`, because attaching is the fact: whatever the
   // caller does next, this document's bytes are not the file's bytes any more.
-  save.markFileDirty();
+  save.markFileDirty(doc.id);
   return name;
+}
+
+/**
+ * The image call that goes at the caret for an attached file.
+ *
+ * The name is a Typst string literal, so it goes through the shared escaper:
+ * a file whose name contains a quote (`my "photo".png`, legal on Linux and
+ * macOS) used to be pasted into the call raw and closed the literal early, so
+ * the document the writer had just attached an image to stopped compiling. A
+ * backslash is doubled the same way, though the engine refuses such a name as
+ * one a Typst path cannot hold.
+ */
+export function imageCall(name: string): string {
+  return `#תמונה(${typstString(name)}, רוחב: 60%)`;
 }
 
 export async function insertImage() {
@@ -98,7 +130,9 @@ export async function insertImage() {
   if (!f) return;
   const name = await attachAsset(f, "image");
   if (!name) return;
-  if (insertSnippet(`#תמונה("${name}", רוחב: 60%)`)) scheduleCompile();
+  void insertSnippet(imageCall(name)).then((went) => {
+    if (went) scheduleCompile();
+  });
 }
 
 export async function addFont() {
@@ -116,6 +150,13 @@ export async function addFont() {
 
 export async function removeAsset(name: string) {
   runtime.currentDoc.assets = runtime.currentDoc.assets.filter((a) => a.name !== name);
+  // Removing an asset changes the bound file as much as attaching one does.
+  // `saveNow` saves the library copy, but for a browser handle that write does
+  // not reach the file and leaves the dirty mark alone — without this line the
+  // dot never appeared and the thirty-second file autosave saw a clean document,
+  // so the removed image stayed in the bound `.ksav` for good. A file-backed
+  // desktop document is written by `saveNow` itself, which clears the mark.
+  save.markFileDirty();
   await saveNow();
   // And reclaim the blob, which nothing did.
   //

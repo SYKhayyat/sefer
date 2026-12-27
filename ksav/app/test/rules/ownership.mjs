@@ -27,34 +27,41 @@ export const KINDS = ["model", "render", "cache", "transport", "plumbing", "lint
 
 export const CLASSIFIED = {
   // ---- the model, in the view: each names the issue that moves it ----
-  spans: { kind: "model", issue: 443, why: "the lexer and the whole-document scan" },
-  notes: { kind: "model", issue: 443, why: "the note index" },
-  plaintext: { kind: "model", issue: 442, why: "the words of a range" },
-  numbering: { kind: "model", issue: 442, why: "list numbers and declared counters" },
-  deferred: { kind: "model", issue: 442, why: "which page a deferred note prints on" },
-  marks: { kind: "model", issue: 442, why: "which ranges are notes, headings, emphasis" },
-  interchange: { kind: "model", issue: 442, why: "the walk between the model and a dialect" },
-  lists: { kind: "model", issue: 444, why: "what Enter, Tab and Backspace do in a list" },
-  insert: { kind: "model", issue: 444, why: "what a command or snippet becomes at the caret" },
-  headings: { kind: "model", issue: 444, why: "promote and demote, and the level under the caret" },
-  noteflow: { kind: "model", issue: 444, why: "where a note goes when it is hung, moved or split" },
-  notedelete: { kind: "model", issue: 444, why: "which bytes Backspace takes when it lands on a marker" },
+  // The lexer is the engine's: `ksav/src/lex` compiled to the in-editor wasm
+  // module. `spans.ts` assembles that answer into the view's `Scan` and splices
+  // an edit's changed window; it decides no markup of its own (#443).
+  spans: { kind: "transport", issue: null, why: "the client half of the engine's lexer: assembles its facts into Scan and splices edits" },
+  // The jump, the anchor and the body preview are the engine's `deferred`
+  // service (#442). What is left here reads the scan for the *edits* —
+  // deferring, inlining and filing bodies — which are #444's rules.
+  // Deferring and inlining a body are the engine's `noteflow` service now
+  // (#444): what stays here is the file/region rewrite for a body being filed
+  // in a home, and the lint's report.
+  deferred: { kind: "plumbing", issue: null, why: "rewrites a body's home and reports the pairing's lint; whether a note moves is `noteflow`'s" },
+  insertion: { kind: "transport", issue: null, why: "the client half of the engine's insertedit: the one insertion path and the writer's snippet settings" },
+  notenav: { kind: "transport", issue: null, why: "the client half of the engine's noteflow: which box shows a note, and the two keys" },
   // `BUILT_IN` is the command vocabulary — what the palette lists, what a key can
   // be bound to. The engine has that table (`/commands`), so this one is a second
   // answer rather than a move (#443).
-  actionsurface: { kind: "model", issue: 443, why: "the command vocabulary, which the core also has" },
-  tagselect: { kind: "model", issue: 442, why: "which tag a caret's word is, and what it may become" },
-  styles: { kind: "model", issue: 442, why: "what a style class means, and which are declared" },
-  editorcommands: { kind: "model", issue: 444, why: "the document commands a key can run" },
+  // The command doors in `BUILT_IN` are named from the engine's command pairing
+  // (`COMMAND_EN`, generated from the registry) rather than a hand-written
+  // second vocabulary (#443). What is left is the dispatcher.
+  actionsurface: { kind: "transport", issue: null, why: "the action table and dispatcher; command names come from the engine's registry" },
+  tagselect: { kind: "plumbing", issue: null, why: "tag selection over the engine's tags answer: the ranges are asked, the selection is the view's" },
+  // `styles.ts` is the client half of the engine's `styles` service now (#442,
+  // #443): what a style class means and which paragraph style a line has are
+  // `customs`/`at` on the shelf; what keeps reading here is rewriting a call's
+  // arguments.
+  styles: { kind: "plumbing", issue: null, why: "rewrites a style call's arguments; what a style is and which one a caret is in are the engine's" },
+  editoracts: { kind: "transport", issue: null, why: "the client half of the engine's commandedit: claim the command, ask, dispatch the answer" },
 
   // ---- the wiring, which reads the text and decides nothing ----
   // ---- renderers that draw through decorations, not DOM ----
   paneview: { kind: "render", issue: null, why: "the lines of a source box, as CodeMirror decorations" },
-  wordcount: { kind: "render", issue: null, why: "plaintext's count, written into the status bar" },
+  wordcount: { kind: "render", issue: null, why: "the engine's words, counted into the status bar" },
   reviewpanel: { kind: "render", issue: null, why: "the review panel's rows" },
 
   // ---- and the rest of the wiring ----
-  table: { kind: "model", issue: 444, why: "what a table cell edit means" },
   panescroll: { kind: "plumbing", issue: null, why: "a source offset as a scroll place" },
   panestate: { kind: "plumbing", issue: null, why: "the pane tree, its zoom and its focus" },
   scrollmap: { kind: "plumbing", issue: null, why: "the mapping between a caret and a scroll place" },
@@ -63,20 +70,27 @@ export const CLASSIFIED = {
   scanmemo: { kind: "cache", issue: null, why: "keeps a scan for the typing path" },
   runtime: { kind: "transport", issue: null, why: "holds the view and the backend for its callers" },
   indexmirror: { kind: "transport", issue: null, why: "the client half of the engine's note index: opens the document, sends edits" },
+  scanmirror: { kind: "transport", issue: null, why: "the client half of the engine's stateful scan: opens the document, sends edits, applies the splice" },
   transports: { kind: "transport", issue: null, why: "HTTP, the desktop command and the wasm worker" },
   api: { kind: "transport", issue: null, why: "the types of the wire" },
   channels: { kind: "transport", issue: null, why: "the wire's channels and their queues" },
-  compartments: { kind: "plumbing", issue: null, why: "editor state slots" },
-  entity: { kind: "plumbing", issue: null, why: "entities to characters" },
+  compartments: { kind: "plumbing", issue: null, why: "editor state slots, and what the two pairing switches mean (pairedDelimiters, which is all that is left of brackets.ts)" },
   citation: { kind: "plumbing", issue: null, why: "a citation's reference and its place" },
   review: { kind: "plumbing", issue: null, why: "an excerpt for the review panel" },
-  panelrows: { kind: "plumbing", issue: null, why: "rows for a panel, from a list another module built" },
   editorstate: { kind: "plumbing", issue: null, why: "the editor's extensions and its key handlers" },
-  mode: { kind: "plumbing", issue: null, why: "the nikkud mode a caret is in" },
+  // `insertionAt`, `legalAt` and `docLang` are the engine's `insertedit` now
+  // (#444). What is left is the vocabulary half: which command name is which
+  // in either language, a snippet translated into the document's language, and
+  // the orphan-child finding the bracket lint draws.
+  mode: { kind: "plumbing", issue: null, why: "mode and command vocabulary: nameIn, translated, the orphan-child lint finding" },
   lintkit: { kind: "linter", issue: null, why: "a parse finding as a diagnostic" },
-  "bracket-lint": { kind: "linter", issue: 443, why: "unclosed brackets, from the client's own parse" },
+  // The lint is the engine's `brackets analyze` answer drawn as diagnostics
+  // (#442, #443, #444): `brackets.ts` is deleted and `bracket-lint.ts` decides
+  // nothing — the problems, the orphan children and the bracket lists are all
+  // in that one answer.
+  "bracket-lint": { kind: "linter", issue: null, why: "maps the engine's brackets answer into gutter marks and dispatches its edits" },
   "apparatus-lint": { kind: "linter", issue: 443, why: "apparatus findings, from the client's own parse" },
-  "numbering-lint": { kind: "linter", issue: 443, why: "numbering findings, from the client's own parse" },
+  "numbering-lint": { kind: "linter", issue: null, why: "maps the engine's numbering answer into a warning and dispatches its repair" },
   "sourcenote-lint": { kind: "linter", issue: 443, why: "source notes, from the client's own parse" },
 };
 
@@ -86,65 +100,81 @@ export const QUESTIONS = [
     id: "markup",
     question: "what the document's markup is",
     engine: "scan",
-    view: ["spans.ts (a second lexer, 2,533 lines)"],
+    // The second lexer is gone (#443): `ksav-lex` is the scanner, compiled to
+    // the in-editor wasm module and asked synchronously through `lexwasm.ts`.
+    view: [],
     issue: 443,
   },
   {
     id: "notes",
     question: "which notes it has, and where each one stands",
     engine: "notes",
-    view: ["notes.ts (the note index, rebuilt per keystroke)"],
+    // The TypeScript walk is deleted (#443): the engine's `notes` service owns
+    // the index, `indexmirror.ts` installs its rows, and `notes.ts` only reads
+    // them (note edits, depths, markers). `note_oracle.rs` holds the answers.
+    view: [],
     issue: 443,
   },
   {
     id: "words",
     question: "the words a range holds",
-    engine: null,
-    view: ["plaintext.ts:170 countsOf (#373)"],
-    issue: 442,
+    engine: "words",
+    // `plaintext.ts` is deleted (#373): every reader asks the engine's `words`.
+    view: [],
+    issue: 373,
   },
   {
     id: "headings",
     question: "where the headings are, in order",
-    engine: null,
-    view: ["ksav-lang.ts:1267 outline"],
+    engine: "outline",
+    // The engine's `outline` service answers the rows (#442); `renderOutline`
+    // asks it. `ksav-lang.ts` keeps the row type and its fold machinery.
+    view: [],
     issue: 442,
   },
   {
     id: "marks",
     question: "which ranges are notes, headings, emphasis — and of which kind",
-    engine: null,
-    view: ["marks.ts:266 marksIn"],
+    engine: "marks",
+    // The walk moved to the engine's `marks` service (#442). What is left in
+    // `marks.ts` is the class register, held to the prelude by enginefacts.
+    view: [],
     issue: 442,
   },
   {
     id: "narrowing",
     question: "which note the caret is inside",
-    engine: null,
-    view: ["narrowing.ts:146 notesSpan"],
+    engine: "narrowing",
+    // The lists and the pinned note are the engine's `narrowing` service,
+    // read off the shelf (#442, #443).
+    view: [],
     issue: 442,
   },
   {
     id: "direction",
     question: "which way the prose runs",
-    engine: null,
-    view: ["interchange.ts:227 mostlyHebrew (#404)"],
+    engine: "direction",
+    view: [],
     issue: 442,
   },
   {
     id: "numbering",
     question: "how a numbered list counts",
-    engine: "compile",
-    exposed: false,
-    view: ["numbering.ts:297 sequence"],
+    engine: "numbering",
+    // The engine's `numbering` service answers the sequence, the continued
+    // snippet and the resequenced document (#442, `docmodel::numbering_request`).
+    // `numbering.ts` is the client half of that wire.
+    view: [],
     issue: 442,
   },
   {
     id: "deferred",
     question: "which page a deferred note prints on",
-    engine: "compile",
-    exposed: false,
-    view: ["deferred.ts:465 jump"],
+    engine: "deferred",
+    // The engine answers `jump`, `anchor`, `body` and `scan` (#442,
+    // `docmodel::deferred_request`); the key, the hover and the reveal ask it.
+    // What `deferred.ts` keeps is the scan it reads to *edit* a note, under #444.
+    view: [],
     issue: 442,
   },
   {
@@ -158,14 +188,22 @@ export const QUESTIONS = [
     id: "places",
     question: "where in the pages a source position lands",
     engine: "places",
-    view: ["preview.ts (the caret's page, computed beside the layout)"],
+    // #443 named preview.ts for a caret-to-page computation beside the layout.
+    // The engine answers both directions now — `reveal` for forward search and
+    // `places` for every place a line printed — and `reveal.ts`/`panescroll.ts`
+    // ask them. preview.ts keeps the renderer's page boxes and the source-line
+    // window a narrowed preview shows over the engine's `pages_lines`.
+    view: [],
     issue: 443,
   },
   {
     id: "formats",
     question: "what the document is in another format, in and out",
-    engine: null,
-    view: ["interchange.ts, org.ts, docx.ts, markdown.ts (882 code lines)"],
+    engine: "format",
+    // The whole row is the engine's since #442: Markdown, plain text and Org
+    // both ways were first, and Word in is `engine/src/docx.rs` now, with
+    // `docx.ts` deleted. Nothing in the view answers this.
+    view: [],
     issue: 442,
   },
 
@@ -178,71 +216,99 @@ export const QUESTIONS = [
   {
     id: "edit-list",
     question: "what Enter, Tab and Backspace do in a list",
-    engine: null,
-    view: ["lists.ts:234 addItem · :286 splitItem · indent · outdent · move · setKind · deleteItem"],
+    engine: "listedit",
+    // `lists.ts` is deleted (#444): the list around a caret, what each operation
+    // does to it and whether one applies are the engine's `listedit`. The
+    // registry reads its answers off the shelf and `LIST_DEPTHS` is presentation.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-insert",
     question: "what a command or snippet becomes at the caret",
-    engine: null,
-    view: ["insert.ts:93 plan · :226 tieredNoteHere · :59 commandOf"],
+    engine: "insertedit",
+    // `insert.ts` is deleted (#444): `insertion.ts` is the insertion path and
+    // the rules are the engine's `insertedit`.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-brackets",
     question: "which bracket closes which, and when a closer is refused",
-    engine: null,
-    view: ["brackets.ts:124 enclosingGroups · :186 moveOutTarget · bracket-lint.ts"],
+    engine: "brackets",
+    // `brackets.ts` is deleted (#444): which delimiter is unclosed, where its
+    // closer belongs, what repairs each problem and where moving out of a group
+    // lands are the engine's `brackets` service. `bracket-lint.ts` asks it and
+    // draws the answer; the compile path awaits the same ask for its plan.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-headings",
     question: "what promoting or demoting a heading does to its subtree",
-    engine: null,
-    view: ["headings.ts:208 promote · :213 demote · :622 levelUnder"],
+    engine: "headingedit",
+    // `headings.ts` is the client half of `headingedit` now (#444): the rules
+    // are the engine's and what is left here is the shelf reads, two lookups
+    // over the answer (which heading holds an offset, where its section ends,
+    // which sections fold to a level) and `MAX_LEVEL`.
+    view: [],
     issue: 444,
   },
   {
     id: "structure",
     question: "which operation is available at this caret",
-    engine: null,
-    view: ["structure.ts:1056 structureAt"],
+    engine: "structure",
+    // Which structure holds the caret — innermost wins, and a heading last —
+    // and where the caret stands in it are the engine's `structure` service
+    // (#444). `structure.ts` keeps the registry (the ids, the glyphs, the
+    // labels, the `why`) and asks the engine which of them apply here.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-table",
     question: "what a table cell edit means, and what a row is",
-    engine: null,
-    view: ["table.ts (cells, rows, and structural table edits)"],
+    engine: "tableedit",
+    // `table.ts` is deleted (#444): the table around a caret, its grid, what
+    // each structural edit does and whether one applies are the engine's
+    // `tableedit`. The registry reads its answers off the shelf.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-commands",
     question: "which document commands a key may run over a range",
-    engine: null,
-    view: ["editorcommands.ts (the editor command set)"],
+    engine: "commandedit",
+    // `editorcommands.ts` and `entity.ts` are deleted (#444): the commands are
+    // `editoracts.ts` and the rules are the engine's `commandedit`.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-note-flow",
     question: "where a note goes when it is hung, moved or split, and what deleting one takes with it",
-    engine: null,
-    view: ["noteflow.ts (note placement on edit)", "notedelete.ts (the bytes a note deletion takes)"],
+    engine: "noteflow",
+    // `noteflow.ts` and `notedelete.ts` are deleted (#444): the rule is the
+    // engine's `noteflow`, and `notenav.ts` routes the boxes and the keys.
+    view: [],
     issue: 444,
   },
   {
     id: "edit-tags",
     question: "which tag a selection may be marked with",
-    engine: null,
-    view: ["tagselect.ts (tag classes at the caret)"],
+    engine: "tags",
+    // Which tag an opener or a caret belongs to is the engine's `tags` service
+    // (#442); `tagselect.ts` asks it and keeps the selection rule.
+    view: [],
     issue: 442,
   },
   {
     id: "style-classes",
     question: "what a style class means, and which paragraph style a line has",
-    engine: null,
-    view: ["styles.ts (style classes and paragraph styles)"],
+    engine: "styles",
+    // The TypeScript walk is deleted (#442, #443): `customs`, `at` and
+    // `name-error` are the engine's `styles` service, read off the shelf.
+    view: [],
     issue: 442,
   },
 
@@ -250,16 +316,23 @@ export const QUESTIONS = [
   {
     id: "validity",
     question: "whether a parameter, a height or a page-setup value is acceptable",
-    engine: "compile",
-    exposed: false,
-    view: ["settings.ts, pagefields, styles.ts (refusals computed beside the compile)"],
+    engine: "validity",
+    // #442 named settings.ts and styles.ts here, for refusals beside the
+    // compile. The refusals are the engine's `validity` service (`DocConfig`
+    // and `spec_refusals_of`); what those files keep is the field schema and
+    // the controls, which is a settings form rather than a value judgment.
+    view: [],
     issue: 442,
   },
   {
     id: "diagnostics",
     question: "what is wrong, where, and in which words",
     engine: "compile",
-    view: ["bracket-lint.ts (a linter over the client's own parse)"],
+    // The pre-compile findings — unbalanced delimiters, orphan structural
+    // children and bracket lists — are the engine's `brackets analyze` answer
+    // now; `bracket-lint.ts` maps that answer into gutter marks and dispatches
+    // the edits it names (#442, #443, #444).
+    view: [],
     issue: 443,
   },
 
@@ -268,7 +341,9 @@ export const QUESTIONS = [
     id: "vocabulary",
     question: "what a command is called, in both languages",
     engine: "commands",
-    view: ["actionsurface.ts (a second command vocabulary beside /commands)"],
+    // The second vocabulary is deleted (#443): the command doors are derived
+    // from the engine's own pairing, and `/commands` serves both names.
+    view: [],
     issue: 443,
   },
   {

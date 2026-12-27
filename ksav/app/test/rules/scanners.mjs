@@ -7,22 +7,26 @@
 //
 // # Why
 //
-// There are two live answers to *what does this document say*: `app/src/spans.ts`
-// (2,533 lines, imported by most of `app/src`) and the engine's `scan`
-// (`engine/src/scan.rs`, whose own header says its rules *"deliberately mirror
-// the lexical core in `app/src/spans.ts`"*). Nobody has ever compared them. Where
-// they disagree the writer gets whichever one the path reached, and which one
-// that is changes with the feature — #238, #304 and #320 are downstream of it.
+// *What does this document say* has one answer now (#443): the engine's `scan`
+// (`engine/src/scan.rs` over `ksav-lex`). `app/src/spans.ts` no longer lexes —
+// it assembles the facts the same crate's in-editor wasm module answers — so
+// what is compared here is the wasm projection (`rules-spans.mjs`) against the
+// service over the corpus, catching a disagreement in the assembly or the
+// splice before it reaches a writer. Before #443 the two sides were two
+// implementations, which is what #238, #304 and #320 were downstream of.
 //
 // The comparison is also the oracle the boundary needs (#368's `MODEL`): a
 // module that answers a question the engine answers can only be *proved*
-// redundant against the engine's answer for the same document. When the engine
-// is the only scanner, this check turns from *they agree* into *there is one*.
+// redundant against the engine's answer for the same document. Now that the
+// engine is the only scanner, this check holds its projection to its own service.
 //
 // # What is compared
 //
 // The seven facts the two share, each its own rule, so a disagreement names what
-// kind of thing disagrees rather than "the scans differ":
+// kind of thing disagrees rather than "the scans differ". The words of a range
+// are no longer one of the two: `plaintext.ts` is deleted (#373) and the engine's
+// `words` service is the only answer, held to the long-way definition in
+// `engine/src/words.rs`:
 //
 //   frames · content groups · comments · delimiters · closes · raws · strings
 //
@@ -79,8 +83,9 @@ async function buildSide(entry, name) {
   return import(pathToFileURL(out).href);
 }
 
+import { formatsFor } from "./formats.mjs";
+
 const { scan: localScan } = await buildSide("spans", "rules-spans.mjs");
-const { fromOrg } = await buildSide("org", "rules-org.mjs");
 
 /**
  * The engine's scan, over the loopback, with the server started here.
@@ -139,6 +144,8 @@ if (!engine) {
   console.log("✗ scanners: no ksav release binary (cargo build --release in ksav/engine)");
   process.exit(REQUIRED ? 1 : 0);
 }
+// The Org reader is the engine's `format` service (#442), not `src/org.ts`.
+const formats = await formatsFor(engine);
 
 const scanByEngine = async (text) => {
   const r = await fetch(`${engine.url}/scan`, {
@@ -162,7 +169,7 @@ const docs = corpus();
 console.log(`scanners: ${docs.length} documents × ${FACTS.length} facts, TS scan against /scan`);
 let scanned = 0;
 for (const doc of docs) {
-  const text = fromOrg(readFileSync(doc.org, "utf8")).body;
+  const text = (await formats.fromOrg(readFileSync(doc.org, "utf8"))).body;
   let wire;
   try {
     wire = await scanByEngine(text);
@@ -180,6 +187,10 @@ for (const doc of docs) {
     const detail = disagreement(a, b);
     record(`scanners · ${doc.name} · the ${name} agree`, detail === "", detail);
   }
+  // #373: the words of a range were compared here against `plaintext.ts` while
+  // the view still answered them. The module is deleted and the engine's
+  // `words` service is the only answer; `engine/src/words.rs` holds it to the
+  // long-way definition over the corpus.
 }
 
 console.log(`  (${scanned} documents scanned both ways)`);

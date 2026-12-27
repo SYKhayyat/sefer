@@ -7,8 +7,9 @@ import { SVG_ATTRIBUTES, SVG_ELEMENTS } from "./svg-vocabulary.gen";
 // Every page of every preview reached the document through `host.innerHTML = svg`
 // — three sites, no sanitizer, no allow-list — and the issue's report was that any
 // attribute a hostile payload could get into the engine's output would ride into
-// the serve origin. `flattenGlyphs` made it sharper: it rewrites `<use>` into
-// `<path>` by **string surgery**, keeping every attribute the `<use>` carried
+// the serve origin. The old client-side glyph flattening made it sharper: it
+// rewrote `<use>` into `<path>` by **string surgery**, keeping every attribute
+// the `<use>` carried
 // (`keep = rest.replace(…)`), so the one place the client's own code manufactures
 // markup did it by copying whatever arrived.
 //
@@ -79,6 +80,13 @@ export const SAFE_SVG_ELEMENTS: ReadonlySet<string> = new Set([
   "polygon",
   "circle",
   "ellipse",
+  // Measured from `hayro-svg`'s PDF pages (#273): the printed box draws the
+  // engine's own PDF, whose exporter groups glyphs and patterns with `<use>`
+  // and occasionally a mask or a pattern. None of them carries script, and a
+  // `<use>` is held to a fragment below.
+  "use",
+  "mask",
+  "pattern",
 ]);
 
 /** Attributes the engine emits — **measured**; see `SVG_ELEMENTS` for why. */
@@ -96,6 +104,13 @@ export const SAFE_SVG_ATTRIBUTES: ReadonlySet<string> = new Set([
   "fill-opacity",
   "stroke-opacity",
   "clip-rule",
+  "stroke-dasharray",
+  "stroke-dashoffset",
+  "mask",
+  "maskUnits",
+  "mask-type",
+  "patternUnits",
+  "patternTransform",
   "font-family",
   "font-size",
   "font-weight",
@@ -355,6 +370,12 @@ export function sanitizeSvg(svg: string): { safe: string; report: SanitizeReport
           continue;
         }
         if (!safeValue(a.name, a.value)) {
+          dropped.push(`${name}@${a.name}`);
+          continue;
+        }
+        // A `<use>` is an internal fragment reference: an external href would
+        // load a document, which is not something a rendered page needs.
+        if (name === "use" && (a.name === "href" || a.name === "xlink:href") && !a.value.startsWith("#")) {
           dropped.push(`${name}@${a.name}`);
           continue;
         }

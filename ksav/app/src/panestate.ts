@@ -19,7 +19,8 @@ import * as tabs from "./tabs";
 import * as runtime from "./runtime";
 import { updateContextBar } from "./contextbar";
 import { t } from "./i18n";
-import { narrowedTo, lineWindowOf, type Span } from "./narrowing";
+import { insideSpan, narrowAnchor, narrowAnswered, narrowedTo, lineWindowOf, type Span } from "./narrowing";
+import { onEditAnswer } from "./edits";
 import { narrowPreview, hasPageLines } from "./preview";
 import { settings, saveSettings } from "./settings";
 import { preambleOffset, scheduleCompile } from "./compile";
@@ -36,6 +37,7 @@ import type { EditorView } from "@codemirror/view";
 export const PANE_ROLE_NAME: Record<string, string> = {
   source: "source",
   preview: "preview",
+  printed: "printedPane",
   outline: "outlinePane",
   notes: "notesPaneRole",
   marks: "marksPane",
@@ -103,6 +105,9 @@ export const paneWiring = (): PaneWiring => {
 //   acts on it, unchanged, because "the editor" was always meant to be "the one
 //   the writer is typing in".
 
+// The live editors, keyed by pane id. State, so they are read and written only
+// through the functions below. Declared above `paneTree`: `setPaneTree` reads both.
+const paneViews = new Map<string, EditorView>();
 /** The window's arrangement. */
 export let paneTree: panes.PaneNode = layouts.plainLayout();
 /** Which pane the writer is in. */
@@ -152,8 +157,40 @@ export let mirroring = false;
  */
 export let forwarding = false;
 
+/** The primary pane's live state, saved before an arrangement change. */
+let primaryBeforeRebuild: { id: string; state: EditorState } | null = null;
+
+/**
+ * Save which pane held the document's history, and what that history was,
+ * before the tree changes under it.
+ *
+ * The one undo history lives in the primary pane's EditorState. A rebuild that
+ * closes or reorders that pane would otherwise let a surviving mirror (which
+ * never records changes) become primary with a stale history: undo would then
+ * skip the last edit and take back something older.
+ */
+function rememberPrimaryState(): void {
+  for (const l of panes.leaves(paneTree)) {
+    if (panes.drawn(l) !== "source") continue;
+    const v = paneViews.get(l.id);
+    if (v) {
+      primaryBeforeRebuild = { id: l.id, state: v.state };
+      return;
+    }
+  }
+  primaryBeforeRebuild = null;
+}
+
+/** Take the primary state saved before the last arrangement change, once. */
+export function takePrimaryStateBeforeRebuild(): { id: string; state: EditorState } | null {
+  const saved = primaryBeforeRebuild;
+  primaryBeforeRebuild = null;
+  return saved;
+}
+
 /** Set the window's arrangement. */
 export function setPaneTree(next: panes.PaneNode) {
+  rememberPrimaryState();
   paneTree = next;
 }
 /** Say which source pane the writer is in. */
@@ -177,10 +214,6 @@ export function setForwarding(v: boolean) {
   forwarding = v;
 }
 
-// The live editors, keyed by pane id. State, so they are read and written only
-// through the functions below.
-const paneViews = new Map<string, EditorView>();
-
 /** The live editor of one pane, if it has one. */
 export const paneViewOf = (id: string): EditorView | undefined => paneViews.get(id);
 /** Whether a pane has a live editor. */
@@ -189,6 +222,38 @@ export const hasPaneView = (id: string): boolean => paneViews.has(id);
 export const paneViewEntries = (): IterableIterator<[string, EditorView]> => paneViews.entries();
 /** Every live editor, pane id not carried. */
 export const paneViewsAll = (): EditorView[] => [...paneViews.values()];
+
+/**
+ * A narrowing answer landing on the shelf redraws the boxes that asked (#442).
+ *
+ * The answer for a pinned note or a list of notes is the engine's, and it is
+ * read asynchronously: the box drew the pending span, and the landing of the
+ * answer is not a transaction. So every box narrowed to a note or a list is
+ * told the answer is in, and reads its span again. A test's stand-in view has
+ * no state field and no span to re-read.
+ *
+ * **And the caret goes into the span.** A box opened before the answer landed
+ * could not be given its caret when it was narrowed, because the pending span
+ * has nothing to stand in: `narrowToScope` left it where it was, at the start
+ * of the document, outside every note. The box that follows that caret
+ * (`under: "caret"`, #484) then asked about a caret in no note and showed
+ * none, refusing every edit — a level-3 note box that could not take a note.
+ * Now that the pieces are known the caret is put in the first of them, the
+ * same placement `narrowToScope` makes when the answer is already there, and
+ * the boxes that follow this one hear it through the ordinary caret link.
+ */
+onEditAnswer(() => {
+  for (const v of paneViews.values()) {
+    const state = v.state as EditorState | undefined;
+    if (!state || typeof (state as { field?: unknown }).field !== "function") continue;
+    const at = state.field(narrowAnchor, false);
+    if (typeof at !== "object" || at === null) continue;
+    const span = narrowedTo(state);
+    const head = state.selection?.main.head ?? 0;
+    const inside = span && !span.gone && !span.empty ? insideSpan(span, head) : head;
+    v.dispatch({ effects: narrowAnswered.of(null), ...(inside !== head ? { selection: { anchor: inside } } : {}) });
+  }
+});
 /** Give a pane its editor. */
 export const registerPaneView = (id: string, v: EditorView) => paneViews.set(id, v);
 /** Forget every editor: the tree is being rebuilt. */
@@ -461,8 +526,9 @@ export function paneNarrow(id: string): Span | null {
  */
 export function previewWindowOf(pane: panes.Leaf): { win: LineWindow; title: string } | null {
   if (panes.drawn(pane) !== "preview") return null;
-  // The source this preview scrolls with — its leader, or one following it.
-  const beside = panes.partners(paneTree, pane.id).find((p) => panes.drawn(p) === "source");
+  // The source this preview follows — the box it points at, or one up its
+  // chain when it points through another box (#460).
+  const beside = panes.leaders(paneTree, pane.id).find((p) => panes.drawn(p) === "source");
   if (!beside) return null;
   const v = paneViews.get(beside.id);
   const span = v ? narrowedTo(v.state) : null;
@@ -509,11 +575,31 @@ export function applyPreviewWindows(): void {
 
 /** Change the arrangement, redraw, and remember it. */
 export function setTree(next: panes.PaneNode) {
+  rememberPrimaryState();
   paneTree = next;
   paneWiring().rebuildPanes();
   rememberPanes();
   forgetClosedPanes();
   scheduleCompile();
+}
+
+/**
+ * Put a new arrangement on screen, and say whether it is filed as the
+ * document's own.
+ *
+ * `setPaneTree` only swaps the tree the modules read: it draws nothing, which
+ * is why a caller that replaced the window with it saw the model change and the
+ * screen stay as it was. `setTree` is the arrangement a *writer* asked for and
+ * asks the engine to compile again; this one is a window derived from the text
+ * (the notes index landing), and the text has not changed, so nothing is
+ * compiled for it.
+ */
+export function redrawTree(next: panes.PaneNode, saveLayout = true): void {
+  rememberPrimaryState();
+  paneTree = next;
+  paneWiring().rebuildPanes();
+  rememberPanes(saveLayout);
+  forgetClosedPanes();
 }
 
 /**
@@ -540,6 +626,12 @@ export function forgetClosedPanes(): void {
 /** Persist the arrangement, so a restart comes back to the same window. */
 export function rememberPanes(saveLayout = true) {
   tabs.stash(paneTree, focusedPane);
+  // Every arrangement change ends here once the active tab holds the tree on
+  // screen, so this is the one place the sweep can tell a live pane from one
+  // that was dropped. `setTree` and `redrawTree` called it by hand; `closeTab`
+  // and a document switch that replaced the tree did not, and a closed tab's
+  // panes stayed in the places table (and in its saved copy) for good.
+  forgetClosedPanes();
   settings.tabs = tabs.serialise();
   saveSettings();
   // The arrangement belongs to the document (#352): changing the window is

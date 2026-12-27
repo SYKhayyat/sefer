@@ -21,11 +21,12 @@
 //!    This used to be arithmetic over one enormous string: the prelude was
 //!    *prepended* to every document, so "is this span the writer's?" was
 //!    `span.start >= body_offset` where `body_offset` was the length of 111 KB
-//!    of prefix. The prelude is a **resolved file** now — the document opens
-//!    `#import "ksav.typ": *` — so a span carries which file it came from and
-//!    the question is an identity check on a [`FileId`]. What is left of the
-//!    arithmetic is [`body_offset_of`], measuring a two-line header, and it is
-//!    still subtraction over two strings the caller already holds.
+//!    of prefix. The prelude is a **package**'s entrypoint now — the document
+//!    opens `#import "@ksav/he:1.0.0": *` (#306) — so a span carries which
+//!    file it came from and the question is an identity check on a [`FileId`].
+//!    What is left of the arithmetic is [`body_offset_of`], measuring a two-line
+//!    header, and it is still subtraction over two strings the caller already
+//!    holds.
 //! 2. **A suggestion.** One or two edits away, in either script, from the real
 //!    registry.
 //! 3. **The command, named.** Typst's argument-type errors do not say which call
@@ -55,7 +56,7 @@
 //! the flagship question.
 
 use typst::diag::{SourceDiagnostic, Tracepoint};
-use typst::syntax::{DiagSpanKind, LinkedNode, Source, Span, SpanKind, SyntaxKind};
+use typst::syntax::{DiagSpanKind, LinkedNode, Source, Span, SpanKind, SyntaxKind, SyntaxNode};
 
 use crate::commands::COMMANDS;
 
@@ -200,24 +201,140 @@ pub fn body_offset_of(main: &str, body: &str) -> usize {
 /// thing as *text*, and it is what lets `rephrase` tell a removed syntax from a
 /// genuine mistake of the same shape. Bounded by the newline either side, and
 /// `None` when the offset is not in the body at all.
+/// The byte offset of the character a byte offset falls inside, or the end
+/// of the text when it is past it.
+///
+/// A span offset is a byte index into the text, and every slice below needs one
+/// on a character boundary. Typst handed one that was not: its parser's
+/// `expected comma` diagnostic arrived with a sub-range one byte into a Hebrew
+/// letter (seed 324 of the fuzz corpus, and ```` ``` \n```#ממ[ ```` reproduces
+/// it). An offset into the middle of a character can only mean the start of
+/// that character — the only position in the text it can name — and rounding
+/// down to it keeps line, column and the line's text all pointing at the line
+/// the writer can see instead of panicking on the keystroke.
+pub(crate) fn floor_boundary(text: &str, byte: usize) -> usize {
+    let mut at = byte.min(text.len());
+    while at > 0 && !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
 fn line_text_of(body: &str, at: usize) -> Option<&str> {
     if at > body.len() {
         return None;
     }
+    let at = floor_boundary(body, at);
     let start = body[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let end = body[at..].find('\n').map(|i| at + i).unwrap_or(body.len());
     Some(&body[start..end])
 }
 
 fn line_column(text: &str, byte: usize) -> (usize, usize) {
-    let upto = &text[..byte.min(text.len())];
+    let byte = floor_boundary(text, byte);
+    let upto = &text[..byte];
     let line = upto.matches('\n').count() + 1;
     let start = upto.rfind('\n').map_or(0, |i| i + 1);
     // Characters, not bytes: a Hebrew letter is two bytes and a nikud point is
     // another two, and a column of 41 for the fourth letter of a word is not a
     // column, it is a number.
-    let column = text[start..byte.min(text.len())].chars().count() + 1;
+    let column = text[start..byte].chars().count() + 1;
     (line, column)
+}
+
+/// The map from Typst's own syntax offsets back to bytes of the text it parsed.
+///
+/// Typst's lexer drops one thing on the floor: the single space a raw block
+/// trims after its language tag (and one before a closing backtick). The
+/// trimmed bytes are in no leaf's text, so `SyntaxNode::len()` sums one byte
+/// short and every node after such a raw block has a range sitting that many
+/// bytes left of the source string. `Source::range` and `LinkedNode::range()`
+/// hand out those shifted ranges, and a shifted byte can fall in the middle of
+/// a Hebrew letter (fuzz seed 324).
+///
+/// [`crate::parse::partition`] already places each leaf by finding its own text
+/// from the cursor on; this is the same rule kept as a lookup table, so a
+/// Typst offset can be turned into the byte of the source it names.
+pub(crate) struct Offsets {
+    /// Non-empty leaves in order: `(typst_from, typst_to, real_from, real_to)`.
+    /// The real ranges tile the source — a trimmed byte belongs to the leaf it
+    /// was trimmed from — so the map is continuous at every boundary.
+    leaves: Vec<(usize, usize, usize, usize)>,
+    /// The real byte length of the text.
+    len: usize,
+}
+
+impl Offsets {
+    /// Read the map off the file Typst parsed.
+    pub(crate) fn of(source: &Source) -> Self {
+        Self::of_node(source.root(), source.text())
+    }
+
+    /// The same, from a tree and the text it was parsed from.
+    ///
+    /// A text with no ` ``` ` in it has no raw block that can trim anything,
+    /// and the map is the identity — the check is a substring scan, so the
+    /// keystroke path pays nothing for a document without raw blocks.
+    pub(crate) fn of_node(root: &SyntaxNode, text: &str) -> Self {
+        if !text.contains("```") {
+            return Self {
+                leaves: Vec::new(),
+                len: text.len(),
+            };
+        }
+        fn walk(
+            node: &SyntaxNode,
+            typst_at: usize,
+            real_at: usize,
+            text: &str,
+            out: &mut Vec<(usize, usize, usize, usize)>,
+        ) -> (usize, usize) {
+            if node.children().len() == 0 {
+                let typst_to = typst_at + node.len();
+                let real_to = crate::parse::leaf_end(text, real_at, node.leaf_text(), node.len());
+                if typst_to > typst_at {
+                    out.push((typst_at, typst_to, real_at, real_to));
+                }
+                return (typst_to, real_to);
+            }
+            let mut typst = typst_at;
+            let mut real = real_at;
+            for child in node.children() {
+                let (next_typst, next_real) = walk(child, typst, real, text, out);
+                typst = next_typst;
+                real = next_real;
+            }
+            (typst, real)
+        }
+        let mut leaves = Vec::new();
+        walk(root, 0, 0, text, &mut leaves);
+        Self {
+            leaves,
+            len: text.len(),
+        }
+    }
+
+    /// The byte of the source text that Typst's byte offset `at` names.
+    pub(crate) fn at(&self, at: usize) -> usize {
+        if self.leaves.is_empty() {
+            return at.min(self.len);
+        }
+        let i = self.leaves.partition_point(|&(from, _, _, _)| from <= at);
+        if i == 0 {
+            return 0;
+        }
+        let (from, to, real_from, real_to) = self.leaves[i - 1];
+        if at >= to {
+            real_to
+        } else {
+            (real_from + (at - from)).min(real_to)
+        }
+    }
+
+    /// A Typst byte range, in the bytes of the source.
+    pub(crate) fn span(&self, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
+        self.at(range.start)..self.at(range.end)
+    }
 }
 
 /// Which of the compile's two files a span landed in, and where inside it.
@@ -235,21 +352,25 @@ enum Site {
     /// `main.typ`. Before `body_offset` this is the header; after it, the
     /// writer's own text.
     Main(std::ops::Range<usize>),
-    /// `ksav.typ` — a place the writer has never seen and cannot edit.
-    Prelude(std::ops::Range<usize>),
+    /// The prelude — `@ksav/he:1.0.0`'s `ksav.typ`, or the sibling file of the
+    /// same name — a place the writer has never seen and cannot edit.
+    ///
+    /// **The parse travels with the range** since #306: two file ids name the
+    /// prelude now (the package's entrypoint and the file a compact export
+    /// writes), and `enclosing_let` has to walk the tree the bytes came from
+    /// rather than whichever of the two this file happens to hold.
+    Prelude(&'static Source, std::ops::Range<usize>),
 }
 
 /// The source a file id names, of the two this compile has.
 ///
-/// `None` for anything else — an attached image, a package — which is not a
-/// place the writer can be sent either.
+/// `None` for anything else — an attached image, a `@preview` package — which
+/// is not a place the writer can be sent either.
 fn source_for(id: typst::syntax::FileId, main: &Source) -> Option<&Source> {
     if id == main.id() {
         Some(main)
-    } else if id == crate::prelude_source().id() {
-        Some(crate::prelude_source())
     } else {
-        None
+        crate::prelude_for(id)
     }
 }
 
@@ -257,15 +378,13 @@ fn source_for(id: typst::syntax::FileId, main: &Source) -> Option<&Source> {
 fn site(id: typst::syntax::FileId, range: std::ops::Range<usize>, main: &Source) -> Option<Site> {
     if id == main.id() {
         Some(Site::Main(range))
-    } else if id == crate::prelude_source().id() {
-        Some(Site::Prelude(range))
     } else {
-        None
+        crate::prelude_for(id).map(|src| Site::Prelude(src, range))
     }
 }
 
 /// Where a diagnostic's own span points.
-fn diag_site(d: &SourceDiagnostic, main: &Source) -> Option<Site> {
+fn diag_site(d: &SourceDiagnostic, main: &Source, offsets: &Offsets) -> Option<Site> {
     match d.span.get() {
         DiagSpanKind::Detached => None,
         // A raw byte range still names a file, and it used to be ignored: the
@@ -275,18 +394,30 @@ fn diag_site(d: &SourceDiagnostic, main: &Source) -> Option<Site> {
         DiagSpanKind::Range { id, range } => site(id, range.start..range.end, main),
         DiagSpanKind::Number { num, sub_range, id } => {
             let range = source_for(id, main)?.range(num, sub_range)?;
+            // `Source::range` is in Typst's own offsets; the main source is the
+            // only one a raw block in the writer's text can shift.
+            let range = if id == main.id() {
+                offsets.span(range)
+            } else {
+                range
+            };
             site(id, range, main)
         }
     }
 }
 
 /// The same, for the plain `Span` a trace entry carries.
-fn span_site(span: Span, main: &Source) -> Option<Site> {
+fn span_site(span: Span, main: &Source, offsets: &Offsets) -> Option<Site> {
     match span.get() {
         SpanKind::Detached => None,
         SpanKind::Range { id, range } => site(id, range, main),
         SpanKind::Number { num, id } => {
             let range = source_for(id, main)?.range(num, None)?;
+            let range = if id == main.id() {
+                offsets.span(range)
+            } else {
+                range
+            };
             site(id, range, main)
         }
     }
@@ -311,8 +442,32 @@ fn in_body(s: &Site, body_offset: usize) -> Option<usize> {
 /// span names, and where the writer's text starts inside `main.typ` — are this
 /// module's, and a second reading of either is how a coordinate correction comes
 /// to be right in one place and wrong in the other.
-pub(crate) fn body_byte_of(span: Span, main: &Source, body_offset: usize) -> Option<usize> {
-    in_body(&span_site(span, main)?, body_offset)
+pub(crate) fn body_byte_of(
+    span: Span,
+    main: &Source,
+    body_offset: usize,
+    offsets: &Offsets,
+) -> Option<usize> {
+    in_body(&span_site(span, main, offsets)?, body_offset)
+}
+
+/// The same, as the whole byte range in the writer's text a glyph's span covers.
+///
+/// A text node's glyphs all carry the node's span, not each letter's own — so
+/// the end of the range is what says which prose sits next to a note's call
+/// (#386/#387). A span wholly before the body has no range in it.
+pub(crate) fn body_range_of(
+    span: Span,
+    main: &Source,
+    body_offset: usize,
+    offsets: &Offsets,
+) -> Option<(usize, usize)> {
+    match span_site(span, main, offsets)? {
+        Site::Main(r) if r.start >= body_offset => {
+            Some((r.start - body_offset, r.end - body_offset))
+        }
+        _ => None,
+    }
 }
 
 /// Where in the writer's own text a diagnostic actually happened, and what call
@@ -617,7 +772,11 @@ pub fn bundled_packages() -> Vec<String> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut out: Vec<String> = Vec::new();
+        // The prelude is a package this engine serves from memory rather than one
+        // on disk (#306), and it is available to import exactly as the ones under
+        // `packages/` are — so a writer who mistypes `@ksav/hx` is shown it in the
+        // list of what is here rather than told there is nothing.
+        let mut out: Vec<String> = vec![crate::package_name()];
         collect_packages(&crate::packages_root(), &mut out);
         if let Some(local) = crate::local_packages_root() {
             collect_packages(local, &mut out);
@@ -663,19 +822,23 @@ fn where_it_happened(
     d: &SourceDiagnostic,
     main: &Source,
     body_offset: usize,
+    offsets: &Offsets,
 ) -> (Option<usize>, Option<String>) {
     let text = main.text();
     let body = &text[body_offset.min(text.len())..];
     let in_body = |s: &Site| in_body(s, body_offset);
 
-    let own = diag_site(d, main);
+    let own = diag_site(d, main, offsets);
     if let Some(at) = own.as_ref().and_then(in_body) {
         return (Some(at), None);
     }
     // Innermost first in Typst's trace, so the last entry that lands in the body
     // is the writer's own call.
     for entry in d.trace.iter().rev() {
-        if let Some(at) = span_site(entry.span, main).as_ref().and_then(in_body) {
+        if let Some(at) = span_site(entry.span, main, offsets)
+            .as_ref()
+            .and_then(in_body)
+        {
             let named = match &entry.v {
                 Tracepoint::Call(Some(name)) => Some(format!("#{name}")),
                 _ => None,
@@ -693,7 +856,7 @@ fn where_it_happened(
     // First, *which* Ksav command it was: the prelude span sits inside exactly one
     // top-level `#let`, and that `#let`'s name is the command the writer typed.
     let named = match &own {
-        Some(Site::Prelude(r)) => enclosing_let(crate::prelude_source(), r.start),
+        Some(Site::Prelude(src, r)) => enclosing_let(src, r.start),
         _ => None,
     };
 
@@ -804,10 +967,11 @@ fn enclosing_command(body: &str, byte: usize) -> Option<String> {
     // The span is often the call itself rather than something inside it: a
     // missing argument is reported *at* `#סעיף`, not between its brackets. Read
     // the name forwards from the nearest `#` that the byte is standing on or in.
+    let byte = floor_boundary(body, byte);
     if let Some(name) = command_at(body, byte) {
         return Some(name);
     }
-    let upto = &body[..byte.min(body.len())];
+    let upto = &body[..byte];
     let mut round = 0i32;
     let mut square = 0i32;
     let bytes = upto.as_bytes();
@@ -1435,8 +1599,8 @@ fn rephrase(raw: &str, about_from_span: Option<String>, line_text: Option<&str>)
 /// produces — warnings, errors, and the HTML path's — so a document cannot end up
 /// with some of its diagnostics located and some not.
 ///
-/// The prelude is not in here and does not need to be: it is a file, it is
-/// parsed once per process, and [`crate::prelude_source`] hands out the very
+/// The prelude is not in here and does not need to be: it is a package file, it
+/// is parsed once per process, and [`crate::prelude_source`] hands out the very
 /// [`Source`] the compiler resolved. A prelude span therefore resolves against
 /// the same tree Typst numbered it in, rather than against a second parse of a
 /// copy — which is a stronger guarantee than the one this type used to rest on.
@@ -1477,7 +1641,9 @@ impl Located {
 ///
 /// `main` is the source Typst compiled — the import line, the `#show` wrapper
 /// and the body — and `body_offset` is where the writer's own text begins inside
-/// it. The prelude is reached through [`crate::prelude_source`].
+/// it. The prelude is reached through [`crate::prelude_for`], which recognises
+/// either file id that names it — the package's entrypoint and the sibling file
+/// a compact export writes.
 fn located(
     diags: &[SourceDiagnostic],
     severity: &str,
@@ -1486,6 +1652,7 @@ fn located(
 ) -> Vec<Diagnostic> {
     let text = main.text();
     let body = &text[body_offset.min(text.len())..];
+    let offsets = Offsets::of(main);
     diags
         .iter()
         .map(|d| {
@@ -1498,7 +1665,7 @@ fn located(
             // or in the two-line header is a diagnostic about something the
             // writer cannot see, and the honest answer for it is no line at all
             // rather than a line that is not theirs.
-            let (at, named) = where_it_happened(d, main, body_offset);
+            let (at, named) = where_it_happened(d, main, body_offset, &offsets);
             let (line, column) = match at {
                 Some(at) => {
                     let (l, c) = line_column(body, at);
@@ -1571,6 +1738,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_byte_inside_a_character_floors_to_its_start() {
+        let text = "א😀ב";
+        // `א` is bytes 0..2, `😀` is 2..6, `ב` is 6..8.
+        assert_eq!(floor_boundary(text, 0), 0);
+        assert_eq!(floor_boundary(text, 1), 0);
+        assert_eq!(floor_boundary(text, 2), 2);
+        assert_eq!(floor_boundary(text, 3), 2);
+        assert_eq!(floor_boundary(text, 5), 2);
+        assert_eq!(floor_boundary(text, 6), 6);
+        assert_eq!(floor_boundary(text, 8), 8);
+        assert_eq!(floor_boundary(text, 99), 8);
+    }
+
+    #[test]
     fn a_line_and_a_column_are_counted_in_characters() {
         assert_eq!(line_column("abc", 0), (1, 1));
         assert_eq!(line_column("abc", 2), (1, 3));
@@ -1580,6 +1761,39 @@ mod tests {
         let he = "שלום עולם";
         let byte_of_fifth_char = he.char_indices().nth(5).unwrap().0;
         assert_eq!(line_column(he, byte_of_fifth_char), (1, 6));
+    }
+
+    #[test]
+    fn typst_spans_land_on_the_source_after_a_trimmed_raw_block() {
+        // Fuzz seed 324: a raw block trims the space after `context`, Typst's
+        // own node lengths run one byte short from there on, and a span after
+        // it sliced a Hebrew letter in half. Every leaf's range here is in the
+        // bytes of the source, and still says what Typst says it says.
+        let body = "words\n\n#קונטקסט(```context \n```)]a\n\nwords#מקור[טקסט עם רווח](ע\"א)";
+        let source = Source::detached(body.to_string());
+        let offsets = Offsets::of(&source);
+        fn check(node: &LinkedNode, body: &str, offsets: &Offsets) {
+            if node.children().len() == 0 {
+                let range = offsets.span(node.range());
+                assert!(
+                    body.is_char_boundary(range.start) && body.is_char_boundary(range.end),
+                    "{:?} maps to {range:?}, off the source's characters",
+                    node.kind()
+                );
+                if node.kind() != SyntaxKind::RawTrimmed {
+                    assert_eq!(
+                        body.get(range),
+                        Some(node.get().leaf_text().as_str()),
+                        "{:?} does not slice its own text",
+                        node.kind()
+                    );
+                }
+            }
+            for child in node.children() {
+                check(&child, body, offsets);
+            }
+        }
+        check(&LinkedNode::new(source.root()), body, &offsets);
     }
 
     #[test]
@@ -2634,4 +2848,152 @@ fn named_pair(node: &LinkedNode) -> Option<(String, String)> {
         return None;
     }
     Some((name.get().leaf_text().to_string(), hebrew.to_string()))
+}
+
+/// What the prelude binds as **data**: its fixed vocabularies, the
+/// structural-child table, and every name it binds at all.
+///
+/// The vocabularies are `#let _x = ("a", "b", …)` tuples and `_kd_parents` is a
+/// dictionary of quoted command → tuple of parents. Both are compared against
+/// by the engine, and `app/tools/emit-engine.mjs` read them out of the prelude's
+/// text with `indexOf`, a paren counter and a string regex — the same failure
+/// [`param_tables`] and [`command_aliases`] above answer: a comment quoting a
+/// choice, a paren inside a string, or a tuple broken across lines is text to a
+/// scan and nothing to the tree. This asks the tree.
+#[derive(Debug, Default)]
+pub struct PreludeData {
+    /// Every markup `#let name = ("a", …)` of strings, in declaration order.
+    pub tuples: Vec<(String, Vec<String>)>,
+    /// `#let _kd_parents = ("child": ("parent", …))`, in declaration order.
+    pub parents: Vec<(String, Vec<String>)>,
+    /// Every name the prelude binds at all, alias or definition.
+    pub bindings: Vec<String>,
+}
+
+impl PreludeData {
+    /// One string tuple by binding name, or nothing when the prelude has none.
+    #[must_use]
+    pub fn tuple(&self, name: &str) -> Option<&[String]> {
+        self.tuples
+            .iter()
+            .find(|(bound, _)| bound == name)
+            .map(|(_, items)| items.as_slice())
+    }
+}
+
+/// Read the prelude's vocabularies, `_kd_parents` and bound names from Typst's
+/// parse of it.
+#[must_use]
+pub fn prelude_data(prelude: &str) -> PreludeData {
+    let source = Source::detached(prelude.to_string());
+    let mut out = PreludeData::default();
+    collect_prelude_data(&LinkedNode::new(source.root()), &mut out);
+    out
+}
+
+fn collect_prelude_data(node: &LinkedNode, out: &mut PreludeData) {
+    for child in node.children() {
+        // Markup only, for the same reason [`alias_pair`] says: a `let` inside a
+        // function body is a local variable, not a binding of the prelude.
+        if child.kind() == SyntaxKind::LetBinding
+            && child.parent().map(|p| p.kind()) == Some(SyntaxKind::Markup)
+        {
+            if let Some(name) = binding_name(&child) {
+                let name = name.trim_start_matches('#').to_string();
+                if is_bound_name(&name) {
+                    out.bindings.push(name.clone());
+                }
+                // The value is whatever follows the `=`.
+                let mut after_eq = false;
+                let mut value = None;
+                for part in child.children() {
+                    if after_eq {
+                        if !part.kind().is_trivia() {
+                            value = Some(part);
+                            break;
+                        }
+                        continue;
+                    }
+                    if part.kind() == SyntaxKind::Eq {
+                        after_eq = true;
+                    }
+                }
+                if let Some(value) = value {
+                    match value.kind() {
+                        SyntaxKind::Array => {
+                            let items = string_array(&value);
+                            // An empty array (`_xa_unbuilt = ()`) is not a
+                            // vocabulary, and recording it would only make the
+                            // one that is genuinely empty look like it parsed.
+                            if !items.is_empty() {
+                                out.tuples.push((name.clone(), items));
+                            }
+                        }
+                        SyntaxKind::Dict if name == "_kd_parents" => {
+                            for entry in value.children() {
+                                if let Some(pair) = quoted_array_entry(&entry) {
+                                    out.parents.push(pair);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        collect_prelude_data(&child, out);
+    }
+}
+
+/// The string elements of an `Array` node, in order.
+fn string_array(array: &LinkedNode) -> Vec<String> {
+    array.children().filter_map(|c| str_literal(&c)).collect()
+}
+
+/// `"child": ("parent", …)` from a dictionary entry, or nothing.
+///
+/// A quoted key is a `Keyed` pair in Typst's syntax (`Named` is the bare
+/// identifier form), and `_kd_parents` writes its keys quoted because they are
+/// Hebrew.
+fn quoted_array_entry(node: &LinkedNode) -> Option<(String, Vec<String>)> {
+    if !matches!(node.kind(), SyntaxKind::Named | SyntaxKind::Keyed) {
+        return None;
+    }
+    let mut children = node.children().filter(|c| !c.kind().is_trivia());
+    let key = str_literal(&children.next()?)?;
+    let value = children.find(|c| c.kind() == SyntaxKind::Array)?;
+    let parents = string_array(&value);
+    if parents.is_empty() {
+        return None;
+    }
+    Some((key, parents))
+}
+
+/// The text of a `Str` node without its quotes.
+fn str_literal(node: &LinkedNode) -> Option<String> {
+    if node.kind() != SyntaxKind::Str {
+        return None;
+    }
+    let text = node.get().leaf_text();
+    let body = text.strip_prefix('"')?.strip_suffix('"')?;
+    if body.is_empty() {
+        return None;
+    }
+    Some(body.to_string())
+}
+
+/// A name a `#let` in the prelude binds that a document may type: ASCII or
+/// Hebrew, not the `_`-prefixed plumbing.
+fn is_bound_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    let starts = matches!(chars.next(), Some(c) if is_name_start(c));
+    starts && chars.all(is_name_part)
+}
+
+fn is_name_start(c: char) -> bool {
+    c.is_ascii_alphabetic() || ('\u{0590}'..='\u{05FF}').contains(&c)
+}
+
+fn is_name_part(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || ('\u{0590}'..='\u{05FF}').contains(&c)
 }

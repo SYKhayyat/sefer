@@ -129,14 +129,6 @@ impl Expanded {
     }
 }
 
-/// How deep an inclusion chain may go.
-///
-/// A sefer is chapters, and a chapter may pull in a section. Past this the input
-/// is a mistake rather than a structure, and the cap keeps a pathological one
-/// from being expensive — a cycle is caught separately and exactly, so this is a
-/// backstop, not the mechanism.
-const MAX_DEPTH: usize = 8;
-
 /// The hard ceiling on the expanded text's **size**, independent of line count
 /// (#297). A document can raise its own line limits, and a part of one huge
 /// line repeated by doubling can pass those limits and still be gigabytes; this
@@ -151,10 +143,14 @@ const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// million lines took 15.9 seconds, so refusing is not a policy about taste, it
 /// is the only honest answer to a document that cannot be laid out at all.
 ///
-/// `MAX_DEPTH` is not this. It bounds the *shape* (2^8 copies) as a by-product of
-/// the recursion, which is why a depth-7 chain multiplied a 200KB part into
-/// 25.6 million lines while sitting comfortably inside it. A budget somebody chose
-/// is a different kind of thing from a cap that fell out of a loop.
+/// **There is no depth cap.** A sefer nests as deep as the writer writes it:
+/// a chapter may pull in a section, a section a comment, and the shape of the
+/// sefer is the writer's business (#484). What bounds the walk is the budget
+/// below, which is a size guard with a diagnostic and not a shape rule; the
+/// only refusal that is about the graph itself is a **cycle**, caught exactly
+/// by the open part stack (`a_loop_is_named_rather_than_followed`). A depth cap
+/// used to stand here at 8, fell out of the recursion, and multiplied a 200KB
+/// part into 25.6 million lines at depth 7 while sitting comfortably inside it.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// Above this, the expansion is reported and still completes.
@@ -289,7 +285,7 @@ pub fn expand(main: &str, parts: &HashMap<String, String>, limits: Limits) -> Ex
         stopped: false,
         said: Default::default(),
     };
-    expand_into(main, None, parts, &mut stack, 0, &mut out, &mut walk);
+    expand_into(main, None, parts, &mut stack, &mut out, &mut walk);
     // The map is what everything downstream indexes by, so it has to agree with
     // the text exactly. `push_line` terminates each line rather than separating
     // them, which makes the count of `lines()` the count of pushes for every
@@ -308,12 +304,13 @@ struct Walk {
     /// Names whose refusal has already been reported.
     ///
     /// **This is a pre-existing bug the budget work exposed, and it is not
-    /// small.** A depth-9 chain of diamonds hit `MAX_DEPTH` along 2^8 distinct
-    /// paths and produced **~300 identical** *"includes nested too deeply"*
-    /// messages. One mistake, one sentence: a writer scrolling a diagnostics
-    /// list that says the same thing three hundred times has learned nothing
-    /// and will scroll past the one that mattered. The message was already
-    /// deduplicated in the *display* nowhere at all.
+    /// small.** A depth-9 chain of diamonds hit the old depth cap along 2^8
+    /// distinct paths and produced **~300 identical** *"includes nested too
+    /// deeply"* messages. The cap is gone (#484), so a diamond is no longer a
+    /// mistake at any depth; one sentence for one mistake still governs the
+    /// cycle and the stop messages: a writer scrolling a diagnostics list that
+    /// says the same thing three hundred times has learned nothing and will
+    /// scroll past the one that mattered.
     said: std::collections::HashSet<String>,
 }
 
@@ -322,7 +319,6 @@ fn expand_into(
     file: Option<&str>,
     parts: &HashMap<String, String>,
     stack: &mut Vec<String>,
-    depth: usize,
     out: &mut Expanded,
     walk: &mut Walk,
 ) {
@@ -387,16 +383,6 @@ fn expand_into(
             push_line(out, &marker(&format!("מעגל: {name}")), here);
             continue;
         }
-        if depth >= MAX_DEPTH {
-            if walk.said.insert(format!("deep:{name}")) {
-                out.problems.push(format!(
-                    "הכללות מקוננות עמוק מדי (מעל {MAX_DEPTH}) — \"{name}\" לא נכלל · \
-                     Includes nested deeper than {MAX_DEPTH} — \"{name}\" was not included"
-                ));
-            }
-            push_line(out, &marker(&format!("עמוק מדי: {name}")), here);
-            continue;
-        }
         let Some(part) = parts.get(name) else {
             // Not an error that should stop the compile: the rest of the sefer is
             // still worth seeing, and a red marker on the page is a far better
@@ -408,7 +394,7 @@ fn expand_into(
             continue;
         };
         stack.push(name.to_string());
-        expand_into(part, Some(name), parts, stack, depth + 1, out, walk);
+        expand_into(part, Some(name), parts, stack, out, walk);
         stack.pop();
     }
 }
@@ -467,21 +453,36 @@ pub fn relabel(expanded: &Expanded, diagnostics: &mut [crate::Diagnostic]) {
     }
 }
 
-/// The parts on a compile request, as `{name: body}`.
+/// The parts on a request, as `{name: body}`.
+///
+/// The app sends the array-shaped `[{name, body}]` on every compile; a
+/// `format`-style caller may send a plain `{name: body}` object. Both name the
+/// same documents, so both are read here rather than each service inventing a
+/// reader of its own.
 pub fn from_request(v: &serde_json::Value) -> HashMap<String, String> {
     let mut out = HashMap::new();
-    let Some(list) = v.get("parts").and_then(|x| x.as_array()) else {
+    let Some(parts) = v.get("parts") else {
         return out;
     };
-    for part in list {
-        let (Some(name), Some(body)) = (
-            part.get("name").and_then(|x| x.as_str()),
-            part.get("body").and_then(|x| x.as_str()),
-        ) else {
-            continue;
-        };
-        if !name.trim().is_empty() {
-            out.insert(name.trim().to_string(), body.to_string());
+    if let Some(list) = parts.as_array() {
+        for part in list {
+            let (Some(name), Some(body)) = (
+                part.get("name").and_then(|x| x.as_str()),
+                part.get("body").and_then(|x| x.as_str()),
+            ) else {
+                continue;
+            };
+            if !name.trim().is_empty() {
+                out.insert(name.trim().to_string(), body.to_string());
+            }
+        }
+    } else if let Some(map) = parts.as_object() {
+        for (name, body) in map {
+            let Some(body) = body.as_str() else { continue };
+            let name = name.trim();
+            if !name.is_empty() {
+                out.insert(name.to_string(), body.to_string());
+            }
         }
     }
     out
@@ -674,18 +675,32 @@ mod tests {
     }
 
     #[test]
-    fn depth_is_bounded() {
-        // A chain long enough to be a mistake rather than a structure. Every link
-        // is a distinct name, so the cycle check cannot be what stops it — this
-        // is the backstop doing its own job.
+    fn a_chain_of_thirty_parts_is_all_included() {
+        // Every link is a distinct name, and there is no depth cap: nesting is
+        // unlimited (#484). Thirty is deeper than the old limit of 8, and the
+        // whole chain prints with nothing reported. The budget bounds the size
+        // and the stack still refuses a cycle, which `a_loop_is_named_rather_
+        // than_followed` and the diamond tests hold.
         let mut map = HashMap::new();
         for i in 0..30 {
-            map.insert(format!("p{i}"), format!("שורה {i}\n#כלול(\"p{}\")", i + 1));
+            // The last link includes nothing: a missing part is a problem of
+            // its own, and this test is about depth, not about a dangling name.
+            let body = if i == 29 {
+                format!("שורה {i}\n")
+            } else {
+                format!("שורה {i}\n#כלול(\"p{}\")", i + 1)
+            };
+            map.insert(format!("p{i}"), body);
         }
         let out = expand("#כלול(\"p0\")", &map, Limits::default());
-        assert!(!out.problems.is_empty(), "the cap should be reported");
-        assert!(out.text.contains("עמוק מדי"));
-        assert!(out.text.lines().count() < 30);
+        assert!(out.problems.is_empty(), "{:?}", out.problems);
+        for i in 0..30 {
+            assert!(
+                out.text.contains(&format!("שורה {i}")),
+                "line {i} was dropped: {:?}",
+                out.problems
+            );
+        }
     }
 
     /// The map has one entry per line of the text, for every shape of body.

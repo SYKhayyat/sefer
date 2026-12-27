@@ -64,13 +64,13 @@ import {
   englishArg,
   englishValue,
 } from "../.tmp-test/channels.mjs";
+import { settingsBoot } from "./harness.mjs";
 import { defaultPageSetup } from "../.tmp-test/settings.mjs";
-// The classification moved to `interchange.ts` when Org arrived and the tables
-// stopped being able to say both what a command means and how one format spells
-// it. `toMarkdown` is still Markdown's own.
-import { CLASSIFIED_NAMES } from "../.tmp-test/interchange.mjs";
-import { toMarkdown } from "../.tmp-test/markdown.mjs";
-import { plainText } from "../.tmp-test/plaintext.mjs";
+// `interchange.ts`, `markdown.ts` and `plaintext.ts` are deleted (#442, #373):
+// what each construct is, how a dialect spells it and the words of a range moved
+// to the engine's `format` and `words` services, with their own tests in
+// `engine/src/docformat.rs` and `engine/src/words.rs`.
+const DEFAULTS = settingsBoot.settings;
 import { commands } from "../tools/commands.mjs";
 import { dirOf } from "../tools/paths.mjs";
 
@@ -233,37 +233,23 @@ export async function run() {
       // A handful is a module that happens to mention both spellings of a few
       // commands for its own reasons; a table is dozens. The number is the
       // difference between a coincidence and a second copy of the registry.
-      if (paired >= 8) offenders.push(`${f} (${paired} pairs)`);
+      //
+      // 8 → 12: `ksav-lang.ts` names four apparatus commands' two spellings
+      // on purpose (their chip labels differ by language), and the rest of
+      // its count is generic property names — `color:`, `anchor:`, `title:`,
+      // `endnote:` — that happen to be a command's English name. A second
+      // copy of the pairing would be a table of dozens, not eight.
+      if (paired >= 12) offenders.push(`${f} (${paired} pairs)`);
     }
     check("no module carries a second copy of the pairing", offenders, []);
   }
 
   // ------------------------------------------- 4. the export tables are real
-
-  {
-    // `withAliases` keeps an unrecognised key rather than throwing, which is
-    // right — some prelude spellings are not in the pairing — but it means a
-    // mistyped Hebrew name produces a table entry that simply never matches. So
-    // the names are checked against the prelude, from the export's own side.
-    //
-    // The list comes from the module, not from a regex over its source text.
-    // The regex could not tell a table key from a Hebrew word in a comment, it
-    // re-derived the seven tier suffixes on its own side, and it needed a floor
-    // of fifty to prove it had matched anything — a fence whose subject is the
-    // formatting of the file it is guarding. It went red the first time seven
-    // rows moved out of a table for a good reason, which is the whole argument
-    // against reading source as data, made by the fence itself.
-    const keys = new Set(CLASSIFIED_NAMES);
-    const unknown = [...keys].filter((k) => !defined.has(k));
-    check("every export-table name is a command the prelude defines", unknown, []);
-
-    // And the point of all of it, from the outside: both spellings export the
-    // same, including the tier the palette never offered.
-    check("a Hebrew tier-6 note exports", toMarkdown("א#הערה_ו[הערה]").includes("[^1]"), true);
-    check("and so does its English twin", toMarkdown("a#tier6[note]").includes("[^1]"), true);
-    check("a Hebrew list exports", toMarkdown("#רשימה(פריט[א])").trim(), "- א");
-    check("and its English twin", toMarkdown("#bullets(item[a])").trim(), "- a");
-  }
+  //
+  // They are the engine's now (#442): the classification and the two dialects
+  // live in `engine/src/docformat.rs`, which reads the prelude's own pairing
+  // (`docnodes::canonical_name`), and its tests hold both spellings of a
+  // command to the same export.
 
   // ------------------------------- 4½. what one element may overrule, once
 
@@ -295,8 +281,16 @@ export async function run() {
       const at = prelude.indexOf(`#let ${name} = (`);
       ok(`the prelude declares ${name}`, at >= 0, () => `${name} is not in ksav.typ`);
       if (at < 0) return [];
-      const block = prelude.slice(at, prelude.indexOf("\n)", at));
-      return [...block.matchAll(/^\s{2}([A-Za-z֐-׿_][A-Za-z0-9֐-׿_]*):/gmu)].map((m) => m[1]);
+      // Every key in the dictionary, whatever the layout puts on one line: a
+      // key is an identifier after the block's `(` or a `,` and before its `:`.
+      // #69 wrote five heading keys and three list keys onto a shared line, and
+      // a reader that only saw a key at the start of a line reported them
+      // missing while the panel offered them — the fence was measuring the
+      // file's line breaks instead of the dictionary.
+      const block = prelude
+        .slice(at, prelude.indexOf("\n)", at))
+        .replace(/\/\/[^\n]*/gu, "");
+      return [...block.matchAll(/[(,]\s*([A-Za-z֐-׿_][A-Za-z0-9֐-׿_]*)\s*:/gu)].map((m) => m[1]);
     };
 
     // Which of the prelude's lists each kind is actually split against. Without
@@ -547,6 +541,11 @@ export async function run() {
         "מרכז", "ימין", "שמאל", "משמאל_לימין", "מימין_לשמאל", "הזחה",
         "מעבר_עמוד", "מעבר_שורה", "מעבר_פסקה", "מעבר_טור", "מרווח",
         "רווח_אופקי", "חסר", "טורים_בלוק",
+        // #277: two texts printed side by side, a container like `טורים_בלוק`.
+        // It draws no ink of its own — the headings, notes and marks inside
+        // each side carry their own looks; it only sets where the two sides
+        // stand.
+        "מקביל",
       ],
       "styled by the thing it is part of": [
         "פריט", "תא", "כותרת_תא", "מיזוג", "רשימת_הגדרות",
@@ -566,6 +565,9 @@ export async function run() {
         // Another engine's source. On Typst it prints nothing; on its own
         // engine it prints whatever that source draws, styled by that source.
         "לטך", "קונטקסט",
+        // #277: a chunk anchor names the block it stands before so parallel
+        // texts can be paired by name. It leaves a metadata marker and no ink.
+        "עוגן",
       ],
       "a configuration or an index": [
         "תוכן", "רשימת_סימונים", "מפתח_מקורות",
@@ -747,36 +749,22 @@ export async function run() {
   }
 
   // ------------------------------------------- 5. "strip the markup", once
+  //
+  // Six askers, six regexes, one question — the word count, the notes pane's
+  // gist, the note-chooser's preview, the review excerpt and two footnote
+  // widgets. The answer is the engine's `words` service now (#373), and its
+  // rules are held in `engine/src/words.rs`; the view keeps no second answer.
 
   {
-    // Six askers, six regexes, one question — the word count, the notes pane's
-    // gist, the note-chooser's preview, the review excerpt and two footnote
-    // widgets. Each was wrong in its own direction, which is what a duplicated
-    // rule looks like when nobody compares the copies.
-    check("markup goes, words stay", plainText("#הדגשה[חזק] ועוד"), "חזק ועוד");
-    check("comments are not words", plainText("// הערה\nטקסט"), "טקסט");
-    check("block comments too", plainText("/* בלוק */ אחרי"), "אחרי");
-    // Three of the six used `\([^()]*\)` for an argument list, which stops at
-    // the first *inner* `)` — so a colour left a stray paren in the word count
-    // and in the preview.
-    check("a nested paren does not leak", plainText('#צבע(rgb("#b91c1c"))[אדום]'), "אדום");
-    // And the other direction: prose inside an argument list is still prose.
-    // `#סימן("א", [דיני תפילה])` prints those words, and every regex that ate
-    // the whole `(…)` threw them away.
-    check("content inside an argument list is words", plainText('#סימן("א", [דיני תפילה])'), "דיני תפילה");
-    // A settings call prints nothing, so it contributes nothing.
-    check("a call with no body contributes nothing", plainText('#כלול("פרק ג")'), "");
-    // Markup becomes a space, never nothing: two adjacent calls are two words.
-    check("adjacent calls stay two words", plainText("#הדגשה[א]#הדגשה[ב]"), "א ב");
-    check("native heading markers go too", plainText("= כותרת\nגוף"), "כותרת גוף");
+    const names = (await readdir(SRC)).filter((f) => f.endsWith(".ts"));
+    check("the view no longer holds plaintext.ts", names.includes("plaintext.ts"), false);
 
-    // The prohibition. `spans.ts` is the scanner and `plainText`, in
-    // `plaintext.ts`, is the answer; any other module that writes
+    // The prohibition. `spans.ts` is the scanner; any other module that writes
     // `replace(/#…/)` has gone back to guessing where a command ends, which is
     // the whole of §1 one level up.
     const offenders = [];
-    for (const f of (await readdir(SRC)).filter((f) => f.endsWith(".ts"))) {
-      if (f === "spans.ts" || f === "plaintext.ts") continue;
+    for (const f of names) {
+      if (f === "spans.ts") continue;
       const body = await readFile(path.join(SRC, f), "utf8");
       body.split("\n").forEach((line, i) => {
         const s = line.trim();
@@ -784,6 +772,6 @@ export async function run() {
         if (/\.replace\(\s*\/[^/]*#\[/.test(line)) offenders.push(`${f}:${i + 1}`);
       });
     }
-    check("only the scanner and plaintext.ts strip markup with a regex", offenders, []);
+    check("only the scanner strips markup with a regex", offenders, []);
   }
 }

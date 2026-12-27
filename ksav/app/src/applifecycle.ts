@@ -80,7 +80,9 @@ export async function offerRecovery() {
   // The document it came from — a rescue with no id is from a build before the
   // id was stashed, and there is nothing to ask. The open document is checked
   // as well, and is what this used to check alone.
-  const home = rescued.id ? await docs.getDoc(rescued.id) : null;
+  // A bound file that cannot be read is the boot notice's business, not the
+  // recovery offer's: without the text there is nothing to compare.
+  const home = rescued.id ? await docs.getDoc(rescued.id).catch(() => null) : null;
   if (!crash.worthOffering(rescued, [runtime.docText(), home?.body])) {
     crash.clearRecovery();
     return;
@@ -120,7 +122,7 @@ export async function offerRecovery() {
  * be advice about a thing they do not have.
  */
 export async function maybeCheckForUpdate() {
-  if (runtime.backend?.kind !== "desktop") return;
+  if (!runtime.backend?.isDesktop) return;
   if (settings.checkUpdates === false) return;
   if (!update.dueForCheck()) return;
   update.markChecked();
@@ -154,7 +156,6 @@ export async function maybeCheckForUpdate() {
  */
 export function registerServiceWorker() {
   if (!("serviceWorker" in navigator)) return;
-  if (runtime.backend?.kind === "desktop") return;
   if (!import.meta.env.PROD) return;
   // …and **only the wasm build**, which is the one that can actually run
   // offline.

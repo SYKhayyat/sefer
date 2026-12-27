@@ -16,13 +16,14 @@
 
 import { docTextOf } from "./spans";
 import { minimalChange } from "./diff";
-import { history } from "@codemirror/commands";
-import type { Extension } from "@codemirror/state";
+import { history, isolateHistory } from "@codemirror/commands";
+import { StateField, type Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { Backend, CommandDef, CompileResult, TemplateDef } from "./api";
 import type { ChipId, ExportId, FileItemId } from "./header";
 import type { KsavDoc } from "./docs";
 import type { FileBinding } from "./files";
+import type { LayerContext } from "./views";
 
 // ---------------------------------------------------------------- the editor
 
@@ -32,7 +33,40 @@ export function setView(v: EditorView) {
   view = v;
 }
 
+/**
+ * Which box a view sits in, set by `boxlayers.ts` once it loads.
+ *
+ * A hook rather than an import: `keyhint` needs the focused box's layers and is
+ * imported through the ribbon from `panestate`, so it cannot import `boxlayers`
+ * back without closing a cycle.
+ */
+/** The engine's name for one editor document, and its state field. */
+let openedDocs = 0;
+const PAGE =
+  globalThis.crypto?.randomUUID?.() ??
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
+export function editorKey(): string {
+  return `editor:${PAGE}:${++openedDocs}`;
+}
+
+export const docKeyField = StateField.define<string>({
+  create: () => editorKey(),
+  update: (key) => key,
+});
+
+export let layerContext: ((v: EditorView | null | undefined) => LayerContext) | null = null;
+
+export function setLayerContext(f: (v: EditorView | null | undefined) => LayerContext): void {
+  layerContext = f;
+}
+
 /** The document text as it stands right now. */
+/** The text of a given view, flattened by the one memoised reader. */
+export function textOf(of: EditorView): string {
+  return docTextOf(of.state.doc);
+}
+
 export function docText(): string {
   return view ? docTextOf(view.state.doc) : "";
 }
@@ -41,7 +75,7 @@ export function docText(): string {
 export function replaceAll(next: string) {
   const doc = docText();
   if (next === doc) return;
-  view.dispatch({ changes: { from: 0, to: doc.length, insert: next } });
+  view.dispatch({ changes: { from: 0, to: doc.length, insert: next }, annotations: isolateHistory.of("full") });
 }
 
 /**
@@ -77,6 +111,13 @@ export function editDoc(next: string, caret?: number, extra: { scrollIntoView?: 
     // recompile for nothing, so only the caret moves.
     changes: unchanged ? undefined : change,
     ...(caret == null ? {} : { selection: { anchor: Math.min(caret, next.length) } }),
+    // **One press, one operation.** CodeMirror groups edits that land inside its
+    // 500 ms input window into one history event. A structural command run right
+    // after typing was therefore merged into the typing before it, and one
+    // Ctrl+Z took away the paragraph the writer had just typed along with the
+    // row they meant to move. Isolating the transaction from both sides makes
+    // every structural edit its own step, and stops it joining the next one.
+    annotations: isolateHistory.of("full"),
     ...extra,
   });
 }
@@ -281,13 +322,22 @@ export function onOpenDoc(fn: (id: string) => Promise<void>) {
 // Where the caret stands, for the contextual tabs (#233, §4). `contextbar.ts`
 // knows the caret and `shelltabs.ts` owns the tabs; the hook keeps the first
 // from importing the second (which would close a cycle back through the menu).
-let caretContextHook: (structureHere: string | undefined, noteDepth: number) => void = () => {};
-export function onCaretContext(fn: (structureHere: string | undefined, noteDepth: number) => void) {
+let caretContextHook: (structureHere: string | null | undefined, noteDepth: number) => void = () => {};
+export function onCaretContext(fn: (structureHere: string | null | undefined, noteDepth: number) => void) {
   caretContextHook = fn;
 }
 /** The caret moved: the structure it is in (if any) and how deep in notes. */
-export function caretContext(structureHere: string | undefined, noteDepth: number): void {
+export function caretContext(structureHere: string | null | undefined, noteDepth: number): void {
   caretContextHook(structureHere, noteDepth);
+}
+
+/** Redraw the context strip, installed by `contextbar.ts` at load. */
+let contextBarHook: () => void = () => {};
+export function onContextBar(fn: () => void) {
+  contextBarHook = fn;
+}
+export function refreshContextBar(): void {
+  contextBarHook();
 }
 
 // The customize drawer (#233, §8). Its command is a built-in action, and

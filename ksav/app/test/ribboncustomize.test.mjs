@@ -3,7 +3,7 @@ import { commands } from "../tools/commands.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import { settings, wireSettingsWrite } from "../.tmp-test/settings.mjs";
 import { getLang, setLang, t, tf } from "../.tmp-test/i18n.mjs";
-import { currentPlaced } from "../.tmp-test/shellmenu.mjs";
+import { currentPlaced, shellLabel } from "../.tmp-test/shellmenu.mjs";
 import { defaultLayout, exportLayout } from "../.tmp-test/ribbonlayout.mjs";
 import {
   applyImport,
@@ -85,6 +85,29 @@ export async function run() {
     delete settings.shell.ribbon;
     const list = currentPlaced();
     const def = defaultLayout(list);
+    // A command row in the customize drawer is named by the command. There is no
+    // `sc.cmd:*` dictionary key and never was, so `actionName("cmd:…")` fell
+    // through to `t`, which hands the key itself back: the drawer printed
+    // `sc.cmd:גופן_שונה` in both languages.
+    {
+      const cmd = list.find((x) => x.kind === "command" && x.command);
+      ok("the commands list has a command row to name", !!cmd);
+      setLang("he");
+      const inHebrew = shellLabel(cmd);
+      ok(
+        "a command row is named in Hebrew, not by its key",
+        /\p{Script=Hebrew}/u.test(inHebrew) && !inHebrew.startsWith("sc.cmd:"),
+        inHebrew,
+      );
+      setLang("en");
+      const inEnglish = shellLabel(cmd);
+      ok(
+        "and in English by its English name",
+        !/^sc\.cmd:/.test(inEnglish) && !/\p{Script=Hebrew}/u.test(inEnglish),
+        inEnglish,
+      );
+      setLang("he");
+    }
     const ribbon = () => settings.shell.ribbon;
     const find = (pred) => walk(body, pred);
     const rc = (k) => find((n) => n["data-rc"] === k)[0];

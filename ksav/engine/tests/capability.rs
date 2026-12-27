@@ -83,6 +83,30 @@ fn the_shared_vocabulary_is_portable() {
     assert!(uses.iter().any(|(f, _, _)| *f == Feature::NestedNote));
 }
 
+/// The tier and stream spellings of a note are notes on every engine: they
+/// are the same node as `#הערה`, not commands an engine has to have a body
+/// for.
+#[test]
+fn the_note_tier_spellings_are_printable_everywhere() {
+    for source in [
+        "א#הערה_ב[ב]\n",
+        "א#הערה_על_הערה[ב]\n",
+        "א#הערה_בדרגה(3)[ב]\n",
+        "א#הערה_זרם(\"מקורות\")[ב]\n",
+    ] {
+        let flow = model::lower(source);
+        for &engine in Engine::ALL {
+            let report = Report::of(&flow, engine);
+            assert_eq!(
+                report.refused().count(),
+                0,
+                "{source} on {engine:?}: {:?}",
+                report.gaps
+            );
+        }
+    }
+}
+
 /// Every engine prints its own escape blocks, and refuses every other's.
 #[test]
 fn each_engine_prints_only_its_own_source() {
@@ -244,7 +268,7 @@ fn an_entry_head_is_reported_part_by_part() {
     let gaps: Vec<_> = latex.gaps.iter().map(|g| g.feature).collect();
     assert!(!gaps.contains(&head("שורה", false)), "{gaps:?}");
     assert!(!gaps.contains(&head("ציטוט", false)), "{gaps:?}");
-    assert!(gaps.contains(&head("ציטוט", true)), "{gaps:?}");
+    assert!(!gaps.contains(&head("ציטוט", true)), "{gaps:?}");
     assert!(gaps.contains(&head("עמוד", true)), "{gaps:?}");
     assert!(gaps.contains(&head("תווית", false)), "{gaps:?}");
     assert!(Report::of(&flow, Engine::Typst).gaps.is_empty());
@@ -279,9 +303,13 @@ fn a_documents_own_command_is_reported_by_its_body() {
     assert_eq!(
         gaps[0].feature,
         Feature::Own {
+            vocab: None,
             latex: None,
+            context: None,
             positional: 1,
-            named: false
+            named: false,
+            lists: 0,
+            maps: 0
         }
     );
     assert_eq!(gaps[0].detail.as_deref(), Some("#שלי"));
@@ -293,12 +321,18 @@ fn a_documents_own_command_is_reported_by_its_body() {
 
     // A body of another shape is refused, and says so.
     let two = Feature::Own {
+        vocab: None,
         latex: Some(Body {
             positional: 2,
             named: false,
+            lists: 0,
+            maps: 0,
         }),
+        context: None,
         positional: 1,
         named: false,
+        lists: 0,
+        maps: 0,
     };
     assert!(matches!(support(Engine::Latex, two), Support::Refused(_)));
     assert!(matches!(support(Engine::Context, two), Support::Refused(_)));
@@ -314,4 +348,159 @@ fn a_documents_bodies_are_read_off_its_escape_blocks() {
     assert_eq!(own.latex_sources.len(), 2, "{own:?}");
     let a = own.latex["א"];
     assert_eq!((a.positional, a.named), (2, true));
+}
+
+/// A knee whose neighbour is a central block (#65): Typst measures the two
+/// cuts, and the two TeX engines refuse it and say why.
+///
+/// The edge knee is the other question and stays portable: `ברך` has a body in
+/// `ksav.sty` (wrapfig) and in `ksav-env.tex` (`\starthanging`), so what makes
+/// the central one a gap is the setting and not the command.
+#[test]
+fn a_central_knee_is_typst_only() {
+    let flow = model::lower("טקסט #ברך(\"מילים\", [שכן], מיקום: \"מרכז\") עוד טקסט\n");
+    let uses = capability::uses(&flow);
+    assert!(
+        uses.iter().any(|(f, _, _)| *f == Feature::CentralKnee),
+        "{uses:?}"
+    );
+    assert!(Report::of(&flow, Engine::Typst).is_clean());
+    for engine in [Engine::Latex, Engine::Context] {
+        let report = Report::of(&flow, engine);
+        let gap = report
+            .gaps
+            .iter()
+            .find(|g| g.feature == Feature::CentralKnee)
+            .unwrap_or_else(|| {
+                panic!(
+                    "the central knee is not reported for {engine:?}: {:?}",
+                    report.gaps
+                )
+            });
+        assert!(matches!(gap.support, Support::Refused(_)), "{gap:?}");
+        assert!(!portable(&flow).contains(&engine), "{engine:?}");
+    }
+
+    // Written in English, through the alias, the value is the same request.
+    let english = model::lower("text #knee(\"words\", [neighbour], placement: \"center\") text\n");
+    assert!(capability::uses(&english)
+        .iter()
+        .any(|(f, _, _)| *f == Feature::CentralKnee));
+
+    // The edge knee asks for nothing either TeX engine refuses.
+    let edge = model::lower("טקסט #ברך(\"מילים\", [שכן]) עוד טקסט\n");
+    assert!(!capability::uses(&edge)
+        .iter()
+        .any(|(f, _, _)| *f == Feature::CentralKnee));
+    for &engine in Engine::ALL {
+        assert!(
+            !matches!(
+                support(engine, Feature::Command("ברך")),
+                Support::Refused(_)
+            ),
+            "{engine:?} refuses the edge knee"
+        );
+    }
+}
+
+/// A stream in the page body: Typst sets it — a band beside the text (#79) or
+/// under it (#43) is a document of its own, composited page by page — and the
+/// two TeX engines print its notes at the page foot as a series of their own.
+#[test]
+fn a_stream_in_the_page_body_is_typst_only() {
+    let flow = model::lower(
+        "#ערוץ(\"מקורות\", מיקום: \"גוף\", גובה: 50%)\n\n\
+         טקסט#הערה(ערוץ: \"מקורות\")[הערה].\n",
+    );
+    let uses = capability::uses(&flow);
+    let body = Feature::Channel(Some(model::Placement::Body));
+    assert!(uses.iter().any(|(f, _, _)| *f == body), "{uses:?}");
+    assert!(
+        uses.iter()
+            .any(|(f, _, _)| *f == Feature::ChannelOption("גובה")),
+        "{uses:?}"
+    );
+    assert!(Report::of(&flow, Engine::Typst).is_clean());
+    for engine in [Engine::Latex, Engine::Context] {
+        let report = Report::of(&flow, engine);
+        let gap = report
+            .gaps
+            .iter()
+            .find(|g| g.feature == body)
+            .unwrap_or_else(|| {
+                panic!(
+                    "the body stream is not reported for {engine:?}: {:?}",
+                    report.gaps
+                )
+            });
+        assert!(
+            matches!(gap.support, Support::Approximate(why) if why.contains("page foot")),
+            "{gap:?}"
+        );
+        assert!(
+            report
+                .gaps
+                .iter()
+                .any(|g| g.feature == Feature::ChannelOption("גובה")),
+            "the band's height is a setting the TeX writers do not pass on: {:?}",
+            report.gaps
+        );
+    }
+}
+
+/// A region's own settings and its height are not passed to either TeX
+/// writer, and the report says so by name instead of dropping them.
+#[test]
+fn a_region_setting_is_reported_by_name() {
+    use ksav_engine::model::capability::On;
+    let flow = model::lower(
+        "#אזור(\"ב\", מיקום: \"סוף\", גובה: 3cm, פריסה: \"צד\", כותרת: [ביאורים])\n\n\
+         טקסט#הערה(אזור: \"ב\")[גוף].\n\n#הצג_אזור(\"ב\")\n",
+    );
+    for engine in [Engine::Latex, Engine::Context] {
+        let reported: Vec<String> = Report::of(&flow, engine)
+            .gaps
+            .into_iter()
+            .filter_map(|g| match g.feature {
+                Feature::Setting(On::Region) => Some(g.detail.unwrap_or_default()),
+                _ => None,
+            })
+            .collect();
+        for name in ["גובה", "פריסה"] {
+            assert!(
+                reported.iter().any(|r| r == name),
+                "{name} is not reported for {engine:?}: {reported:?}"
+            );
+        }
+        assert!(
+            !reported.iter().any(|r| r == "כותרת"),
+            "the title is printed, so it is not a gap: {reported:?}"
+        );
+    }
+    assert!(Report::of(&flow, Engine::Typst).gaps.is_empty());
+}
+
+/// A formula is written in Typst's math notation, and the TeX writers set
+/// its source as text: the report says so rather than flattening it silently.
+#[test]
+fn a_formula_in_a_tex_engine_is_reported_as_text() {
+    let flow = model::lower("#נוסחה(\"x^2 + 1\")\n\nוכן #נוסחה_בשורה(\"y^2\")\n");
+    assert!(Report::of(&flow, Engine::Typst).gaps.is_empty());
+    for (engine, message) in [
+        (Engine::Latex, "LaTeX does not read"),
+        (Engine::Context, "ConTeXt does not read"),
+    ] {
+        let report = Report::of(&flow, engine);
+        for name in ["נוסחה", "נוסחה_בשורה"] {
+            let gap = report
+                .gaps
+                .iter()
+                .find(|g| g.feature == Feature::Command(name))
+                .unwrap_or_else(|| panic!("{name} is not reported for {engine:?}"));
+            assert!(
+                matches!(gap.support, Support::Approximate(why) if why.contains(message)),
+                "{gap:?}"
+            );
+        }
+    }
 }

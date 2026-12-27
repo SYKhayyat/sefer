@@ -53,7 +53,7 @@ const FILES = readdirSync(SRCDIR).filter((f) => f.endsWith(".ts"));
 const SOURCES = new Map(FILES.map((f) => [f, readFileSync(path.join(SRCDIR, f), "utf8")]));
 // The action dispatcher moved to `actionsurface.ts` (wave 8 of #188).
 const MAIN = SOURCES.get("main.ts") + SOURCES.get("actionsurface.ts");
-const INSERT = SOURCES.get("insert.ts");
+const INSERT = SOURCES.get("insertion.ts");
 const ROWLISTS = SOURCES.get("rowlists.ts");
 const SETTINGS_DRAWER = SOURCES.get("settingsdrawer.ts");
 const SNAPSHOTS = SOURCES.get("snapshots.ts");
@@ -158,6 +158,13 @@ for (const p of PANELS) {
   const wireKeys = /function wireKeys\(\)[\s\S]*/.exec(MAIN)?.[0] ?? "";
   ok("main.ts handles Escape in its window key handler", /e\.key === "Escape"/.test(wireKeys));
   ok("the window handler delegates Escape to the panel handler", /handleEscape\(closeOnEscape/.test(wireKeys));
+  // #408's sibling: CodeMirror ignores every Tab for two seconds after Escape
+  // when tab focus mode is on, Shift+Tab included. A modified Tab is a command,
+  // so the clear condition has to include Shift as well as Ctrl/Alt/Meta.
+  ok(
+    "every modified Tab, Shift included, clears CodeMirror's tab focus mode",
+    /e\.key === "Tab" && \(e\.ctrlKey \|\| e\.altKey \|\| e\.metaKey \|\| e\.shiftKey\)/.test(wireKeys),
+  );
   const events = [];
   const closed = handleEscape(
     () => {
@@ -189,10 +196,31 @@ check("Escape closes surfaces through the registry, not a hand-written list", ha
 
 // ---------------------------------------------------------------- 5. outside clicks
 
-ok(
-  "a click outside an anchored menu is offered to the registry",
-  /addEventListener\("click"[\s\S]{0,300}?closeOnOutsideClick\(/.test(MAIN),
-);
+{
+  // `closeOnOutsideClick` has to be called *inside* the click handler, not
+  // merely somewhere after it. The check used to be a character window, which
+  // had to be widened to 1,000 to span the handler's own comment; a window
+  // that wide can just as easily match a later call (#516). So the handler's
+  // own block is read, braces and all.
+  const src = CODE_WITHOUT_COMMENTS;
+  const at = src.indexOf(`window.addEventListener("click"`);
+  let handler = "";
+  if (at >= 0) {
+    const open = src.indexOf("{", at);
+    let depth = 0;
+    for (let i = open; open >= 0 && i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}" && --depth === 0) {
+        handler = src.slice(open, i + 1);
+        break;
+      }
+    }
+  }
+  ok(
+    "a click outside an anchored menu is offered to the registry",
+    /closeOnOutsideClick\(/.test(handler),
+  );
+}
 
 // ---------------------------------------------------------------- 6. coverage
 
@@ -680,6 +708,30 @@ check(
     ribbon.wireChrome({ docLang: () => (askedLang++, "he") });
     ribbon.chromeWiring().docLang();
     ok("and after registration the shell's answer is the one that comes back", askedLang === 1);
+  }
+  {
+    // A drawer that renders its full list again on reopen must clear the box
+    // that filtered it: otherwise the box still reads the old query while the
+    // list shows everything, and the next keystroke filters from stale text.
+    ok(
+      "reopening the commands drawer clears its search box",
+      /wirePanel\("commands-drawer",\s*\{[\s\S]{0,400}?getElementById\("commands-search"\)[\s\S]{0,120}?\.value = ""/.test(MAIN),
+    );
+    ok(
+      "reopening the help panel clears its search box",
+      /wirePanel\("help-panel",\s*\{[\s\S]{0,400}?getElementById\("help-search"\)[\s\S]{0,120}?\.value = ""/.test(MAIN),
+    );
+  }
+  {
+    // The language switch runs `rebuildOpenPanels`, but a panel with no
+    // `rebuild` hook falls back to a `data-i18n` sweep — and these four draw
+    // their rows from the registries and settings at render time, so their
+    // labels are not tagged. Without a hook an open command list, help page,
+    // key list or palette kept the language it was opened in.
+    for (const id of ["commands-drawer", "help-panel", "keys-drawer", "palette"]) {
+      const block = MAIN.match(new RegExp(`wirePanel\\("${id}", \\{[\\s\\S]*?\\n  \\}\\);`));
+      ok(`${id} re-renders on a language switch`, !!block && /\brebuild:/.test(block[0]), block?.[0]?.slice(0, 160) ?? "missing wirePanel block");
+    }
   }
   {
     // Wave 4 of the split moved the command palette into `palette.ts` and the

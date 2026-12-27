@@ -2,11 +2,12 @@
 //! §9 step 7).
 //!
 //! Nothing downloads without the button. Pressed, it fetches TeX Live's own
-//! installer from CTAN, checks it against the checksum CTAN publishes beside
-//! it, and runs it with a profile that installs `scheme-basic` into
-//! [`tex::home`], then adds [`tex::TL_PACKAGES`] with that TeX's `tlmgr`. TeX
-//! Live checks every package it downloads itself, and their signatures when
-//! `gpg` is present. Removing is deleting [`tex::home`].
+//! installer from the **pinned, frozen** release ([`TL_RELEASE`]), checks it
+//! against the sha512 written in this file ([`ARCHIVE_SHA512_UNX`], never one
+//! fetched beside the file), and runs it with a profile that installs
+//! `scheme-basic` into [`tex::home`], then adds [`tex::TL_PACKAGES`] with that
+//! TeX's `tlmgr`. TeX Live checks every package it downloads itself, and their
+//! signatures when `gpg` is present. Removing is deleting [`tex::home`].
 //!
 //! No HTTP crate: `curl` does the fetching. It ships with macOS and Windows 10
 //! and later, and nearly every Linux has it; where it is missing, the button
@@ -25,9 +26,95 @@ use std::sync::{Arc, Mutex};
 
 use crate::tex;
 
-/// Where the installer comes from. `mirror.ctan.org` redirects to a mirror
-/// near the writer.
-pub const MIRROR: &str = "https://mirror.ctan.org/systems/texlive/tlnet";
+/// The TeX Live release this installs from.
+///
+/// **Pinned, not rolling.** `mirror.ctan.org/systems/texlive/tlnet` serves
+/// whatever TeX Live is current this month, so the same code installed
+/// different bytes next month and nothing said so. A released TeX Live's
+/// `tlnet-final` directory is frozen and kept: the installer, and the packages
+/// `tlmgr` then fetches from it, stay the ones of this release.
+///
+/// # Bumping the pin, once a year
+///
+/// Take the newest frozen release from <https://tug.org/historic/> (the
+/// historic archive, e.g. `https://ftp.math.utah.edu/pub/tex/historic/`, holds
+/// it at `systems/texlive/<year>/tlnet-final`). Set [`TL_RELEASE`] and
+/// [`MIRROR`] to it, then fill in both digests below from the `.sha512` files
+/// the release publishes beside the two archives (or `sha512sum` on the
+/// downloaded archives themselves) — never from a digest this program fetches.
+/// Run `cargo test --test main -- texinstall::`.
+pub const TL_RELEASE: &str = "2025";
+
+/// Where the installer comes from: that release's frozen directory on the
+/// historic archive.
+pub const MIRROR: &str =
+    "https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/2025/tlnet-final";
+
+/// The sha512 of `install-tl-unx.tar.gz` in that frozen release, lowercase hex.
+///
+/// Taken from the frozen release's own `install-tl-unx.tar.gz`, and equal to
+/// the `.sha512` the mirror publishes beside it.
+pub const ARCHIVE_SHA512_UNX: &str = "a307d7d11bcbd1f054ad0b0d476f7f12bc1a40d07445020edef8713b44453831d18a2f1722c3d2b0ea2e4fe6c06183a79d1c4049495113f412a9f5a570a8614d";
+
+/// The sha512 of `install-tl.zip` in the same release, lowercase hex.
+pub const ARCHIVE_SHA512_WINDOWS: &str = "4571b00c2ca493b594097355735eb20a07c7ca52871515419ecef4951a59e4d4d24318edd92ccb917a6dc8883366d8930183c8d3173e23d3bd33fdf2a8ca8964";
+
+/// The pinned digest of the installer archive for this platform.
+#[must_use]
+pub fn pinned_sha512() -> &'static str {
+    if cfg!(windows) {
+        ARCHIVE_SHA512_WINDOWS
+    } else {
+        ARCHIVE_SHA512_UNX
+    }
+}
+
+/// The installer archive's URL in the frozen release.
+#[must_use]
+pub fn installer_url() -> String {
+    format!("{MIRROR}/{}", archive())
+}
+
+/// What an install downloads: the installer archive, and nothing else.
+///
+/// The checksum is not fetched. A `.sha512` from the same channel as the file
+/// defends against corruption in transit and not against a mirror that wants to
+/// serve something else; the digest believed here is [`pinned_sha512`].
+#[must_use]
+pub fn downloads(work: &Path) -> Vec<(String, std::path::PathBuf)> {
+    vec![(installer_url(), work.join(archive()))]
+}
+
+/// Refuse when this build carries no digest for the installer.
+fn require_pin() -> Result<(), String> {
+    if pinned_sha512().is_empty() {
+        return Err(format!(
+            "TeX Live {TL_RELEASE}'s {} has no sha512 pinned in this build of Ksav, so nothing was downloaded or run — fill it in in ksav/engine/src/texinstall.rs (see TL_RELEASE)",
+            archive()
+        ));
+    }
+    Ok(())
+}
+
+/// Whether `bytes` are the file whose sha512 is `want` (hex, any case).
+#[must_use]
+pub fn digest_matches(bytes: &[u8], want: &str) -> bool {
+    !want.is_empty() && sha512_hex(bytes).eq_ignore_ascii_case(want)
+}
+
+/// Refuse a downloaded installer whose sha512 is not the pinned one.
+pub fn verify_installer(bytes: &[u8]) -> Result<(), String> {
+    require_pin()?;
+    let want = pinned_sha512();
+    if !digest_matches(bytes, want) {
+        return Err(format!(
+            "the installer {}'s checksum is {}, and the pin says {want}; nothing was installed",
+            archive(),
+            sha512_hex(bytes)
+        ));
+    }
+    Ok(())
+}
 
 /// About what the install takes on disk, said before it starts.
 pub const SIZE_MB: u32 = 250;
@@ -222,60 +309,47 @@ fn run(home: &Path, cancel: &AtomicBool) -> Result<(), String> {
     result
 }
 
+/// The curl argv for one download.
+///
+/// The installer is fetched through this. `--location` follows a historic
+/// mirror to another, and curl's default allows a redirect to plain HTTP;
+/// `--proto =https --proto-redir =https` is what stops an executable download
+/// from landing on an unencrypted mirror.
+#[must_use]
+pub fn curl_args(url: &str, local: &Path) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = [
+        "--fail",
+        "--location",
+        "--silent",
+        "--show-error",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "-o",
+    ]
+    .into_iter()
+    .map(std::ffi::OsString::from)
+    .collect();
+    args.push(local.as_os_str().to_os_string());
+    args.push(url.into());
+    args
+}
+
 fn install(home: &Path, work: &Path, cancel: &AtomicBool) -> Result<(), String> {
-    let archive = archive();
+    // Before any byte is fetched: a build with no pinned digest cannot verify
+    // what it would download, so it refuses by name rather than downloading
+    // something it would have to trust a mirror about.
+    require_pin()?;
     step("downloading the TeX Live installer");
-    let url = format!("{MIRROR}/{archive}");
-    let local = work.join(archive);
-    exec(
-        Command::new("curl")
-            .args([
-                "--fail",
-                "--location",
-                "--silent",
-                "--show-error",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "-o",
-            ])
-            .arg(&local)
-            .arg(&url),
-        cancel,
-    )?;
-    exec(
-        Command::new("curl")
-            .args([
-                "--fail",
-                "--location",
-                "--silent",
-                "--show-error",
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "-o",
-            ])
-            .arg(work.join("sum"))
-            .arg(format!("{url}.sha512")),
-        cancel,
-    )?;
+    for (url, to) in downloads(work) {
+        exec(Command::new("curl").args(curl_args(&url, &to)), cancel)?;
+    }
 
     step("checking the installer");
-    let sum = std::fs::read_to_string(work.join("sum")).map_err(|e| e.to_string())?;
-    let want = sum
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_lowercase();
+    let local = work.join(archive());
     let bytes = std::fs::read(&local).map_err(|e| e.to_string())?;
-    let got = sha512_hex(&bytes);
-    if want != got {
-        return Err(format!(
-            "the installer's checksum is {got}, and CTAN says {want}; nothing was installed"
-        ));
-    }
+    verify_installer(&bytes)?;
 
     step("unpacking the installer");
     if cfg!(windows) {

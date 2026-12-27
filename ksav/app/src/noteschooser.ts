@@ -14,19 +14,22 @@ import * as runtime from "./runtime";
 import { editDoc, setStatus, closeMenus } from "./runtime";
 import { openPanel, closePanel } from "./panels";
 import { t, tf } from "./i18n";
-import { dirLang } from "./insert";
-import { applyPick } from "./notes";
-import { docTextOf } from "./spans";
-import { plainText } from "./plaintext";
+import { dirLang } from "./insertion";
+import { applyPick, noteDepthAt, noteMarker, preparePick } from "./notes";
+import { headings } from "./headings";
+import { docTextOf, scan as scanSpans } from "./spans";
+import { wordsOf } from "./words";
 import { setSafeSvg } from "./svgsafe";
 import { docConfig } from "./settings";
 import { settings } from "./settings";
 import {
+  DEFAULT_CHANNEL,
   PRESETS,
   caveatsFor,
   presetOf,
   regionsIn,
   samePick,
+  seriesOf,
   setDeclaredArgs,
   type NotePick,
 } from "./channels";
@@ -35,7 +38,10 @@ import * as docs from "./docs";
 import { el } from "./dom";
 import { scheduleCompile } from "./compile";
 import { contextOf } from "./boxlayers";
-import { followIntoNote } from "./noteflow";
+import { followIntoNote, setNoteBack } from "./notenav";
+import * as panes from "./panes";
+import * as panestate from "./panestate";
+import { voidAction } from "./asyncaction";
 export function openNotesChooser() {
   closeMenus();
   openPanel("notes-chooser");
@@ -80,6 +86,54 @@ function bodyHomeFor(pick: NotePick): BodyHome {
 }
 
 /**
+ * The box whose scope takes notes at this depth (1 for notes on the body).
+ *
+ * A box below level 2 is a caret-anchored one (`under: "caret"`, depth 1):
+ * the derived window makes one box per nesting level and every level past the
+ * second follows the caret of the box above it. Before #484 this search only
+ * compared the absolute `depth` number, so it never saw those boxes and a note
+ * added inside a level-3 note opened a duplicate box — every new note past
+ * level 2 added another box for the same level. The box the note was written
+ * from is the leader of the one that takes the new note, so that is the match.
+ */
+function boxForDepth(depth: number, series: string, origin: string | null = null): panes.Leaf | undefined {
+  return panes.leaves(panestate.paneTree).find((l) => {
+    const s = l.view.scope;
+    if (s.part !== "notes") return false;
+    if (l.view.mode === "preview") return false;
+    if (s.series && !s.series.includes(series)) return false;
+    if ((s.under ?? "all") === "caret") {
+      return origin !== null && l.link.mode !== "unlinked" && l.link.leader === origin;
+    }
+    if ((s.under ?? "all") !== "all") return false;
+    const [lo, hi] =
+      s.depth === undefined ? [1, Infinity] : typeof s.depth === "number" ? [s.depth, s.depth] : s.depth;
+    return depth >= lo && depth <= hi;
+  });
+}
+
+/** The series a note's own marker names, read from the pure command rules. */
+function seriesOfMarker(marker: string): string {
+  const node = scanSpans(marker).nodes.find((n) => n.hash && n.from === 0);
+  if (!node) return DEFAULT_CHANNEL;
+  const args = node.args ? marker.slice(node.args.from, node.args.to) : "";
+  return seriesOf(node.name, args);
+}
+
+/** Open the box a new note needs when the window has none for it yet. */
+function openBoxFor(depth: number, series: string): panes.Leaf {
+  const tree = panestate.paneTree;
+  const leaves = panes.leaves(tree);
+  const body = leaves.find((l) => l.view.scope.part === "body" && l.view.mode !== "preview");
+  const at = body ?? leaves[0];
+  const scope =
+    depth > 1 ? { part: "notes" as const, depth } : { part: "notes" as const, series: [series], depth: 1 };
+  const fresh = panes.leaf({ scope, mode: "writer" }, null, body ? { link: { leader: body.id, mode: "scroll" } } : {});
+  panestate.setTree(panes.split(tree, at.id, "row", fresh));
+  return fresh;
+}
+
+/**
  * Write a note into the document. The only place that does.
  *
  * Reached from the chooser, from `insertSnippet` (and therefore from the
@@ -89,26 +143,51 @@ function bodyHomeFor(pick: NotePick): BodyHome {
  * in three — which is exactly what happened, and what `channels.test.mjs` and
  * `notecommands.test.mjs` now hold between them.
  */
-export function applyNotePick(
+export async function applyNotePick(
   pick: NotePick,
   sel: { to?: number; text?: string; marker?: string } = {},
   preset: string | null = null,
 ) {
-  const from = runtime.view.state.selection.main.from;
   const home = bodyHomeFor(pick);
+  // The marker is written now, not after a round trip. The writer presses the
+  // footnote key and types: an answer awaited before the marker went in let the
+  // first keystrokes land in the prose (and the insertion be dropped when they
+  // changed the text it was asked about). `applyPick` builds the marker from
+  // the pure rule and the shelf, both of which answer synchronously.
+  const from = runtime.view.state.selection.main.from;
+  const doc = docTextOf(runtime.view.state.doc);
+  // How deep this note sits, read before the edit from the enclosing notes the
+  // index knows: it is what picks the box whose scope takes the new note.
+  const depth = noteDepthAt(doc, from);
+  const markerText = noteMarker(doc, from, pick, sel, defersBody(home));
+  const series = seriesOfMarker(markerText);
+  // The filing has to know about the blocks, or the option is true only until
+  // the writer adds a note. See `neighbours` in `deferred.ts`.
+  const grouped = settings.deferGrouped === true;
+  const chosen = preset ? presetOf(preset) : null;
+  // Filing at the end of the section is the engine's `headingedit headings`
+  // answer (#444), and it is asked about the text with the marker already in
+  // it — the same shelf key `headings()` reads, so the synchronous filing sees
+  // the answer rather than its conservative "no headings" fallback.
+  let heads: ReturnType<typeof headings> | null = null;
+  if (home === "section") {
+    const prepared = preparePick(doc, from, pick, defersBody(home), sel, dirLang(), chosen);
+    heads = headings(prepared.text);
+  }
   const { text, caret, errand } = applyPick(
-    docTextOf(runtime.view.state.doc),
+    doc,
     from,
     pick,
     defersBody(home),
     sel,
     dirLang(),
-    // The filing has to know about the blocks, or the option is true only until
-    // the writer adds a note. See `neighbours` in `deferred.ts`.
-    settings.deferGrouped === true,
-    preset ? presetOf(preset) : null,
+    grouped,
+    chosen,
     home,
+    heads,
   );
+  const origin = runtime.view;
+  const originBox = contextOf(origin).box;
   editDoc(text, caret);
   // A body filed in a companion document. `applyPick` is one string in and one
   // string out by design, so it hands the write back rather than reaching into
@@ -120,8 +199,48 @@ export function applyNotePick(
   // clicked, so the writer's next keystroke goes nowhere until they click back
   // in. Return the focus to where the caret already is.
   runtime.view.focus();
-  // …and then to the box that shows the note, when the one it was typed in does not.
-  followIntoNote(contextOf(runtime.view).box, runtime.view);
+  // And then to the box that shows it — now, not after the engine says which
+  // note it is. A writer's next keystroke arrives before that answer does, and
+  // in the body box a caret inside a marker types *after* the marker, outside
+  // the note. The box is picked by the scope the new note belongs to (its
+  // depth); the pending list lets the caret stand at the position the edit
+  // left until the note index catches up.
+  // The box the note was written from, read before focus moves: Esc returns
+  // to the marker there, and `followIntoNote` only records that return when it
+  // is told the origin is the other box. Passing the notes box it had just
+  // focused made `origin === into` and left Esc with nowhere to go.
+  // A plain source box shows the note as the source text it is: there is
+  // nothing hidden there, and routing to a notes box would open a box nobody
+  // asked for and take the caret out of the sefer being edited. Only a box
+  // that draws notes as markers (a writer body or preview) needs the note's
+  // own box.
+  const originLeaf = originBox ? panes.find(panestate.paneTree, originBox) : undefined;
+  const sourceShows = !!originLeaf && originLeaf.view.mode !== "preview" &&
+    (originLeaf.view.scope.part === "file" || originLeaf.view.mode === "source");
+  const box = sourceShows
+    ? originLeaf
+    : (boxForDepth(depth + 1, series, originBox) ?? openBoxFor(depth + 1, series));
+  // A caret-anchored box shows the children of the note its leader's caret is
+  // in. The edit left that leader's caret inside the new note, which would make
+  // its own box ask for the level below it; put the leader back in the parent
+  // note (just before the marker) so the box that takes the new note shows it.
+  if ((box.view.scope.under ?? "all") === "caret" && box.link.mode !== "unlinked" && box.link.leader) {
+    const leader = panestate.paneViewOf(box.link.leader);
+    if (leader) leader.dispatch({ selection: { anchor: Math.min(from, leader.state.doc.length) } });
+  }
+  const target = panestate.paneViewOf(box.id);
+  if (target) {
+    target.dispatch({ selection: { anchor: Math.min(caret, target.state.doc.length) }, scrollIntoView: true });
+    target.focus();
+    panestate.setActivePane(box.id);
+  }
+  // The way back for Esc, recorded now: the engine's `noteFlow` answer that
+  // `followIntoNote` waits for can arrive after the writer has already pressed
+  // Esc. A deferred note's marker is not at the selection, so it keeps the
+  // follow-up's own answer.
+  if (!defersBody(home) && box.id !== originBox) setNoteBack(originBox, box.id, from, from + markerText.length);
+  // …and then the follow-up, when the one it was typed in does not show it.
+  void followIntoNote(originBox, origin);
 }
 
 /**
@@ -140,10 +259,18 @@ async function runErrand(errand: Errand): Promise<void> {
   try {
     const found = docs.library().find((e) => e.title === errand.file);
     if (found) {
-      const doc = await docs.getDoc(found.id);
-      if (!doc) throw new Error("the companion is in the index and not in the store");
-      const body = doc.body.replace(/\s*$/u, "") + "\n" + errand.entry + "\n";
-      await docs.putDoc({ ...doc, body });
+      // In the store, in one transaction, so a save of the companion landing at
+      // the same moment cannot overwrite the paragraph with the older body it
+      // read before the append — nor the append be written over it.
+      const appended = await docs.appendToBody(found.id, errand.entry);
+      if (!appended) {
+        // A companion whose text is its file (or a record that is not there any
+        // more): read it, append, write it the way that document is written.
+        const doc = await docs.getDoc(found.id);
+        if (!doc) throw new Error("the companion is in the index and not in the store");
+        const body = doc.body.replace(/\s*$/u, "") + "\n" + errand.entry + "\n";
+        await docs.putDoc({ ...doc, body });
+      }
     } else {
       await docs.createDoc(errand.file, errand.entry + "\n");
     }
@@ -169,8 +296,9 @@ async function fillNotePreview(host: HTMLElement, pick: NotePick) {
   // The writer's own words, with the markup taken out. Slicing raw source at 700
   // characters lands in the middle of a bracket about as often as not, and a
   // preview that silently never appears because the excerpt would not compile is
-  // worse than an honest sketch. So: strip the commands, keep the prose.
-  const own = plainText(docTextOf(runtime.view.state.doc)).slice(0, 700);
+  // worse than an honest sketch. So: the engine's words of the document, kept to
+  // the opening. Asked on opening the chooser, not on a keystroke.
+  const own = (await wordsOf(docTextOf(runtime.view.state.doc))).slice(0, 700);
   const filler = Array.from({ length: 18 }, (_, i) => t("notePreviewLine") + " " + (i + 1)).join(
     "\n\n",
   );
@@ -212,8 +340,39 @@ function presetForPick(pick: NotePick): string | null {
   return PRESETS.find((p) => samePick(p.pick, pick))?.id ?? null;
 }
 
+/**
+ * The answer that had the keyboard before the panel was rebuilt.
+ *
+ * Redrawing the chooser replaces every button in it, and a browser drops focus
+ * to `<body>` when the focused node is removed. A writer who pressed a
+ * destination or preset with Enter is still in the dialog and their next Tab
+ * should be the next answer beside them, not a jump back to its first control.
+ * Only the three answer attributes are remembered: buttons that do not redraw
+ * the panel keep their own node and focus.
+ */
+const ANSWER_ATTRS = ["data-dest", "data-note-preset", "data-region"] as const;
+
+function heldAnswer(box: HTMLElement): { attr: string; value: string } | null {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || !box.contains(active)) return null;
+  for (const attr of ANSWER_ATTRS) {
+    const value = active.getAttribute(attr);
+    if (value !== null) return { attr, value };
+  }
+  return null;
+}
+
+function restoreAnswerFocus(box: HTMLElement, held: { attr: string; value: string } | null): void {
+  if (!held) return;
+  const same = [...box.querySelectorAll<HTMLElement>(`[${held.attr}]`)].find(
+    (e) => e.getAttribute(held.attr) === held.value,
+  );
+  same?.focus();
+}
+
 export function renderNotesChooser() {
   const box = document.getElementById("notes-chooser-body")!;
+  const held = heldAnswer(box);
   const doc = docTextOf(runtime.view.state.doc);
   const regions = regionsIn(doc).map((r) => r.name);
   // A pick naming a region the document has since lost is a stale answer, and
@@ -246,7 +405,7 @@ export function renderNotesChooser() {
           renderNotesChooser();
         },
         use: () => {
-          applyNotePick(notesPick, {}, notesPreset);
+          voidAction("general", () => applyNotePick(notesPick, {}, notesPreset));
           closeNotesChooser();
         },
         preview: (host, pick) => void fillNotePreview(host, pick),
@@ -294,4 +453,6 @@ export function renderNotesChooser() {
   // `nearest` rather than `center`: a card that is already on screen must not
   // jump, and the bottom edge is the one that carries the button.
   box.querySelector<HTMLElement>("[data-note-card]")?.scrollIntoView?.({ block: "nearest" });
+  // The rebuilt answer takes the keyboard back from `<body>` (see `heldAnswer`).
+  restoreAnswerFocus(box, held);
 }

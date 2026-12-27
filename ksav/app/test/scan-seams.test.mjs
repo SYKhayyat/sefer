@@ -1,10 +1,11 @@
 // The editor scanner is the seam for pure source consumers.
 //
-// Deferred notes and source numbering do not need a second parser. Their
-// questions are projections of spans.ts's Scan, including its already-resolved
-// closer map. This test keeps that boundary observable without timing a shared
-// CI runner: a supplied Scan must be sufficient, and the ordinary path must
-// lex one document once.
+// Deferred notes do not need a second parser. Their questions are projections
+// of spans.ts's Scan, including its already-resolved closer map. This test keeps
+// that boundary observable without timing a shared CI runner: a supplied Scan
+// must be sufficient, and the ordinary path must lex one document once. Source
+// numbering is the engine's `numbering` service since #442 and reads the
+// document through the wire instead.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -16,8 +17,8 @@ import {
   scan as scanSpans,
   scanMissCount,
 } from "../.tmp-test/spans.mjs";
-import { deferAllInlineNotes, scan as scanDeferred } from "../.tmp-test/deferred.mjs";
-import { sequence } from "../.tmp-test/numbering.mjs";
+import { scan as scanDeferred } from "../.tmp-test/deferred.mjs";
+import { deferAllNow as deferAllInlineNotes, stubNoteFlow } from "./fakenoteflow.mjs";
 import { isolateSpans } from "../.tmp-test/bidi.mjs";
 
 const doc = [
@@ -77,24 +78,9 @@ const projectDeferred = (s) => ({
   region: s.region,
 });
 
-const expectedNumbering = [
-  {
-    name: "סימן",
-    from: doc.indexOf("א׳"),
-    to: doc.indexOf("א׳") + "א׳".length,
-    written: "א׳",
-    wanted: "א׳",
-  },
-  {
-    name: "סימן",
-    from: doc.indexOf("ב׳"),
-    to: doc.indexOf("ב׳") + "ב׳".length,
-    written: "ב׳",
-    wanted: "ב׳",
-  },
-];
-
 export async function run() {
+  const flow = stubNoteFlow();
+  try {
   // ------------------------------------------------------- deferred notes
   {
     clearScanCache();
@@ -106,38 +92,16 @@ export async function run() {
     check("deferred result matches the independent expected scan", projectDeferred(got), expectedDeferred);
   }
 
-  // ----------------------------------------------------------- numbering
-  {
-    clearScanCache();
-    const spans = scanSpans(doc);
-    resetScanInstrumentation();
-
-    const got = sequence(doc, spans);
-    check("numbering reuses the supplied spans seam", scanMissCount(), 0);
-    check("numbering result matches the independent expected sequence", got, expectedNumbering);
-  }
-
   // The default path is still bounded at one whole-document lex. This is a
   // boundary assertion, not a wall-clock promise.
   clearScanCache();
   scanDeferred(doc);
   check("deferred scan lexes the document once", scanMissCount(), 1);
-  clearScanCache();
-  sequence(doc);
-  check("numbering lexes the document once", scanMissCount(), 1);
-
-  // Bulk filing must not add a whole-document lex for every body it appends.
-  clearScanCache();
-  deferAllInlineNotes(`א#הערה[ראשונה] ב.`);
-  const oneBodyMisses = scanMissCount();
-  clearScanCache();
-  deferAllInlineNotes(`א#הערה[ראשונה] ב#הערה[שנייה] ג.`);
-  check("bulk filing scan count does not grow per body", scanMissCount(), oneBodyMisses);
-
-  // The cached model must keep the outer body opener when an earlier body has
-  // a nested command. A later filing then has to leave both bodies readable.
+  // Bulk filing is the engine's `noteflow defer-all` request now (#444): one
+  // request carries the document, and the answer's text still keeps the outer
+  // body opener when an earlier body has a nested command.
   {
-    const nested = deferAllInlineNotes(
+    const nested = await deferAllInlineNotes(
       `א#הערה[ראשונה #הדגשה[מודגש]] ב#הערה[שנייה] ג.`,
     );
     const filed = scanDeferred(nested.text);
@@ -153,19 +117,11 @@ export async function run() {
       "שנייה",
     );
 
-    // This is the mutation fence for the cache seam: changing the lookup back
-    // to `lastIndexOf` makes the nested fixture above look fine after a fresh
-    // scan, while leaving the model's cached opener wrong for the next filing.
-    const source = readFileSync(path.join(SRC, "deferred.ts"), "utf8");
-    const start = source.indexOf("function afterBodyInsertion(");
-    const seam = source.slice(start, source.indexOf("\n}\n\n/**", start));
+    // The view's half of the sweep is the request boundary.
+    const editor = readFileSync(path.join(SRC, "deferred-editor.ts"), "utf8");
     ok(
-      "body-cache seam takes the first outer opener",
-      seam.includes('entry.indexOf("[", nameClose + 1)'),
-    );
-    ok(
-      "body-cache seam does not search for a nested opener",
-      !seam.includes('entry.lastIndexOf("[")'),
+      "the editor asks the engine's noteflow defer-all",
+      /noteFlow\(text, "defer-all"/.test(editor),
     );
   }
 
@@ -181,14 +137,6 @@ export async function run() {
     }
     ok("deferred rejects a scan for different text", deferredRejected);
 
-    let numberingRejected = false;
-    try {
-      sequence(doc, wrong);
-    } catch (error) {
-      numberingRejected = /different text/.test(String(error));
-    }
-    ok("numbering rejects a scan for different text", numberingRejected);
-
     let bidiRejected = false;
     try {
       isolateSpans(doc, wrong);
@@ -196,5 +144,8 @@ export async function run() {
       bidiRejected = /different text/.test(String(error));
     }
     ok("bidi rejects a scan for different text", bidiRejected);
+  }
+  } finally {
+    flow.restore();
   }
 }

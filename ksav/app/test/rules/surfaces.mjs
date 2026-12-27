@@ -96,6 +96,10 @@ const NO_KEY = {
   deferAll: "a bulk note action in the notes chooser; the per-note defer has its own chord",
   deferRecallAll: "a bulk note action in the notes chooser; the per-note defer has its own chord",
   deferSort: "a bulk note action in the notes chooser; the per-note defer has its own chord",
+  // #64/#68: two dialogs over the linked commentary, opened from the menu and
+  // the palette like the other dialog openers below.
+  linkedSort: "a dialog opener for ordering a commentary by its base text, reached from the menu and palette",
+  linkedHeadings: "a dialog opener for copying the base text's headings into the commentary, reached from the menu and palette",
   notesChooser: "a dialog opener, reached from the menu and palette",
   insertImage: "a dialog opener, reached from the menu and palette",
   insertFormula: "a dialog opener, reached from the menu and palette",
@@ -110,6 +114,8 @@ const NO_KEY = {
   exportPdf: "a File or Export menu row, not a writing key",
   exportWord: "a File or Export menu row, not a writing key",
   copyForWord: "a File or Export menu row, not a writing key",
+  exportOdt: "a File or Export menu row, not a writing key",
+  exportEpub: "a File or Export menu row, not a writing key",
   exportHtml: "a File or Export menu row, not a writing key",
   exportMarkdown: "a File or Export menu row, not a writing key",
   exportOrg: "a File or Export menu row, not a writing key",

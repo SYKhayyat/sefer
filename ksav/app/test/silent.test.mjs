@@ -136,6 +136,24 @@ function silentCatches() {
  * 52 until #398: the three picker catches in `files.ts` read every throw as a
  * dismissal, and telling `AbortError` from a refusal turned them into catches
  * that say what went wrong. A catch that rethrows is not silent.
+ * 53 since #309: the boot sync leaves a record alone when its file is out of reach.
+ * 54 since #442: `docs.inferredDir` keeps the Hebrew-first default when the
+ * `direction` service cannot be asked — a file opens whichever way the ask went.
+ * 55 since 746e83e1: the library's staleness check keeps the cached index when
+ * the store's keys cannot be listed, because the index in hand is the best answer.
+ * 56 since 0f53a2c7 (#442): `tagselect`'s ask answers "no tag" when the engine's
+ * `tags` service cannot be asked — the selection keys have nothing to act on.
+ * 55 since e507cc1c: the background file save now reports a failed write on the
+ * same failure banner a manual save raises instead of swallowing it, so its catch
+ * is no longer silent.
+ * 57 since d87087c4: two `Object.defineProperty` catches on replayed key events.
+ * The edit gate's replayed keydown keeps its key when `keyCode` cannot be
+ * defined, and the shortcut fix leaves the event's key alone when the base
+ * letter cannot replace the layout's character on a Hebrew-layout chord.
+ * 55 since 03be839e: the shortcut fix now asks `Reflect.defineProperty` and
+ * reports a refusal instead of catching it, and the wrapper parse swallows
+ * only its own `SyntaxError`; the edit gate's replayed keydown still keeps its
+ * key when `keyCode` cannot be defined.
  */
 // 60 after the merge step 2 session store (merge-session): `settingsipc.ts`
 // added eight catches that answer a default — a browser storage that cannot be

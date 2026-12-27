@@ -21,17 +21,17 @@
 // than a handful of examples, because the defect was never in one command.
 
 import { check, ok } from "./harness.mjs";
+import { stubEdits, settledEdits } from "./fakeedits.mjs";
 import { facts } from "../tools/facts.mjs";
-import { hasKey, t } from "../.tmp-test/i18n.mjs";
+import { hasKey, setLang, t } from "../.tmp-test/i18n.mjs";
 import { dirOf } from "../tools/paths.mjs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
 const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
-import { docLang, translated, insertionAt } from "../.tmp-test/mode.mjs";
+import { translated } from "../.tmp-test/mode.mjs";
 import { applyPick, destinationLines, hasLine, noteFor } from "../.tmp-test/notes.mjs";
 import { DESTINATIONS, PRESETS, pickLine, presetLines } from "../.tmp-test/channels.mjs";
-import { plan } from "../.tmp-test/insert.mjs";
 
 const HEBREW = /\p{Script=Hebrew}/u;
 
@@ -71,41 +71,15 @@ function leftover(snippet) {
 export async function run() {
 
 // ------------------------------------------------- 1. which language a document is
-
-check("an empty document is Hebrew", docLang("", 0), "he");
-check("Hebrew prose is Hebrew", docLang("שלום עולם", 4), "he");
-check("English prose is English", docLang("Hello there", 5), "en");
-
-// The ratchet, named. This is the case that produced the report.
-{
-  const doc = "The gemara in ברכות says so, and the rest of this page is English.\n";
-  check("an English page quoting Hebrew is still English", docLang(doc, doc.length), "en");
-}
-{
-  const doc = "הגמרא בברכות אומרת כך, וכן נראה מדברי הראשונים על אתר, ועיין עוד (see below).\n";
-  check("a Hebrew page quoting English is still Hebrew", docLang(doc, doc.length), "he");
-}
-
-// A document that has said nothing is answered by the page direction, which the
-// writer or the template did set. Without this a blank left-to-right document
-// took a Hebrew first command — and that one command was then the majority the
-// *next* insertion consulted, so the ratchet started on an empty page.
-check("a blank document set left-to-right is English", docLang("", 0, "en"), "en");
-check("a blank document set right-to-left is Hebrew", docLang("", 0, "he"), "he");
-check("and the direction is only a tiebreak", docLang("Hello there", 5, "he"), "en");
-check(
-  "an empty left-to-right document takes an English first command",
-  insertionAt("", 0, "#הדגשה[|]", 0, "en"),
-  "#bold[|]",
-);
-
-// Commands outweigh prose, which is what makes the second command match the
-// first without the writer being asked.
-check(
-  "a document of English commands is English",
-  docLang("#h1[Chapter]\n\n#bold[a]\n", 20),
-  "en",
-);
+//
+// Which language a document is written in — the call the caret sits inside,
+// then the majority of its commands, then the majority of its letters, with the
+// page direction as the tiebreak — is the engine's `insertedit doc-lang` now
+// (#444). Its answers (`insertedit · doc-lang`) and the separators a snippet
+// needs at a caret (`insertedit · plan`) are asked over the loopback in
+// `test/rules/editrules.mjs`. What is left here is `translated`, the view's
+// half: a template's command, parameter and content words in the document's
+// language, which the next section walks over the whole registry.
 
 // --------------------------------------- 2. every registry template, in English
 
@@ -186,15 +160,19 @@ check(
   translated('#הגדרות_זרמים(זרמים: ("ביאור", "מקורות"))', "en"),
   '#streams_config(streams: ("Explanation", "Sources"))',
 );
+// Inside a `[…]` body a `"` is a gershayim and not a string literal, so the
+// content table — which rewrites *values* — leaves prose alone. The value scan
+// and the string scan are the lexer's, not a regex over quotes (#304).
+check(
+  "prose in a body is not a string value",
+  translated('#הדגשה[דבר "צד" כאן]', "en"),
+  '#bold[דבר "צד" כאן]',
+);
 
-// The writer's own text never passes through the table. `plan` splices the
-// selection in after translation, so a Hebrew word that happens to be in it is
-// safe — this asserts the property that makes the table safe to apply at all.
-{
-  const doc = "An English page here.\n";
-  const r = plan(doc, 3, 6, "מקורות", "#הדגשה[|]");
-  check("a selected Hebrew word is not translated", r.text, "#bold[מקורות]");
-}
+// The writer's own text never passes through the translation table when the
+// selection is wrapped: `insertedit plan` splices the selection in after
+// translating the snippet. That rule is the engine's now (#444) and is checked
+// in `test/rules/editrules.mjs` over the loopback.
 
 // --------------------------------------- 3. every destination, in English
 
@@ -233,12 +211,37 @@ check(
 
 // The path itself, not just the strings: `plan` short-circuits to `note` before
 // `insertionAt`, so this is the assertion that the short-circuit translates too.
+//
+// Which language a document is, and what a snippet becomes at a caret, are the
+// engine's `insertedit` answers now (#444). The node suite has no engine, so a
+// stub answers both from the text, and the pick is repeated until the shelf has
+// the answers the writer's redraw would see.
+const edits = stubEdits({
+  insertEdit: (text, op, args) => {
+    if (op === "doc-lang") {
+      const he = (text.match(/\p{Script=Hebrew}/gu) ?? []).length;
+      const en = (text.match(/[A-Za-z]/g) ?? []).length;
+      return { lang: he > en ? "he" : en > he ? "en" : (args.whenSilent ?? "he") };
+    }
+    if (op === "plan") return { result: { kind: "edit", text: args.snippet, cursor: 0 } };
+    return {};
+  },
+});
+const settledPick = async (...args) => {
+  let r;
+  for (let i = 0; i < 4; i++) {
+    r = applyPick(...args);
+    await settledEdits();
+  }
+  return r;
+};
+try {
 {
   const doc = "An English page, and a footnote goes here.\n";
   const at = doc.indexOf("here");
   const found = noteFor("#הערה[|]");
   ok("the footnote is still a note", !!found);
-  const r = applyPick(doc, at, found.pick, false, { marker: found.marker });
+  const r = await settledPick(doc, at, found.pick, false, { marker: found.marker });
   ok("a footnote in an English document is #fnote", r.text.includes("#fnote["));
   ok("and not #הערה", !r.text.includes("#הערה["));
 }
@@ -247,7 +250,7 @@ check(
 // are both source the writer has to read and edit.
 {
   const doc = "An English page, and an endnote goes here.\n";
-  const r = applyPick(doc, 10, { dest: "end", region: null }, false);
+  const r = await settledPick(doc, 10, { dest: "end", region: null }, false);
   check("the scaffolding it adds is English", leftover(r.text), null);
   ok("…and it is the destination's own line", r.text.includes('#channel("end", placement: "document")'));
   ok("…with the call that prints the block", r.text.includes('#show_region("end")'));
@@ -258,8 +261,11 @@ check(
 {
   const doc = "עמוד בעברית, וכאן באה הערה.\n";
   const found = noteFor("#הערה[|]");
-  const r = applyPick(doc, 12, found.pick, false, { marker: found.marker });
+  const r = await settledPick(doc, 12, found.pick, false, { marker: found.marker });
   ok("a footnote in a Hebrew document is #הערה", r.text.includes("#הערה["));
+}
+} finally {
+  edits.restore();
 }
 
 // ------------------------------------------------- 4. scaffolding, asked in both
@@ -277,9 +283,10 @@ ok(
 // ------------------------------------------------- 5. the whole path, end to end
 
 {
-  const doc = "An English page with a table on it.\n";
-  const out = insertionAt(doc, doc.length, "#טבלה(עמודות: (1fr, 1fr),\n  כותרת_תא[|], כותרת_תא[],\n)");
-  check("a table lands in English", leftover(out), null);
+  // The template in the document's language; where it lands and what separators
+  // it needs is the engine's `insertedit plan` (`test/rules/editrules.mjs`).
+  const out = translated("#טבלה(עמודות: (1fr, 1fr),\n  כותרת_תא[|], כותרת_תא[],\n)", "en");
+  check("a table is written in English", leftover(out), null);
   ok("with English parameters", out.includes("columns:"));
 }
 
@@ -300,7 +307,16 @@ ok(
   const shown = [
     "Find", "Replace", "next", "previous", "all", "match case",
     "regexp", "by word", "replace", "replace all", "close", "Go to line", "go",
+    // The rest of what CodeMirror asks `state.phrase` for: the fold gutter's
+    // tooltips, the completion list's name, the lint panel, the announcements
+    // and the phrase that names a control character. Unlisted, all of them
+    // stayed English in a Hebrew window.
+    "Completions", "Selection deleted", "Folded lines", "Unfolded lines", "to",
+    "folded code", "unfold", "Fold line", "Unfold line", "Diagnostics",
+    "No diagnostics", "replaced match on line $", "replaced $ matches",
+    "current match", "on line", "Control character",
   ];
+  setLang("he");
   const missing = shown.filter((w) => !hasKey("find." + w));
   check("every label the search panel draws is translated", missing, []);
   const untranslated = shown.filter((w) => t("find." + w) === w);

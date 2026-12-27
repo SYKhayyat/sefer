@@ -10,7 +10,30 @@
 
 \unprotect
 
+% --- Parallel texts -------------------------------------------------------
+% Two flows beside each other, with no chunk synchronisation (#277).
+%
+% One pair is one row of a two-column tabulate, each column a `P` (split
+% paragraph) column. A row breaks across a page with the two columns kept in
+% step. `\defineparagraphs` packed both cells into one \vtop box, which could
+% not break and cut off a pair taller than the page. The writer emits the
+% \stoptabulate itself: tabulate scans its body from the input stream for that
+% literal token, so a macro cannot supply it.
+\newdimen\ksavpairwidth
+\protected\def\ksavcellstrut{\strut}
+\protected\def\startksavpair
+  {\par
+   \ksavpairwidth\dimexpr(\hsize-\emwidth)/2\relax
+   \starttabulate[|P(\ksavpairwidth)|P(\ksavpairwidth)|]%
+   \NC\ignorespaces}
+\protected\def\ksavpair{\NC\ignorespaces}
+\protected\def\stopksavpair{\NC\NR}
+
 % --- Refusals -------------------------------------------------------------
+% \ksavwarn{what}: a feature left out or approximated while the text is kept;
+% it is written to the log, not an error.
+\protected\def\ksavwarn#1{\writestatus{ksav}{#1}}
+
 % \ksavrefused{what}{why}: a feature the model holds and ConTeXt cannot
 % print. It stops the run; \ksavomitrefused makes it leave the feature out.
 \protected\def\ksavrefused#1#2%
@@ -116,6 +139,14 @@
 \processcommalist
   [section,subsection,subsubsection,subsubsubsection,subsubsubsubsection,subsubsubsubsubsection]
   \ksavsetuphead
+% The level itself for a heading deeper than the six named heads (#484).
+% Its look is passed by \ksavheadingwith, so nothing is clamped to the sixth.
+\protected\def\ksavdeepheading#1#2%
+  {\begingroup
+   \ksavheadbefore{#1}%
+   \ksavheadstyle #2\par
+   \ksavheadafter
+   \endgroup}
 \def\ksavheadalign{\ksavheadsides{\ksavheadknob{יישור}}}
 \def\ksavheadsides#1{\ifcsname ksavheadside:#1\endcsname\lastnamedcs\fi}
 % ConTeXt's flushleft and flushright name the paragraph's start and end, not
@@ -203,7 +234,8 @@
 \protected\def\ksavlook#1#2{\expandafter\gdef\csname ksavlook:#1\endcsname{#2}}
 \def\ksavknob#1{\csname ksavknob:#1\endcsname}
 \def\ksavempty{גודל=,סגנון=,משקל=,צבע=,קו_תחתון=,קו_חוצה=,סוגריים=,%
-  גוון=,קו=,מסגרת=,מסגרת_צבע=,מרווח=,רדיוס=,רוחב=,יישור=,כיתוב=}
+  גוון=,קו=,מסגרת=,מסגרת_צבע=,מרווח=,רדיוס=,רוחב=,יישור=,כיתוב=,%
+  מידה=,גובה=,עובי=}
 \protected\def\ksavlookset#1#2%
   {\normalexpanded{\getparameters[ksavknob:][\ksavempty]}%
    \ifcsname ksavlook:#1\endcsname
@@ -275,6 +307,8 @@
    \par}
 % \ksavblock{class}{overrides}{body}: a block command, drawn as _mk_draw
 % draws it.
+\protected\def\ksavmark#1#2#3%
+  {\begingroup\ksavlookset{#1}{#2}\ksavrender{#3}\endgroup}
 \protected\def\ksavblock#1#2#3%
   {\par\begingroup
    \ksavlookset{#1}{#2}%
@@ -291,8 +325,12 @@
 % The action names none of them a bracket: \processaction reads its list
 % through a delimited argument, and a [ inside an action ends it early.
 \protected\def\ksavflushcenter{\setupalign[middle]}
-\protected\def\ksavflushleft{\setupalign[flushleft]}
-\protected\def\ksavflushright{\setupalign[flushright]}
+% ConTeXt's flushleft and flushright are the line's start and end, so a
+% right-to-left paragraph trades them: these two name the physical side.
+\protected\def\ksavflushleft
+  {\ifnum\pardirection=\plusone \setupalign[flushright]\else \setupalign[flushleft]\fi}
+\protected\def\ksavflushright
+  {\ifnum\pardirection=\plusone \setupalign[flushleft]\else \setupalign[flushright]\fi}
 \protected\def\ksavflush
   {\normalexpanded{\processaction[\ksavknob{יישור}]}
      [center=>\ksavflushcenter,מרכז=>\ksavflushcenter,אמצע=>\ksavflushcenter,
@@ -306,19 +344,159 @@
 % A body takes the named arguments in one bracketed argument first, as the
 % writer emits them, then one brace group per positional argument.
 \protected\def\ksavcall#1{\csname ksav_cmd_#1\endcsname}
+% A document's own body: \ksavdefine{name}{spec}{body}, the same spelling
+% LaTeX uses. The spec names an optional argument with O{...} and one mandatory
+% argument per m, l (a list) or k (a key-value map). Lua reads the spec so braces
+% in an O default are skipped, and the body is defined with the arguments the
+% spec asks for.
+\protected\def\ksavspecresult#1#2{\gdef\ksavspecopt{#1}\gdef\ksavspecnum{#2}}
+\directlua{
+function ksav_spec(s)
+  local opt, num, depth = 0, 0, 0
+  for i = 1, #s do
+    local c = s:sub(i, i)
+    if c == "{" then depth = depth + 1
+    elseif c == "}" then if depth > 0 then depth = depth - 1 end
+    elseif depth == 0 then
+      if c == "O" then opt = 1
+      elseif c == "m" or c == "l" or c == "L" or c == "k" or c == "K" then num = num + 1
+      end
+    end
+  end
+  tex.sprint("\\ksavspecresult{" .. opt .. "}{" .. num .. "}")
+end
+}
+\def\ksavspecname{\ifcase\ksavspecnum zero\or one\or two\or three\or four\or five\or six\or seven\or eight\fi}
+\def\ksavmake#1#2{%
+  \ifnum\ksavspecopt=\plusone
+    \csname ksav_make_opt_\ksavspecname\endcsname{#1}{#2}%
+  \else
+    \csname ksav_make_plain_\ksavspecname\endcsname{#1}{#2}%
+  \fi}
+\def\ksav_make_plain_zero#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname{#2}}
+\def\ksav_make_plain_one#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1{#2}}
+\def\ksav_make_plain_two#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2{#2}}
+\def\ksav_make_plain_three#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2##3{#2}}
+\def\ksav_make_plain_four#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2##3##4{#2}}
+\def\ksav_make_plain_five#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2##3##4##5{#2}}
+\def\ksav_make_plain_six#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2##3##4##5##6{#2}}
+\def\ksav_make_plain_seven#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2##3##4##5##6##7{#2}}
+\def\ksav_make_plain_eight#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname##1##2##3##4##5##6##7##8{#2}}
+\def\ksav_make_opt_zero#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]{#2}}
+\def\ksav_make_opt_one#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2{#2}}
+\def\ksav_make_opt_two#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3{#2}}
+\def\ksav_make_opt_three#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3##4{#2}}
+\def\ksav_make_opt_four#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3##4##5{#2}}
+\def\ksav_make_opt_five#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3##4##5##6{#2}}
+\def\ksav_make_opt_six#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3##4##5##6##7{#2}}
+\def\ksav_make_opt_seven#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3##4##5##6##7##8{#2}}
+\def\ksav_make_opt_eight#1#2{\expandafter\gdef\csname ksav_cmd_#1\endcsname[##1]##2##3##4##5##6##7##8##9{#2}}
+\protected\def\ksavdefine#1#2#3{%
+  \directlua{ksav_spec([[#2]])}%
+  \ksavmake{#1}{#3}}
 % \ksavdefine{שער}{O{}+m}
 \expandafter\gdef\csname ksav_cmd_שער\endcsname[#1]#2{\ksavblock{שער}{#1}{#2}}
 % \ksavdefine{ציטוט}{O{}+m}
 \expandafter\gdef\csname ksav_cmd_ציטוט\endcsname[#1]#2{\ksavblock{ציטוט}{#1}{#2}}
+% \ksavdefine{תת_שער}{O{}+m}
+\expandafter\gdef\csname ksav_cmd_תת_שער\endcsname[#1]#2{\ksavblock{תת_שער}{#1}{#2}}
+% \ksavdefine{מקור}{O{}+m}
+\expandafter\gdef\csname ksav_cmd_מקור\endcsname[#1]#2{\ksavblock{מקור}{#1}{#2}}
+% \ksavdefine{הערת_צד}{O{}+m}
+\expandafter\gdef\csname ksav_cmd_הערת_צד\endcsname[#1]#2{\ksavblock{הערת_צד}{#1}{#2}}
+% \ksavdefine{אזהרה}{O{}+m}
+\expandafter\gdef\csname ksav_cmd_אזהרה\endcsname[#1]#2{\ksavblock{אזהרה}{#1}{#2}}
+% \ksavdefine{הצלחה}{O{}+m}
+\expandafter\gdef\csname ksav_cmd_הצלחה\endcsname[#1]#2{\ksavblock{הצלחה}{#1}{#2}}
+% \ksavdefine{תיבה}{O{}+m}
+\expandafter\gdef\csname ksav_cmd_תיבה\endcsname[#1]#2{\ksavblock{תיבה}{#1}{#2}}
+% \ksavdefine{סעיף}{O{}m+m}
+\expandafter\gdef\csname ksav_cmd_סעיף\endcsname[#1]#2#3%
+  {\par\begingroup\ksavmark{סעיף}{#1}{#2.}\space #3\par\endgroup}
+% \ksavdefine{פסוק}{O{}m+m}
+\expandafter\gdef\csname ksav_cmd_פסוק\endcsname[#1]#2#3%
+  {\begingroup
+   \ksavmark{פסוק}{#1}{#3}\space
+   {\scratchdimen.82em\switchtobodyfont[\the\scratchdimen]\directcolor[h=5F5F5F](#2)}%
+   \endgroup}
+% \ksavdefine{מרכז}{+m}
+\expandafter\gdef\csname ksav_cmd_מרכז\endcsname#1{\par\begingroup\ksavflushcenter#1\par\endgroup}
+% \ksavdefine{שמאל}{+m}
+\expandafter\gdef\csname ksav_cmd_שמאל\endcsname#1{\par\begingroup\ksavflushleft#1\par\endgroup}
+% \ksavdefine{ימין}{+m}
+\expandafter\gdef\csname ksav_cmd_ימין\endcsname#1{\par\begingroup\ksavflushright#1\par\endgroup}
+% \ksavdefine{משמאל_לימין}{+m}
+\expandafter\gdef\csname ksav_cmd_משמאל_לימין\endcsname#1{\dontleavehmode\begingroup\lefttoright#1\endgroup}
+% \ksavdefine{מימין_לשמאל}{+m}
+\expandafter\gdef\csname ksav_cmd_מימין_לשמאל\endcsname#1{\dontleavehmode\begingroup\righttoleft#1\endgroup}
+% \ksavdefine{גדול}{+m}
+\expandafter\gdef\csname ksav_cmd_גדול\endcsname#1{\begingroup\scratchdimen1.4em \switchtobodyfont[\the\scratchdimen]#1\endgroup}
+% \ksavdefine{קטן}{+m}
+\expandafter\gdef\csname ksav_cmd_קטן\endcsname#1{\begingroup\scratchdimen.85em \switchtobodyfont[\the\scratchdimen]#1\endgroup}
+% Typst's pad(right: 1.5em) is the physical right: the start of a
+% right-to-left paragraph.
+% \ksavdefine{הזחה}{+m}
+\expandafter\gdef\csname ksav_cmd_הזחה\endcsname#1{\par\begingroup
+  \ifnum\pardirection=\plusone \advance\leftskip1.5em \else \advance\rightskip1.5em \fi
+  #1\par\endgroup}
 % \ksavdefine{מעבר_שורה}{}
 \expandafter\gdef\csname ksav_cmd_מעבר_שורה\endcsname{\crlf}
+% \ksavdefine{מעבר_פסקה}{}
+\expandafter\gdef\csname ksav_cmd_מעבר_פסקה\endcsname{\par}
+% \ksavdefine{מעבר_טור}{}
+\expandafter\gdef\csname ksav_cmd_מעבר_טור\endcsname{\par\page}
+% \ksavdefine{מעבר_עמוד}{}
+\expandafter\gdef\csname ksav_cmd_מעבר_עמוד\endcsname{\par\page}
+% \ksavdefine{מרווח}{O{}}
+\expandafter\gdef\csname ksav_cmd_מרווח\endcsname[#1]{%
+  \par\begingroup
+  \getparameters[ksavcmd:][מידה=1em,#1]%
+  \vskip\csname ksavcmd:מידה\endcsname\relax
+  \endgroup}
+% \ksavdefine{רווח_אופקי}{O{}}
+\expandafter\gdef\csname ksav_cmd_רווח_אופקי\endcsname[#1]{%
+  \dontleavehmode\begingroup
+  \getparameters[ksavcmd:][מידה=1em,#1]%
+  \hskip\csname ksavcmd:מידה\endcsname\relax
+  \endgroup}
+% \ksavdefine{חסר}{O{}}
+\expandafter\gdef\csname ksav_cmd_חסר\endcsname[#1]{%
+  \begingroup
+  \getparameters[ksavcmd:][רוחב=3em,#1]%
+  \scratchwidth\csname ksavcmd:רוחב\endcsname\relax
+  \blackrule[width=\scratchwidth,height=.6bp,depth=.3ex]%
+  \endgroup}
 % \ksavdefine{נוסחה_בשורה}{m}
 \expandafter\gdef\csname ksav_cmd_נוסחה_בשורה\endcsname#1{#1}
 % \ksavdefine{נוסחה}{m}
 \expandafter\gdef\csname ksav_cmd_נוסחה\endcsname#1{\par\begingroup #1\par\endgroup}
-% \ksavdefine{קו_מפריד}{}
-\expandafter\gdef\csname ksav_cmd_קו_מפריד\endcsname{%
-  \par\noindent\blackrule[width=\hsize,height=0.5pt]\par}
+% \ksavdefine{קו_מפריד}{O{}}
+\expandafter\gdef\csname ksav_cmd_קו_מפריד\endcsname[#1]{%
+  \par\begingroup
+  \ksavlookset{קו_מפריד}{#1}%
+  \ksavifknob{רוחב}
+    {\scratchwidth\ksavknob{רוחב}\relax}
+    {\scratchwidth\hsize}%
+  \ksavifknob{עובי}
+    {\scratchdimen\ksavknob{עובי}\relax}
+    {\scratchdimen.5bp}%
+  \ksavifknob{יישור}{\ksavflush}{}%
+  \ksavifknob{צבע}
+    {\ksavcolor{ksavrule}{צבע}}
+    {\definecolor[ksavrule][h=B4B4B4]}%
+  \noindent\blackrule[width=\scratchwidth,height=\scratchdimen,color=ksavrule]\par
+  \endgroup}
+% \ksavdefine{ברך}{O{}+m+m}
+\expandafter\gdef\csname ksav_cmd_ברך\endcsname[#1]#2#3{%
+  \par\begingroup
+  \getparameters[ksavknee:][רוחב=.4\hsize,מרווח=8bp,גובה=,#1]%
+  \scratchwidth\csname ksavknee:רוחב\endcsname\relax
+  \scratchdistance\csname ksavknee:מרווח\endcsname\relax
+  \starthanging[location=left,distance=\the\scratchdistance]%
+    {\vbox{\hsize\scratchwidth\noindent #3}}%
+  \noindent #2\par
+  \stophanging
+  \endgroup}
 
 % The notes' own line spacing: the body's fixed `line=21pt` makes ConTeXt's
 % note splitter loop when a note holds a long list (#463).
@@ -386,6 +564,9 @@
 \protected\def\ksavsheet{\page\setuserpagenumber[number=1]}
 \protected\def\ksavregiontitle#1%
   {\par\blank[medium]\noindent{\small\bf #1}\par\nobreak\blank[small]}
+% A collected channel's own title, above the entries it heads.
+\protected\def\ksavchanneltitle#1%
+  {\par\noindent{\bf #1}\par\nobreak}
 
 % A critical note, which ConTeXt sets as a marked note: its quotation first.
 \protected\def\ksavlemma#1{#1\thinspace]\enspace}

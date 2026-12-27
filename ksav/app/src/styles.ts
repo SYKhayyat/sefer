@@ -20,7 +20,9 @@
 
 import { bothSpellings } from "./engine.gen";
 import { scan, splitArgs, topLevelColon } from "./spans";
-import type { Scan } from "./spans";
+import { remembered, rememberedNow } from "./edits";
+import type { StylesAnswer } from "./api";
+import * as runtime from "./runtime";
 import { typstString } from "./typst-escape";
 
 export type StyleCommand =
@@ -204,6 +206,10 @@ const EN_ARGS: Record<string, string> = {
   יישור: "align",
   מספור: "numbering",
   התחלה: "start",
+  // Per-level template and counter (#69). `dir` is the prelude's own English
+  // word for כיוון — the same word for the same idea, as `_en_params` has it.
+  קידומת: "prefix", סיומת: "suffix", כיוון: "dir", צעדים: "step",
+  בתוכן_תבנית: "template_in_toc",
   מרווח: "inset",
   סמן: "marker",
   פסים: "striped",
@@ -354,7 +360,7 @@ export function setStyleArgs(
     // Nothing left to say: remove the call rather than leaving `#הגדרות_כותרות()`
     // sitting in the document doing nothing.
     if (!existing) return doc;
-    return trimBlankLine(doc.slice(0, existing.from) + doc.slice(existing.to));
+    return withoutStyleCall(doc, existing.from, existing.to);
   }
 
   const out = existing ? existing.lang : lang;
@@ -373,8 +379,19 @@ export function setStyleArgs(
   return rendered + "\n" + doc;
 }
 
-function trimBlankLine(s: string): string {
-  return s.replace(/\n{3,}/g, "\n\n");
+/** Remove one call and tidy only the newline run where it stood. */
+function withoutStyleCall(doc: string, from: number, to: number): string {
+  const before = doc.slice(0, from);
+  const after = doc.slice(to);
+  const left = /\n+$/.exec(before)?.[0] ?? "";
+  const right = /^\n+/.exec(after)?.[0] ?? "";
+  // A call at the very top has no text before it to keep a newline apart from:
+  // the newline that followed it is the document's leading blank line now.
+  if (!before) return after.replace(/^\n+/, "");
+  if (left && right && left.length + right.length > 2) {
+    return before.slice(0, before.length - left.length) + "\n\n" + after.slice(right.length);
+  }
+  return before + after;
 }
 
 // ------------------------------------------------------- the per-instance layer
@@ -561,6 +578,12 @@ export const HEADING_DEFAULTS: Readonly<Record<string, readonly string[]>> = {
   קו_תחתון: ["false"],
   קו: ["false"],
   מספור: ["none"],
+  קידומת: ['""'],
+  סיומת: ['""'],
+  התחלה: ["1"],
+  כיוון: ['"עולה"'],
+  צעדים: ["1"],
+  בתוכן_תבנית: ["true"],
   רברבתי: ["false"],
   מרווח_אותיות: ["0pt"],
   הזחה: ["1em"],
@@ -583,6 +606,12 @@ export const INSTANCE_FIELDS: Record<
     קו_תחתון: { kind: "bool", label: "knobUnderline" },
     קו: { kind: "bool", label: "knobRule" },
     מספור: { kind: "numbering", label: "knobNumbering" },
+    קידומת: { kind: "text", label: "knobPrefix" },
+    סיומת: { kind: "text", label: "knobSuffix" },
+    התחלה: { kind: "count", label: "knobStart" },
+    כיוון: { kind: "text", label: "knobDirection" },
+    צעדים: { kind: "count", label: "knobStep" },
+    בתוכן_תבנית: { kind: "bool", label: "knobTemplateInToc" },
     רברבתי: { kind: "bool", label: "knobSmallcaps" },
     מרווח_אותיות: { kind: "length-pt", label: "knobTracking" },
     הזחה: { kind: "length-em", label: "knobIndent" },
@@ -597,6 +626,10 @@ export const INSTANCE_FIELDS: Record<
     מספור: { kind: "numbering-levels", label: "knobNumbering" },
     ריווח_מספור: { kind: "length-em", label: "knobNumberGap" },
     התחלה: { kind: "count", label: "knobStart" },
+    קידומת: { kind: "text", label: "knobPrefix" },
+    סיומת: { kind: "text", label: "knobSuffix" },
+    כיוון: { kind: "text", label: "knobDirection" },
+    צעדים: { kind: "count", label: "knobStep" },
   },
   tables: {
     קו: { kind: "rule", label: "knobBorder" },
@@ -696,7 +729,8 @@ export function findInstance(doc: string, kind: StyleCommand, pos: number): Inst
   let bestDepth = -1;
   for (const n of scan(doc).nodes) {
     if (!names.has(n.name)) continue;
-    if (pos < n.from || pos > n.to) continue;
+    // `to` is one past the closing bracket: the caret is inside only up to it.
+    if (pos < n.from || pos >= n.to) continue;
     if (n.depth < bestDepth) continue;
     const raw = n.args ? argSpans(doc, n.args.from, n.args.to) : [];
     bestDepth = n.depth;
@@ -1011,58 +1045,54 @@ export interface CustomStyle {
   lang: CommandLang;
 }
 
-// The head of a definition, anchored to the end of what comes before the
-// `#עיצוב` call. A Hebrew identifier is in `֐-׿`, which is the whole
-// point of the language.
-const STYLE_HEAD =
-  /(?:^|\n)([ \t]*)#?let[ \t]+([A-Za-z֐-׿_][\w֐-׿]*)[ \t]*\([ \t]*([A-Za-z֐-׿_][\w֐-׿]*)[ \t]*\)[ \t]*=[ \t]*$/;
+/** What the engine's `styles` service answers, asked and kept on the shelf. */
+function askStyles(
+  text: string,
+  op: "customs" | "at" | "name-error",
+  args: Record<string, unknown> = {},
+): Promise<StylesAnswer> {
+  const backend = runtime.backend;
+  if (!backend || typeof backend.styles !== "function") return Promise.resolve({});
+  return backend.styles(text, op, args);
+}
+
+/** One style row as the engine wrote it, as the view reads it. */
+function styleOf(raw: Record<string, unknown> | null | undefined): CustomStyle | null {
+  if (!raw) return null;
+  const args = new Map<string, string>(
+    Object.entries((raw.args ?? {}) as Record<string, string>).map(([k, v]) => [k, String(v)]),
+  );
+  return {
+    name: String(raw.name ?? ""),
+    param: String(raw.param ?? ""),
+    from: Number(raw.from ?? 0),
+    to: Number(raw.to ?? 0),
+    args,
+    lang: raw.lang === "en" ? "en" : "he",
+  };
+}
+
+/** Nothing yet: the conservative answer while the ask is out. */
+const NO_STYLES: CustomStyle[] = [];
 
 /**
  * Every custom style the document defines, in the order they are written.
  *
- * Found through `scan`, which sees the call *without* its `#` — inside a `#let`
- * body Typst is in code context, so `עיצוב(…)` is written bare. A regex over
- * `#עיצוב` would have found none of them.
+ * The engine's `styles customs` answer (#442); a synchronous reader gets it
+ * from the shelf, and asks once when it has none (#443).
  */
-// Derived from the scan and cached on it, the way `headings.ts` caches on the
-// same object. The scan is already the per-version memo; anything computed from
-// it should hang off that rather than be rebuilt. `updateContextBar` calls this
-// on every arrow key to fill the paragraph-style `<select>`, so without the map
-// a caret move re-walked every node — and re-copied the whole document prefix
-// per style, below — for a result that almost never changes.
-const STYLES_CACHED = new WeakMap<Scan, CustomStyle[]>();
-
 export function findCustomStyles(doc: string): CustomStyle[] {
-  const s = scan(doc);
-  const hit = STYLES_CACHED.get(s);
-  if (hit) return hit;
-  const names = bothSpellings("עיצוב");
-  const out: CustomStyle[] = [];
-  for (const n of s.nodes) {
-    if (!n.args || !names.includes(n.name)) continue;
-    // The definition head sits on the line the call opens on, so look only at
-    // that line rather than copying the entire prefix of the document (which,
-    // with an unanchored `^|\n` regex, was O(document) per style — O(styles ×
-    // document) overall). The window starts at the newline before the call so
-    // the `(?:^|\n)` anchor still has its boundary to match.
-    const nl = doc.lastIndexOf("\n", n.from - 1);
-    const start = nl < 0 ? 0 : nl;
-    const head = STYLE_HEAD.exec(doc.slice(start, n.from));
-    if (!head) continue;
-    const raw = splitStyleArgs(doc.slice(n.args.from, n.args.to));
-    out.push({
-      name: head[2],
-      param: head[3],
-      // `head.index` is the start of the `\n` for every match but one, so step
-      // over it — the definition is the line, not the break before it.
-      from: start + head.index + (head[0].startsWith("\n") ? 1 : 0),
-      to: n.args.to + 1,
-      args: new Map([...raw].map(([k, v]) => [canonicalKey(k), v])),
-      lang: n.name === "עיצוב" ? "he" : "en",
-    });
-  }
-  STYLES_CACHED.set(s, out);
-  return out;
+  const answer = remembered<StylesAnswer>("styles:customs", doc, () => askStyles(doc, "customs"));
+  if (!answer?.styles?.length) return NO_STYLES;
+  return answer.styles.map((r) => styleOf(r)).filter((s): s is CustomStyle => s !== null);
+}
+
+/** The same answer, awaited — for a caller that can wait before asking again. */
+export async function customStylesNow(doc: string): Promise<CustomStyle[]> {
+  const answer = await rememberedNow<StylesAnswer>("styles:customs", doc, () =>
+    askStyles(doc, "customs"),
+  );
+  return (answer.styles ?? []).map((r) => styleOf(r)).filter((s): s is CustomStyle => s !== null);
 }
 
 /** One by name, or null. */
@@ -1074,25 +1104,14 @@ export function findCustomStyle(doc: string, name: string): CustomStyle | null {
  * The custom style the caret is standing in, innermost first.
  *
  * What the paragraph-style dropdown reads to show where you *are* rather than
- * what was last pressed — the same job `headingAt` does for a heading. The
- * definition itself does not count as being inside the style: standing on the
- * `#let` line is standing in the document, not in styled text.
+ * what was last pressed — the engine's `styles at` answer (#442), read off the
+ * shelf while the answer for this caret is on its way (#443).
  */
 export function customStyleAt(doc: string, pos: number): CustomStyle | null {
-  const styles = findCustomStyles(doc);
-  if (!styles.length) return null;
-  const byName = new Map(styles.map((s) => [s.name, s]));
-  let best: CustomStyle | null = null;
-  let bestDepth = -1;
-  for (const n of scan(doc).nodes) {
-    const style = byName.get(n.name);
-    if (!style || !n.hash) continue;
-    if (pos < n.from || pos > n.to) continue;
-    if (n.depth < bestDepth) continue;
-    bestDepth = n.depth;
-    best = style;
-  }
-  return best;
+  const answer = remembered<StylesAnswer>(`styles:at:${pos}`, doc, () =>
+    askStyles(doc, "at", { pos }),
+  );
+  return answer ? styleOf(answer.style) : null;
 }
 
 function renderCustomStyle(
@@ -1145,29 +1164,24 @@ export function defineCustomStyle(
   name: string,
   args: Record<string, string> = {},
   lang: CommandLang = "he",
+  existing: readonly CustomStyle[] = findCustomStyles(doc),
 ): string {
-  if (findCustomStyle(doc, name)) return doc;
+  if (existing.some((s) => s.name === name)) return doc;
   const param = lang === "en" ? "body" : "תוכן";
   const line = renderCustomStyle(name, param, new Map(Object.entries(args)), lang);
   // Under the styles already there, so a second one does not jump the first.
-  const existing = findCustomStyles(doc);
   const at = existing.length ? existing[existing.length - 1].to : 0;
   return at === 0 ? `${line}\n${doc}` : `${doc.slice(0, at)}\n${line}${doc.slice(at)}`;
 }
 
 /**
- * Whether a name may be used for a style.
- *
- * A Typst identifier, and not one the registry already has — shadowing `#הערה`
- * with a paragraph style would take the footnote away from the whole document,
- * silently, and the error would surface a hundred lines later.
+ * Whether a name may be used for a style — the engine's `styles name-error`
+ * answer (#442): a Typst identifier, not a keyword, and not one the registry
+ * already has.
  */
-export function styleNameError(name: string, taken: readonly string[]): string | null {
-  const n = name.trim();
-  if (!n) return "styleNameEmpty";
-  if (!/^[A-Za-z֐-׿_][\w֐-׿]*$/.test(n)) return "styleNameBad";
-  if (taken.includes(n)) return "styleNameTaken";
-  return null;
+export async function styleNameErrorNow(name: string, taken: readonly string[]): Promise<string | null> {
+  const answer = await askStyles(name, "name-error", { name, taken });
+  return typeof answer.error === "string" ? answer.error : null;
 }
 
 /** The levels back as a pattern, or null when every level said nothing. */
@@ -1218,14 +1232,26 @@ export function typstTuple(items: string[]): string {
  * writing tier 3 never silently restyles tier 2.
  */
 export function withTier(src: string | undefined, tier: number, value: string, fill: string[]): string {
-  const items = readTuple(src) ?? [];
+  const tuple = readTuple(src);
+  const scalar = tuple === null && isScalar(src) ? src!.trim() : null;
+  // A scalar applies to every tier. Turning it into a tuple to change one tier
+  // must keep saying the scalar's value for every tier the change does not
+  // mention, rather than dropping the other tiers to the shipped defaults.
+  const items = tuple ?? (scalar !== null ? Array.from({ length: Math.max(tier, fill.length) }, () => scalar) : []);
   while (items.length < tier) items.push(fill[items.length] ?? fill[fill.length - 1] ?? value);
   items[tier - 1] = value;
   return typstTuple(items);
 }
 
+/** Whether a tier argument is one value for every tier rather than a tuple. */
+function isScalar(src: string | undefined): boolean {
+  if (src === undefined) return false;
+  const t = src.trim();
+  return t.length > 0 && !t.startsWith("(");
+}
+
 /**
- * Drop one entry from a per-tier tuple.
+ * Clear one entry from a per-tier tuple.
  *
  * The other half of `withTier`, and it did not exist: the fixed-region panel
  * could grow the tuple and never shrink it, so a writer who turned on a fourth
@@ -1233,10 +1259,26 @@ export function withTier(src: string | undefined, tier: number, value: string, f
  * `null` when nothing is left, which is the caller's cue to remove the argument
  * entirely rather than write `()` — an empty tuple is not the same as no fixed
  * heights, and only one of the two means "each region takes what it needs".
+ *
+ * `fill` is given by a per-tier panel, which clears a tier by putting its shipped
+ * default back in that slot. Splicing it out would shift every later tier's
+ * value up one, silently restyling the tiers the writer did not touch.
  */
-export function withoutTier(src: string | undefined, tier: number): string | null {
-  const items = readTuple(src) ?? [];
-  if (tier < 1 || tier > items.length) return items.length ? typstTuple(items) : null;
+export function withoutTier(src: string | undefined, tier: number, fill?: string[]): string | null {
+  const tuple = readTuple(src);
+  const scalar = tuple === null && isScalar(src) ? src!.trim() : null;
+  const items =
+    tuple ??
+    (scalar !== null
+      ? Array.from({ length: Math.max(tier, fill?.length ?? tier) }, () => scalar)
+      : []);
+  if (tier < 1) return items.length ? typstTuple(items) : null;
+  if (fill) {
+    while (items.length < tier) items.push(fill[items.length] ?? fill[fill.length - 1] ?? "");
+    items[tier - 1] = fill[tier - 1] ?? fill[fill.length - 1] ?? "";
+    return typstTuple(items);
+  }
+  if (tier > items.length) return items.length ? typstTuple(items) : null;
   items.splice(tier - 1, 1);
   return items.length ? typstTuple(items) : null;
 }

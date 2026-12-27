@@ -174,12 +174,48 @@ pub const SERVICES: &[Service] = &[
     // Running TeX is loopback-only (#292); `build` itself still answers the
     // source of any engine and the Typst export for a tablet on the LAN.
     svc("build-tex", Post, "/build-tex", Work, Native, crate::build::build_tex_request),
+    // What each engine prints of the document, and where it refuses or
+    // approximates — the compatibility report beside the engine choice
+    // (BACKENDS.md §2). Nothing is laid out and no process starts, so every
+    // target answers it.
+    svc("report", Post, "/report", Work, All, crate::build::report_request),
+    // A real OOXML package written from the document model (#482).
+    svc("docx", Post, "/docx", Work, All, crate::docxout::docx_request),
+    // An OpenDocument text and an EPUB book, written from the same model.
+    svc("odt", Post, "/odt", Work, All, crate::odt::odt_request),
+    svc("epub", Post, "/epub", Work, All, crate::epub::epub_request),
     svc("jump", Post, "/jump", Layout, All, crate::jump::jump_request),
     svc("reveal", Post, "/reveal", Layout, All, crate::jump::reveal_request),
     svc("places", Post, "/places", Layout, All, crate::jump::places_request),
     svc("spell", Post, "/spell", Work, All, crate::spell::spell_request),
     svc("suggest", Post, "/suggest", Work, All, crate::spell::suggest_request),
     svc("scan", Post, "/scan", Work, All, crate::scan::scan_request),
+    // A `.ksav` container read or written, so the Emacs client does not keep a
+    // fourth copy of the format in elisp.
+    svc("docfile", Post, "/docfile", Quick, All, crate::docfile::request),
+    svc("words", Post, "/words", Work, All, crate::words::words_request),
+    svc("direction", Post, "/direction", Work, All, crate::docmodel::direction_request),
+    svc("outline", Post, "/outline", Work, All, crate::docmodel::outline_request),
+    svc("marks", Post, "/marks", Work, All, crate::docmodel::marks_request),
+    svc("numbering", Post, "/numbering", Work, All, crate::docmodel::numbering_request),
+    svc("deferred", Post, "/deferred", Work, All, crate::docmodel::deferred_request),
+    svc("tags", Post, "/tags", Work, All, crate::docmodel::tags_request),
+    svc("validity", Post, "/validity", Work, All, crate::docmodel::validity_request),
+    svc("brackets", Post, "/brackets", Work, All, crate::docmodel::brackets_request),
+    svc("headingedit", Post, "/headingedit", Work, All, crate::docmodel::heading_edit_request),
+    svc("narrowing", Post, "/narrowing", Work, All, crate::docmodel::narrowing_request),
+    svc("styles", Post, "/styles", Work, All, crate::docmodel::styles_request),
+    svc("format", Post, "/format", Work, All, crate::docformat::format_request),
+    svc("listedit", Post, "/listedit", Work, All, crate::edits::listedit_request),
+    svc("tableedit", Post, "/tableedit", Work, All, crate::edits::tableedit_request),
+    svc("structure", Post, "/structure", Work, All, crate::edits::structure_request),
+    svc("commandedit", Post, "/commandedit", Work, All, crate::edits::commandedit_request),
+    svc("noteflow", Post, "/noteflow", Work, All, crate::edits::noteflow_request),
+    svc("insertedit", Post, "/insertedit", Work, All, crate::edits::insertedit_request),
+    // Linked commentary (#64, #68): the reference order of a base text, the
+    // sort of a commentary into it, the note flow beside it, and the base's
+    // headings mirrored into the sorted units.
+    svc("linked", Post, "/linked", Work, All, crate::linked::linked_request),
     svc("notes", Post, "/notes", Work, All, crate::noteindex::notes_request),
     svc("commands", Get, "/commands", Quick, All, commands),
     svc("templates", Get, "/templates", Quick, All, templates),
@@ -198,6 +234,10 @@ pub const SERVICES: &[Service] = &[
     svc("mekoros", Post, "/mekoros", Work, Native, girsa::mekoros),
     svc("linkify", Post, "/linkify", Work, Native, girsa::linkify),
     svc("refresh", Post, "/refresh", Work, Native, girsa::refresh),
+    // Smart navigation (#66). One text box asks the shelf for the text of a
+    // place the writer named in any notation — `berachos 2a`, `ברכות ב א`,
+    // `rambam hilchos teshuva 3:4` — through Girsa's own `/quote` errand.
+    svc("quote", Post, "/quote", Work, Native, girsa::quote),
     // spec.md §10.2's Ctrl+C, from this end. Girsa puts a Source Packet on the
     // clipboard under a **real native format**, taking eighty-six lines of care
     // to do it — and nothing here read it, so a careful three-flavour copy
@@ -248,7 +288,7 @@ pub fn route(method: Method, path: &str) -> Option<&'static Service> {
 /// Call a service by name. Used by the wasm and desktop bindings, which address
 /// services by name rather than by URL.
 pub fn call(name: &str, input: &str) -> String {
-    call_reply(name, input).json()
+    crate::dispatch::call(name, input, None)
 }
 
 /// The same call, before the envelope is written — for the two bindings that do
@@ -519,6 +559,57 @@ mod disk {
     }
 }
 
+/// The smart-navigation answer and its pieces (#66), `Serialize`d straight to
+/// the wire. Declared at the top level so the wire check reads each struct's
+/// own closing brace rather than the nested module's.
+/// One place in a smart-navigation answer (#66). `display` and `text` are
+/// absent when the library would not answer; `trouble` is then the reason.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+pub struct QuotePlace {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub display: Option<String>,
+    pub text: Option<String>,
+    pub trouble: Option<String>,
+}
+
+/// A piece of the query that named no place, and which way it failed.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+pub struct QuoteUnread {
+    pub text: String,
+    pub why: &'static str,
+}
+
+/// The question the writer still has to answer — `2a` with no masechet.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+pub struct QuoteAsk {
+    pub kind: &'static str,
+    pub daf: String,
+}
+
+/// The markup for each amount of the source, rendered once, in Rust.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize, Default)]
+pub struct QuoteForms {
+    pub both: String,
+    pub words: String,
+    pub citation: String,
+}
+
+/// The whole answer.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(serde::Serialize)]
+pub struct QuoteAnswer {
+    pub form: &'static str,
+    pub places: Vec<QuotePlace>,
+    pub unread: Vec<QuoteUnread>,
+    pub ask: Option<QuoteAsk>,
+    pub forms: QuoteForms,
+}
+
 /// The three services that talk to Girsa over the loopback.
 ///
 /// Two implementations, chosen by target rather than by feature flag: the
@@ -592,6 +683,131 @@ mod girsa {
         }
     }
 
+    /// Smart navigation (#66): one free-form reference in, the shelf's text
+    /// and the three amounts of it in Ksav markup out.
+    ///
+    /// `{"query": "berachos 2a", "style": null}`. The query is parsed here by
+    /// `crate::nav` — the same parser the engine owns — turned into a ref the
+    /// library knows, and fetched with `post::quote`. Where the words cannot
+    /// be had the place carries `trouble` and its reason, so one bad member of
+    /// a list does not lose the others; `ask` is the question `2a` alone
+    /// leaves open, and `unread` names what could not be read as a place.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn quote(body: &str) -> super::Reply {
+        use super::{QuoteAnswer, QuoteAsk, QuoteForms, QuotePlace, QuoteUnread};
+        use crate::nav::{self, Nav, NavQuery};
+        use girsa_source::SourcePacket;
+
+        #[derive(serde::Deserialize)]
+        struct Asked {
+            query: String,
+            #[serde(default)]
+            style: Option<String>,
+        }
+        let Ok(asked) = serde_json::from_str::<Asked>(body) else {
+            return super::Reply::fail(
+                "הבקשה אינה מכילה הפניה לחפש · the request carries no reference to look up",
+            );
+        };
+        let (combined, navs): (bool, Vec<Nav>) = match nav::parse_query(&asked.query) {
+            NavQuery::One(one) => (false, vec![one]),
+            NavQuery::Blocks(list) => (false, list),
+            NavQuery::Combined(list) => (true, list),
+        };
+        let mut answer = QuoteAnswer {
+            form: if combined {
+                "combined"
+            } else if navs.len() > 1 {
+                "blocks"
+            } else {
+                "one"
+            },
+            places: Vec::new(),
+            unread: Vec::new(),
+            ask: None,
+            forms: QuoteForms::default(),
+        };
+        let mut packets = Vec::new();
+        for place in &navs {
+            match place {
+                Nav::Unknown(text) => answer.unread.push(QuoteUnread {
+                    text: text.clone(),
+                    why: "unknown",
+                }),
+                Nav::AmbiguousDaf(daf) => {
+                    let written = format!("{}{}", daf.0, daf.1);
+                    if navs.len() == 1 {
+                        answer.ask = Some(QuoteAsk {
+                            kind: "whichSefer",
+                            daf: written,
+                        });
+                    } else {
+                        answer.unread.push(QuoteUnread {
+                            text: written,
+                            why: "whichSefer",
+                        });
+                    }
+                }
+                named => {
+                    let Some(on_shelf) = nav::shelf(named) else {
+                        answer.unread.push(QuoteUnread {
+                            text: nav::written(named),
+                            why: "notOnShelf",
+                        });
+                        continue;
+                    };
+                    let reference = on_shelf.reference();
+                    let fetched = crate::post::quote(&reference, asked.style.as_deref())
+                        .and_then(|json| SourcePacket::from_json(&json).map_err(|e| e.to_string()))
+                        .and_then(|packet| {
+                            packet.reference().map_err(|e| e.to_string())?;
+                            if crate::source::looks_double_encoded(&packet.text)
+                                || crate::source::looks_double_encoded(&packet.display)
+                                || packet
+                                    .note
+                                    .as_deref()
+                                    .is_some_and(crate::source::looks_double_encoded)
+                            {
+                                Err(crate::source::DOUBLE_ENCODED.to_string())
+                            } else {
+                                Ok(packet)
+                            }
+                        });
+                    match fetched {
+                        Ok(packet) => {
+                            answer.places.push(QuotePlace {
+                                reference: packet.reference.clone(),
+                                display: Some(packet.display.clone()),
+                                text: Some(packet.text.clone()),
+                                trouble: None,
+                            });
+                            packets.push(packet);
+                        }
+                        // A place the library would not answer travels as its
+                        // reason, not as a hole: the rest of a list is still
+                        // worth showing, and *no such place* is a thing the
+                        // writer can act on.
+                        Err(why) => answer.places.push(QuotePlace {
+                            reference,
+                            display: None,
+                            text: None,
+                            trouble: Some(why),
+                        }),
+                    }
+                }
+            }
+        }
+        answer.forms = QuoteForms {
+            both: crate::post::query_markup(&packets, combined, crate::post::Amount::Both),
+            words: crate::post::query_markup(&packets, combined, crate::post::Amount::Words),
+            citation: crate::post::query_markup(&packets, combined, crate::post::Amount::Citation),
+        };
+        match serde_json::to_value(&answer) {
+            Ok(value) => super::Reply::ok(value),
+            Err(e) => super::Reply::fail(format!("התשובה אינה נכתבת · {e}")),
+        }
+    }
+
     /// `{"markup": "…", "style": null, "nikud": null}` → one row per citation,
     /// as the library has it now.
     ///
@@ -660,6 +876,11 @@ mod girsa {
     #[cfg(target_arch = "wasm32")]
     pub fn refresh(_: &str) -> super::Reply {
         no_library("רענון המקורות", "refreshing a document's sources")
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn quote(_: &str) -> super::Reply {
+        no_library("הבאת מקור מהספרייה", "bringing a source from the library")
     }
 
     /// Tell Girsa a document was saved, so *where did I use this* can find it.
@@ -812,6 +1033,7 @@ mod tests {
             "mekoros",
             "linkify",
             "refresh",
+            "quote",
             "clipboard-source",
             "saved-here",
             "git",
@@ -903,6 +1125,7 @@ mod tests {
             "mekoros",
             "linkify",
             "refresh",
+            "quote",
             "clipboard-source",
             "saved-here",
         ];

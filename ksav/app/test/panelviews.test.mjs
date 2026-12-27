@@ -26,11 +26,11 @@ import {
   styleSection,
   notesPanel,
   pickAfterDestination,
-  pickedDestination,
   regionPanel,
 } from "../.tmp-test/panelviews.mjs";
 import { face } from "../.tmp-test/git.mjs";
 import { setLang, t } from "../.tmp-test/i18n.mjs";
+import { stubWords } from "./fakewords.mjs";
 import {
   DESTINATIONS,
   DESTINATION_IDS,
@@ -375,6 +375,8 @@ export async function run() {
 
     // ------------------------------------------------------------- the review panel
 
+    const reviewWords = stubWords();
+    try {
     {
       const marks = [
         { kind: "insert", body: "מילה", from: 10, to: 20, author: "פלוני" },
@@ -382,7 +384,7 @@ export async function run() {
         { kind: "comment", body: "מה הכוונה?", from: 50, to: 60 },
       ];
       const act = [];
-      const built = reviewPanel(
+      const built = await reviewPanel(
         { marks, reading: "final", reviewer: "פלוני" },
         {
           setReading: (v) => act.push(["reading", v]),
@@ -422,13 +424,16 @@ export async function run() {
     }
 
     {
-      const built = reviewPanel({ marks: [], reading: "markup", reviewer: "" }, {
+      const built = await reviewPanel({ marks: [], reading: "markup", reviewer: "" }, {
         setReading() {}, mark() {}, comment() {}, setReviewer() {}, goTo() {}, decide() {}, decideAll() {},
       });
       const empty = withAttr(built, "data-empty", "review");
       check("a document with nothing to review says so", empty.length, 1);
       ok("…in words", words(empty).join("").trim().length > 0);
       notOk("…and offers no accept-all over nothing", !!buttonSaying(built, t("acceptAll")));
+    }
+    } finally {
+      reviewWords.restore();
     }
 
     // ------------------------------------------------------ the styles sections
@@ -711,7 +716,6 @@ function notesChooser() {
       all(built).filter((n) => n["data-dest"] && isOn(n)).map((n) => n["data-dest"]),
       ["foot"],
     );
-    check("…and it is the one the shell says", pickedDestination(notesView()), "foot");
     // Only the pick is previewed. Six compiles to open a modal is not a preview,
     // it is a stall.
     check("only the pick is set from the writer's own document", acts.done, [["preview", "foot"]]);

@@ -100,6 +100,19 @@ pub struct DocConfig {
     pub pdf_tagged: bool,
     /// Which pages to export, `1,3,5-9`. Empty = all of them.
     pub pdf_pages: String,
+    /// Drop the vowel points from what is printed, leaving the source pointed.
+    /// A per-export choice like `pdf_pages`, never persisted in the sefer.
+    pub strip_nikud: bool,
+    /// Drop the cantillation accents from what is printed. The other half of
+    /// the one request, and separate from it because a sefer may want vowels
+    /// without the te'amim (a siddur) or no marks at all (a clean print).
+    pub strip_taamim: bool,
+    /// Replace sacred names on the printed page, rule by rule, and apply the
+    /// writer's own "this becomes that" table. The five built-in rules are
+    /// `havayah`, `adnus`, `elokim`, `shakai` and `tzevakos`, each switched on
+    /// on its own with a replacement the writer may change; all are off by
+    /// default. Per-export, like `strip_nikud`, never persisted.
+    pub shemos: crate::print::Shemos,
     /// Keep a one-letter Hebrew word off the end of a line. Off by default: it
     /// changes where lines break, and every document written before it existed
     /// would silently repaginate.
@@ -208,8 +221,9 @@ pub struct DocConfig {
     /// 128 times is 128 copies, and the copies are *correct* — the writer asked
     /// for them. What is not correct is that nothing bounded the total: one 200KB
     /// part pulled in 128 times measured **25.6 million lines in 15.9 seconds**
-    /// with no error and nothing refused. So this is a budget somebody chose,
-    /// where `MAX_DEPTH` was a cap that fell out of the recursion.
+    /// with no error and nothing refused. So this is a budget somebody chose.
+    /// There is no depth cap: nesting is unlimited (#484), and a chain is
+    /// bounded by this budget, not by its shape.
     ///
     /// The soft one tells the writer while the document is still worth laying
     /// out; the hard one stops the walk, because past a point there is nothing
@@ -247,6 +261,9 @@ impl Default for DocConfig {
             pdf_standard: String::new(),
             pdf_tagged: true,
             pdf_pages: String::new(),
+            strip_nikud: false,
+            strip_taamim: false,
+            shemos: crate::print::Shemos::default(),
             prevent_orphans: false,
             continuous: false,
             separate_volume: false,
@@ -275,6 +292,180 @@ impl Default for DocConfig {
             max_lines_refuse: include::Limits::default().refuse as f64,
         }
     }
+}
+
+/// The five built-in rules and the writer's replace table, read from the
+/// `shemos` object.
+///
+/// A rule may be written as a plain boolean (`true` switches it on with its
+/// default replacement) or as `{ "on": bool, "replacement": "…" }`; an
+/// object without `on` switches the rule on, and one without `replacement`
+/// keeps the rule's default. An unreadable rule or pair is named in
+/// `spec_refusals` and skipped, as every other string setting is.
+fn read_shemos_object(cfg: &mut DocConfig, object: &serde_json::Map<String, serde_json::Value>) {
+    for (key, value) in object {
+        match key.as_str() {
+            "havayah" => read_name_rule(
+                &mut cfg.spec_refusals,
+                key,
+                &mut cfg.shemos.havayah,
+                crate::print::HAVAYAH,
+                value,
+            ),
+            "adnus" => read_name_rule(
+                &mut cfg.spec_refusals,
+                key,
+                &mut cfg.shemos.adnus,
+                crate::print::ADNUS,
+                value,
+            ),
+            "elokim" => read_name_rule(
+                &mut cfg.spec_refusals,
+                key,
+                &mut cfg.shemos.elokim,
+                crate::print::ELOKIM,
+                value,
+            ),
+            "shakai" => read_name_rule(
+                &mut cfg.spec_refusals,
+                key,
+                &mut cfg.shemos.shakai,
+                crate::print::SHAKAI,
+                value,
+            ),
+            "tzevakos" => read_name_rule(
+                &mut cfg.spec_refusals,
+                key,
+                &mut cfg.shemos.tzevakos,
+                crate::print::TZEVAKOS,
+                value,
+            ),
+            "replace" => {
+                let table = read_replace_table(&mut cfg.spec_refusals, value);
+                cfg.shemos.replace = table;
+            }
+            other => cfg.spec_refusals.push(SpecRefusal {
+                key: "shemos".into(),
+                asked: other.to_string(),
+                used: "the rules are havayah, adnus, elokim, shakai, tzevakos and replace".into(),
+            }),
+        }
+    }
+}
+
+/// One built-in rule, read from a bool or an object and refused by name if it is
+/// neither. A rule written with an empty replacement keeps its default rather
+/// than deleting the name from the page.
+fn read_name_rule(
+    refusals: &mut Vec<SpecRefusal>,
+    key: &str,
+    rule: &mut crate::print::NameRule,
+    default: &str,
+    value: &serde_json::Value,
+) {
+    match value {
+        serde_json::Value::Bool(on) => {
+            rule.on = *on;
+            if rule.replacement.is_empty() {
+                rule.replacement = default.to_string();
+            }
+        }
+        serde_json::Value::Object(object) => {
+            match object.get("on") {
+                Some(serde_json::Value::Bool(on)) => rule.on = *on,
+                Some(other) => refusals.push(SpecRefusal {
+                    key: format!("shemos.{key}.on"),
+                    asked: other.to_string(),
+                    used: "the rule is left as it was; on is true or false".into(),
+                }),
+                None => rule.on = true,
+            }
+            match object.get("replacement") {
+                Some(serde_json::Value::String(s)) if !s.trim().is_empty() => {
+                    rule.replacement = s.clone();
+                }
+                Some(other) => refusals.push(SpecRefusal {
+                    key: format!("shemos.{key}.replacement"),
+                    asked: other.to_string(),
+                    used: format!("the default is kept: {default}"),
+                }),
+                None => {
+                    if rule.replacement.is_empty() {
+                        rule.replacement = default.to_string();
+                    }
+                }
+            }
+            for unknown in object.keys() {
+                if unknown != "on" && unknown != "replacement" {
+                    refusals.push(SpecRefusal {
+                        key: format!("shemos.{key}"),
+                        asked: unknown.clone(),
+                        used: "a rule has only on and replacement".into(),
+                    });
+                }
+            }
+        }
+        other => refusals.push(SpecRefusal {
+            key: format!("shemos.{key}"),
+            asked: other.to_string(),
+            used: format!(
+                "the rule stays off; it is true, false, or an object with on and replacement (default {default})"
+            ),
+        }),
+    }
+}
+
+/// The writer's literal "this becomes that" pairs. A pair without a non-empty
+/// `from` or without a text `to` is skipped and named; an empty `to` is kept,
+/// because deleting a string is a legitimate replacement.
+fn read_replace_table(
+    refusals: &mut Vec<SpecRefusal>,
+    value: &serde_json::Value,
+) -> Vec<crate::print::Replacement> {
+    let Some(array) = value.as_array() else {
+        refusals.push(SpecRefusal {
+            key: "shemos.replace".into(),
+            asked: value.to_string(),
+            used: "no replacement pair was added; replace is a list of {from, to}".into(),
+        });
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in array {
+        let Some(object) = item.as_object() else {
+            refusals.push(SpecRefusal {
+                key: "shemos.replace".into(),
+                asked: item.to_string(),
+                used: "a pair is an object {from, to}".into(),
+            });
+            continue;
+        };
+        let from = match object.get("from").and_then(|x| x.as_str()) {
+            Some(s) if !s.is_empty() => s,
+            _ => {
+                refusals.push(SpecRefusal {
+                    key: "shemos.replace".into(),
+                    asked: item.to_string(),
+                    used: "a pair needs a non-empty from, so this pair was skipped".into(),
+                });
+                continue;
+            }
+        };
+        let Some(to) = object.get("to").and_then(|x| x.as_str()) else {
+            refusals.push(SpecRefusal {
+                key: "shemos.replace".into(),
+                asked: item.to_string(),
+                used: "a pair needs a text to (an empty string deletes), so this pair was skipped"
+                    .into(),
+            });
+            continue;
+        };
+        out.push(crate::print::Replacement {
+            from: from.to_string(),
+            to: to.to_string(),
+        });
+    }
+    out
 }
 
 /// Read a finite number from JSON, clamped to a range the typesetter can use.
@@ -605,6 +796,9 @@ impl DocConfig {
     pub fn from_json(v: &serde_json::Value) -> DocConfig {
         let mut cfg = DocConfig::default();
         if let Some(f) = v.get("font").and_then(|x| x.as_str()) {
+            // A family name is looked up as written; a space pasted with it
+            // ("David Libre ") names no face and silently falls back.
+            let f = f.trim();
             if !f.is_empty() {
                 cfg.font = f.to_string();
             }
@@ -733,6 +927,13 @@ impl DocConfig {
         // value that leaves nothing is still refused — and now says so, which is
         // the whole of what was missing.
         let (sheet_w, sheet_h) = sheet_cm_of(&cfg);
+        // Read before the margins, because the gutter is part of the inner
+        // margin and takes width out of the text region just as a margin does.
+        // The pair check alone was blind to it: inner 9 + outer 9 + gutter 5 on
+        // A4 passed every check and left a text width of −2 cm.
+        if let Some(g) = clamped(&mut cfg, v, "gutter_cm", 0.0, 5.0) {
+            cfg.gutter_cm = g;
+        }
 
         // **`margin_cm` is bounded by the sheet, and it is bounded here rather
         // than where it used to be.** It was `0.0..7.0`, with the comment
@@ -749,7 +950,12 @@ impl DocConfig {
         // this line ran *before* the page size was read, so the sheet was not
         // known yet. **A bound that depends on the sheet has to be evaluated
         // after the sheet is known**, which is the whole lesson of #15.
-        let uniform_hi = ((sheet_w.min(sheet_h) - MIN_TEXT_CM) / 2.0).max(0.0);
+        // A uniform margin lands on *both* horizontal edges, and the gutter adds
+        // another width to the inner one, so its bound is the tighter of the two
+        // axes with the gutter taken off the width.
+        let uniform_hi = (((sheet_w - cfg.gutter_cm - MIN_TEXT_CM) / 2.0)
+            .min((sheet_h - MIN_TEXT_CM) / 2.0))
+        .max(0.0);
         if let Some(m) = clamped(&mut cfg, v, "margin_cm", 0.0, uniform_hi) {
             cfg.margin_cm = m;
         }
@@ -798,12 +1004,20 @@ impl DocConfig {
             let (a_set, b_set) = (margin_slot(&cfg, a_key), margin_slot(&cfg, b_key));
             let a = a_set.unwrap_or(cfg.margin_cm);
             let b = b_set.unwrap_or(cfg.margin_cm);
-            if a + b <= allow {
+            // Only the inner/outer pair carries the gutter, and it is on the
+            // inner edge alone.
+            let gutter = if a_key == "margin_inner_cm" {
+                cfg.gutter_cm
+            } else {
+                0.0
+            };
+            let a_eff = a + gutter;
+            if a_eff + b <= allow {
                 continue;
             }
             let (key, asked, other) = match (a_set, b_set) {
                 (Some(_), None) => (a_key, a, b),
-                (None, Some(_)) => (b_key, b, a),
+                (None, Some(_)) => (b_key, b, a_eff),
                 // **The larger margin gives way**, not the second one. The first
                 // version of this took the second, and it was wrong in a way the
                 // pre-existing fence caught at once: `inner 13, outer 0` on a
@@ -813,12 +1027,22 @@ impl DocConfig {
                 // anyway. Moving the larger makes the pair sum to exactly the
                 // allowance, and the other edge is by construction the smaller,
                 // so the result is never negative. A tie goes to the second, so
-                // the choice is total and reproducible.
-                (Some(_), Some(_)) if a > b => (a_key, a, b),
-                (Some(_), Some(_)) => (b_key, b, a),
+                // the choice is total and reproducible. The inner side is
+                // compared *with* its gutter, which is part of what it costs
+                // the text region.
+                (Some(_), Some(_)) if a_eff > b => (a_key, a, b),
+                (Some(_), Some(_)) => (b_key, b, a_eff),
                 (None, None) => continue,
             };
-            let used = (allow - other).max(0.0);
+            // `other` already includes the gutter where it belongs to the edge
+            // that was not moved; if the inner margin is the one being moved,
+            // the gutter stays and comes off its share too.
+            let keeps_gutter = if key == "margin_inner_cm" {
+                cfg.gutter_cm
+            } else {
+                0.0
+            };
+            let used = (allow - other - keeps_gutter).max(0.0);
             if let Some(slot) = margin_slot_mut(&mut cfg, key) {
                 *slot = Some(used);
             }
@@ -829,9 +1053,6 @@ impl DocConfig {
             });
         }
 
-        if let Some(g) = clamped(&mut cfg, v, "gutter_cm", 0.0, 5.0) {
-            cfg.gutter_cm = g;
-        }
         // A custom page size, in centimetres. **Both or neither**: Typst's
         // `width`/`height` override `paper` entirely, so a width with no height
         // would keep the named paper's height and produce a shape nobody asked
@@ -869,6 +1090,39 @@ impl DocConfig {
         }
         if let Some(t) = v.get("pdf_tagged").and_then(|x| x.as_bool()) {
             cfg.pdf_tagged = t;
+        }
+        if let Some(n) = v.get("strip_nikud").and_then(|x| x.as_bool()) {
+            cfg.strip_nikud = n;
+        }
+        if let Some(t) = v.get("strip_taamim").and_then(|x| x.as_bool()) {
+            cfg.strip_taamim = t;
+        }
+        // Sacred-name replacement: five rules switched on one by one with
+        // changeable replacements, plus the writer's own replace table. The
+        // old one-word shorthand (`he`, `yod`) is still read so a client
+        // written before the rules became individual keeps printing the same
+        // page. A rule name this engine does not know is named rather than
+        // dropped: a sefer asked to print `ה׳` and silently printed the name as
+        // written is a halachic error nobody would see.
+        if let Some(value) = v.get("shemos") {
+            if let Some(text) = value.as_str() {
+                match crate::print::Shemos::read_shorthand(text) {
+                    Some(set) => cfg.shemos = set,
+                    None => cfg.spec_refusals.push(SpecRefusal {
+                        key: "shemos".into(),
+                        asked: text.to_string(),
+                        used: "the sacred names are printed as written; the styles are he, yod, or an object of the rules havayah, adnus, elokim, shakai, tzevakos and replace".into(),
+                    }),
+                }
+            } else if let Some(object) = value.as_object() {
+                read_shemos_object(&mut cfg, object);
+            } else if !value.is_null() {
+                cfg.spec_refusals.push(SpecRefusal {
+                    key: "shemos".into(),
+                    asked: value.to_string(),
+                    used: "the sacred names are printed as written; the field is a style name or an object of rules".into(),
+                });
+            }
         }
         if let Some(p) = v.get("pdf_pages").and_then(|x| x.as_str()) {
             cfg.pdf_pages = p.to_string();

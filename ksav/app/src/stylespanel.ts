@@ -20,7 +20,7 @@ import { editDoc, closeMenus } from "./runtime";
 import * as runtime from "./runtime";
 import { scheduleCompile } from "./compile";
 import { openPanel, panelHead } from "./panels";
-import { docLang, insertSnippet } from "./insert";
+import { docLang, insertSnippet } from "./insertion";
 import { typstString } from "./typst-escape";
 import * as styles from "./styles";
 import * as marks from "./marks";
@@ -376,17 +376,31 @@ interface TierKnob {
 
 function tierInkRows(scope: "notes" | "tiers", headingKey: string, knobs: TierKnob[], suffix: Node[] = []): Node[] {
   const rows: Node[] = [];
-  const tierOf = (knob: TierKnob, tier: number): string | undefined =>
-    styles.readTuple(styleArg(scope, knob.key))?.[tier - 1];
-  // A null write clears this tier's slot; `withoutTier` drops the argument
-  // entirely when nothing is left, because an empty tuple is not "no answer".
-  const setSlot = (knob: TierKnob, tier: number, value: string | null) =>
+  // The engine's note and tier ramps are nine entries long (`_fn_defaults` and
+  // `_md_defaults`); the panel shows three of them, and a scalar written by
+  // hand says something about all nine.
+  const MAX_TIER = 9;
+  const tierOf = (knob: TierKnob, tier: number): string | undefined => {
+    const raw = styleArg(scope, knob.key);
+    const per = styles.readTuple(raw);
+    // A scalar applies to every tier, so it is what each tier shows.
+    return per ? per[tier - 1] : raw;
+  };
+  // A null write clears this tier's slot; `withoutTier` puts the engine's
+  // default back in that slot rather than splicing it out, which would shift
+  // every later tier's value up one. `withTier`/`withoutTier` keep a scalar's
+  // value for the tiers this write does not mention.
+  const setSlot = (knob: TierKnob, tier: number, value: string | null) => {
+    const current = styleArg(scope, knob.key);
+    const scalar = current !== undefined && styles.readTuple(current) === null ? current.trim() : null;
+    const fill = scalar !== null ? Array<string>(MAX_TIER).fill(scalar) : knob.dft;
     setStyleArgs(scope, {
       [knob.key]:
         value === null
-          ? styles.withoutTier(styleArg(scope, knob.key), tier)
-          : styles.withTier(styleArg(scope, knob.key), tier, value, knob.dft),
+          ? styles.withoutTier(current, tier, fill)
+          : styles.withTier(current, tier, value, fill),
     });
+  };
   for (const tier of [1, 2, 3]) {
     rows.push(el("h4", { class: "style-tier" }, [tf(headingKey, String(tier))]));
     for (const knob of knobs) {
@@ -1088,7 +1102,7 @@ function markStyleRows(): Node[] {
             // document's own language here. The engine reads either spelling —
             // this is about what the writer finds in their file afterwards.
             onClick: () =>
-              insertSnippet(
+              void insertSnippet(
                 `#רשימת_סימונים(${typstString(
                   docLang() === "en" ? (COMMAND_EN[markClass] ?? markClass) : markClass,
                 )})\n`,

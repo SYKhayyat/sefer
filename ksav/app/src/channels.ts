@@ -26,6 +26,8 @@
 
 import { COMMAND_EN, VOCABULARY, bothSpellings } from "./engine.gen";
 import { nodesNamed, scan, splitArgs } from "./spans";
+import { canonicalName, translated } from "./mode";
+import { opensNoteBody } from "./note-commands";
 import type { Group, Node, Scan } from "./spans";
 
 /** The command that declares a channel. */
@@ -35,7 +37,7 @@ const REGION_COMMAND = "אזור";
 /** The command that prints a collected region. */
 const SHOW_REGION_COMMAND = "הצג_אזור";
 /** The command that writes a note. */
-export const NOTE_COMMAND = "הערה";
+const NOTE_COMMAND = "הערה";
 
 /**
  * The channel `#הערה[…]` writes into when nothing says otherwise.
@@ -410,7 +412,13 @@ export function channelsIn(doc: string): Channel[] {
    */
   const isNative = (name: string): boolean => {
     let cur = name;
-    for (let guard = 0; guard < 16; guard++) {
+    // No depth cap: a source chain is as long as the document declares it
+    // (#484). `seen` is what stops a cycle — a channel that hangs off itself
+    // through a ring of others is not a tier of the native apparatus.
+    const seen = new Set<string>();
+    for (;;) {
+      if (seen.has(cur)) return false;
+      seen.add(cur);
       if (placement(cur) !== "רגל") return false;
       const own = args.get(cur) ?? {};
       if (own["אזור"] || own["גובה"]) return false;
@@ -418,7 +426,6 @@ export function channelsIn(doc: string): Channel[] {
       if (src === null || src === cur) return cur === DEFAULT_CHANNEL;
       cur = src;
     }
-    return false;
   };
 
   return order.map((name) => ({
@@ -748,16 +755,25 @@ export function writeChannel(
     return v === "auto" || v === "none" ? null : v;
   };
   const placement = f.placement !== undefined ? f.placement : keep("מיקום");
-  const line = channelLine(
-    name,
-    {
-      source: f.source !== undefined ? f.source : keep("מקור"),
-      placement: placement ? ((HE_VALUES[placement] ?? placement) as Placement) : undefined,
-      region: f.region !== undefined ? f.region : keep("אזור"),
-      height: f.height !== undefined ? f.height : (existing?.args["גובה"] ?? null),
-    },
-    lang,
-  );
+  // Everything the declaration already carried that this call is not about, so
+  // a rewrite is a rewrite and not a reset (the rule writeDestination and
+  // writeRegion follow). A channel may carry settings this panel never shows.
+  const KNOWN = ["מקור", "מיקום", "אזור", "גובה"];
+  const parts: string[] = [`"${name}"`];
+  for (const [key, raw] of Object.entries(existing?.args ?? {})) {
+    if (KNOWN.includes(key)) continue;
+    parts.push(sayArg(key, lang) + ": " + raw);
+  }
+  const source = f.source !== undefined ? f.source : keep("מקור");
+  const region = f.region !== undefined ? f.region : keep("אזור");
+  const height = f.height !== undefined ? f.height : (existing?.args["גובה"] ?? null);
+  if (source) parts.push(`${sayArg("מקור", lang)}: "${source}"`);
+  if (placement) {
+    parts.push(`${sayArg("מיקום", lang)}: "${sayValue(placement, lang)}"`);
+  }
+  if (region) parts.push(`${sayArg("אזור", lang)}: "${region}"`);
+  if (height) parts.push(`${sayArg("גובה", lang)}: ${height}`);
+  const line = `#${sayCommand(CHANNEL_COMMAND, lang)}(${parts.join(", ")})`;
   if (existing) {
     return {
       text: doc.slice(0, existing.from) + line + doc.slice(existing.to),
@@ -988,6 +1004,21 @@ export function pickFor(command: string, args: string): NotePick {
     if (isCommand(command, name)) return { dest, region: null };
   }
   return { dest: DEFAULT_PICK.dest, region: DEFAULT_PICK.region };
+}
+
+/** The destination a raw snippet writes into, if it is a note at all. */
+export function noteFor(snippet: string): { pick: NotePick; marker: string } | null {
+  const s = translated(snippet.trim(), "he");
+  const sc = scan(s);
+  // The call the snippet *is*, not one buried in it: `#רשימה(פריט[|])` holds a
+  // node at offset 0 and one inside it, and only the outer one is what the
+  // writer pressed.
+  const n = sc.nodes.find((x) => x.hash && x.from === 0);
+  if (!n) return null;
+  const name = canonicalName(n.name);
+  if (!opensNoteBody(name)) return null;
+  const args = n.args ? s.slice(n.args.from, n.args.to) : "";
+  return { pick: pickFor(name, args), marker: s };
 }
 
 // ---------------------------------------------------------------- refusals

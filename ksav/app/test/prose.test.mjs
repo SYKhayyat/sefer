@@ -26,9 +26,8 @@ const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
 // What it catches is the failure mode that module actually has: two `replace`
 // decorations over overlapping ranges, which CodeMirror rejects at the moment
 // the set is built ("Ran out of text content"). It shows up as a blank editor,
-// not as a wrong pixel, and it depends on where the caret is — `touchedAt`
-// suppresses ranges under the cursor, so a document can decorate cleanly at
-// every offset but one. Hence: every offset.
+// not as a wrong pixel, and a state at one caret position can still differ from
+// another, so the corpus is built at every offset. Hence: every offset.
 
 /** Documents that have historically been where decoration bugs live. */
 const DOCS = {
@@ -60,6 +59,7 @@ const DOCS = {
   "two bodies": `#גמרא[ברכות][ב.] ו#פסוק[בראשית א, א][בראשית ברא] ו#סעיף[א][גוף] סוף.\n`,
   "two bodies, one empty": `#גמרא[][] סוף.\n`,
   "two bodies with an argument": `#גמרא[ברכות][ב.] ו#ציון(פטור: true)[רמב״ם] סוף.\n`,
+  "commentary and columns": `#עם_פירוש[עיקר][פירוש]\n#עם_הערות_צד[גוף]\n#עם_הערות_דו_צד[גוף]\n#טורים_בלוק(2)[עמוד א]\n`,
   empty: ``,
 };
 
@@ -89,8 +89,8 @@ export async function run() {
   ok("prose: every document decorated", clean === Object.keys(DOCS).length);
 
   // The claim the deferred work makes about this view: a marker collapses to a
-  // chip, and the definitions region reads as a numbered list — neither is left
-  // as raw markup in the mode whose promise is that there isn't any.
+  // chip, and the definition is one chip over its whole call — a body box shows
+  // the marker only, never the note's prose at the foot of the file.
   const doc = `ראש#הערה_בשם("1") סוף.\n\n#גוף_הערה("1")[הביאור]\n`;
   // Caret at 0, so nothing is "touched" and every decoration is emitted.
   const state = EditorState.create({ doc, selection: { anchor: 0 }, extensions: [proseMode] });
@@ -105,13 +105,27 @@ export async function run() {
     spans.some((s) => s === `#הערה_בשם("1")`),
   );
   ok(
-    "prose: the definition's markup is covered",
-    spans.some((s) => s === `#גוף_הערה("1")[`),
+    "prose: the definition is one chip over the whole call",
+    spans.some((s) => s === `#גוף_הערה("1")[הביאור]`),
   );
-  ok(
-    "prose: the body's own text is not",
-    !spans.some((s) => s.includes("הביאור")),
-  );
+  // What the body box draws for the definition is the marker's chip, not the
+  // note's prose: the whole call is one replace widget whose *drawn* label is
+  // the note's number, and the prose is only the widget's hover title (`source`).
+  // The assertion that stood here — that no span holds `הביאור` except the
+  // whole-call span — could not fail once the whole call was one span, so it
+  // said nothing about whether the body's text was drawn separately (#515).
+  {
+    const defFrom = doc.indexOf("#גוף_הערה");
+    const defTo = defFrom + `#גוף_הערה("1")[הביאור]`.length;
+    let body = null;
+    const it = state.field(proseMode).deco.iter();
+    while (it.value) {
+      if (it.from === defFrom && it.to === defTo) body = it.value.spec?.widget ?? null;
+      it.next();
+    }
+    ok("prose: the definition is drawn as the marker's chip, not as its prose", body?.label === "1");
+    check("prose: …and the body's text is only the chip's hover title", body?.source, "הביאור");
+  }
 
   // A command with two bodies. This hid the opening through the end of the first
   // body and the bracket after it, so `#גמרא[ברכות][ב.]` read as *ברכות[ב.]* — the
@@ -138,6 +152,110 @@ export async function run() {
     ok("prose: and so is the daf", covered.includes("ב."));
   }
 
+  // ---- a table's bare cells are cells to Typst too ----
+  // `#טבלה(עמודות: 2, [א], [ב])` lays out a grid with the two words in it, but
+  // prose mode read only cell nodes, so the view that promises to look like the
+  // page drew an empty table for it.
+  {
+    const bare = `#טבלה(עמודות: 2, [א], [ב],)\n`;
+    const st = EditorState.create({ doc: bare, selection: { anchor: 0 }, extensions: [proseMode] });
+    let html = null;
+    let cellStarts = [];
+    const it4 = st.field(proseMode).deco.iter();
+    while (it4.value) {
+      const w = it4.value.spec.widget;
+      if (w?.constructor?.name === "TableWidget") {
+        html = w.html;
+        cellStarts = w.cells.map((c) => c.from);
+      }
+      it4.next();
+    }
+    ok("prose: a table of bare cells still draws a table", html !== null);
+    ok("prose: and its first bare cell is in the grid", html?.includes("<td>א</td>"), `${html}`);
+    ok("prose: and its second bare cell is in the grid", html?.includes("<td>ב</td>"), `${html}`);
+    check("prose: clicking a bare cell lands inside its words", cellStarts, [bare.indexOf("א"), bare.lastIndexOf("ב")]);
+  }
+  {
+    const bracketed = `#טבלה(עמודות: 2)[#כותרת_תא[א] #תא[ב]]
+`;
+    const st = EditorState.create({ doc: bracketed, selection: { anchor: 0 }, extensions: [proseMode] });
+    let html = null;
+    const it5 = st.field(proseMode).deco.iter();
+    while (it5.value) {
+      const w = it5.value.spec.widget;
+      if (w?.constructor?.name === "TableWidget") html = w.html;
+      it5.next();
+    }
+    ok("prose: a bracket-form table draws its body cells", html?.includes("<th>א</th>"), `${html}`);
+    ok("prose: …and the ordinary cell beside it", html?.includes("<td>ב</td>"), `${html}`);
+  }
+  {
+    const withImage = `#טבלה(עמודות: 2, תא[#תמונה("x.png")], תא[#קו_מפריד],)
+`;
+    const st = EditorState.create({ doc: withImage, selection: { anchor: 0 }, extensions: [proseMode] });
+    let html = null;
+    const it6 = st.field(proseMode).deco.iter();
+    while (it6.value) {
+      const w = it6.value.spec.widget;
+      if (w?.constructor?.name === "TableWidget") html = w.html;
+      it6.next();
+    }
+    ok("prose: an image in a cell draws as an image, not its markup", html?.includes('class="pm-image"'), `${html}`);
+    ok("prose: …with its command name gone", !html?.includes("#תמונה"), `${html}`);
+    ok("prose: a rule in a cell draws as a rule too", html?.includes('class="pm-hr"'), `${html}`);
+  }
+  {
+    const twoBodies = `#טבלה(עמודות: 1, תא[#גמרא[ברכות][ב.]],)
+`;
+    const st = EditorState.create({ doc: twoBodies, selection: { anchor: 0 }, extensions: [proseMode] });
+    let html = null;
+    const it7 = st.field(proseMode).deco.iter();
+    while (it7.value) {
+      const w = it7.value.spec.widget;
+      if (w?.constructor?.name === "TableWidget") html = w.html;
+      it7.next();
+    }
+    ok("prose: a two-bodied command in a cell keeps both bodies", html?.includes("ברכות") && html?.includes("ב."), `${html}`);
+  }
+  {
+    const formula = `#טבלה(עמודות: 1, תא[#נוסחה("x^2")],)
+`;
+    const st = EditorState.create({ doc: formula, selection: { anchor: 0 }, extensions: [proseMode] });
+    let html = null;
+    const it8 = st.field(proseMode).deco.iter();
+    while (it8.value) {
+      const w = it8.value.spec.widget;
+      if (w?.constructor?.name === "TableWidget") html = w.html;
+      it8.next();
+    }
+    ok("prose: a formula in a cell draws its source, not its command", html?.includes("x^2") && !html?.includes("#נוסחה"), `${html}`);
+  }
+  // ---- a commentary wrapper is a layout, not markup ---------------------- --
+  //
+  // `#עם_פירוש[main][commentary]`, `#עם_הערות_צד`, `#עם_הערות_דו_צד` and
+  // `#טורים_בלוק` were in no prose table, so the writer view printed the whole
+  // call — brackets and all — in the middle of the text it exists to make look
+  // like the page.
+  {
+    const wrapped = `#עם_פירוש[עיקר][פירוש] #עם_הערות_צד[גוף] #עם_הערות_דו_צד[גוף] #טורים_בלוק(2)[עמוד א]`;
+    const st = EditorState.create({
+      doc: wrapped,
+      selection: { anchor: wrapped.length },
+      extensions: [proseMode],
+    });
+    const covered = [];
+    const it = st.field(proseMode).deco.iter();
+    while (it.value) {
+      if (it.value.point && it.from < it.to) covered.push(wrapped.slice(it.from, it.to));
+      it.next();
+    }
+    ok("prose: the commentary wrapper's opening is hidden", covered.some((c) => c.startsWith("#עם_פירוש[")));
+    ok("prose: so is the bracket between its two bodies", covered.includes("]["));
+    ok("prose: the side-note wrapper's opening is hidden", covered.some((c) => c.startsWith("#עם_הערות_צד[")));
+    ok("prose: the two-sided wrapper's opening is hidden", covered.some((c) => c.startsWith("#עם_הערות_דו_צד[")));
+    ok("prose: the columns block's opening is hidden", covered.some((c) => c.startsWith("#טורים_בלוק(")));
+  }
+
   // ---- escapes draw the character, not the backslash (#342) ----------------
   //
   // An imported `[א]` is stored `\[א\]`. The page shows the bracketed letter;
@@ -161,12 +279,12 @@ export async function run() {
     ok("prose: and the escaped character stays", hidden.every((h) => h === "\\"));
   }
 
-  // ---- moving the caret never leaves it buried -----------------------------
+  // ---- moving the caret reveals nothing (#253) -----------------------------
   //
   // Everything above builds a state at a position. A writer *moves* to one, and
-  // a move takes a different path through the field: the recompute is deferred
-  // so that holding an arrow key down through a sefer does not pay for a pass
-  // over the whole document per repeat.
+  // a move takes a different path through the field: prose mode is the writer,
+  // so nothing is ever revealed under the caret, and a moved state must draw
+  // exactly what a fresh state at that position draws — no more hidden, no less.
   //
   // What may not be deferred is the caret arriving inside markup that is
   // currently replaced. A replaced range has no DOM of its own, so a selection
@@ -174,11 +292,6 @@ export async function run() {
   // tree looking for it, which Firefox reports as `parents.pop() is undefined`,
   // once per keypress, from inside the library. Nothing threw, nothing turned
   // red, and the caret was inside text nobody could see.
-  //
-  // So: after a move, no range still hiding text may contain the caret unless a
-  // freshly computed state at that position hides it too. Subset rather than
-  // equality on purpose — revealing *more* than a fresh pass would is what the
-  // narrow uncover does for one frame, and it is not a defect.
   const hidingAt = (state, at) => {
     const found = [];
     const it = state.field(proseMode).deco.iter();
@@ -193,11 +306,7 @@ export async function run() {
   };
   // The caret is *walked* rather than placed, one position at a time, from a
   // single state — which is the arrangement the deferral creates and the only
-  // one in which this can go wrong. Placed fresh at a position, the caret is
-  // never inside hidden markup, because the state that computed the decorations
-  // already knew where it was; `touchedAt` uncovered the span on the way in. A
-  // pair of fresh states cannot see this bug at all, and the first version of
-  // this check was written that way and could not fail.
+  // one in which this can go wrong.
   let buried = null;
   let moves = 0;
   for (const [name, doc] of Object.entries(DOCS)) {
@@ -213,6 +322,14 @@ export async function run() {
   }
   check("prose: a caret walked into markup is never left buried inside it", buried, null);
   ok("prose: and it was walked over the whole corpus", moves > 400);
+  {
+    const doc = `ראש#הערה[ראה #הדגשה[שם] היטב] סוף.`;
+    const inside = doc.indexOf("#הדגשה") + 3;
+    let walked = EditorState.create({ doc, selection: { anchor: 0 }, extensions: [proseMode] });
+    walked = walked.update({ selection: { anchor: inside } }).state;
+    const fresh = EditorState.create({ doc, selection: { anchor: inside }, extensions: [proseMode] });
+    check("prose: nothing is revealed under the caret", hidingAt(walked, inside), hidingAt(fresh, inside));
+  }
 
   {
     // ---- a fill of your own means an ink of your own ----
@@ -247,11 +364,16 @@ export async function run() {
     // And both themes answer for every token those rules name. A token defined
     // in `:root` and forgotten in the dark block is the same bug with an extra
     // step: the fill turns dark and the ink stays dark with it.
-    const used = [...new Set([...css.matchAll(/var\((--pm-[\w-]+)\)/gu)].map((m) => m[1]))];
+    //
+    // A token the stylesheet never declares is not a theme token: the colour
+    // a coloured run carries in its own `style` (set by
+    // `ksav-lang.ts`) is only ever read, never defined in a theme.
+    const used = [...new Set([...css.matchAll(/var\((--pm-[\w-]+)/gu)].map((m) => m[1]))];
     ok("prose: the bands are drawn through tokens", used.length >= 8, `${used.length}`);
     const light = css.slice(css.indexOf(":root {"), css.indexOf('[data-theme="dark"]'));
     const dark = css.slice(css.indexOf(':root[data-theme="dark"] {'));
-    const missing = used.filter((v) => !light.includes(v + ":") || !dark.includes(v + ":"));
+    const themed = used.filter((v) => light.includes(v + ":") || dark.includes(v + ":"));
+    const missing = themed.filter((v) => !light.includes(v + ":") || !dark.includes(v + ":"));
     check("prose: and both themes define every one of them", missing.join(", "), "");
   }
 }

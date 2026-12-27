@@ -27,7 +27,7 @@ import { DESTINATIONS } from "./channels";
 import { deferAll, inlineAll, sortDeferredBodies } from "./deferred-editor";
 import { scheduleCompile } from "./compile";
 import * as docs from "./docs";
-import { reportSaveFailure } from "./save";
+import { reportSaveFailure, scheduleSave } from "./save";
 import * as files from "./files";
 import { snapshotNote, editingModeNote, spellCoverageNote } from "./spellcheck";
 import * as update from "./update";
@@ -47,6 +47,7 @@ import * as runtime from "./runtime";
 import { pickFile } from "./dom";
 import { togglePanel, closePanel } from "./panels";
 import { texPanel } from "./texpanel";
+import { compatPanel } from "./compat";
 
 // # The wiring
 //
@@ -145,6 +146,28 @@ function clearPageField(key: Field): void {
   delete config[key];
   runtime.setCurrentDoc({ ...doc, config });
   void docs.rememberConfig(doc.id, config).catch(reportSaveFailure);
+  // A file-backed document's page setup lives in its file (docs.rememberConfig
+  // has nothing to store), so the save is what writes the change.
+  if (doc.fileBacked) scheduleSave();
+}
+
+/**
+ * The sheet height a percentage reserve is a share of, in centimetres.
+ *
+ * A custom page size only replaces the named paper when *both* dimensions are
+ * set; otherwise the named paper is the sheet. The old code read
+ * `page_height_cm` and fell back to A4 when it was absent, so 10% on A5 or
+ * Letter was computed from the wrong page.
+ */
+export function sheetHeightCm(cfg: {
+  paper?: string;
+  page_width_cm?: number;
+  page_height_cm?: number;
+}): number {
+  const { page_width_cm: w, page_height_cm: h } = cfg;
+  if (typeof w === "number" && Number.isFinite(w) && typeof h === "number" && Number.isFinite(h)) return h;
+  const paper = PAPERS.find((p) => p.name === paperName(cfg.paper ?? "a4"));
+  return paper?.h_cm ?? PAPERS[0].h_cm;
 }
 
 /**
@@ -188,7 +211,7 @@ function reserveRow() {
     if (raw.endsWith("%")) {
       const frac = Number(raw.slice(0, -1)) / 100;
       if (!Number.isFinite(frac)) return;
-      const pageH = Number(settingsWiring().live("page_height_cm")) || 29.7;
+      const pageH = sheetHeightCm(docConfig());
       const mTop = Number(settingsWiring().live("margin_top_cm") ?? settingsWiring().live("margin_cm") ?? 2.5);
       const mBot = Number(settingsWiring().live("margin_bottom_cm") ?? settingsWiring().live("margin_cm") ?? 2.5);
       const baseH = (base).value === "text" ? pageH - mTop - mBot : pageH;
@@ -522,7 +545,7 @@ function buildFontPicker(): HTMLElement {
       value: current,
       "aria-label": t("font"),
       onChange: (e: Event) => {
-        settingsWiring().write("font", (e.target as HTMLInputElement).value);
+        settingsWiring().write("font", (e.target as HTMLInputElement).value.trim());
         runtime.rerenderChrome();
       },
     });
@@ -725,6 +748,7 @@ export function buildSettingsDrawer(): HTMLElement {
       ["omit", t("unprintable.omit")],
     ]),
     el("div", { class: "set-note" }, [t("engineNote")]),
+    compatPanel(),
     texPanel(),
     el("h3", { style: "margin-top:18px" }, [t("pdfTitle")]),
     textRow("docTitle", "title", ""),
@@ -951,6 +975,25 @@ export function buildSettingsDrawer(): HTMLElement {
     // rather than about the page.
     checkRow("deferGrouped", "deferGrouped"),
     el("p", { class: "set-hint" }, [t("deferGroupedNote")]),
+    // #64 — how a sorted commentary's own notes are numbered beside its base
+    // text. Beside the deferred-body rows because both are about the source
+    // saying where the notes go.
+    selectRow("linkedInterweaveSetting", "linkedInterweave", [
+      ["reserve", t("linkedInterweave.reserve")],
+      ["append", t("linkedInterweave.append")],
+    ]),
+    el("p", { class: "set-hint" }, [t("linkedInterweaveNote")]),
+    // #68 — the base text's headings mirrored into the sorted commentary: whether
+    // to copy them, which levels, and how far down to shift the copies.
+    checkRow("linkedHeadingsLabel", "linkedHeadings"),
+    el("p", { class: "set-hint" }, [t("linkedHeadingsSettingNote")]),
+    selectRow("linkedHeadingLevelsLabel", "linkedHeadingLevels", [
+      ["", t("linkedHeadingLevels.all")],
+      ["1", t("linkedHeadingLevels.first")],
+      ["2", t("linkedHeadingLevels.second")],
+      ["1,2", t("linkedHeadingLevels.firstTwo")],
+    ]),
+    numberRow("linkedHeadingShiftLabel", "linkedHeadingShift", -3, 3, 1),
     // The two history ceilings. Beside the snapshot cadence rather than in a
     // corner of their own, because *how often* and *how many are kept* are one
     // question asked twice, and a writer changing one wants to see the other.

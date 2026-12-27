@@ -38,6 +38,73 @@ export async function run() {
   check("Hebrew and Latin both", definedIn("#let mine(x)=x\n#let שלי(y)=y"), ["mine", "שלי"]);
   check("nothing is nothing", definedIn(""), []);
   check("prose is not a definition", definedIn("סתם טקסט"), []);
+  check("a word that ends in let is not a definition", definedIn("outlet x = 1"), []);
+  check("a line comment does not define anything", definedIn("// let x = 1"), []);
+  check("a block comment does not define anything", definedIn("/* let x = 1 */"), []);
+  check("text inside a string does not define anything", definedIn('#let א = "let ב = 1"'), ["א"]);
+  check("a comment after a real definition is ignored", definedIn("#let א = 1 // let ב = 2"), ["א"]);
+  // A command that has been commented out, or that only appears inside a
+  // string or a raw block, is not bound by the preamble and must not be
+  // offered as one.
+  check(
+    "a commented-out definition is not offered",
+    definedIn("// #let ישן(x) = x\n#let פעיל(x) = x"),
+    ["פעיל"],
+  );
+  check(
+    "a definition inside a block comment is not offered",
+    definedIn("/* #let חבוי(x) = x */\n#let גלוי(x) = x"),
+    ["גלוי"],
+  );
+  check(
+    "a #let inside a string is not offered",
+    definedIn('#let הודעה = "#let מזויף(x) = x"'),
+    ["הודעה"],
+  );
+  check(
+    "a #let inside a raw code block is not offered",
+    definedIn("```\n#let לדוגמה(x) = x\n```\n#let אמיתי(x) = x"),
+    ["אמיתי"],
+  );
+  // A definition inside another command's body or code block is local to that
+  // command: not a name the document can call at top level.
+  check(
+    "a #let inside another command's body is not offered",
+    definedIn("#let outer(x) = [#let inner = 1]"),
+    ["outer"],
+  );
+  check(
+    "a #let inside another command's code block is not offered",
+    definedIn("#let outer(x) = { let inner = 1; x }"),
+    ["outer"],
+  );
+  check(
+    "a #let inside a nested call in a body is not offered",
+    definedIn("#let א(x) = text[#let ב = 2]\n#let ג = 3"),
+    ["א", "ג"],
+  );
+  check(
+    "a bare let after a top-level definition is still offered",
+    definedIn("#let א = 1\nlet ב = 2"),
+    ["א", "ב"],
+  );
+  check(
+    "a hyphenated name is one command, as Typst reads it",
+    definedIn("#let my-cmd(x) = [X #x X]"),
+    ["my-cmd"],
+  );
+  check(
+    "a command defined twice is listed once",
+    definedIn("#let א(x) = x\n#let א = 1"),
+    ["א"],
+  );
+  check(
+    "…with the later definition's call shape",
+    available(REGISTRY, { text: "#let א(x) = x\n#let א = 1", from: "yours" }).find(
+      (c) => c.name === "א",
+    )?.insert,
+    "#א",
+  );
 
   // ------------------------------------------------- the document's own win
   let names = available(REGISTRY, YOURS).map((c) => c.name);
@@ -78,4 +145,25 @@ export async function run() {
 
   // And with no preamble at all, the registry stands alone.
   check("no preamble is the registry", available(REGISTRY, NONE).length, REGISTRY.length);
+
+  // ------------------------------------------------- how a user command is called
+  // The insertion is the shape the definition can accept: a content argument
+  // for a function with a positional parameter, no brackets for a value, and
+  // empty parentheses for a command whose parameters are all named.
+  const shapes = available(REGISTRY, {
+    text: [
+      '#let דגש(x) = strong(x)',
+      '#let סימן = [בס"ד]',
+      '#let כותב(גודל: 2) = text(size: גודל)[x]',
+      '#let ריק() = [ריק]',
+      '#let כפול(א, ב: 2) = [ #א #ב ]',
+    ].join("\n"),
+    from: "yours",
+  });
+  const shape = (name) => shapes.find((c) => c.name === name)?.insert;
+  check("a function with a positional parameter takes a body", shape("דגש"), "#דגש[|]");
+  check("a value command is not called with brackets", shape("סימן"), "#סימן");
+  check("a named-only command takes parentheses", shape("כותב"), "#כותב(|)");
+  check("an empty parameter list takes parentheses", shape("ריק"), "#ריק(|)");
+  check("a named parameter after a positional does not hide it", shape("כפול"), "#כפול[|]");
 }

@@ -25,7 +25,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use std::sync::Mutex;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,7 +33,7 @@ use typst::syntax::{ast, LinkedNode, Source, SyntaxKind};
 use crate::services::Reply;
 
 /// What makes a call a note, as the app's `note-commands.ts` says.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Rules {
     /// Commands whose last positional `[…]` is note prose: `הערה`, `fnote`, …
@@ -92,8 +91,43 @@ pub struct Deferred {
 
 /// One open document.
 pub struct Doc {
-    pub source: Source,
-    pub rules: Rules,
+    source: Source,
+    rules: Rules,
+    cache: Option<Cache>,
+    /// Edits applied to `source` since the cache was last brought up to date.
+    pending: Vec<Change>,
+    /// The rows the last answer described, in the bytes of the text it
+    /// described: what an edit's answer is a delta against (#238, #443).
+    sent: Option<(usize, Vec<NoteRow>)>,
+}
+
+/// One change applied to the source, in the bytes the cache speaks.
+#[derive(Debug, Clone)]
+struct Change {
+    /// The replaced range in the old text.
+    from: usize,
+    to: usize,
+    /// Length in bytes of what was inserted.
+    inserted: usize,
+    /// The range in the new text that Typst reparsed.
+    reparsed: Range<usize>,
+}
+
+/// What the index keeps between answers: what the walk found (before pairing
+/// and depth are resolved) and the rows the last answer sent.
+struct Cache {
+    found: Vec<Found>,
+    defs: Vec<Def>,
+    rows: Vec<NoteRow>,
+    /// Syntax nodes walked to make or update this cache. The fence on "an edit
+    /// re-walks the block it touched, not the document" (#320).
+    walked: usize,
+    /// Whether the walk met a syntax error. Typst's edit-by-edit tree can
+    /// differ from a fresh parse of the same text when the document is malformed,
+    /// so an error sends the next answer to a fresh parse.
+    errors: bool,
+    /// Byte length of the text this cache describes.
+    len: usize,
 }
 
 impl Doc {
@@ -101,6 +135,18 @@ impl Doc {
         Self {
             source: Source::detached(text.to_owned()),
             rules,
+            cache: None,
+            pending: Vec::new(),
+            sent: None,
+        }
+    }
+
+    /// The rules the document is read by. Changing them starts the index over.
+    pub fn set_rules(&mut self, rules: Rules) {
+        if self.rules != rules {
+            self.rules = rules;
+            self.cache = None;
+            self.pending.clear();
         }
     }
 
@@ -117,51 +163,254 @@ impl Doc {
         if from > to {
             return Err("an edit must not end before it starts".to_owned());
         }
-        Ok(self.source.edit(from..to, insert))
+        let reparsed = self.source.edit(from..to, insert);
+        self.pending.push(Change {
+            from,
+            to,
+            inserted: insert.len(),
+            reparsed: reparsed.clone(),
+        });
+        Ok(reparsed)
     }
 
     pub fn notes(&self) -> Vec<NoteRow> {
         notes(&self.source, &self.rules)
     }
 
-    fn utf16(&self, byte: usize) -> usize {
-        self.source.lines().byte_to_utf16(byte).unwrap_or(0)
+    /// The text the index describes.
+    ///
+    /// A reader that keeps an answer of its own beside this document
+    /// (`kindex.rs`) compares this with the text it was handed, so an answer
+    /// is only ever served for the exact text it was built from.
+    pub fn text(&self) -> &str {
+        self.source.text()
     }
 
-    /// The service's answer: every note, in UTF-16.
-    pub fn answer(&self, reparsed: Option<Range<usize>>) -> Value {
-        let text = self.source.text();
-        let rows: Vec<Value> = self
-            .notes()
-            .into_iter()
+    /// The rules the document is read by.
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// The rows for the document as it stands, from the kept index — the walk
+    /// an edit re-walks is the block it touched, not the whole text (#320).
+    ///
+    /// The same rows `answer` would describe; for a reader that wants the
+    /// notes themselves and not the wire delta (`structure`, `noteflow`).
+    pub fn rows(&mut self) -> Vec<NoteRow> {
+        self.refresh();
+        self.cache.as_ref().expect("refreshed").rows.clone()
+    }
+
+    /// The syntax nodes the last answer walked (#320's fence).
+    pub fn walked(&self) -> usize {
+        self.cache.as_ref().map_or(0, |c| c.walked)
+    }
+
+    /// Bring the index up to date with the edits made since the last answer:
+    /// one edit is spliced from the range Typst reparsed, anything else is a
+    /// whole collection. Either way the answer is the one a new document gives.
+    fn refresh(&mut self) {
+        if self.cache.is_some() && self.pending.is_empty() {
+            return;
+        }
+        let had_edits = !self.pending.is_empty();
+        if self.cache.is_some() && self.pending.len() == 1 {
+            let edit = self.pending.pop().expect("one pending edit");
+            self.pending.clear();
+            if let Some(cache) = self.cache.take() {
+                if let Ok(next) = apply_incremental(cache, &self.source, &self.rules, &edit) {
+                    self.cache = Some(next);
+                    return;
+                }
+            }
+        }
+        self.pending.clear();
+        if had_edits {
+            // A whole collection after an edit parses the new text from scratch:
+            // Typst's edit-by-edit tree can differ from a fresh parse of an
+            // invalid document, and the answer must be the answer of a new one.
+            self.source = Source::detached(self.source.text().to_owned());
+        }
+        self.cache = Some(fresh_cache(&self.source, &self.rules));
+    }
+
+    /// The service's answer to an edit: **changed rows only** (#443).
+    ///
+    /// A whole answer (`{length, notes}`) is the opening answer and the
+    /// fallback. After one edit it is `{length, from, removed, inserted}`: the
+    /// client keeps its rows before `from`, replaces `removed` of them with
+    /// `inserted`, and shifts every row after that by the text's length change
+    /// — rows wholly after the edit are not resent. Rows the edit tore through
+    /// (an endpoint inside the replaced range, or a marker on one side and its
+    /// deferred body on the other) are in the replaced stretch, not in the
+    /// kept tail.
+    pub fn answer(&mut self, reparsed: Option<Range<usize>>) -> Value {
+        let changes = self.pending.clone();
+        let sent = self.sent.clone();
+        self.refresh();
+        let rows = self.cache.as_ref().expect("refreshed").rows.clone();
+        let new_len = self.source.text().len();
+        let lines = self.source.lines();
+        let utf16 = |byte: usize| lines.byte_to_utf16(byte).unwrap_or(0);
+        let to_json = |n: &NoteRow| -> Value {
+            json!({
+                "from": utf16(n.from),
+                "to": utf16(n.to),
+                "bodyFrom": utf16(n.body_from),
+                "bodyTo": utf16(n.body_to),
+                "hasBody": n.has_body,
+                "command": n.command,
+                "depth": n.depth,
+                "series": n.series,
+                "deferred": n.deferred.as_ref().map(|d| {
+                    let (from, to) = d
+                        .def
+                        .as_ref()
+                        .map_or((-1, -1), |r| (utf16(r.start) as i64, utf16(r.end) as i64));
+                    json!({ "name": d.name, "defFrom": from, "defTo": to })
+                }),
+            })
+        };
+        let mut delta: Option<Value> = None;
+        if let (Some((old_len, old_rows)), [change]) = (&sent, changes.as_slice()) {
+            if new_len as i64
+                == *old_len as i64 - (change.to as i64 - change.from as i64)
+                    + change.inserted as i64
+                && change.to <= *old_len
+            {
+                let shift = new_len as i64 - *old_len as i64;
+                let before = |r: &NoteRow| row_ends_before(r, change.from);
+                let after = |r: &NoteRow| row_starts_after(r, change.to);
+                let mut prefix = 0;
+                while prefix < old_rows.len()
+                    && prefix < rows.len()
+                    && before(&old_rows[prefix])
+                    && old_rows[prefix] == rows[prefix]
+                {
+                    prefix += 1;
+                }
+                let mut suffix = 0;
+                while suffix < old_rows.len() - prefix
+                    && suffix < rows.len() - prefix
+                    && after(&old_rows[old_rows.len() - 1 - suffix])
+                    && shifted_row(&old_rows[old_rows.len() - 1 - suffix], shift)
+                        == rows[rows.len() - 1 - suffix]
+                {
+                    suffix += 1;
+                }
+                let removed = old_rows.len() - prefix - suffix;
+                let inserted: Vec<Value> = rows[prefix..rows.len() - suffix]
+                    .iter()
+                    .map(to_json)
+                    .collect();
+                let mut out = json!({
+                    "length": utf16(new_len),
+                    "from": prefix,
+                    "removed": removed,
+                    "inserted": inserted,
+                });
+                if let Some(r) = &reparsed {
+                    out["reparsed"] = json!({ "from": utf16(r.start), "to": utf16(r.end) });
+                }
+                delta = Some(out);
+            }
+        }
+        if let Some(out) = delta {
+            self.sent = Some((new_len, rows));
+            return out;
+        }
+        let whole = self.whole_value(&rows, reparsed);
+        self.sent = Some((new_len, rows));
+        whole
+    }
+
+    /// Every note, in UTF-16 — the opening answer and the fallback after an
+    /// edit that cannot be answered as changed rows. A note's prose is not
+    /// sent: it is the caller's own text between `bodyFrom` and `bodyTo` (#325).
+    pub fn answer_whole(&mut self, reparsed: Option<Range<usize>>) -> Value {
+        self.refresh();
+        let rows = self.cache.as_ref().expect("refreshed").rows.clone();
+        let new_len = self.source.text().len();
+        let whole = self.whole_value(&rows, reparsed);
+        self.sent = Some((new_len, rows));
+        whole
+    }
+
+    fn whole_value(&self, rows: &[NoteRow], reparsed: Option<Range<usize>>) -> Value {
+        let lines = self.source.lines();
+        let utf16 = |byte: usize| lines.byte_to_utf16(byte).unwrap_or(0);
+        let rows: Vec<Value> = rows
+            .iter()
             .map(|n| {
                 json!({
-                    "from": self.utf16(n.from),
-                    "to": self.utf16(n.to),
-                    "bodyFrom": self.utf16(n.body_from),
-                    "bodyTo": self.utf16(n.body_to),
+                    "from": utf16(n.from),
+                    "to": utf16(n.to),
+                    "bodyFrom": utf16(n.body_from),
+                    "bodyTo": utf16(n.body_to),
                     "hasBody": n.has_body,
                     "command": n.command,
-                    "text": &text[n.body_from..n.body_to],
                     "depth": n.depth,
                     "series": n.series,
-                    "deferred": n.deferred.map(|d| {
+                    "deferred": n.deferred.as_ref().map(|d| {
                         let (from, to) = d
                             .def
-                            .map_or((-1, -1), |r| (self.utf16(r.start) as i64, self.utf16(r.end) as i64));
+                            .as_ref()
+                            .map_or((-1, -1), |r| (utf16(r.start) as i64, utf16(r.end) as i64));
                         json!({ "name": d.name, "defFrom": from, "defTo": to })
                     }),
                 })
             })
             .collect();
         let mut out = json!({
-            "length": self.utf16(text.len()),
+            "length": utf16(self.source.text().len()),
             "notes": rows,
         });
         if let Some(r) = reparsed {
-            out["reparsed"] = json!({ "from": self.utf16(r.start), "to": self.utf16(r.end) });
+            out["reparsed"] = json!({ "from": utf16(r.start), "to": utf16(r.end) });
         }
         out
+    }
+}
+
+/// Every endpoint of the row, present ones only: `(from, to, bodyFrom, bodyTo,
+/// defFrom, defTo, hasDef)`.
+fn row_endpoints(r: &NoteRow) -> Vec<usize> {
+    let mut ends = vec![r.from, r.to, r.body_from, r.body_to];
+    if let Some(d) = &r.deferred {
+        if let Some(def) = &d.def {
+            ends.push(def.start);
+            ends.push(def.end);
+        }
+    }
+    ends
+}
+
+/// No endpoint of the row is at or after `at`: the edit lies wholly after it.
+fn row_ends_before(r: &NoteRow, at: usize) -> bool {
+    row_endpoints(r).into_iter().all(|p| p < at)
+}
+
+/// No endpoint of the row is at or before `at`: the edit lies wholly before it.
+fn row_starts_after(r: &NoteRow, at: usize) -> bool {
+    row_endpoints(r).into_iter().all(|p| p > at)
+}
+
+/// The row moved by `delta` everywhere — an edit wholly before it.
+fn shifted_row(r: &NoteRow, delta: i64) -> NoteRow {
+    let shift = |p: usize| (p as i64 + delta).max(0) as usize;
+    NoteRow {
+        from: shift(r.from),
+        to: shift(r.to),
+        body_from: shift(r.body_from),
+        body_to: shift(r.body_to),
+        has_body: r.has_body,
+        command: r.command.clone(),
+        depth: r.depth,
+        series: r.series.clone(),
+        deferred: r.deferred.as_ref().map(|d| Deferred {
+            name: d.name.clone(),
+            def: d.def.as_ref().map(|def| shift(def.start)..shift(def.end)),
+        }),
     }
 }
 
@@ -186,35 +435,87 @@ struct Def {
     body: Range<usize>,
 }
 
-/// Every note in reading order: markers in document order, and a note written
-/// inside another note's prose directly beneath it, wherever its bytes are.
-/// The rules are `notesOf`'s in `app/src/notes.ts`.
-pub fn notes(source: &Source, rules: &Rules) -> Vec<NoteRow> {
-    let mut found = Vec::new();
-    let mut defs = Vec::new();
+/// What one walk gathers: the notes found, the deferred bodies found, how many
+/// syntax nodes it stepped through, and whether any of them was an error.
+struct Walk {
+    found: Vec<Found>,
+    defs: Vec<Def>,
+    walked: usize,
+    errors: bool,
+}
+
+/// The whole document collected and resolved — the answer of a document that
+/// has no cache yet, and the fallback when one edit cannot be spliced.
+fn fresh_cache(source: &Source, rules: &Rules) -> Cache {
+    let mut walked = Walk {
+        found: Vec::new(),
+        defs: Vec::new(),
+        walked: 0,
+        errors: false,
+    };
+    let offsets = crate::diagnostics::Offsets::of(source);
     walk(
         &LinkedNode::new(source.root()),
         source.text(),
         rules,
         &Parent::None,
-        &mut found,
-        &mut defs,
+        &mut walked,
+        &offsets,
     );
+    let rows = resolve(&walked.found, &walked.defs);
+    Cache {
+        found: walked.found,
+        defs: walked.defs,
+        rows,
+        walked: walked.walked,
+        errors: walked.errors,
+        len: source.text().len(),
+    }
+}
 
+/// Every note in reading order: markers in document order, and a note written
+/// inside another note's prose directly beneath it, wherever its bytes are.
+/// The rules are `notesOf`'s in `app/src/notes.ts`.
+pub fn notes(source: &Source, rules: &Rules) -> Vec<NoteRow> {
+    fresh_cache(source, rules).rows
+}
+
+/// The same rows, from a syntax tree the caller already parsed.
+///
+/// `compile` parses the body once for its own warnings; a placement audit
+/// (#386/#387) asked for notes on every compile with a note in it, and paying
+/// a second parse of the whole sefer for words already in hand is waste.
+pub(crate) fn notes_in_tree(root: &LinkedNode, text: &str, rules: &Rules) -> Vec<NoteRow> {
+    let mut walked = Walk {
+        found: Vec::new(),
+        defs: Vec::new(),
+        walked: 0,
+        errors: false,
+    };
+    let offsets = crate::diagnostics::Offsets::of_node(root.get(), text);
+    walk(root, text, rules, &Parent::None, &mut walked, &offsets);
+    resolve(&walked.found, &walked.defs)
+}
+
+/// Pair each deferred marker with its body, put each note beneath its parent
+/// and number the depths. Pure in what the walk collected, so a spliced
+/// collection is resolved exactly as a whole one.
+fn resolve(found: &[Found], defs: &[Def]) -> Vec<NoteRow> {
     // The first definition of a name wins, which is the prelude's `_nb_find`.
     let mut body_for: HashMap<&str, &Def> = HashMap::new();
-    for d in &defs {
+    for d in defs {
         body_for.entry(d.name.as_str()).or_insert(d);
     }
+    let mut rows: Vec<NoteRow> = found.iter().map(|f| f.row.clone()).collect();
     // The first marker for a name is the one whose place the prose takes.
     let mut marker_for: HashMap<String, usize> = HashMap::new();
-    for (i, f) in found.iter_mut().enumerate() {
-        if let Some(deferred) = &mut f.row.deferred {
+    for (i, f) in found.iter().enumerate() {
+        if let Some(deferred) = &f.row.deferred {
             if let Some(d) = body_for.get(deferred.name.as_str()) {
-                deferred.def = Some(d.call.clone());
-                f.row.body_from = d.body.start;
-                f.row.body_to = d.body.end;
-                f.row.has_body = true;
+                rows[i].deferred.as_mut().expect("a marker").def = Some(d.call.clone());
+                rows[i].body_from = d.body.start;
+                rows[i].body_to = d.body.end;
+                rows[i].has_body = true;
             }
             marker_for.entry(deferred.name.clone()).or_insert(i);
         }
@@ -250,7 +551,7 @@ pub fn notes(source: &Source, rules: &Rules) -> Vec<NoteRow> {
         if std::mem::replace(&mut seen[i], true) {
             continue;
         }
-        let mut row = found[i].row.clone();
+        let mut row = rows[i].clone();
         row.depth = depth;
         out.push(row);
         stack.extend(children[i].iter().rev().map(|&c| (c, depth + 1)));
@@ -259,8 +560,281 @@ pub fn notes(source: &Source, rules: &Rules) -> Vec<NoteRow> {
     // rather than leaving the list.
     let mut lost: Vec<usize> = (0..found.len()).filter(|&i| !seen[i]).collect();
     lost.sort_by_key(|&i| found[i].row.from);
-    out.extend(lost.into_iter().map(|i| found[i].row.clone()));
+    out.extend(lost.into_iter().map(|i| rows[i].clone()));
     out
+}
+
+/// The root children the reparsed range touches, and the byte range they cover
+/// in the new text. `None` when there is no useful window.
+fn select_window<'a>(
+    root: &LinkedNode<'a>,
+    reparsed: Range<usize>,
+    offsets: &crate::diagnostics::Offsets,
+) -> Option<(Vec<LinkedNode<'a>>, Range<usize>)> {
+    let children: Vec<LinkedNode<'a>> = root.children().collect();
+    if children.is_empty() {
+        return None;
+    }
+    let mut first = None;
+    let mut last = None;
+    if reparsed.start < reparsed.end {
+        for (i, c) in children.iter().enumerate() {
+            let r = offsets.span(c.range());
+            if r.end > reparsed.start && r.start < reparsed.end {
+                if first.is_none() {
+                    first = Some(i);
+                }
+                last = Some(i);
+            }
+        }
+    } else {
+        // A deletion that left no reparsed text: the children touching the
+        // point are the ones that can have joined or split.
+        let p = reparsed.start;
+        for (i, c) in children.iter().enumerate() {
+            let r = offsets.span(c.range());
+            if r.start <= p && p <= r.end {
+                if first.is_none() {
+                    first = Some(i);
+                }
+                last = Some(i);
+            }
+        }
+    }
+    let (mut first, mut last) = (first?, last?);
+    // A call's `#` is its own node before the call, and `call_start` reads it
+    // from the sibling before. Keep the two in the same window.
+    if first > 0
+        && children[first].kind() == SyntaxKind::FuncCall
+        && children[first - 1].kind() == SyntaxKind::Hash
+    {
+        first -= 1;
+    }
+    if last + 1 < children.len()
+        && children[last].kind() == SyntaxKind::Hash
+        && children[last + 1].kind() == SyntaxKind::FuncCall
+    {
+        last += 1;
+    }
+    let start = offsets.at(children[first].offset());
+    let end = offsets.at(children[last].offset() + children[last].len());
+    Some((children[first..=last].to_vec(), start..end))
+}
+
+/// Which entries of a per-root-child list a re-walked stretch replaces. The
+/// walk visits root children in order, so those entries are one contiguous run;
+/// `None` if the list does not have that shape.
+fn splice_bounds<T>(
+    items: &[T],
+    overlaps: impl Fn(&T) -> bool,
+    span: impl Fn(&T) -> (usize, usize),
+    old_a: usize,
+    old_b: usize,
+) -> Option<(usize, usize)> {
+    let (start, end) = match items.iter().position(&overlaps) {
+        Some(start) => {
+            let end = items.iter().rposition(&overlaps)? + 1;
+            (start, end)
+        }
+        None => {
+            // Nothing in the stretch: insert after everything wholly before it.
+            let mut at = 0;
+            while at < items.len() {
+                let (_, b) = span(&items[at]);
+                if b > old_a {
+                    break;
+                }
+                at += 1;
+            }
+            (at, at)
+        }
+    };
+    for (i, item) in items.iter().enumerate() {
+        if i >= start && i < end {
+            if !overlaps(item) {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = span(item);
+        let ok = if i < start { b <= old_a } else { a >= old_b };
+        if !ok {
+            return None;
+        }
+    }
+    Some((start, end))
+}
+
+fn shifted(v: usize, delta: isize) -> usize {
+    (v as isize + delta) as usize
+}
+
+fn shift_row(row: &mut NoteRow, delta: isize) {
+    if delta == 0 {
+        return;
+    }
+    row.from = shifted(row.from, delta);
+    row.to = shifted(row.to, delta);
+    row.body_from = shifted(row.body_from, delta);
+    row.body_to = shifted(row.body_to, delta);
+    if let Some(d) = &mut row.deferred {
+        if let Some(r) = &mut d.def {
+            r.start = shifted(r.start, delta);
+            r.end = shifted(r.end, delta);
+        }
+    }
+}
+
+/// An edit's answer from the cache before it: re-walk only the root children
+/// the range Typst reparsed touches, keep the rest of the walk's findings
+/// (moved by the edit's length), and resolve the whole as a new document is
+/// resolved. `Err` falls back to a whole collection.
+fn apply_incremental(
+    cache: Cache,
+    source: &Source,
+    rules: &Rules,
+    edit: &Change,
+) -> Result<Cache, ()> {
+    let text = source.text();
+    let new_len = text.len();
+    let delta = edit.inserted as isize - (edit.to as isize - edit.from as isize);
+    if cache.len as isize + delta != new_len as isize || cache.errors {
+        return Err(());
+    }
+    if edit.reparsed.start == 0 && edit.reparsed.end == new_len {
+        return Err(());
+    }
+    let root = LinkedNode::new(source.root());
+    let offsets = crate::diagnostics::Offsets::of(source);
+    let (children, new_win) = select_window(&root, edit.reparsed.clone(), &offsets).ok_or(())?;
+    let ins_end = edit.from + edit.inserted;
+    let map_start = |x: usize| -> usize {
+        if x <= edit.from {
+            x
+        } else if x >= ins_end {
+            shifted(x, -delta)
+        } else {
+            edit.from
+        }
+    };
+    let map_end = |x: usize| -> usize {
+        if x <= edit.from {
+            x
+        } else if x >= ins_end {
+            shifted(x, -delta)
+        } else {
+            edit.to
+        }
+    };
+    let old_a = map_start(new_win.start);
+    let old_b = map_end(new_win.end);
+    if old_a > old_b || old_b > cache.len {
+        return Err(());
+    }
+
+    let mut walked = Walk {
+        found: Vec::new(),
+        defs: Vec::new(),
+        walked: 0,
+        errors: false,
+    };
+    for child in &children {
+        walk(child, text, rules, &Parent::None, &mut walked, &offsets);
+    }
+    if walked.errors {
+        return Err(());
+    }
+    let new_found = walked.found;
+    let new_defs = walked.defs;
+
+    let Cache {
+        found: old_found,
+        defs: old_defs,
+        rows: _,
+        walked: _,
+        errors: _,
+        len: _,
+    } = cache;
+
+    // ---- the notes found ----
+    let (cut_start, cut_end) = splice_bounds(
+        &old_found,
+        |f| f.row.to > old_a && f.row.from < old_b,
+        |f| (f.row.from, f.row.to),
+        old_a,
+        old_b,
+    )
+    .ok_or(())?;
+    let old_count = cut_end - cut_start;
+    let old_len = old_found.len();
+    let mut it = old_found.into_iter();
+    let prefix: Vec<Found> = it.by_ref().take(cut_start).collect();
+    let _dropped: Vec<Found> = it.by_ref().take(old_count).collect();
+    let tail: Vec<Found> = it.collect();
+    if tail.len() != old_len - cut_end {
+        return Err(());
+    }
+    let count_delta = new_found.len() as isize - old_count as isize;
+    let mut found = Vec::with_capacity(prefix.len() + new_found.len() + tail.len());
+    found.extend(prefix);
+    for mut f in new_found {
+        if let Parent::Note(p) = &mut f.parent {
+            *p += cut_start;
+        }
+        found.push(f);
+    }
+    for mut f in tail {
+        shift_row(&mut f.row, delta);
+        if let Parent::Note(p) = &mut f.parent {
+            if *p >= cut_end {
+                *p = (*p as isize + count_delta) as usize;
+            } else if *p >= cut_start {
+                return Err(());
+            }
+        }
+        found.push(f);
+    }
+
+    // ---- the deferred bodies found ----
+    let (dstart, dend) = splice_bounds(
+        &old_defs,
+        |d| d.call.end > old_a && d.call.start < old_b,
+        |d| (d.call.start, d.call.end),
+        old_a,
+        old_b,
+    )
+    .ok_or(())?;
+    let dcount = dend - dstart;
+    let old_defs_len = old_defs.len();
+    let mut dit = old_defs.into_iter();
+    let dprefix: Vec<Def> = dit.by_ref().take(dstart).collect();
+    let _ddropped: Vec<Def> = dit.by_ref().take(dcount).collect();
+    let dtail: Vec<Def> = dit.collect();
+    if dtail.len() != old_defs_len - dend {
+        return Err(());
+    }
+    let mut defs = Vec::with_capacity(dprefix.len() + new_defs.len() + dtail.len());
+    defs.extend(dprefix);
+    defs.extend(new_defs);
+    for mut d in dtail {
+        if delta != 0 {
+            d.call.start = shifted(d.call.start, delta);
+            d.call.end = shifted(d.call.end, delta);
+            d.body.start = shifted(d.body.start, delta);
+            d.body.end = shifted(d.body.end, delta);
+        }
+        defs.push(d);
+    }
+
+    let rows = resolve(&found, &defs);
+    Ok(Cache {
+        found,
+        defs,
+        rows,
+        walked: walked.walked,
+        errors: false,
+        len: new_len,
+    })
 }
 
 fn walk(
@@ -268,16 +842,19 @@ fn walk(
     text: &str,
     rules: &Rules,
     parent: &Parent,
-    found: &mut Vec<Found>,
-    defs: &mut Vec<Def>,
+    gathered: &mut Walk,
+    offsets: &crate::diagnostics::Offsets,
 ) {
+    gathered.walked += 1;
+    gathered.errors |= node.kind().is_error();
     // A note, marker or body walks its own arguments, each with its parent.
-    if node.kind() == SyntaxKind::FuncCall && call(node, text, rules, parent, found, defs).is_some()
+    if node.kind() == SyntaxKind::FuncCall
+        && call(node, text, rules, parent, gathered, offsets).is_some()
     {
         return;
     }
     for child in node.children() {
-        walk(&child, text, rules, parent, found, defs);
+        walk(&child, text, rules, parent, gathered, offsets);
     }
 }
 
@@ -334,8 +911,8 @@ fn string(node: &LinkedNode) -> Option<String> {
 
 /// The inside of a `[…]`: past the bracket, and up to the closing one if it
 /// was written.
-fn inside(block: &LinkedNode) -> Range<usize> {
-    let range = block.range();
+fn inside(block: &LinkedNode, offsets: &crate::diagnostics::Offsets) -> Range<usize> {
+    let range = offsets.span(block.range());
     let closed = block
         .children()
         .next_back()
@@ -360,16 +937,16 @@ fn call(
     text: &str,
     rules: &Rules,
     parent: &Parent,
-    found: &mut Vec<Found>,
-    defs: &mut Vec<Def>,
+    gathered: &mut Walk,
+    offsets: &crate::diagnostics::Offsets,
 ) -> Option<()> {
     let callee = node.children().find(|c| !c.kind().is_trivia())?;
     if callee.kind() != SyntaxKind::Ident {
         return None;
     }
     let name = callee.leaf_text().to_string();
-    let from = call_start(node);
-    let to = node.range().end;
+    let from = offsets.at(call_start(node));
+    let to = offsets.at(node.range().end);
     let series = |args: &Args, command: &str| -> String {
         if let Some(s) = named(args, &rules.channel_params)
             .and_then(string)
@@ -401,9 +978,9 @@ fn call(
             .iter()
             .rev()
             .find(|p| p.kind() == SyntaxKind::ContentBlock)?;
-        let body = inside(block);
-        let index = found.len();
-        found.push(Found {
+        let body = inside(block, offsets);
+        let index = gathered.found.len();
+        gathered.found.push(Found {
             row: NoteRow {
                 from,
                 to,
@@ -426,10 +1003,10 @@ fn call(
             } else {
                 parent.clone()
             };
-            walk(p, text, rules, &inner, found, defs);
+            walk(p, text, rules, &inner, gathered, offsets);
         }
         for (_, v) in &args.named {
-            walk(v, text, rules, parent, found, defs);
+            walk(v, text, rules, parent, gathered, offsets);
         }
         return Some(());
     }
@@ -439,7 +1016,7 @@ fn call(
         let (marker, kind, series) = match args.positional.first() {
             // `#הערה_בשם[א]`: the whole group is the name.
             Some(p) if p.kind() == SyntaxKind::ContentBlock && args.named.is_empty() => {
-                let marker = unquote(&text[inside(p)]);
+                let marker = unquote(&text[inside(p, offsets)]);
                 (marker, default_kind.clone(), None)
             }
             _ => {
@@ -449,7 +1026,7 @@ fn call(
                 let kind = named(&args, &rules.kind_params)
                     .map(|k| match k.cast::<ast::Str>() {
                         Some(s) => s.get().to_string(),
-                        None => text[k.range()].trim().to_owned(),
+                        None => text[offsets.span(k.range())].trim().to_owned(),
                     })
                     .unwrap_or_else(|| default_kind.clone());
                 let series = series(&args, &kind);
@@ -463,7 +1040,7 @@ fn call(
                 .cloned()
                 .unwrap_or_else(|| rules.default_series.clone())
         });
-        found.push(Found {
+        gathered.found.push(Found {
             row: NoteRow {
                 from,
                 to,
@@ -494,63 +1071,27 @@ fn call(
             // `#note_body["scope"][…]`: the name in a group of its own, as a
             // marker may have it.
             Some(p) if p.kind() == SyntaxKind::ContentBlock && p.offset() != block.offset() => {
-                unquote(&text[inside(p)])
+                unquote(&text[inside(p, offsets)])
             }
             p => p.and_then(string)?,
         };
-        let body = inside(block);
-        defs.push(Def {
+        let body = inside(block, offsets);
+        gathered.defs.push(Def {
             name: marker.clone(),
             call: from..to,
             body,
         });
-        walk(block, text, rules, &Parent::Def(marker), found, defs);
+        walk(block, text, rules, &Parent::Def(marker), gathered, offsets);
         return Some(());
     }
     None
 }
 
-/// How many documents are held open. A page that goes away never says so, so
-/// without a bound every text ever opened stays until the process exits (#296).
-const MAX_OPEN: usize = 64;
-
-/// The open documents, each with when it was last asked about.
-#[derive(Default)]
-struct Open {
-    docs: HashMap<String, (u64, Doc)>,
-    clock: u64,
-}
-
-impl Open {
-    fn get_mut(&mut self, name: &str) -> Option<&mut Doc> {
-        self.clock += 1;
-        let now = self.clock;
-        self.docs.get_mut(name).map(|(used, doc)| {
-            *used = now;
-            doc
-        })
-    }
-
-    /// Hold `doc`, dropping the one asked about longest ago if there is no
-    /// room. An edit to a dropped name is refused, and the app's mirror answers
-    /// a refusal by sending the whole text again.
-    fn insert(&mut self, name: String, doc: Doc) {
-        if !self.docs.contains_key(&name) && self.docs.len() >= MAX_OPEN {
-            let oldest = self.docs.iter().min_by_key(|(_, (used, _))| *used);
-            if let Some(oldest) = oldest.map(|(name, _)| name.clone()) {
-                self.docs.remove(&oldest);
-            }
-        }
-        self.clock += 1;
-        self.docs.insert(name, (self.clock, doc));
-    }
-
-    fn remove(&mut self, name: &str) {
-        self.docs.remove(name);
-    }
-}
-
-static DOCS: Mutex<Option<Open>> = Mutex::new(None);
+// The table of open documents is `kindex.rs`'s now (#238): one owner for every
+// held document, the note index and the byte scan `structure` and `noteflow`
+// read. This service is one of its doors — `kindex::get`, `kindex::hold`,
+// `kindex::close` — so there is one bound (`MAX_OPEN`), one LRU, and one place
+// an edit to a held document lands.
 
 #[derive(Deserialize)]
 struct Edit {
@@ -575,47 +1116,70 @@ struct Request {
 }
 
 /// `notes`: `{doc, text, rules}` opens a document, `{doc, edit: {from, to,
-/// insert}}` changes it, `{doc, close: true}` forgets it. Each answer is the
-/// whole note list and the text's `length`, which a caller compares with its
-/// own to know it is in step.
+/// insert}}` changes it, `{doc, close: true}` forgets it. Opening (and a read
+/// with no edit) answers the whole note list; an edit answers **changed rows
+/// only** — `{length, from, removed, inserted}` — against the rows the last
+/// answer described (#443). Either way `length` is the text's length, which a
+/// caller compares with its own to know it is in step.
+///
+/// The table is one lock for every window's documents, so it is held only to
+/// look a document up or put one in, and the document itself is behind its own
+/// lock: the walk is the work (#320). Two requests for one document wait for
+/// each other on that document's lock; two documents never wait for each
+/// other. A request whose document is closed or re-opened meanwhile answers
+/// from the copy it holds.
 pub fn notes_request(input_json: &str) -> Reply {
     let request: Request = match serde_json::from_str(input_json) {
         Ok(r) => r,
         Err(e) => return Reply::Refused(format!("notes: {e}")),
     };
-    let mut docs = DOCS.lock().unwrap_or_else(|e| e.into_inner());
-    let docs = docs.get_or_insert_with(Open::default);
     if request.close {
-        docs.remove(&request.doc);
+        crate::kindex::close(&request.doc);
         return Reply::Answer(json!({}));
     }
-    if let Some(text) = &request.text {
+    if let Some(text) = request.text {
+        let held = crate::kindex::find(&request.doc);
         let rules = match request.rules {
             Some(rules) => rules,
-            None => match docs.get_mut(&request.doc) {
-                Some(open) => open.rules.clone(),
+            None => match held {
+                Some(doc) => doc
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .doc
+                    .rules()
+                    .clone(),
                 None => Rules::app(),
             },
         };
-        let doc = Doc::new(text, rules);
-        let answer = doc.answer(None);
-        docs.insert(request.doc, doc);
+        // The parse and the walk, with every lock dropped.
+        let mut doc = Doc::new(&text, rules);
+        let answer = doc.answer_whole(None);
+        crate::kindex::hold(&request.doc, doc);
         return Reply::Answer(answer);
     }
-    let Some(doc) = docs.get_mut(&request.doc) else {
-        return Reply::Refused(format!("notes: no document is open as {:?}", request.doc));
+    let held = match crate::kindex::get(&request.doc) {
+        Ok(held) => held,
+        Err(why) => return Reply::Refused(why),
     };
+    // This document's own lock, so a second request for it waits its turn.
+    let mut held = held.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(rules) = request.rules {
-        doc.rules = rules;
+        held.doc.set_rules(rules);
     }
-    let reparsed = match request.edit {
-        Some(e) => match doc.edit(e.from, e.to, &e.insert) {
-            Ok(r) => Some(r),
-            Err(why) => return Reply::Refused(format!("notes: {why}")),
-        },
-        None => None,
-    };
-    Reply::Answer(doc.answer(reparsed))
+    match request.edit {
+        Some(e) => {
+            let reparsed = match held.doc.edit(e.from, e.to, &e.insert) {
+                Ok(r) => r,
+                Err(why) => return Reply::Refused(format!("notes: {why}")),
+            };
+            // The text changed: the byte scan `structure` and `noteflow` read
+            // describes the text before this edit and is dropped (#238). The
+            // note index itself is updated from the edit, below.
+            held.edited();
+            Reply::Answer(held.doc.answer(Some(reparsed)))
+        }
+        None => Reply::Answer(held.doc.answer_whole(None)),
+    }
 }
 
 #[cfg(test)]
@@ -678,21 +1242,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_document_asked_about_longest_ago_makes_room() {
-        let mut open = Open::default();
-        for n in 0..MAX_OPEN {
-            open.insert(n.to_string(), Doc::new("", rules()));
-        }
-        assert!(
-            open.get_mut("0").is_some(),
-            "asked about, so no longer oldest"
-        );
-        open.insert("one more".into(), Doc::new("", rules()));
-        assert_eq!(open.docs.len(), MAX_OPEN);
-        assert!(open.get_mut("1").is_none());
-        assert!(open.get_mut("0").is_some() && open.get_mut("one more").is_some());
-    }
+    // The bound on open documents and which one is dropped for a new one is
+    // `kindex.rs`'s now (#238): `the_document_asked_about_longest_ago_makes_room`.
 
     #[test]
     fn a_note_two_deep_is_three_levels() {
@@ -780,9 +1331,49 @@ mod tests {
         let Reply::Answer(a) = notes_request(&edit.to_string()) else {
             panic!()
         };
-        assert_eq!(a["notes"][0]["from"], 0);
+        // Changed rows only: the edit removed the astral character, which was
+        // before the note, so the note is resent shifted rather than kept.
         assert_eq!(a["length"], 8);
+        assert_eq!(a["from"], 0);
+        assert_eq!(a["removed"], 1);
+        assert_eq!(a["inserted"][0]["from"], 0);
         notes_request(&json!({ "doc": "t", "close": true }).to_string());
+    }
+
+    #[test]
+    fn two_threads_editing_one_document_are_both_answered() {
+        use std::sync::Arc;
+        let open = json!({ "doc": "concurrent", "text": "א#הערה[ב] ג" });
+        let Reply::Answer(before) = notes_request(&open.to_string()) else {
+            panic!("opening the document was refused")
+        };
+        let at = before["length"].as_u64().unwrap() as usize;
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let handles: Vec<_> = ["#הערה[ד]", "#הערה[ה]"]
+            .into_iter()
+            .map(|insert| {
+                let barrier = Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    let edit = json!({ "doc": "concurrent", "edit": {
+                        "from": at, "to": at, "insert": insert } });
+                    barrier.wait();
+                    notes_request(&edit.to_string())
+                })
+            })
+            .collect();
+        for handle in handles {
+            match handle.join().expect("thread") {
+                Reply::Answer(_) => {}
+                Reply::Refused(why) => panic!("a concurrent edit was refused: {why}"),
+            }
+        }
+        let Reply::Answer(after) = notes_request(&json!({ "doc": "concurrent" }).to_string())
+        else {
+            panic!("reading the document was refused")
+        };
+        // Both edits landed: each `#הערה[ד]` is 8 UTF-16 units.
+        assert_eq!(after["length"], before["length"].as_u64().unwrap() + 16);
+        notes_request(&json!({ "doc": "concurrent", "close": true }).to_string());
     }
 
     #[test]
@@ -799,5 +1390,151 @@ mod tests {
         assert_eq!(notes[1]["command"], "fnote");
         assert_eq!(notes[1]["depth"], 1);
         assert_eq!(notes[0]["series"], Rules::app().default_series);
+    }
+    #[test]
+    fn an_edit_walks_the_block_it_touched_not_the_document() {
+        // #320: the answer after an edit re-walks the top-level block the
+        // reparsed range touches, not the document.
+        let mut text = String::new();
+        for i in 0..120 {
+            let n = i.to_string();
+            text.push_str("פסקה ");
+            text.push_str(&n);
+            text.push_str(" עם #הערה[הערה מספר ");
+            text.push_str(&n);
+            text.push_str("] כאן.\n\n");
+        }
+        let mut doc = Doc::new(&text, rules());
+        doc.answer(None);
+        let whole = doc.walked();
+        assert!(whole > 400, "the whole document was not walked: {whole}");
+        let at = text.encode_utf16().count();
+        doc.edit(at, at, "א").unwrap();
+        text.push('א');
+        let answer = doc.answer_whole(None);
+        let after = doc.walked();
+        assert!(
+            after * 4 < whole,
+            "one edit walked {after} syntax nodes of {whole}"
+        );
+        let mut fresh = Doc::new(&text, rules());
+        assert_eq!(answer["notes"], fresh.answer_whole(None)["notes"]);
+    }
+
+    #[test]
+    fn an_edited_body_updates_its_marker_elsewhere() {
+        // A deferred marker and its body are in different blocks; editing the
+        // body's block must still re-pair the marker's row.
+        let mut text = "א#הערה_בשם[\"x\"] ב\n\n#גוף_הערה(\"x\")[ראשון]\n".to_owned();
+        let mut doc = Doc::new(&text, rules());
+        let before = doc.answer_whole(None);
+        assert_eq!(before["notes"][0]["hasBody"], true);
+        let at = before["notes"][0]["bodyTo"].as_u64().unwrap() as usize;
+        doc.edit(at, at, " ועוד").unwrap();
+        let mut seen = 0;
+        let mut byte = text.len();
+        for (i, ch) in text.char_indices() {
+            if seen == at {
+                byte = i;
+                break;
+            }
+            seen += ch.len_utf16();
+        }
+        text.insert_str(byte, " ועוד");
+        let mut fresh = Doc::new(&text, rules());
+        assert_eq!(
+            doc.answer_whole(None)["notes"],
+            fresh.answer_whole(None)["notes"]
+        );
+    }
+
+    #[test]
+    fn edit_answers_are_changed_rows_and_rebuild_the_whole_list() {
+        let mut text =
+            "פתיחה#הערה_בשם(\"1\") סוף.\n\n#גוף_הערה(\"1\")[עיין שם]\n\nא#הערה[ב] ג\n".to_owned();
+        let mut doc = Doc::new(&text, rules());
+        let mut rows = doc.answer_whole(None)["notes"].as_array().unwrap().clone();
+        let pieces = [
+            "א",
+            " ",
+            "\n",
+            "[",
+            "]",
+            "#הערה[ב]",
+            "#הערה_בשם[\"1\"]",
+            "#גוף_הערה(\"1\")[",
+            "טקסט",
+            "#הדגשה[",
+        ];
+        let mut seed: u64 = 0x5eed_2345;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        for step in 0..80 {
+            let chars: Vec<char> = text.chars().collect();
+            let at_char = next() % (chars.len() + 1);
+            let cut = if next() % 3 == 0 {
+                0
+            } else {
+                let room = chars.len() - at_char;
+                (next() % 4).min(room)
+            };
+            let piece = if next() % 3 == 0 {
+                ""
+            } else {
+                pieces[next() % pieces.len()]
+            };
+            // Every character in this document is one UTF-16 unit, so a char
+            // index is its UTF-16 offset.
+            let from = at_char;
+            let to = at_char + cut;
+            let old_len = chars.len();
+            doc.edit(from, to, piece).unwrap();
+            let answer = doc.answer(None);
+            if answer["notes"].is_array() {
+                rows = answer["notes"].as_array().unwrap().clone();
+            } else {
+                let from_row = answer["from"].as_u64().unwrap() as usize;
+                let removed = answer["removed"].as_u64().unwrap() as usize;
+                let inserted = answer["inserted"].as_array().unwrap().clone();
+                let shift = answer["length"].as_u64().unwrap() as i64 - old_len as i64;
+                let mut kept_tail = rows.split_off(from_row + removed);
+                rows.truncate(from_row);
+                rows.extend(inserted);
+                for row in &mut kept_tail {
+                    if let Some(o) = row.as_object_mut() {
+                        for key in ["from", "to", "bodyFrom", "bodyTo"] {
+                            let x = o[key].as_i64().unwrap();
+                            o.insert(key.to_owned(), json!(x + shift));
+                        }
+                        if let Some(Value::Object(d)) = o.get_mut("deferred") {
+                            for key in ["defFrom", "defTo"] {
+                                let x = d[key].as_i64().unwrap();
+                                if x >= 0 {
+                                    d.insert(key.to_owned(), json!(x + shift));
+                                }
+                            }
+                        }
+                    }
+                }
+                rows.extend(kept_tail);
+            }
+            let mut next_chars: Vec<char> = chars[..at_char].to_vec();
+            next_chars.extend(piece.chars());
+            next_chars.extend_from_slice(&chars[at_char + cut..]);
+            text = next_chars.into_iter().collect();
+            let mut fresh = Doc::new(&text, rules());
+            assert_eq!(
+                rows,
+                fresh.answer_whole(None)["notes"]
+                    .as_array()
+                    .unwrap()
+                    .clone(),
+                "step {step}"
+            );
+        }
     }
 }

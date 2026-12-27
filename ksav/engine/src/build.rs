@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 
-use crate::model::capability::{Report, Support};
+use crate::model::capability::{portable, Report, Support};
 use crate::model::Unprintable;
 use crate::model::{latex, Document, Engine};
 use crate::services::Reply;
@@ -150,7 +150,15 @@ fn fnv(text: &str) -> u64 {
 /// The report, as the client shows it: one row per construct the engine does
 /// not print as written, with its line in the document.
 fn report(doc: &Document, body: &str, engine: Engine) -> Vec<serde_json::Value> {
-    let line = |at: usize| body[..at.min(body.len())].matches('\n').count() + 1;
+    // The line is a count of newlines, so bytes and characters agree; the span
+    // itself is on the wire and the client indexes strings in UTF-16.
+    let line = |at: usize| {
+        body.as_bytes()[..at.min(body.len())]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count()
+            + 1
+    };
     Report::of(&doc.body, engine)
         .gaps
         .iter()
@@ -166,11 +174,61 @@ fn report(doc: &Document, body: &str, engine: Engine) -> Vec<serde_json::Value> 
                 "detail": gap.detail,
                 "why": why,
                 "line": line(gap.span.from),
-                "from": gap.span.from,
-                "to": gap.span.to,
+                "from": crate::docnodes::byte_to_utf16(body, gap.span.from),
+                "to": crate::docnodes::byte_to_utf16(body, gap.span.to),
             }))
         })
         .collect()
+}
+
+/// `/report`: the compatibility report — which engines print the document as
+/// written, and what each refuses or approximates — without running an engine
+/// (BACKENDS.md §2).
+///
+/// This is the same table `/build` answers with, evaluated over the document
+/// for **every** engine rather than only the document's own, so the settings
+/// drawer can say what choosing another engine would cost before the writer
+/// chooses it. It lays nothing out and starts no process, so every target
+/// answers it, a browser tab included.
+///
+/// The answer is the gaps per engine in the same row shape `/build` uses
+/// (`kind`, `feature`, `detail`, `why`, `line`, `from`, `to`), and `portable`:
+/// the engines that refuse nothing.
+///
+/// A request that cannot be read is answered as malformed, exactly as `/build`
+/// answers it, through the one wire reader both share.
+pub fn report_request(input_json: &str) -> Reply {
+    let DocumentRequest {
+        v,
+        expanded,
+        cfg,
+        parts,
+    } = match read_document(input_json) {
+        Ok(d) => d,
+        Err(why) => return crate::wire::malformed_request(&why.he, &why.en),
+    };
+    let (assets, _missing, _refused) = crate::assets::Assets::from_request(&v);
+    let body: &str = &expanded.text;
+    let doc = Document::read_with_parts(body, &cfg, &assets, &parts);
+    // The keys are the engine setting's own spellings (`typst`, `latex`,
+    // `context`), the same ones `/build` answers `engine` with and the client
+    // types `Engine` as (BACKENDS.md Q1).
+    let key = |e: Engine| match serde_json::to_value(e) {
+        Ok(serde_json::Value::String(s)) => s,
+        _ => e.name().to_string(),
+    };
+    let mut engines = serde_json::Map::new();
+    for &engine in Engine::ALL {
+        engines.insert(
+            key(engine),
+            serde_json::Value::Array(report(&doc, body, engine)),
+        );
+    }
+    let portable: Vec<String> = portable(&doc.body).into_iter().map(key).collect();
+    Reply::ok(serde_json::json!({
+        "portable": portable,
+        "engines": serde_json::Value::Object(engines),
+    }))
 }
 
 pub fn build_request(input_json: &str) -> Reply {
@@ -186,20 +244,27 @@ pub fn build_tex_request(input_json: &str) -> Reply {
 }
 
 fn build_common(input_json: &str, allow_tex: bool) -> Reply {
-    let DocumentRequest { v, expanded, cfg } = match read_document(input_json) {
+    let DocumentRequest {
+        v,
+        expanded,
+        cfg,
+        parts,
+    } = match read_document(input_json) {
         Ok(d) => d,
         Err(why) => return crate::wire::malformed_request(&why.he, &why.en),
     };
     let (assets, _missing, _refused) = crate::assets::Assets::from_request(&v);
     let source_only = v.get("format").and_then(|x| x.as_str()) == Some("source");
     let body: &str = &expanded.text;
-    let doc = Document::read(body, &cfg, &assets);
+    let doc = Document::read_with_parts(body, &cfg, &assets, &parts);
     let engine = cfg.engine;
     let gaps = report(&doc, body, engine);
     let base = serde_json::json!({
         "engine": engine,
         "unprintable": cfg.unprintable,
         "report": gaps,
+        // Pages are answered for a PDF build; a source export has none.
+        "pages_svg": [],
     });
     let with = |mut base: serde_json::Value, extra: serde_json::Value| {
         if let (Some(b), serde_json::Value::Object(e)) = (base.as_object_mut(), extra) {
@@ -229,25 +294,91 @@ fn build_common(input_json: &str, allow_tex: bool) -> Reply {
                 markers: false,
                 text: false,
             };
-            let result = compile_parts(body, &cfg, &assets, wants, &Default::default());
-            let ok = result.ok();
-            Reply::ok(with(
-                base,
-                serde_json::json!({
-                    "ok": ok,
-                    "pdf_base64": result.pdf.as_ref().map(|p| base64::engine::general_purpose::STANDARD.encode(p)),
-                    "errors": result.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>(),
-                }),
-            ))
+            // **A Typst export is a layout, and a layout has a deadline.**
+            //
+            // `build` is `Cost::Work` because its LaTeX branch runs an external
+            // engine with a five-minute deadline of its own, so `dispatch` gave
+            // it neither the compile deadline nor the in-flight cap. The Typst
+            // branch is `compile_parts` — exactly what `/compile` runs — so a
+            // runaway `#for` posted to `/build` (which is `Reach::All`, open to a
+            // tablet on the LAN) held a server worker thread until Typst
+            // finished on its own, where `/compile` would have answered at the
+            // deadline and released the worker.
+            let shape = base.clone();
+            let export = {
+                let cfg = cfg.clone();
+                let assets = assets.clone();
+                move |body: String| -> Reply {
+                    let result = compile_parts(&body, &cfg, &assets, wants, &Default::default());
+                    let ok = result.ok();
+                    let (pages, pages_error) = pages_of(result.pdf.as_deref());
+                    Reply::ok(with(
+                        base,
+                        serde_json::json!({
+                            "ok": ok,
+                            "pdf_base64": result.pdf.as_ref().map(|p| base64::engine::general_purpose::STANDARD.encode(p)),
+                            "pages_svg": pages,
+                            "pages_error": pages_error,
+                            "errors": result.diagnostics.iter().map(|d| d.message.clone()).collect::<Vec<_>>(),
+                        }),
+                    ))
+                }
+            };
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                match crate::dispatch::run_bounded_with(
+                    body.to_string(),
+                    crate::dispatch::compile_deadline(),
+                    crate::dispatch::compile_slots(),
+                    export,
+                ) {
+                    Ok(reply) => reply,
+                    // A refusal from the one dispatch policy arrives in the
+                    // compile envelope (`error`, `diagnostics`); `/build`'s own
+                    // reader draws `report` and `errors` and would throw on this
+                    // answer with no `report`. So the build-shaped fields are
+                    // added beside the sentence rather than instead of it.
+                    Err(refusal) => {
+                        let mut value: serde_json::Value = serde_json::from_str(&refusal)
+                            .unwrap_or_else(|_| serde_json::json!({ "ok": false }));
+                        if let (Some(object), Some(fields)) =
+                            (value.as_object_mut(), shape.as_object())
+                        {
+                            for key in ["engine", "unprintable", "report", "pages_svg"] {
+                                if let Some(field) = fields.get(key) {
+                                    object.insert(key.to_string(), field.clone());
+                                }
+                            }
+                            let said = object
+                                .get("error")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            object.insert("errors".to_string(), serde_json::json!([said]));
+                        }
+                        Reply::relayed(value.to_string())
+                    }
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                export(body.to_string())
+            }
         }
         tex @ (Engine::Latex | Engine::Context) => {
             let refused = gaps.iter().any(|g| g["kind"] == "refused");
             if source_only {
                 // What the application's own build reads, so the export
                 // builds the same: text as text, fonts and images as bytes.
-                let files = match tex {
-                    Engine::Context => crate::model::context::source_files(&doc, &assets),
-                    _ => latex::source_files(&doc, &assets),
+                let (files, line_map) = match tex {
+                    Engine::Context => (
+                        crate::model::context::source_files(&doc, &assets),
+                        crate::model::context::emit_mapped(&doc).1,
+                    ),
+                    _ => (
+                        latex::source_files(&doc, &assets),
+                        latex::emit_mapped(&doc).1,
+                    ),
                 };
                 let files: Vec<_> = files
                     .into_iter()
@@ -262,9 +393,15 @@ fn build_common(input_json: &str, allow_tex: bool) -> Reply {
                         }
                     })
                     .collect();
+                // The map is read by the client against a JavaScript string,
+                // whose offsets are UTF-16; the emitter's own map is in bytes.
+                let line_map: Vec<usize> = line_map
+                    .into_iter()
+                    .map(|at| crate::docnodes::byte_to_utf16(body, at))
+                    .collect();
                 return Reply::ok(with(
                     base,
-                    serde_json::json!({ "ok": true, "files": files }),
+                    serde_json::json!({ "ok": true, "files": files, "line_map": line_map }),
                 ));
             }
             let key = format!("{}:{:016x}", tex.name(), fnv(body));
@@ -279,6 +416,20 @@ fn build_common(input_json: &str, allow_tex: bool) -> Reply {
             }
             run_tex(tex, &doc, &assets, answer, &key, allow_tex)
         }
+    }
+}
+
+/// A built PDF as SVG pages, and why if it could not be vectorised (#273).
+///
+/// A conversion failure does not fail the build: the PDF is still the truth
+/// about what the engine printed, and the `printed` box says no page came back.
+fn pages_of(pdf: Option<&[u8]>) -> (Vec<String>, Option<String>) {
+    let Some(pdf) = pdf else {
+        return (Vec::new(), None);
+    };
+    match crate::pdfsvg::pages_svg(pdf) {
+        Ok(pages) => (pages, None),
+        Err(why) => (Vec::new(), Some(why)),
     }
 }
 
@@ -323,12 +474,17 @@ fn run_tex(
         _ => crate::tex::build(doc, assets, &install, &cache, &cancel),
     };
     match built {
-        Ok(built) => answer(serde_json::json!({
-            "ok": true,
-            "pdf_base64": base64::engine::general_purpose::STANDARD.encode(&built.pdf),
-            "passes": built.passes,
-            "missing": install.missing,
-        })),
+        Ok(built) => {
+            let (pages, pages_error) = pages_of(Some(&built.pdf));
+            answer(serde_json::json!({
+                "ok": true,
+                "pdf_base64": base64::engine::general_purpose::STANDARD.encode(&built.pdf),
+                "pages_svg": pages,
+                "pages_error": pages_error,
+                "passes": built.passes,
+                "missing": install.missing,
+            }))
+        }
         Err(crate::tex::BuildError::Failed { errors, .. }) => {
             answer(serde_json::json!({ "ok": false, "errors": errors, "missing": install.missing }))
         }

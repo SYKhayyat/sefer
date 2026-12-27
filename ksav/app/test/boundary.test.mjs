@@ -47,11 +47,15 @@
 //      writing `src/probe-new-reader.ts` with one import: 1 red;
 //   2. a debt entry names a service the engine does not have — verified by
 //      pointing `spans.ts` at `nosuch`: 1 red.
-//   3. a converter grows — `boundary-converter-grows` writes a fourth dialect
-//      into `markdown.ts`: 1 red, verified 2026-12-15;
-//   4. a second module guesses the direction of the prose —
-//      `boundary-direction-guessed-twice` gives `markdown.ts` its own
-//      `mostlyHebrew`: 1 red, verified 2026-12-15.
+//   3. a second module guesses the direction of the prose —
+//      `boundary-direction-guessed-twice` gives `docs.ts` its own
+//      `mostlyHebrew`: 1 red.
+//
+// The third mutant this header used to carry — `boundary-converter-grows`, one
+// more dialect written into `docx.ts` — retired with the converter it grew
+// (#442): Word import is the engine's `format` service now and no format
+// conversion is left in the view (`CONVERTERS` below is empty), so there is no
+// file to grow.
 //
 // Raising a number (`READERS`, `CONVERTER_LINES`, a converter's own lines)
 // cannot be demonstrated from outside the file, which is why each lives in a
@@ -70,7 +74,7 @@ const SOURCES = readdirSync(SRC)
   .map((f) => [f, readFileSync(path.join(SRC, f), "utf8")]);
 
 /** The modules that hold the grammar. Anything importing one of them reads it. */
-const GRAMMAR = ["spans", "notes", "plaintext", "numbering", "deferred", "structure", "narrowing"];
+const GRAMMAR = ["spans", "notes", "deferred", "structure", "narrowing"];
 const importsGrammar = (body) =>
   new RegExp(`from "\\./(${GRAMMAR.join("|")})"`, "u").test(body);
 
@@ -92,20 +96,8 @@ const MODEL = [
   {
     file: "notes",
     service: "notes",
-    issue: 320,
-    why: "the note index, rebuilt in TypeScript on every keystroke; the engine's `notes` answers it",
-  },
-  {
-    file: "plaintext",
-    service: null,
-    issue: 373,
-    why: "the words of a range, for the gist and the excerpt; the engine can answer a range",
-  },
-  {
-    file: "numbering",
-    service: "compile",
-    issue: 20,
-    why: "list numbers and declared counters recomputed in TypeScript; the layout numbers them",
+    issue: 443,
+    why: "reads a note's own args off the scan for its edits; the index itself is the engine's rows, installed by `indexmirror.ts`",
   },
   {
     file: "deferred",
@@ -116,25 +108,22 @@ const MODEL = [
 ];
 
 /**
- * Format conversion in TypeScript: the model's answer, written in the view.
+ * Format conversion still in TypeScript: the model's answer, written in the view.
  *
- * Measured as code lines — no comments, no blanks; 15 December 2026, and raised
- * once, on 18 December, for the Org round-trip fixes (#353, #364, #374, #375,
- * #376, #378, #391–#396, #406): the importer reads a definition whole, resolves a
- * citation inside one, and the exporter has to unescape, write a title and keep
- * a note off column 0. The cap is not a claim that the number is right; it is
- * the line a new dialect has to stop at and argue with, and all four belong in
- * the engine (#368).
+ * **Empty since #442.** Markdown, plain text and Org — both directions — moved
+ * to the engine's `format` service first (`interchange.ts`, `org.ts` and
+ * `markdown.ts` deleted), and Word followed: `docx.ts` is deleted and the zip
+ * and XML reader is `engine/src/docx.rs`. No dialect is converted in the view,
+ * so there is nothing left to list with a line cap.
+ *
+ * The list and the count stay rather than being deleted with the converter: a
+ * new converter written in TypeScript is a decision, and the cap says where it
+ * has to stop and argue. Measured as code lines — no comments, no blanks.
  */
-const CONVERTERS = [
-  { file: "interchange", lines: 251, issue: 368, why: "what each construct is, and the walk between the model and a dialect" },
-  { file: "org", lines: 428, issue: 368, why: "Org mode in and out" },
-  { file: "docx", lines: 435, issue: 368, why: "a Word document in: the zip, `word/document.xml`, runs, tables, notes" },
-  { file: "markdown", lines: 74, issue: 368, why: "the Markdown and plain-text dialects out" },
-];
+const CONVERTERS = [];
 
-/** The four together, as measured. It may fall, and lowering it is part of the commit. */
-const CONVERTER_LINES = 1188;
+/** What is left, as measured. It may fall, and lowering it is part of the commit. */
+const CONVERTER_LINES = 0;
 
 /** A line that carries code: not blank, not a comment. Used only by the converters. */
 const codeLines = (body) =>
@@ -143,8 +132,43 @@ const codeLines = (body) =>
     return t && !t.startsWith("//") && !t.startsWith("/*") && !t.startsWith("*");
   }).length;
 
-/** The tooth. Raising it is the change this file exists to make visible. */
-const READERS = 82;
+/**
+ * The tooth. Raising it is the change this file exists to make visible.
+ *
+ * 82 → 84 (#304): `sefarim.ts` and `commands.ts` read a command name off a
+ * snippet or a `#let` preamble through the one name reader in `spans.ts`
+ * instead of spelling its character class themselves. That is a reading kept,
+ * not a second answer added — the private regexes they replace were already
+ * reading the grammar, and the sweep in `spans.test.mjs` now forbids another.
+ *
+ * 83 → 84 (2026-12-22, #238): `scanmirror.ts` is the editor's half of the
+ * engine's stateful scan; it reads `docTextOf` and installs the engine's
+ * answer. A transport, not a new decision — `owners.mjs` classifies it so.
+ *
+ * 84 → 83 (#373): `plaintext.ts`, the words of a range, is deleted; the engine's
+ * `words` service answers it and the callers ask that.
+ *
+ * 83 (#64, #68): `linked.ts` is deleted for the engine's `linked` service; it
+ * was not one of the grammar importers on this tree, so the ceiling stays 83.
+ */
+// 83 → 82 → 80 with the noteflow and commandedit commits (#444); 80 → 79 with
+// the brackets commit, which deletes `brackets.ts` — the delimiter balance rule
+// is the engine's `brackets` service and the linter asks it.
+// 75 → 76 (2026-12-23): `structure.ts` reads the local list item from the
+// scan for the immediate Enter split, and `docswitch.ts` wires the engine's
+// note-index landing. Both are transports of the engine's own answers, not a
+// new semantic reading.
+// 76 → 77: `boxsearch.ts` scopes CodeMirror's search and replace to the
+// ranges a narrowed box shows (`narrowedTo`), so a find in a notes box stays
+// inside the bodies on screen. That is the view's own range, not a question
+// the engine answers.
+// 77 → 78: `parts.ts` closes a parallel declaration's parenthesis with
+// `matchGroup` from `spans.ts` rather than a private bracket counter, so it
+// reads the grammar the one way (the same reason the depth fence forbids the
+// counter it replaced).
+// 78 → 77: the include graph moved into `scanmemo.ts`, which already imports
+// the grammar for its scan memo, so `parts.ts` itself holds none of it.
+const READERS = 77;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;
@@ -152,11 +176,11 @@ const DEBT = MODEL.length;
 /**
  * Debt whose answer the engine does not have yet, so the entry names `null`.
  *
- * One today: `plaintext.ts` asks for the words of a range, and no service
- * answers that — #373 adds one. A count of these is the difference between
- * *move this* and *build this first*, and it may not grow either.
+ * None today: the `words` service is built and `plaintext.ts` is deleted (#373).
+ * A count of these is the difference between *move this* and *build this first*,
+ * and it may not grow either.
  */
-const NO_SERVICE_YET = 1;
+const NO_SERVICE_YET = 0;
 
 export async function run() {
   const readers = SOURCES.filter(([, body]) => importsGrammar(body)).map(([f]) => f.replace(/\.ts$/u, ""));
@@ -219,10 +243,13 @@ export async function run() {
 
   // ---- format conversion: the model the count above cannot see ----
   //
-  // `org.ts`, `docx.ts` and `markdown.ts` import `interchange.ts`, which imports the
-  // grammar not at all: it is a table of what a construct *is* plus the walk over
-  // the document. So 882 lines that turn a document into another format, in the
-  // view, are invisible to a number that counts importers of `spans.ts`.
+  // `org.ts`, `docx.ts` and `markdown.ts` imported `interchange.ts`, which imported
+  // the grammar not at all: it is a table of what a construct *is* plus the walk
+  // over the document. So 882 lines that turn a document into another format, in
+  // the view, were invisible to a number that counts importers of `spans.ts`.
+  //
+  // All three are deleted and the list is empty since #442; the count stays so a
+  // new converter has to be declared here with its cap, and this says 0.
   const code = new Map(SOURCES.map(([f, body]) => [f.replace(/\.ts$/u, ""), codeLines(body)]));
   check(
     "boundary · no converter grows past the lines it had when it was measured",
@@ -244,14 +271,15 @@ export async function run() {
     [],
   );
 
-  // ---- the direction of the prose: one guess, in one place ----
+  // ---- the direction of the prose: asked of the engine, never guessed here ----
   //
-  // `mostlyHebrew` is a model rule — what language a document is mostly in — and
-  // it is wrong on short English lists (#404). `docx.ts`, `org.ts` and `docs.ts`
-  // all ask it; a second copy is how the two answers to one question start.
+  // `mostlyHebrew` was a model rule — what language a document is mostly in —
+  // living in `interchange.ts` and asked by `docx.ts`, `org.ts` and `docs.ts`.
+  // It is the engine's `direction` service now (#442), and `docs.inferredDir` is
+  // the one place the view asks it.
   check(
-    "boundary · the direction of a document is guessed in exactly one place",
+    "boundary · the direction of a document is not guessed in the view",
     SOURCES.filter(([, body]) => /export function mostlyHebrew\b/u.test(body)).map(([f]) => f),
-    ["interchange.ts"],
+    [],
   );
 }

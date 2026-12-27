@@ -20,9 +20,10 @@
 //!     world that produced it. `engine_for` exists so this module and
 //!     `compile_doc` build the same one.
 //!  2. **The writer's own coordinates.** What the compiler sees is `main.typ`:
-//!     an `#import "ksav.typ": *`, the `#show` wrapper, a blank line, then the
-//!     writer's text. A line number counted in that is two lines out, so both
-//!     directions convert through `diagnostics::body_offset_of` — the same value
+//!     an `#import "@ksav/he:1.0.0": *` (the package, #306), the `#show`
+//!     wrapper, a blank line, then the writer's text. A line number counted in
+//!     that is two lines out, so both directions convert through
+//!     `diagnostics::body_offset_of` — the same value
 //!     the diagnostics use, for the same reason, and deliberately not a second
 //!     copy of the arithmetic. It is read off the source this module already
 //!     built rather than measured by building a second one.
@@ -200,6 +201,9 @@ pub fn from_cursor(body: &str, cfg: &DocConfig, assets: &Assets, at: BodySpot) -
 /// a line the writer has.
 fn spot(main: &typst::syntax::Source, cursor: usize, offset: usize) -> Option<BodySpot> {
     let text = main.text();
+    // A Typst span can be one byte into a character (the same raw-block drift
+    // `diagnostics::floor_boundary` names). The floor is the character it means.
+    let cursor = crate::diagnostics::floor_boundary(text, cursor);
     if cursor < offset || cursor > text.len() {
         return None;
     }
@@ -392,6 +396,24 @@ mod tests {
 
     fn cfg() -> DocConfig {
         DocConfig::default()
+    }
+
+    /// A Typst span can land inside a character (the parser's raw-block offset
+    /// drift). `spot` must floor it to the start of that character instead of
+    /// slicing the text at a non-boundary and panicking.
+    #[test]
+    fn spot_floors_a_cursor_inside_an_astral_character() {
+        let text = "שלום 😀 עולם";
+        let source = typst::syntax::Source::detached(text.to_owned());
+        let emoji = text.find('😀').unwrap();
+        // One byte into the four-byte emoji: not a character boundary.
+        let at = spot(&source, emoji + 1, 0).expect("a place in the text");
+        assert_eq!(at.line, 1);
+        assert_eq!(
+            at.column,
+            text[..emoji].chars().count() + 1,
+            "the column is the start of the character, counted in characters"
+        );
     }
 
     /// The two conversions are each other's inverse for every place in a body,

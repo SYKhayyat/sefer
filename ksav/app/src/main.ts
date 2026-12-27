@@ -3,18 +3,16 @@ import { EditorView } from "@codemirror/view";
 import { buildExtensions } from "./editorstate";
 import { applyTheme, applySourceZoom, rerenderChrome } from "./layout";
 import { updateCounts } from "./wordcount";
-import { returnFrom } from "./noteflow";
+import { returnFrom } from "./notenav";
 import { wireHeader } from "./appheader";
 import { EditorState } from "@codemirror/state";
-import type { KeyBinding } from "@codemirror/view";
-import { tagAroundCaret, selectTag } from "./tagselect";
-import { minimapIsOpen, wireMinimapPanel } from "./minimapstrip";
+import { minimapIsOpen } from "./minimapstrip";
 import { scheduleRenumber } from "./numbering-lint";
 import * as panelviews from "./panelviews";
 import { setLang, t, tf } from "./i18n";
 import type { Lang } from "./i18n";
 import * as docs from "./docs";
-import { actionOnChord, eventToKey, fixShiftLetter } from "./bindings";
+import { actionOnChord, eventToKey, fixAltLetter, fixShiftLetter, shortcutOutsideEditor } from "./bindings";
 import * as sefarim from "./sefarim";
 import * as spell from "./spell";
 import { clearSpellCheck, forceFullSpellCheck, markSpellDirty, scheduleSpellCheck } from "./spellcheck";
@@ -57,13 +55,14 @@ import * as runtime from "./runtime";
 import { setStatus, closeMenus, editDoc } from "./runtime";
 import { docTextNow, wireChrome } from "./ribbon";
 import { updateContextBar } from "./contextbar";
-import { openPanel, closePanel, togglePanel, isPanelOpen, wirePanel, closeOnEscape, handleEscape, closeOnOutsideClick } from "./panels";
+import { openPanel, closePanel, togglePanel, isPanelOpen, modalOpen, wirePanel, closeOnEscape, handleEscape, closeOnOutsideClick } from "./panels";
 import {
   settings,
   saveSettings,
   applyPreset,
   undoPreset,
   docConfig,
+  ownPageSetup,
   setSetting,
   setPageSetup,
   now,
@@ -79,16 +78,18 @@ import * as save from "./save";
 import { scheduleSave, reportSaveFailure } from "./save";
 import { scheduleCompile, compileNow, onStale, onAfterCompile, onSchedule } from "./compile";
 import { fillEmittedPanes } from "./emitted";
+import { fillPrintedPanes, schedulePrintedBuild } from "./printed";
 import { scanForBackend } from "./scanmemo";
-import { noteMirror } from "./indexmirror";
+import { docKeyField, noteMirror } from "./indexmirror";
+import { noteIndexLanded } from "./notes";
+import { scanMirror } from "./scanmirror";
 import { applyPreview, drawCurrentInto } from "./preview";
 import { sourceViews, toEveryPane, wirePanes } from "./panestate";
-import { renderPanes, refreshPaneHeads } from "./panehost";
+import { renderPanes, refreshPaneHeads, wirePreviewClicks } from "./panehost";
 import { invalidateScrollMap, followCaretInPreview, followNotes } from "./panescroll";
-import { refreshPanes } from "./tabstrip";
+import { refreshPanes, refreshTabStrip } from "./tabstrip";
 import * as keymodes from "./keymodes";
 import { troubleSaid } from "./diagnostics";
-import * as structure from "./structure";
 import { renderHelp } from "./help";
 import { renderOutline, renderNotesPane, renderMarksPane, renderFindPane, drawList, LOOKS, wireRows } from "./rowlists";
 import { captureShortcut, resetShortcuts, wireSettings } from "./settingsdrawer";
@@ -101,9 +102,9 @@ import { applyNotePick, bodyHome, renderNotesChooser } from "./noteschooser";
 import { addFont, removeAsset } from "./assets";
 import { searchPhrases, swapUntouchedStarter, wireStarter, maybeOnboard } from "./starter";
 import { wireTemplates } from "./templates";
-import { boot, scheduleAutoSnapshots, wireBoot } from "./boot";
-import { actions, actionById, runAction, toggleMinimap, minimapDeps, isRunningAction } from "./actionsurface";
-import { insertFold, hideBlockHere, hideLineHere, hiddenBreak, makeListHere, addContentsHere, replaceAll, foldToLevel, foldListsToDepth, runStructureAction, entityAct, adoptPageSetupAsDefault } from "./editorcommands";
+import { boot, openMinimapIfSaved, scheduleAutoSnapshots, wireBoot } from "./boot";
+import { actions, actionById, runAction, toggleMinimap, isRunningAction } from "./actionsurface";
+import { insertFold, hideBlockHere, hideLineHere, hiddenBreak, makeListHere, addContentsHere, replaceAll, foldToLevel, foldListsToDepth, runStructureAction, runStructureActionOnce, entityAct, structureKeymap } from "./editoracts";
 import { saveFileAs } from "./fileui";
 import { showChromeNotice, clearChromeNotice } from "./ribbon";
 import { openDoc, refreshBaseline, updateTitleBar, loadBody, wireDocswitch } from "./docswitch";
@@ -114,113 +115,12 @@ import { openKeys } from "./keysdrawer";
 import { noteTyped, noteSnippet, isRecording, wireMacros } from "./macros";
 import { resetHydra, wireHydra } from "./hydra";
 import { revealCursor, renderPlaces } from "./reveal";
-import { docLang, wireInsert } from "./insert";
+import { docLang, wireInsert } from "./insertion";
 import { renderPaletteList, wirePalette } from "./palette";
 import { syncGlobals, fitDrawings, setEditingMode, reconfigureShortcuts, whose, phraseCompartment, themeCompartment, dirCompartment, autoCompartment, pairCompartment, whitespaceCompartment, editorTheme, autoExtension, pairExtension, whitespaceExtension } from "./compartments";
 import { focusCompartment, focusExtension } from "./focus";
 import { wireCompartments } from "./compartments";
 import "./keytips"; // Alt alone or F10: the ribbon's key tips (§8); it wires itself.
-// The source's movement keys (#126) are read at keypress time, so the shell
-// asks the module for them rather than holding a copy — the same reason the
-// structure keys are a function and not an array.
-// ---- configurable keyboard shortcuts ----
-// Each action has an id (localized in Settings) and a runner. Keys are CM key
-// strings ("Mod-b" etc.; Mod = Ctrl on Win/Linux, Cmd on macOS) and are user-
-// overridable, persisted in settings.keybindings.
-/**
- * Everything the writer can do, minus the macros.
- *
- * The macros are **not** in here, and that is the fix. They were —
- * `...macros.parseAll(settings.macros).map(…)`, spread into this array at
- * *module load*, under a comment saying `reconfigureShortcuts` runs after a
- * macro is saved. It does, and it rebuilds the keymap from this array, which by
- * then is the one that was frozen before the macro existed.
- *
- * So a macro recorded this session was denied by the palette and by Settings
- * while **Help listed it** — because `help.ts` re-parses `settings.macros` at
- * render time and is the only surface that did. Three views of one list, two of
- * them looking at a snapshot.
- */
-/**
- * How deep a list-depth chooser goes.
- *
- * Three, and unlike the heading levels this one is a genuine judgement rather
- * than a leak: a list nested past three is rare and a chooser offering nine
- * depths of it would be nine rows nobody reads. The commands themselves have no
- * such limit — `foldAll` still takes everything.
- */
-/**
- * Every action, including the macros saved since the page loaded.
- *
- * A function and not an array: a macro recorded this session has to be
- * bindable, findable in the palette and listed in Settings *now*, and the only
- * way an array can promise that is by being rebuilt — which is what the module
- * comment above `BUILT_IN` says was assumed and was not happening.
- *
- * Macros last, so an ordinary action keeps the position it has always had in
- * the shortcut list.
- */
-/**
- * The open document's own styles, as bindable actions.
- *
- * Guarded on the view existing: `actions()` is reachable before the editor is
- * built (the palette and the keymap are both assembled early), and reading the
- * document then is a crash on the first keystroke of the session.
- */
-// What commands this document has is `commands.ts`'s question, and the compiler,
-// the completions and the palette all ask it there. `userCommandNames` used to live
-// here, read `settings.customCommands` only — disagreeing with `compile.ts` about a
-// shared sefer's own commands — and had exactly one caller (B27).
-/**
- * Wrap the selection in a directional isolate, or take one off.
- *
- * The escape hatch for when the automatic isolation in `bidi.ts` does not cover
- * a case — an inline raw run, a citation with brackets in it — which is a real
- * category rather than a hypothetical one, and until now had no answer but
- * pasting an invisible character in from somewhere else.
- *
- * With nothing selected there is nothing to isolate, and saying so is better
- * than dropping an empty pair into the document where it will never be found.
- */
-function structureKeymap() {
-  const kb = keybindings();
-  const out: KeyBinding[] = [];
-  for (const a of structure.STRUCTURE_ACTIONS) {
-    const key = kb[a.id];
-    // No `preventDefault`: returning false has to let the key through, which is
-    // exactly how Enter stays Enter in ordinary prose.
-    //
-    // The two column arrows are handed to the action the *document's* direction
-    // says they mean. Resolved when the keymap is built and again whenever
-    // direction changes, which is what `reconfigureShortcuts` is already for.
-    if (!key) continue;
-    const want = columnStepFor(a.id);
-    const act = want === a.id ? a : structure.actionById(want);
-    if (act) out.push({ key, run: () => runStructureAction(act) });
-  }
-  // #86 — the two tag selections. Not in `STRUCTURE_ACTIONS`: a tag is not the
-  // kind of structure the registry's ribbon view is for. They read the same
-  // `keybindings()` registry, so a
-  // rebind in Settings moves the click's keyboard twin with it.
-  //
-  // Returning `false` when the caret is not in a tag is the arrangement
-  // `structureKeymap` already uses, and the reason `Mod-Shift-]` stays unbound in
-  // ordinary prose rather than eating a bracket.
-  for (const mode of ["whole", "body"] as const) {
-    const key = kb[mode === "whole" ? "selectTagWhole" : "selectTagBody"];
-    if (!key) continue;
-    out.push({
-      key,
-      run: (view) => {
-        const tag = tagAroundCaret(view.state);
-        if (!tag) return false;
-        selectTag(view, tag, mode);
-        return true;
-      },
-    });
-  }
-  return out;
-}
 /**
  * A fresh editor state for one document.
  *
@@ -247,10 +147,26 @@ function makeState(body: string, writer: boolean, at?: number): EditorState {
     // the listener below, because it is behaviour: it schedules, marks dirty and
     // renumbers, and every one of those is a `main.ts` function.
     extensions: [...buildExtensions(writer, { structureKeymap }),
+    // This document's name in the engine (#238): the mirrors below and the
+    // questions about its structure (`edits.ts`) are all asked under it, so the
+    // engine holds one document — one note index and one scan — per document,
+    // and every reader of it shares what is held instead of rebuilding it.
+    docKeyField,
     // The engine keeps this document's notes edit by edit, and its answer
     // becomes the index every `notesIn` reads (#238).
     noteMirror(() => runtime.backend),
+    // The engine keeps this document's scan edit by edit too, and the answer
+    // spliced into the cached scan is what every `scan`/`scanDoc` reads (#238,
+    // #443).
+    scanMirror(() => runtime.backend),
     EditorView.updateListener.of((u) => {
+      // The engine's note index landing is not an edit and moves no text (#443):
+      // the notes pane and the context bar were drawn from the pending empty rows.
+      const landed = u.transactions.some((tr) => tr.effects.some((e) => e.is(noteIndexLanded)));
+      if (landed && u.view === runtime.view) {
+        if (settings.notesPane) void renderNotesPane();
+        updateContextBar();
+      }
       if (u.docChanged || u.selectionSet) updateContextBar();
       // The caret moved and the text did not — an arrow key, a click, a jump.
       // Bring the preview to it. Not on `docChanged`: typing moves the caret
@@ -314,7 +230,7 @@ function makeState(body: string, writer: boolean, at?: number): EditorState {
  * `#גוף[… #הערה[…] …]` — and `toNextLine` lands at the start of the following
  * line rather than just past the closer.
  *
- * The *where* is `brackets.ts`'s, asked of the delimiter stack: one paragraph of
+ * The *where* is the engine's `brackets` service, asked of the delimiter stack: one paragraph of
  * logic rather than a second walker with its own idea of nesting (#121). What is
  * here is only the caret arithmetic, which needs a document to ask.
  *
@@ -336,8 +252,8 @@ function makeState(body: string, writer: boolean, at?: number): EditorState {
 /**
  * The count, on a short beat rather than on every keystroke.
  *
- * `plainText` runs the whole document through five regular expressions, and
- * this was called synchronously from the update listener: 1.9 ms per keystroke on
+ * The words of the document used to be stripped in the view and this was
+ * called synchronously from the update listener: 1.9 ms per keystroke on
  * a 64 KB document, 6.4 ms on a 192 KB one, inside a frame budget of 16 ms that
  * prose mode and CodeMirror are also spending from. Nobody reads a word count at
  * sixty frames a second; a fifth of a second late it is still the same number,
@@ -513,6 +429,11 @@ let keysQuery = "";
 function renderKeysPanel(): void {
   const box = document.getElementById("keys-body");
   if (!box) return;
+  // The rows are rebuilt whole on every change; remember which row's control
+  // held the keyboard so clearing or resetting does not drop focus to <body>.
+  const active = document.activeElement as HTMLElement | null;
+  const clearedRow = active && box.contains(active) ? active.getAttribute("data-key-clear") : null;
+  const resetHadFocus = active?.id === "keys-reset";
   const kb = keybindings();
   const mode = keymodes.activeMode();
   box.replaceChildren(
@@ -558,12 +479,15 @@ function renderKeysPanel(): void {
       },
     ),
   );
-}
-function columnStepFor(id: string): string {
-  const rtl = docConfig().dir !== "ltr";
-  if (id === "table.cellStartward") return rtl ? "table.cellStartward" : "table.cellEndward";
-  if (id === "table.cellEndward") return rtl ? "table.cellEndward" : "table.cellStartward";
-  return id;
+  if (clearedRow) {
+    // The × that was pressed belongs to a binding that no longer exists. The
+    // row's capture button is the same row and still there.
+    [...box.querySelectorAll<HTMLElement>("[data-key-for]")]
+      .find((e) => e.getAttribute("data-key-for") === clearedRow)
+      ?.focus();
+  } else if (resetHadFocus) {
+    box.querySelector<HTMLElement>("#keys-reset")?.focus();
+  }
 }
 /** Any action by id — built-in, structural, or a saved macro. */
 /**
@@ -777,6 +701,11 @@ function applySettingChange(key: import("./settings").Field, value: unknown): vo
     );
   } else if (key === "zoom" || key === "fitWidth") {
     applyPreview();
+  } else if (key === "tabStrip") {
+    // The strip is drawn once by the chrome; changing when it is visible has to
+    // redraw it now rather than leave the old strip on screen until something
+    // else happens to re-render the window.
+    refreshTabStrip();
   } else if (key === "sourceZoom") {
     applySourceZoom();
   } else if (key === "autoSnapshot" || key === "autoSnapshotMinutes") {
@@ -871,15 +800,16 @@ function runShortcutOutsideEditor(e: KeyboardEvent): boolean {
   // the editor would still open a document — the rule would hold only where
   // nobody was typing. A mode here means this resolver stands down too.
   if (keymodes.activeMode() !== "default") return false;
+  if (modalOpen()) return false;
   if (typingIntoSomething(e.target)) return false;
   // A handler that already answered owns the keystroke: this sweep runs on the
   // window *bubble* phase, so anything that preventDefault'ed below us has said
   // so. Without this, two resolvers (the editor's and this one) can answer the
   // same chord once each.
   if (e.defaultPrevented) return false;
-  if (!e.ctrlKey && !e.metaKey && !e.altKey) return false;
   const key = eventToKey(e);
   if (!key) return false;
+  if (!shortcutOutsideEditor(key, e)) return false;
   const id = actionOnChord(keybindings(), key);
   if (!id || !actionById(id)) return false;
   e.preventDefault();
@@ -893,10 +823,14 @@ function wireKeys() {
     (e) => {
       // Caps Lock + Shift sends a lowercase letter with Shift held (#428).
       fixShiftLetter(e);
+      // Ctrl+Alt on a Hebrew layout sends the Hebrew letter as `key`, which is
+      // not a chord name CodeMirror can match (see `fixAltLetter`).
+      const target = e.target as Element | null;
+      if (target?.closest?.(".cm-content")) fixAltLetter(e);
       // CodeMirror's tab focus mode ignores every Tab keydown for 2 s after
       // Escape, modified or not (#408). A modified Tab is a command, not focus
       // movement, so clear the window before CodeMirror reads it.
-      if (e.key === "Tab" && (e.ctrlKey || e.altKey || e.metaKey)) {
+      if (e.key === "Tab" && (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey)) {
         for (const v of sourceViews()) v.setTabFocusMode(false);
       }
     },
@@ -925,8 +859,15 @@ function wireKeys() {
     }
   });
   window.addEventListener("click", (e) => {
-    closeMenus();
-    closeOnOutsideClick(e.target as Element | null);
+    // **A control inside a menu is not a click that leaves the menu.** The
+    // export menu's page-range box and the print-cleaning choices are the
+    // writer's own controls, and closing on their click made the box vanish
+    // under the pointer and dropped what was typed or ticked. Rows still close
+    // the menu themselves (`closeMenus` in `runPlaced`).
+    const target = e.target as Element | null;
+    if (!target?.closest?.(".menu-list.open input, .menu-list.open select, .menu-list.open textarea, .menu-list.open option, .menu-list.open label"))
+      closeMenus();
+    closeOnOutsideClick(target);
   });
 }
 /**
@@ -960,11 +901,11 @@ function wirePanels() {
   // back on the next launch, which is the same class of lie as a menu item that
   // does nothing.
   wirePanel("outline-drawer", {
-    rebuild: renderOutline,
+    rebuild: () => void renderOutline(),
     open: () => {
       settings.outline = true;
       saveSettings();
-      renderOutline();
+      void renderOutline();
       rerenderChrome();
     },
     close: () => {
@@ -975,11 +916,11 @@ function wirePanels() {
     },
   });
   wirePanel("notes-drawer", {
-    rebuild: renderNotesPane,
+    rebuild: () => void renderNotesPane(),
     open: () => {
       settings.notesPane = true;
       saveSettings();
-      renderNotesPane();
+      void renderNotesPane();
       rerenderChrome();
     },
     close: () => {
@@ -990,11 +931,11 @@ function wirePanels() {
     },
   });
   wirePanel("marks-drawer", {
-    rebuild: renderMarksPane,
+    rebuild: () => void renderMarksPane(),
     open: () => {
       settings.marksPane = true;
       saveSettings();
-      renderMarksPane();
+      void renderMarksPane();
       rerenderChrome();
     },
     close: () => {
@@ -1005,7 +946,7 @@ function wirePanels() {
     },
   });
   wirePanel("find-drawer", {
-    rebuild: renderFindPane,
+    rebuild: () => void renderFindPane(),
     open: () => {
       const scope = document.getElementById("find-scope") as HTMLSelectElement | null;
       if (scope) scope.value = settings.searchScope ?? "source";
@@ -1013,7 +954,7 @@ function wirePanels() {
       // all, and it is asked *while the drawer is open* — so opening one that
       // reads the page has to trigger the compile that fills it in.
       if ((settings.searchScope ?? "source") !== "source") compileNow();
-      renderFindPane();
+      void renderFindPane();
       (document.getElementById("find-query") as HTMLInputElement | null)?.focus();
     },
     close: () => runtime.view?.focus(),
@@ -1021,20 +962,30 @@ function wirePanels() {
   wirePanel("settings-drawer", { close: () => runtime.view?.focus() });
   wirePanel("commands-drawer", {
     open: () => {
+      // Reopening shows the whole inventory; a box still holding the previous
+      // query then disagrees with the list underneath it.
+      const input = document.getElementById("commands-search") as HTMLInputElement | null;
+      if (input) input.value = "";
       renderCommands("");
-      (document.getElementById("commands-search") as HTMLInputElement | null)?.focus();
+      input?.focus();
     },
+    rebuild: () =>
+      renderCommands((document.getElementById("commands-search") as HTMLInputElement | null)?.value ?? ""),
     close: () => runtime.view?.focus(),
   });
   wirePanel("help-panel", {
     open: () => {
+      const input = document.getElementById("help-search") as HTMLInputElement | null;
+      if (input) input.value = "";
       renderHelp("");
-      (document.getElementById("help-search") as HTMLInputElement | null)?.focus();
+      input?.focus();
     },
+    rebuild: () =>
+      renderHelp((document.getElementById("help-search") as HTMLInputElement | null)?.value ?? ""),
     close: () => runtime.view?.focus(),
   });
   wirePanel("styles-panel", { open: renderStylesPanel, rebuild: renderStylesPanel });
-  wirePanel("review-panel", { open: renderReviewPanel, rebuild: renderReviewPanel });
+  wirePanel("review-panel", { open: () => void renderReviewPanel(), rebuild: () => void renderReviewPanel() });
   // Opening it is what asks git. Nothing polls: `git status` is a subprocess,
   // and a drawer nobody has opened must not be starting one every second.
   wirePanel("git-panel", { open: () => voidAction("general", () => refreshGit()), rebuild: () => renderGitPanel() });
@@ -1046,6 +997,7 @@ function wirePanels() {
       renderKeysPanel();
       (document.getElementById("keys-search") as HTMLInputElement | null)?.focus();
     },
+    rebuild: renderKeysPanel,
     close: () => runtime.view?.focus(),
   });
   wirePanel("palette", {
@@ -1058,6 +1010,8 @@ function wirePanels() {
       // with the caret still in the document is a command palette nobody uses.
       input.focus();
     },
+    rebuild: () =>
+      renderPaletteList((document.getElementById("palette-input") as HTMLInputElement | null)?.value ?? ""),
     close: () => runtime.view.focus(),
   });
   wirePanel("notes-chooser", {
@@ -1076,13 +1030,17 @@ function wirePanels() {
   });
   wirePanel("preview-modal", {
     open: () => {
+      // The full-screen preview is a preview host too, and clicking a word in
+      // it has to find the source exactly as a word in a pane does.
+      const modalBody = document.getElementById("preview-modal-body")!;
+      wirePreviewClicks(modalBody);
       // Drawn from the pages themselves, not copied out of the other pane. It
       // used to be `body.innerHTML = preview.innerHTML`, which serialises ten
       // megabytes of SVG the browser has already parsed and then parses all of
       // it again — and it would now copy the *windowing* too, so every page the
       // reader had not scrolled past would arrive in the full-screen view as an
       // empty box.
-      drawCurrentInto(document.getElementById("preview-modal-body")!);
+      drawCurrentInto(modalBody);
       // The modal is a second pane over the same pages, so it needs the same
       // direction and the same page width. One call, both panes.
       applyPreview();
@@ -1101,6 +1059,21 @@ function wirePanels() {
   });
   wirePanel("welcome", { close: () => localStorage.setItem("ksav.onboarded", "1") });
 }
+/**
+ * Make the open document's page setup the default for new documents.
+ *
+ * One field, holding the same subtraction a document stores: only what differs
+ * from the shipped defaults. This used to copy all thirty page fields onto
+ * `settings` itself — which is how the app came to hold a second opinion about
+ * every one of them, and how the panel came to print a margin the open document
+ * was not laid out on.
+ */
+function adoptPageSetupAsDefault(): void {
+  settings.newDocument = ownPageSetup(docConfig());
+  saveSettings();
+  showChromeNotice("setupIsDefault");
+}
+
 function installHooks() {
   wirePanels();
   runtime.onRerenderChrome(rerenderChrome);
@@ -1115,9 +1088,10 @@ function installHooks() {
     makePaneState: (body, writer, at) => makeState(body, writer, at),
     applyEditingModes: () => voidAction("save_file", () => setEditingMode(settings.editingMode)),
     fillSidePanes: () => {
-      renderOutline();
-      renderNotesPane();
+      void renderOutline();
+      void renderNotesPane();
       voidAction("general", () => fillEmittedPanes());
+      fillPrintedPanes();
     },
     refreshSidePanes: () => {
       // **The scan is asked for, not taken.** `scanForBackend` is the shared memo,
@@ -1130,18 +1104,21 @@ function installHooks() {
       // text that is no longer on screen are the stale surface this app is
       // repeatedly reported for, and the next debounce is already scheduled.
       const text = docTextNow();
-      return scanForBackend(runtime.backend, text).then((scanned) => {
-        if (text !== docTextNow()) return;
-        if (isReviewOpen()) renderReviewPanel(scanned);
-        if (settings.outline) renderOutline(scanned);
-        if (settings.notesPane) renderNotesPane(scanned);
-        if (settings.marksPane) renderMarksPane(scanned);
+      const stale = () => text !== docTextNow();
+      return scanForBackend(runtime.backend, text).then(async (scanned) => {
+        if (stale()) return;
+        if (isReviewOpen()) await renderReviewPanel(scanned);
+        if (stale()) return;
+        if (settings.outline) await renderOutline();
+        if (settings.notesPane) await renderNotesPane();
+        if (stale()) return;
+        if (settings.marksPane) await renderMarksPane();
         // The find drawer is a view of the document too — of two of them. The
         // source half moves on every keystroke and the printed half moves when
         // the compile lands, and a list of hits into a document that has since
         // been edited is the stale surface this application is repeatedly
         // reported for.
-        if (isPanelOpen("find-drawer")) renderFindPane();
+        if (isPanelOpen("find-drawer")) await renderFindPane();
       });
     },
     openDocHanded: (id) => openDoc(id, { handedOver: true }),
@@ -1166,6 +1143,9 @@ function installHooks() {
       const config = { ...(doc.config ?? {}), ...change };
       runtime.setCurrentDoc({ ...doc, config });
       void docs.rememberConfig(doc.id, config).catch(reportSaveFailure);
+      // A file-backed document keeps its page setup in its file; the save is
+      // what writes it (see `docs.rememberConfig`).
+      if (doc.fileBacked) scheduleSave();
     },
     rememberConfig: (id, config) => void docs.rememberConfig(id, config as never).catch(reportSaveFailure),
   });
@@ -1181,7 +1161,7 @@ function installHooks() {
     foldToLevel,
     foldListsToDepth,
     hiddenBreak,
-    runStructureAction,
+    runStructureAction: runStructureActionOnce,
     makeListHere,
     applyCustomStyle,
     unwrapCustomStyle,
@@ -1287,7 +1267,11 @@ function installHooks() {
   });
   save.onUpdateTitleBar(updateTitleBar);
   // Spell-check rides the compile timer: one pause in typing, both schedules.
-  onSchedule(scheduleSpellCheck);
+  onSchedule(() => {
+    scheduleSpellCheck();
+    // A printed box rebuilds on its own longer debounce while it is open.
+    schedulePrintedBuild();
+  });
   // Every preview pane on screen, told at once. Not a re-render: a banner
   // appearing must not scroll the page the writer is reading, which is the
   // whole reason to look at a stale preview in the first place.
@@ -1300,10 +1284,12 @@ function installHooks() {
   // on the compile that fetched them, which reads as a drawer that lags a word
   // behind the page.
   onAfterCompile(() => {
-    if (settings.notesPane) renderNotesPane();
+    if (settings.notesPane) void renderNotesPane();
     // The engine's source follows the document on the compile's beat, not each
     // keystroke's; asked only while an emitted pane is open.
     voidAction("general", () => fillEmittedPanes());
+    // And a printed box catches up if the text moved while its build ran.
+    fillPrintedPanes();
   });
 }
 const REGISTRY_RETRY_MS = 2000;
@@ -1413,24 +1399,6 @@ async function adoptDictionary(): Promise<void> {
  * cannot pile up behind itself — the shape `watch.ts` uses. The other
  * background job, the Girsa inbox poll, lives beside this one in `girsa.ts`.
  */
-/**
- * #89 — open the strip if it was left open.
- *
- * `setSetting` is the only thing that drives the per-key chain above, and it runs on a
- * **change**. A `minimap: true` restored from `localStorage` at startup therefore never
- * reaches the `key === "minimap"` branch, so the setting says the minimap is on, the
- * canvas draws in the gutter, and **no strip appears** — a screenshot of which is
- * indistinguishable from the feature being broken.
- *
- * Which is the third time in this project that a saved preference is read by a handler
- * that only runs on change. The setting is honoured here, once, after boot.
- */
-function openMinimapIfSaved(): void {
-  // Wired before the strip is ever opened, because the registry's own close — the
-  // `×` and Escape both go through it — is what has to run this teardown.
-  wireMinimapPanel(minimapDeps());
-  if (settings.minimap && !minimapIsOpen()) toggleMinimap();
-}
 /**
  * The strip's one set of dependencies.
  *

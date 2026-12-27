@@ -1,32 +1,29 @@
 import { readFileSync } from "node:fs";
-import * as reveal from "../.tmp-test/reveal.mjs";
-import path from "node:path";
-import { dirOf } from "../tools/paths.mjs";
 import { check, ok, notOk } from "./harness.mjs";
+import {
+  createBodyNow as createBody,
+  insertDeferredNow as insertDeferred,
+  inlineNoteAtNow as inlineNoteAt,
+  deferInlineNoteNow as deferInlineNote,
+  inlineDeferredNoteNow as inlineDeferredNote,
+  deferAllNow as deferAllInlineNotes,
+  inlineAllNow as inlineAllDeferredNotes,
+  stubNoteFlow,
+} from "./fakenoteflow.mjs";
 
-const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
 import {
   scan,
   problems,
   nextName,
-  jump,
-  bodyOf,
-  createBody,
-  insertDeferred,
-  inlineNoteAt,
-  deferInlineNote,
-  inlineDeferredNote,
-  deferAllInlineNotes,
-  inlineAllDeferredNotes,
   deferSnippet,
+  deferredNear,
   resolveDeferred,
   sortBodies,
-  printingAnchor,
 } from "../.tmp-test/deferred.mjs";
-import { applyPick, noteAt, notesIn, retargetNote } from "../.tmp-test/notes.mjs";
+import { applyPick, noteAt, notesIn, preparePick, retargetNote } from "../.tmp-test/notes.mjs";
+import { deferred as deferredRow, install } from "./noterows.mjs";
 import { BODY_HOMES, defersBody, COMPANION, includes, includeLine } from "../.tmp-test/deferred.mjs";
 import { DESTINATIONS, destinationArg } from "../.tmp-test/channels.mjs";
-import { toMarkdown } from "../.tmp-test/markdown.mjs";
 
 // Deferred note bodies: the editing model behind #הערה_בשם / #גוף_הערה.
 //
@@ -36,6 +33,8 @@ import { toMarkdown } from "../.tmp-test/markdown.mjs";
 // the writer losing a word.
 
 export async function run() {
+  const flow = stubNoteFlow();
+  try {
 
 // ---------------------------------------------------------------- scanning
 
@@ -136,6 +135,14 @@ export async function run() {
   check("scan: nested groups", t.slice(s.defs[0].bodyFrom, s.defs[0].bodyTo).includes("תא[ב]"), true);
 }
 
+// An include is a call on a line of its own, read off the scan (#304).
+{
+  ok("includes: its own line", includes(includeLine("ביאורים") + "\n", "ביאורים"));
+  check("includes: prose is not an include", includes('ראו #כלול("ביאורים") כאן\n', "ביאורים"), false);
+  check("includes: a comment is not an include", includes('// #כלול("ביאורים")\n', "ביאורים"), false);
+  check("includes: another name is not this one", includes(includeLine("ביאורים") + "\n", "מקורות"), false);
+}
+
 // 9. the bodies region
 {
   const s = scan(`טקסט\n#גופי_הערות[\n#גוף_הערה("א")[x]\n]\n`);
@@ -184,56 +191,12 @@ export async function run() {
   check("name: ignores non-numeric names", nextName(`#הערה_בשם("רש״י")`), "1");
 }
 
-// ---------------------------------------------------------------- jumping
-
-// 15. one key, both directions
-{
-  const t = `ראש#הערה_בשם("א") סוף.\n#גוף_הערה("א")[הביאור]\n`;
-  const onRef = jump(t, t.indexOf(`#הערה_בשם`) + 3);
-  check("jump: marker → body", onRef.kind, "toBody");
-  check("jump: lands in the body", t.slice(onRef.pos, onRef.pos + 5), "הביאו");
-
-  const back = jump(t, t.indexOf(`#גוף_הערה`) + 3);
-  check("jump: body → marker", back.kind, "toMarker");
-  check("jump: lands on the marker", back.pos, t.indexOf(`#הערה_בשם`));
-
-  check("jump: nothing under the caret", jump(t, 0), null);
-}
-
-// 16. the create half — the key does not report an error, it writes the line
-{
-  const t = `ראש#הערה_בשם("א") סוף.`;
-  const j = jump(t, t.indexOf("בשם"));
-  check("jump: body missing", j.kind, "bodyMissing");
-  check("jump: knows the name", j.name, "א");
-}
-{
-  const t = `#גוף_הערה("א")[הביאור]`;
-  const j = jump(t, 3);
-  check("jump: marker missing", j.kind, "markerMissing");
-}
-
-// 17. innermost wins — a marker inside a body jumps to its own body
-{
-  const t = `#גוף_הערה("א")[הפירוש#הערה_בשם("ב")]\n#גוף_הערה("ב")[על הפירוש]`;
-  const j = jump(t, t.indexOf(`#הערה_בשם`) + 3);
-  check("jump: innermost", j.kind, "toBody");
-  check("jump: to the inner body", t.slice(j.pos, j.pos + 4), "על ה");
-}
-
-// 18. reading a body without moving — for the hover preview
-{
-  const t = `#הערה_בשם("א")\n#גוף_הערה("א")[הביאור]`;
-  check("bodyOf", bodyOf(t, "א"), "הביאור");
-  check("bodyOf: missing", bodyOf(t, "ב"), null);
-}
-
 // ---------------------------------------------------------------- creating
 
 // 19. filing a body when the document has none
 {
   const t = `ראש#הערה_בשם("א") סוף.`;
-  const c = createBody(t, "א");
+  const c = await createBody(t, "א");
   ok("create: the body exists now", c.text.includes(`#גוף_הערה("א")[]`));
   check("create: caret is inside the brackets", c.text[c.caret - 1], "[");
   check("create: caret is before the closer", c.text[c.caret], "]");
@@ -243,7 +206,7 @@ export async function run() {
 // 20. filing next to the bodies that are already there
 {
   const t = `#הערה_בשם("א")#הערה_בשם("ב")\n\n#גוף_הערה("א")[first]\n`;
-  const c = createBody(t, "ב");
+  const c = await createBody(t, "ב");
   const s = scan(c.text);
   check("create: two bodies", s.defs.length, 2);
   check("create: appended after the last", s.defs[1].name, "ב");
@@ -253,7 +216,7 @@ export async function run() {
 // 21. filing into the region, when the writer made one
 {
   const t = `#הערה_בשם("א")\n#גופי_הערות[\n]\n`;
-  const c = createBody(t, "א");
+  const c = await createBody(t, "א");
   const s = scan(c.text);
   check("create: inside the region", s.defs[0].from > s.region.innerFrom, true);
   check("create: still inside", s.defs[0].to < s.region.innerTo, true);
@@ -262,7 +225,7 @@ export async function run() {
 // 22. a fresh deferred note from nothing
 {
   const t = `ראש סוף.`;
-  const c = insertDeferred(t, 3);
+  const c = await insertDeferred(t, 3);
   const s = scan(c.text);
   check("insert: a marker", s.refs.length, 1);
   check("insert: and its body", s.defs.length, 1);
@@ -273,7 +236,7 @@ export async function run() {
 }
 {
   // …in whatever layout the chooser picked
-  const c = insertDeferred(`ראש`, 3, "הערתסיום");
+  const c = await insertDeferred(`ראש`, 3, "הערתסיום");
   ok("insert: carries the layout", c.text.includes(`סוג: הערתסיום`));
 }
 
@@ -297,7 +260,7 @@ export async function run() {
 // 24. sending the prose to the end
 {
   const t = `ראש#הערה[הביאור] סוף.\n`;
-  const c = deferInlineNote(t, t.indexOf("הביאור") + 1);
+  const c = await deferInlineNote(t, t.indexOf("הביאור") + 1);
   ok("defer: marker left behind", c.text.includes(`#הערה_בשם("1")`));
   ok("defer: prose at the end", c.text.includes(`#גוף_הערה("1")[הביאור]`));
   notOk("defer: the inline body is gone from the sentence", /ראש#הערה\[/.test(c.text));
@@ -308,20 +271,30 @@ export async function run() {
 // 25. the layout and its arguments are preserved exactly
 {
   const t = `ראש#מדף_בדרגה(2)[הביאור] סוף.`;
-  const c = deferInlineNote(t, t.indexOf("הביאור"));
+  const c = await deferInlineNote(t, t.indexOf("הביאור"));
   ok("defer: keeps the layout", c.text.includes(`סוג: מדף_בדרגה`));
   ok("defer: keeps its argument", c.text.includes(`, 2)`));
 }
 {
   const t = `ראש#הערתסיום(זרם: "מקורות")[הביאור] סוף.`;
-  const c = deferInlineNote(t, t.indexOf("הביאור"));
+  const c = await deferInlineNote(t, t.indexOf("הביאור"));
   ok("defer: keeps a named argument", c.text.includes(`זרם: "מקורות"`));
   ok("defer: and the layout", c.text.includes(`סוג: הערתסיום`));
 }
 
 // 26. a command that is not a note is left alone
+//
+// The request boundary's `defer` is the whole key: an inline note is moved out
+// of the sentence, and ordinary prose (or a formatting command's words) gets a
+// fresh deferred note started there instead. What must not happen is the
+// formatting command being rewritten as a note.
 {
-  notOk("defer: declines non-notes", deferInlineNote(`#הדגשה[טקסט]`, 4));
+  const t = `#הדגשה[טקסט]`;
+  const c = await deferInlineNote(t, 4);
+  check("defer: a non-note is not moved out", c.moved, false);
+  ok("defer: a fresh marker was started at the caret", c.text.includes("#הערה_בשם("));
+  ok("defer: and a body was filed for it", c.text.includes("#גוף_הערה("));
+  ok("defer: the old words are still in the document", c.text.includes("הדג") && c.text.includes("טקסט"));
 }
 
 // ---------------------------------------------------------------- recall
@@ -329,7 +302,7 @@ export async function run() {
 // 27. bringing it back
 {
   const t = `ראש#הערה_בשם("1") סוף.\n\n#גוף_הערה("1")[הביאור]\n`;
-  const c = inlineDeferredNote(t, t.indexOf("בשם"));
+  const c = await inlineDeferredNote(t, t.indexOf("בשם"));
   ok("recall: inline again", c.text.includes(`#הערה[הביאור]`));
   notOk("recall: the body is gone", c.text.includes(`#גוף_הערה`));
   check("recall: consistent", problems(c.text).length, 0);
@@ -343,8 +316,8 @@ export async function run() {
     `ראש#הערתסיום(זרם: "מקורות")[הביאור] סוף.\n`,
     `ראש#הערה[עיין רש"י שם] סוף.\n`,
   ]) {
-    const out = deferInlineNote(t, t.indexOf("הביאור") >= 0 ? t.indexOf("הביאור") : t.indexOf("רש"));
-    const back = inlineDeferredNote(out.text, out.text.indexOf("בשם"));
+    const out = await deferInlineNote(t, t.indexOf("הביאור") >= 0 ? t.indexOf("הביאור") : t.indexOf("רש"));
+    const back = await inlineDeferredNote(out.text, out.text.indexOf("בשם"));
     check(`round trip: ${t.trim().slice(0, 24)}`, back.text, t);
   }
 }
@@ -352,10 +325,10 @@ export async function run() {
 // 29. recall declines rather than silently duplicating
 {
   const t = `א#הערה_בשם("1") ב#הערה_בשם("1")\n#גוף_הערה("1")[הביאור]`;
-  notOk("recall: two markers, one body — declines", inlineDeferredNote(t, t.indexOf("בשם")));
+  notOk("recall: two markers, one body — declines", await inlineDeferredNote(t, t.indexOf("בשם")));
 }
 {
-  notOk("recall: nothing to bring back", inlineDeferredNote(`#הערה_בשם("1")`, 5));
+  notOk("recall: nothing to bring back", await inlineDeferredNote(`#הערה_בשם("1")`, 5));
 }
 
 // ---------------------------------------------------------------- the bulk move
@@ -363,7 +336,7 @@ export async function run() {
 // 30. every note at once — the migration path for a document that exists
 {
   const t = `א#הערה[ראשונה] ב#הערה[שנייה] ג#מדור_א[שלישית] ד.\n`;
-  const { text, moved } = deferAllInlineNotes(t);
+  const { text, moved } = await deferAllInlineNotes(t);
   check("all: moved three", moved, 3);
   check("all: consistent", problems(text).length, 0);
   const s = scan(text);
@@ -378,7 +351,7 @@ export async function run() {
 // 31. a note inside a note travels with its parent, it is not hoisted separately
 {
   const t = `א#הערה[חיצונית #הערה[פנימית]] ב.\n`;
-  const { text, moved } = deferAllInlineNotes(t);
+  const { text, moved } = await deferAllInlineNotes(t);
   check("all: one top-level note moved", moved, 1);
   ok("all: the nested note rode along", text.includes(`#הערה[פנימית]`));
   check("all: consistent", problems(text).length, 0);
@@ -387,7 +360,7 @@ export async function run() {
 // 32. names do not collide with what is already deferred
 {
   const t = `א#הערה[חדשה] ב#הערה_בשם("1")\n#גוף_הערה("1")[קיימת]\n`;
-  const { text } = deferAllInlineNotes(t);
+  const { text } = await deferAllInlineNotes(t);
   const s = scan(text);
   check("all: no name reused", new Set(s.defs.map((d) => d.name)).size, s.defs.length);
   check("all: consistent", problems(text).length, 0);
@@ -396,7 +369,7 @@ export async function run() {
 // 33. nothing to do is not an edit
 {
   const t = `סתם טקסט בלי הערות.\n`;
-  const r = deferAllInlineNotes(t);
+  const r = await deferAllInlineNotes(t);
   check("all: nothing moved", r.moved, 0);
   check("all: text untouched", r.text, t);
 }
@@ -404,7 +377,7 @@ export async function run() {
 // 34. a commented-out note is prose and stays put
 {
   const t = `// #הערה[מוסתרת]\nא#הערה[אמיתית] ב.\n`;
-  const { text, moved } = deferAllInlineNotes(t);
+  const { text, moved } = await deferAllInlineNotes(t);
   check("all: only the live note", moved, 1);
   ok("all: the comment is untouched", text.includes(`// #הערה[מוסתרת]`));
 }
@@ -443,21 +416,38 @@ export async function run() {
   ok("resolve: the sentence survives", r.includes("א") && r.includes("ב."));
 }
 {
-  // A body that refers to itself would expand forever; it stops instead.
-  const r = resolveDeferred(`א#הערה_בשם("1")\n#גוף_הערה("1")[עצמי#הערה_בשם("1")]`);
+  // A body that refers to itself would expand forever; the cycle is refused
+  // and named rather than silently cut (#484).
+  const problems = [];
+  const r = resolveDeferred(`א#הערה_בשם("1")\n#גוף_הערה("1")[עצמי#הערה_בשם("1")]`, problems);
   ok("resolve: a cycle terminates", typeof r === "string" && r.length < 4000);
+  check("resolve: the cycle is named once", problems.length, 1);
+  ok("resolve: and names the note", problems[0].includes("1") && problems[0].includes("עצמי") === false);
+  ok("resolve: the text around it survives", r.includes("עצמי"));
+}
+{
+  // Nesting is unlimited (#484): twelve deferred notes deep — past the old
+  // silent cut at 8 — and the innermost word is in the result.
+  let t = `ראש#הערה_בשם("1") סוף.\n`;
+  for (let i = 1; i <= 12; i++) {
+    const inner = i === 12 ? "עומק" : `פנים#הערה_בשם("${i + 1}")`;
+    t += `#גוף_הערה("${i}")[${inner}]\n`;
+  }
+  const problems = [];
+  const r = resolveDeferred(t, problems);
+  ok("resolve: twelve deep reaches the innermost word", r.includes("עומק"));
+  check("resolve: and reports no cycle", problems.length, 0);
+  notOk("resolve: and leaves no marker", r.includes("בשם") || r.includes("גוף_הערה"));
 }
 {
   check("resolve: a document with no notes is untouched", resolveDeferred(`סתם טקסט.\n`), `סתם טקסט.\n`);
 }
 
 // 36. the Word/Markdown export therefore carries deferred notes as footnotes
-{
-  const inline = toMarkdown(`ראש#הערה[הביאור] סוף.\n`);
-  const deferredDoc = toMarkdown(`ראש#הערה_בשם("1") סוף.\n\n#גוף_הערה("1")[הביאור]\n`);
-  check("export: identical to the inline form", deferredDoc, inline);
-  ok("export: it really is a footnote", inline.includes("[^1]"));
-}
+//
+// The export is the engine's now (#442) and this is its own test:
+// `engine/src/docformat.rs`, `a_deferred_note_exports_as_the_note_it_stands_for`.
+// The view no longer has a Markdown writer to test here.
 
 // ---------------------------------------------------------------- the chooser
 
@@ -536,14 +526,14 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
 {
   const doc = 'סוף המשפט#הערה_בשם("1")\n\n#גוף_הערה("1")[אחרונה]\n';
   const at = doc.indexOf("סוף");
-  const r = insertDeferred(doc, at);
+  const r = await insertDeferred(doc, at);
   check("a note added earlier in the text is filed first", filed(r.text), ["2", "1"]);
 }
 
 // And one added after them still goes last.
 {
   const doc = 'ראש#הערה_בשם("1") ואז סוף.\n\n#גוף_הערה("1")[ראשונה]\n';
-  const r = insertDeferred(doc, doc.indexOf(" ואז סוף") + 8);
+  const r = await insertDeferred(doc, doc.indexOf(" ואז סוף") + 8);
   check("a note added later in the text is filed last", filed(r.text), ["1", "2"]);
 }
 
@@ -551,7 +541,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
 {
   const doc =
     'א#הערה_בשם("1") ב ג#הערה_בשם("2")\n\n#גוף_הערה("1")[ראשונה]\n#גוף_הערה("2")[שלישית]\n';
-  const r = insertDeferred(doc, doc.indexOf(" ב ") + 2);
+  const r = await insertDeferred(doc, doc.indexOf(" ב ") + 2);
   check("a note added between two is filed between them", filed(r.text), ["1", "3", "2"]);
 }
 
@@ -612,9 +602,9 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
 
 {
   const inline = "בראשית#הערה[עיין שם] ברא#הערה[ועיין עוד] אלקים.\n";
-  const away = deferAllInlineNotes(inline);
+  const away = await deferAllInlineNotes(inline);
   check("every note went to the end", away.moved, 2);
-  const back = inlineAllDeferredNotes(away.text);
+  const back = await inlineAllDeferredNotes(away.text);
   check("and every one came back", back.moved, 2);
   check("the document is the one we started with", back.text.trim(), inline.trim());
 }
@@ -624,7 +614,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   // prints — that is the whole of `סוג`, and dropping it turns an endnote into
   // a footnote on the way home.
   const t = 'א#הערה_בשם("1", סוג: הערתסיום)\n\n#גוף_הערה("1")[בסוף]\n';
-  const r = inlineAllDeferredNotes(t);
+  const r = await inlineAllDeferredNotes(t);
   check("a marker with a layout comes back as that layout", r.moved, 1);
   ok("…and it is the endnote it was", r.text.includes("#הערתסיום[בסוף]"));
 }
@@ -633,7 +623,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   // Two markers for one name would have to duplicate the prose, and silently
   // doubling a note is worse than declining to move it.
   const shared = 'א#הערה_בשם("1") ב#הערה_בשם("1")\n\n#גוף_הערה("1")[אחת]\n';
-  const r = inlineAllDeferredNotes(shared);
+  const r = await inlineAllDeferredNotes(shared);
   check("a name with two markers is left alone", r.moved, 0);
   check("and the document is untouched", r.text, shared);
 }
@@ -642,7 +632,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   // A marker whose prose has not been written is a note the writer has not
   // finished, not a note to delete.
   const half = 'א#הערה_בשם("1") ב#הערה_בשם("2")\n\n#גוף_הערה("2")[שנייה]\n';
-  const r = inlineAllDeferredNotes(half);
+  const r = await inlineAllDeferredNotes(half);
   check("the finished one moves", r.moved, 1);
   ok("the dangling marker stays a marker", r.text.includes('#הערה_בשם("1")'));
   ok("…and the finished one is inline", r.text.includes("#הערה[שנייה]"));
@@ -652,7 +642,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   // A partly-deferred document is legal — that is what the per-note override
   // is — so a bulk move in either direction leaves the other half alone.
   const mixed = 'א#הערה[קרובה] ב#הערה_בשם("1")\n\n#גוף_הערה("1")[רחוקה]\n';
-  const r = inlineAllDeferredNotes(mixed);
+  const r = await inlineAllDeferredNotes(mixed);
   check("only the deferred half moves", r.moved, 1);
   ok("the inline note is where it was", r.text.includes("#הערה[קרובה]"));
 }
@@ -660,7 +650,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
 {
   check(
     "nothing to recall says so by moving nothing",
-    inlineAllDeferredNotes("טקסט בלי הערות כלל.\n").moved,
+    (await inlineAllDeferredNotes("טקסט בלי הערות כלל.\n")).moved,
     0,
   );
 }
@@ -669,79 +659,27 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   // An English document comes back in English, which is the rule every rewrite
   // in this module follows.
   const en = 'a#note_named("1")\n\n#note_body("1")[see Rashi]\n';
-  const r = inlineAllDeferredNotes(en);
+  const r = await inlineAllDeferredNotes(en);
   ok("an English pair inlines to an English command", r.text.includes("#fnote[see Rashi]"));
 }
 
 
-// ---------------------------------------------------------------- printing anchor
+// ---------------------------------------------------------------- the engine seam
 //
-// The preview half of the marker/body link. `jump` walks the pair inside the
-// source; this is what lets the *page* answer, by handing the compiler a
-// position that actually prints. Clicking a footnote marker is the most obvious
-// thing in a document to click and it used to do nothing, because every
-// character of `#הערה_בשם("א")` is syntax and the reveal came back empty.
-
+// `jump`, `bodyOf` and `printingAnchor` used to parse the scan here; they are
+// the engine's `deferred` ops now (#442), and their geometry cases live in
+// `engine/src/docmodel.rs`'s deferred test. What is asserted here is the one
+// synchronous question the key handler still asks the scan: is there a deferred
+// note under this caret at all?
 {
   const t = 'ראש#הערה_בשם("א") סוף.\n#גוף_הערה("א")[הביאור]\n';
-  const marker = t.indexOf("#הערה_בשם") + 3;
   const bodyFrom = t.indexOf("הביאור");
-  check("a marker answers with its body's prose", printingAnchor(t, marker), bodyFrom);
-  check(
-    "a body's head answers with its own prose",
-    printingAnchor(t, t.indexOf("#גוף_הערה") + 2),
-    bodyFrom,
-  );
-  // Inside the prose the caret needs no help, and the engine's own answer about
-  // real text beats anything invented here.
-  check("inside the prose it says nothing", printingAnchor(t, bodyFrom + 2), null);
-  check("ordinary prose says nothing", printingAnchor(t, 1), null);
-}
-
-{
-  // A marker with no body yet is the state a note is in for the seconds between
-  // writing the marker and writing the prose. Nothing printed, so nothing to
-  // show — and the caller says so rather than pointing at a stranger's note.
-  const t = 'א#הערה_בשם("א") ב#הערה_בשם("ב")\n#גוף_הערה("ב")[שנייה]\n';
-  check("a marker with no body says nothing", printingAnchor(t, t.indexOf('("א")') + 2), null);
-  check(
-    "and its neighbour still answers",
-    printingAnchor(t, t.indexOf('("ב")') + 2),
-    t.indexOf("שנייה"),
-  );
-}
-
-{
-  const t = '#הערה_בשם("א")\n#גוף_הערה("א")[]\n';
-  check("an empty body prints nothing, so it answers nothing", printingAnchor(t, 3), null);
-}
-
-{
-  // Innermost wins, the same rule `jump` follows: a marker written inside
-  // another note's body belongs to its own note, not to the one it sits in.
-  const t = '#גוף_הערה("א")[ביאור#הערה_בשם("ב")]\n#גוף_הערה("ב")[פנימי]\n';
-  const inner = t.indexOf('#הערה_בשם("ב")') + 3;
-  check("a nested marker answers with its own body", printingAnchor(t, inner), t.indexOf("פנימי"));
-}
-
-{
-  // Every rewrite in this module keeps the document's language; this reads
-  // rather than writes, so the only thing to prove is that it reads both.
-  const t = 'a#note_named("1")\n#note_body("1")[see Rashi]\n';
-  check("an English pair answers too", printingAnchor(t, 3), t.indexOf("see Rashi"));
-}
-
-{
-  // The seam, read from source. What broke here was never the arithmetic — the
-  // reveal was correct about every position it was given — it was *which
-  // position it was given*, so the test that matters is that `revealCursor`
-  // still asks.
-  const main = readFileSync(path.join(SRC, "reveal.ts"), "utf8");
-  const at = main.indexOf("async function revealCursor(");
-  ok("revealCursor is a function in reveal.ts", at >= 0 && typeof reveal.revealCursor === "function");
-  const body = main.slice(at, main.indexOf("\n}", at));
-  ok("revealCursor remaps a deferred caret before asking", body.includes("printingAnchor("));
-  ok("…and falls back to the caret itself", /printingAnchor\([\s\S]*?\?\?/.test(body));
+  ok("the marker is somewhere the key looks", deferredNear(t, t.indexOf("#הערה_בשם") + 3));
+  ok("so is the body", deferredNear(t, bodyFrom + 1));
+  ok("ordinary prose is not", !deferredNear(t, 1));
+  const main = readFileSync(new URL("../src/reveal.ts", import.meta.url), "utf8");
+  ok("revealCursor asks the engine's deferred anchor", /backend\.deferred\([\s\S]{0,120}"anchor"/.test(main));
+  ok("…and falls back to the caret itself", /anchor\.anchor \?\? raw/.test(main));
 }
 
 
@@ -756,6 +694,39 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
 {
   const doc = "#כותרת1[פרק א]\n\nראש הפרק כאן.\n\n#כותרת1[פרק ב]\n\nהמשך כאן.\n";
   const at = doc.indexOf("ראש") + 2;
+  // The heading rows are the engine's `headingedit headings` answer (#444) —
+  // install the level-1 headings the text has, so the section home can find
+  // the section the marker is in. Derived from the text asked about, because
+  // the shelf is keyed by it and `applyPick` asks over the text with the
+  // marker already in it.
+  const rowsOf = (text) => {
+    const rows = [];
+    for (const m of text.matchAll(/#כותרת1\[([^\]]*)\]/gu)) {
+      const from = m.index;
+      const bodyFrom = from + "#כותרת1[".length;
+      rows.push({
+        from,
+        to: bodyFrom + m[1].length + 1,
+        bodyFrom,
+        bodyTo: bodyFrom + m[1].length,
+        level: 1,
+        levelFixed: false,
+        name: "כותרת1",
+        lang: "he",
+        nameTo: from + "#כותרת1".length,
+        argsFrom: null,
+        argsTo: null,
+      });
+    }
+    for (const h of rows) {
+      const next = rows.find((o) => o.from > h.from && o.level <= h.level);
+      h.sectionEnd = next ? next.from : text.length;
+    }
+    return rows;
+  };
+  // The engine's answer is about the text with the marker already in it, the
+  // way `applyNotePick` asks it before handing it to the synchronous filing.
+  const prepared = preparePick(doc, at, { dest: "foot", region: null }, true);
 
   // Inline: no marker, no body, the prose is in the sentence.
   const inline = applyPick(doc, at, { dest: "foot", region: null }, false);
@@ -775,7 +746,18 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
 
   // The end of its section: the prose stays with the chapter it belongs to, so a
   // hundred-page sefer does not end in a thousand-line block.
-  const section = applyPick(doc, at, { dest: "foot", region: null }, true, {}, "he", false, null, "section");
+  const section = applyPick(
+    doc,
+    at,
+    { dest: "foot", region: null },
+    true,
+    {},
+    "he",
+    false,
+    null,
+    "section",
+    rowsOf(prepared.text),
+  );
   const inSection = section.text.indexOf("#גוף_הערה");
   ok("home/section: a body is filed", inSection > 0);
   ok(
@@ -905,6 +887,11 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   const inline = "#רשימה(\n  פריט[ראשון],הערה[הגוף],\n  פריט[שני],\n)\n";
   const deferred =
     '#רשימה(\n  פריט[ראשון],הערה_בשם("1"),\n  פריט[שני],\n)\n\n#גוף_הערה("1")[הגוף]\n';
+  // The engine's row for the pair, installed by text (the marker is bare here:
+  // inside an argument list a `#` is a syntax error).
+  install(deferred, [
+    deferredRow(deferred, 'הערה_בשם("1")', { name: "1", def: '#גוף_הערה("1")[הגוף]', body: "הגוף" }),
+  ]);
 
   // Read: the marker is a marker even without its hash.
   const s = scan(deferred);
@@ -918,17 +905,17 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   // into an argument list is the *"the character `#` is not valid in code"*
   // failure — 288 of 1,248 documents the first time anybody swept for it —
   // produced here by the button that repairs the note rather than by the writer.
-  check("code mode: sweeping it out keeps the bare form", deferAllInlineNotes(inline).text, deferred);
-  check("code mode: and recalling it gives the document back", inlineAllDeferredNotes(deferred).text, inline);
+  check("code mode: sweeping it out keeps the bare form", (await deferAllInlineNotes(inline)).text, deferred);
+  check("code mode: and recalling it gives the document back", (await inlineAllDeferredNotes(deferred)).text, inline);
   // One at a time, which is a different function and had the same defect.
   check(
     "code mode: one note out",
-    deferInlineNote(inline, inline.indexOf("הגוף"))?.text,
+    (await deferInlineNote(inline, inline.indexOf("הגוף")))?.text,
     deferred,
   );
   check(
     "code mode: …and one note back",
-    inlineDeferredNote(deferred, deferred.indexOf("הערה_בשם") + 2)?.text,
+    (await inlineDeferredNote(deferred, deferred.indexOf("הערה_בשם") + 2))?.text,
     inline,
   );
   // Sending it somewhere else keeps the form too — the third writer.
@@ -939,4 +926,7 @@ const filed = (text) => scan(text).defs.map((d) => d.name);
   ok("code mode: …and does name the destination", moved.text.includes('ערוץ: "סוף"'), moved.text);
 }
 
+  } finally {
+    flow.restore();
+  }
 }

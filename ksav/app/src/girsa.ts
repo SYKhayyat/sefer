@@ -6,26 +6,28 @@
 // (`attachRefToNote`), the drop-into-Girsa door, and the courtesy call
 // `tellGirsaWhereItIs`.
 // Defers: what a citation *is* to `citation.ts`, and writes through the one
-// insertion path in `insert.ts` (`insertSnippet`), imported directly;
+// insertion path in `insertion.ts` (`insertSnippet`), imported directly;
 // a refusal is an answer — the prose is left exactly as written.
 // Refuses: deciding which places a phrase could be — that is Girsa's answer,
 // printed citation and all. This module chooses which one is highlighted and
 // where the mekor is inserted, and nothing else.
 
 import type { EditorView } from "@codemirror/view";
+import { isolateHistory } from "@codemirror/commands";
 import * as runtime from "./runtime";
 import { sourcesOf, type Mekoros, type Mekor, type Refreshed, type Refreshing } from "./api";
 import { troubleSaid } from "./diagnostics";
 import { setStatus } from "./runtime";
 import { docTextOf, bodyAt, scanDoc } from "./spans";
-import { citationMarkup } from "./citation";
+import { citationMarkup, refreshEdits } from "./citation";
 import { t, tf } from "./i18n";
 import { el } from "./dom";
-import { insertSnippet } from "./insert";
+import { insertSnippet } from "./insertion";
 import { openPanel, closePanel, mountPanel, isPanelOpen } from "./panels";
 import { scheduleCompile } from "./compile";
 import { askArrival } from "./formmodal";
 import { takeSnapshot } from "./snapshots";
+import { voidAction } from "./asyncaction";
 
 // ------------------------------------------------------------------- cite on selection
 //
@@ -69,6 +71,7 @@ export async function linkifySelection(): Promise<void> {
     runtime.view.dispatch({
       changes: { from: sel.from, to: sel.to, insert: linked },
       selection: { anchor: sel.from + linked.length },
+      annotations: isolateHistory.of("full"),
     });
     setStatus(t("citationsLinked"), "ok");
     scheduleCompile();
@@ -164,6 +167,7 @@ function movedRow(got: Refreshing): HTMLElement | null {
           const doc = runtime.view.state.doc;
           runtime.view.dispatch({
             changes: { from: 0, to: doc.length, insert: got.retargeted ?? "" },
+            annotations: isolateHistory.of("full"),
           });
           setStatus(t("refreshRetargeted"), "ok");
         },
@@ -239,40 +243,22 @@ function showRefreshed(rows: Refreshed[], got?: Refreshing): void {
 /**
  * Put one refreshed quote into the document.
  *
- * The mekor is found by its **ref**, which is the whole reason the ref is
- * stored: `#מראה_מקום(מקור: "girsa:…")[…]` names the place, so the citation to
- * update can be found without parsing prose or trusting a position that the
- * writer may have moved since the rows were asked for.
+ * The citation is found by the `מקור:` argument that stores the ref — through
+ * the scanner, in `citation.ts` — and both the printed citation and the quote
+ * block in front of it are replaced. The lookup used to call `bodyAt` with the
+ * ref string's own offset, which is inside the argument list and therefore not
+ * in any body: every Update said the citation was gone.
  */
 function takeRefreshed(row: Refreshed, nth = 0): void {
   const doc = docTextOf(runtime.view.state.doc);
-  // The `nth` occurrence, not the first. See the counter in `showRefreshed`.
-  let at = -1;
-  for (let i = 0; i <= nth; i++) {
-    at = doc.indexOf(row.ref, at + 1);
-    if (at < 0) break;
-  }
-  if (at < 0) {
-    setStatus(t("refreshGone"), "warn");
-    return;
-  }
-  // The citation's **body**, found through the scanner rather than by counting
-  // brackets here. A first version of this walked the string itself and
-  // `spans.test.mjs` refused it by name — bracket depth is one question with
-  // one answer, and a second counter is how `brackets.ts` came to delete a
-  // call's real closing paren over a `)` inside a string.
-  //
-  // The ref is what locates it, which is the whole reason the ref is stored:
-  // `#מראה_מקום(מקור: "girsa:…")[…]` names the place, so the citation to update
-  // is found without parsing prose or trusting a position the writer may have
-  // moved since the rows were asked for.
-  const body = bodyAt(scanDoc(runtime.view.state.doc), at);
-  if (!body) {
+  const edits = refreshEdits(doc, row, nth);
+  if (!edits) {
     setStatus(t("refreshGone"), "warn");
     return;
   }
   runtime.view.dispatch({
-    changes: { from: body.from, to: body.to, insert: row.display || row.text },
+    changes: edits,
+    annotations: isolateHistory.of("full"),
   });
   setStatus(t("refreshTook"), "ok");
   scheduleCompile();
@@ -403,11 +389,12 @@ function showMekoros(at: number, phrase: string, answer: Mekoros): void {
     // citation panel: the most sefer-specific note in the product was the one
     // that ignored the preference.
     runtime.view.dispatch({ selection: { anchor: at } });
-    insertSnippet(citationMarkup(place));
+    void insertSnippet(citationMarkup(place)).then((went) => {
+      if (went) scheduleCompile();
+    });
     closeMekoros();
     runtime.view.focus();
     setStatus(place.display, "ok");
-    scheduleCompile();
   };
 
   const said = el("div", { class: "spell-word" }, [answer.said]);
@@ -481,14 +468,26 @@ function onMekorosKey(e: KeyboardEvent, move: (by: number) => void, take: () => 
   }
 }
 
-async function dropIntoGirsa(phrase: string): Promise<void> {
+export async function dropIntoGirsa(phrase: string): Promise<void> {
   closeMekoros();
   const girsa = sourcesOf(runtime.backend);
   if (!girsa) {
     setStatus(t("girsaNeedsApp"), "");
     return;
   }
-  await girsa.searchInGirsa(phrase).catch(() => {});
+  try {
+    await girsa.searchInGirsa(phrase);
+  } catch (e) {
+    // A search Girsa refused or never received is not *opened*. The `.catch(()
+    // => {})` this replaces swallowed the refusal and then printed the success
+    // line over it — the writer read *Opened the search in Girsa* about a
+    // window that never opened, which is the one sentence they could have
+    // acted on (is it running? is it the right version?) said as its opposite.
+    // The other routes to Girsa already answer through `troubleSaid`.
+    const bad = troubleSaid(e, "reach_girsa");
+    setStatus(bad.said, "err", bad.detail);
+    return;
+  }
   setStatus(t("openedInGirsa"), "");
 }
 
@@ -498,6 +497,9 @@ async function dropIntoGirsa(phrase: string): Promise<void> {
 const GIRSA_POLL_MS = 1000;
 const GIRSA_POLL_MAX_MS = 30_000;
 
+/** The desktop shell's arrival event, emitted from the engine's arrival hook. */
+const GIRSA_ARRIVAL_EVENT = "girsa-arrival";
+
 /** True when the poll should be quiet. Inlined here rather than imported: the
  *  shell's copy answers for its autosave too, and a one-line check is not worth
  *  a shared home that two files must agree on. */
@@ -506,7 +508,8 @@ function hidden(): boolean {
 }
 
 /**
- * The inbox poll, gated and guarded.
+ * The inbox poll, gated and guarded. Used by HTTP and wasm; the desktop shell
+ * pushes an event instead.
  *
  * Suspends while the tab is hidden (the writer is not looking), holds a `busy`
  * flag so a slow call cannot pile up behind itself — the shape `watch.ts` uses
@@ -514,7 +517,7 @@ function hidden(): boolean {
  * 1 s on any arrival and on focus. A hidden tab that comes back runs one
  * catch-up tick.
  */
-export function installGirsaPoll(): void {
+function pollInbox(): void {
   let pollDelay = GIRSA_POLL_MS;
   let pollTimer = 0;
   let pollBusy = false;
@@ -580,6 +583,44 @@ export function installGirsaPoll(): void {
 }
 
 /**
+ * Install whichever way this build learns that a source arrived.
+ *
+ * The desktop shell knows the moment the engine's inbox takes a packet, so it
+ * emits an event and this listens. HTTP and wasm have no push channel, and
+ * keep the poll. One catch-up drain after the listener is armed covers a
+ * packet that arrived during startup, before the page could hear anything.
+ */
+export function installGirsaArrivals(): void {
+  if (!runtime.backend?.isDesktop) {
+    pollInbox();
+    return;
+  }
+  let busy = false;
+  let again = false;
+  const drain = async (): Promise<void> => {
+    if (busy) {
+      again = true;
+      return;
+    }
+    busy = true;
+    try {
+      await takeArrivals();
+    } finally {
+      busy = false;
+      if (again) {
+        again = false;
+        voidAction("reach_girsa", () => drain());
+      }
+    }
+  };
+  voidAction("reach_girsa", () =>
+    import("@tauri-apps/api/event")
+      .then(({ listen }) => listen(GIRSA_ARRIVAL_EVENT, () => voidAction("reach_girsa", () => drain())))
+      .then(() => drain()),
+  );
+}
+
+/**
  * A source Girsa handed over, inserted where the cursor is.
  *
  * What arrives is already real Ksav markup: the packet is rendered in Rust by
@@ -626,7 +667,7 @@ async function takeArrivals(): Promise<boolean> {
           continue;
         }
         if (what === "insert") {
-          insertSnippet(arrival.markup);
+          void insertSnippet(arrival.markup);
           took.push(arrival.id);
           continue;
         }
@@ -635,11 +676,12 @@ async function takeArrivals(): Promise<boolean> {
       runtime.view.dispatch({
         changes: { from: 0, to: runtime.view.state.doc.length, insert: arrival.markup },
         selection: { anchor: 0 },
+        annotations: isolateHistory.of("full"),
       });
       took.push(arrival.id);
       continue;
     }
-    insertSnippet(arrival.markup);
+    void insertSnippet(arrival.markup);
     took.push(arrival.id);
   }
   arrivalsTaken = took;

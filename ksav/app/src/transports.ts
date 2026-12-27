@@ -24,6 +24,7 @@ import { isOp } from "./git";
 import type {
   AssembledSource,
   BuildResult,
+  CompatAnswer,
   AssembleOpts,
   Arrival,
   Backend,
@@ -34,21 +35,48 @@ import type {
   CompileOpts,
   CompileResult,
   DocConfig,
+  DocxAnswer,
+  EpubAnswer,
+  OdtAnswer,
   GitAnswer,
   TexAction,
   TexStatus,
   Dictionary,
+  DocfileAnswer,
+  DocfileRequest,
   KeptDictionary,
+  LinkedAnswer,
+  LinkedRequest,
   Linkified,
   Located,
   Mekoros,
   Opened,
   PagePoint,
   Places,
+  QuoteAnswer,
   Refreshing,
   RefreshResult,
   Refusable,
   ScanResult,
+  OutlineRow,
+  MarkSpan,
+  NumberedSpan,
+  DeferredAnswer,
+  TagAnswer,
+  ValidityAnswer,
+  BracketsAnswer,
+  HeadingEditAnswer,
+  HeadingEditOp,
+  NarrowingAnswer,
+  StylesAnswer,
+  FormatAnswer,
+  ListEditAnswer,
+  TableEditAnswer,
+  StructureAnswer,
+  CommandEditAnswer,
+  NoteFlowAnswer,
+  InsertEditAnswer,
+  InsertEditManyAnswer,
   InboxList,
   Sources,
   SpellResult,
@@ -61,11 +89,12 @@ import type {
   WireCompileResult,
 } from "./api";
 import { NO_ASSETS, type RequestAssets } from "./api";
-import { hydrateScan, type ScanWire } from "./spans";
+import { hydrateScan, type ScanDocAnswer, type ScanDocRequest, type ScanWire } from "./spans";
 import type { NotesAnswer, NotesRequest } from "./noteindex";
 import { CompileCache } from "./compilecache";
 import { tokenFromPage, tokenHeader } from "./served";
 import { compileDeadlineMs } from "./compiletime";
+import { ENGINE_CRASHED_MESSAGE } from "./diagnostics";
 
 /**
  * A jump answer, from whatever the engine actually said.
@@ -276,6 +305,27 @@ abstract class ServiceClient {
     return this.ask(service, { body, ...cfg, ...assets, format });
   }
 
+  /** The compatibility report: what each engine prints of this document as
+   *  written (`BACKENDS.md` §2). No engine runs and nothing is laid out. */
+  async report(body: string, cfg: DocConfig, assets = NO_ASSETS): Promise<CompatAnswer> {
+    return this.ask("report", { body, ...cfg, ...assets });
+  }
+
+  /** A real Word package written from the model (#482). */
+  async docx(body: string, cfg: DocConfig, assets = NO_ASSETS): Promise<DocxAnswer> {
+    return this.ask("docx", { body, ...cfg, ...assets });
+  }
+
+  /** An OpenDocument package written from the model. */
+  async odt(body: string, cfg: DocConfig, assets = NO_ASSETS): Promise<OdtAnswer> {
+    return this.ask("odt", { body, ...cfg, ...assets });
+  }
+
+  /** An EPUB package written from the model. */
+  async epub(body: string, cfg: DocConfig, assets = NO_ASSETS): Promise<EpubAnswer> {
+    return this.ask("epub", { body, ...cfg, ...assets });
+  }
+
   /** No timeout anywhere below: none of these lays a document out. */
   async assemble(
     body: string,
@@ -318,6 +368,175 @@ abstract class ServiceClient {
     const result = await this.ask<ScanWire>("scan", { text }, opts);
     const scan = hydrateScan(text, result);
     return { ...result, scan };
+  }
+
+  async scanDoc(req: ScanDocRequest): Promise<ScanDocAnswer> {
+    return this.ask<ScanDocAnswer>("scan", req);
+  }
+
+  async words(
+    text: string,
+    from?: number,
+    to?: number,
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<string> {
+    const request: Record<string, unknown> = { text };
+    if (from !== undefined) request.from = from;
+    if (to !== undefined) request.to = to;
+    return (await this.ask<{ words: string }>("words", request, opts)).words ?? "";
+  }
+
+  /**
+   * Many ranges of one text, in one request: the engine scans once and answers
+   * an array. A range it could not read answers as `""`, so a row says nothing
+   * rather than a guess.
+   */
+  async wordsMany(
+    text: string,
+    ranges: readonly (readonly [number, number])[],
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<string[]> {
+    const out = await this.ask<{ words?: unknown }>("words", { text, ranges }, opts);
+    return Array.isArray(out.words) ? out.words.map((word) => (typeof word === "string" ? word : "")) : [];
+  }
+
+  async direction(text: string): Promise<"rtl" | "ltr"> {
+    const out = await this.ask<{ dir?: string }>("direction", { text });
+    return out.dir === "ltr" ? "ltr" : "rtl";
+  }
+
+  async outline(text: string): Promise<OutlineRow[]> {
+    return (await this.ask<{ rows?: OutlineRow[] }>("outline", { text })).rows ?? [];
+  }
+
+  async marks(text: string): Promise<MarkSpan[]> {
+    return (await this.ask<{ marks?: MarkSpan[] }>("marks", { text })).marks ?? [];
+  }
+
+  async numbering(text: string): Promise<NumberedSpan[]> {
+    return (await this.ask<{ sequence?: NumberedSpan[] }>("numbering", { text })).sequence ?? [];
+  }
+
+  async numberingContinue(text: string, pos: number, snippet: string): Promise<string> {
+    const out = await this.ask<{ snippet?: string }>("numbering", {
+      text,
+      op: "continue",
+      pos,
+      snippet,
+    });
+    return out.snippet ?? snippet;
+  }
+
+  async numberingResequence(
+    text: string,
+    caret?: number,
+  ): Promise<{ text: string; caret?: number | null; changed: number }> {
+    const body: Record<string, unknown> = { text, op: "resequence" };
+    if (caret !== undefined) body.caret = caret;
+    const out = await this.ask<{ text?: string; caret?: number | null; changed?: number }>("numbering", body);
+    return { text: out.text ?? text, caret: out.caret ?? null, changed: out.changed ?? 0 };
+  }
+
+  async deferred(text: string, op: "scan" | "jump" | "anchor" | "body", pos?: number, name?: string): Promise<DeferredAnswer> {
+    const body: Record<string, unknown> = { text, op };
+    if (pos !== undefined) body.pos = pos;
+    if (name !== undefined) body.name = name;
+    return this.ask<DeferredAnswer>("deferred", body);
+  }
+
+  async tags(text: string, pos: number, op: "at-opener" | "containing" = "containing"): Promise<TagAnswer> {
+    return this.ask<TagAnswer>("tags", { text, pos, op });
+  }
+
+  async validity(setup: Record<string, unknown>): Promise<ValidityAnswer> {
+    return this.ask<ValidityAnswer>("validity", { setup });
+  }
+
+  async brackets(
+    text: string,
+    op: "enclosing" | "move-out" | "analyze" = "analyze",
+    pos?: number,
+    mode?: "innermost" | "outermost",
+    structure?: boolean,
+    echoHealed?: boolean,
+  ): Promise<BracketsAnswer> {
+    const body: Record<string, unknown> = { text, op };
+    if (pos !== undefined) body.pos = pos;
+    if (mode !== undefined) body.mode = mode;
+    if (structure !== undefined) body.structure = structure;
+    if (echoHealed !== undefined) body.echo_healed = echoHealed;
+    return this.ask<BracketsAnswer>("brackets", body);
+  }
+
+  async headingEdit(
+    text: string,
+    pos: number | null,
+    op: HeadingEditOp = "level-under",
+    args: Record<string, unknown> = {},
+  ): Promise<HeadingEditAnswer> {
+    return this.ask<HeadingEditAnswer>("headingedit", { text, op, ...(pos === null ? {} : { pos }), ...args });
+  }
+
+  async narrowing(text: string, op: "notes" | "note" = "notes", args: Record<string, unknown> = {}): Promise<NarrowingAnswer> {
+    return this.ask<NarrowingAnswer>("narrowing", { text, op, ...args });
+  }
+
+  async styles(text: string, op: "customs" | "at" | "name-error" = "customs", args: Record<string, unknown> = {}): Promise<StylesAnswer> {
+    return this.ask<StylesAnswer>("styles", { text, op, ...args });
+  }
+
+  async format(
+    text: string,
+    from: string,
+    to: string,
+    opts: { markup?: boolean; parts?: { name: string; body: string }[] } = {},
+  ): Promise<FormatAnswer> {
+    return this.ask<FormatAnswer>("format", { text, from, to, ...opts });
+  }
+
+  async listEdit(text: string, op: string, args: Record<string, unknown> = {}): Promise<ListEditAnswer> {
+    return this.ask<ListEditAnswer>("listedit", { text, op, ...args });
+  }
+
+  async tableEdit(text: string, op: string, args: Record<string, unknown> = {}): Promise<TableEditAnswer> {
+    return this.ask<TableEditAnswer>("tableedit", { text, op, ...args });
+  }
+
+  async structure(text: string, pos: number, op: "at" | "near" = "at", doc?: string): Promise<StructureAnswer> {
+    return this.ask<StructureAnswer>("structure", doc === undefined ? { text, pos, op } : { text, pos, op, doc });
+  }
+
+  async commandEdit(text: string, op: string, args: Record<string, unknown> = {}): Promise<CommandEditAnswer> {
+    return this.ask<CommandEditAnswer>("commandedit", { text, op, ...args });
+  }
+
+  async noteFlow(text: string, op: string, args: Record<string, unknown> = {}): Promise<NoteFlowAnswer> {
+    return this.ask<NoteFlowAnswer>("noteflow", { text, op, ...args });
+  }
+
+  async insertEdit(
+    text: string,
+    op: "plan-many",
+    args?: Record<string, unknown>,
+    opts?: { signal?: AbortSignal },
+  ): Promise<InsertEditManyAnswer>;
+  async insertEdit(
+    text: string,
+    op: string,
+    args?: Record<string, unknown>,
+    opts?: { signal?: AbortSignal },
+  ): Promise<InsertEditAnswer>;
+  async insertEdit(
+    text: string,
+    op: string,
+    args: Record<string, unknown> = {},
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<InsertEditAnswer | InsertEditManyAnswer> {
+    return this.ask<InsertEditAnswer | InsertEditManyAnswer>("insertedit", { text, op, ...args }, opts);
+  }
+
+  async linked(req: LinkedRequest): Promise<LinkedAnswer> {
+    return this.ask<LinkedAnswer>("linked", req);
   }
 
   async notes(req: NotesRequest): Promise<NotesAnswer> {
@@ -373,6 +592,15 @@ abstract class ServiceClient {
     return this.ask("tex", { do: action });
   }
 
+  async docfile(req: DocfileRequest): Promise<DocfileAnswer> {
+    return this.ask("docfile", req);
+  }
+}
+
+/** The Girsa half of a native client, kept off `ServiceClient` so a browser
+ *  build that cannot reach the loopback does not inherit methods that would
+ *  have to lie. */
+abstract class SourcesClient extends ServiceClient implements Sources {
   async inbox(took: string[] = []): Promise<Arrival[]> {
     try {
       // Background: the 1 Hz poll must never sit in front of a compile.
@@ -450,6 +678,27 @@ abstract class ServiceClient {
     return out.told ?? false;
   }
 
+  async quote(query: string, style?: string): Promise<QuoteAnswer> {
+    const out = await this.ask<Partial<QuoteAnswer> & Refusable>("quote", {
+      query,
+      // Absent, not null: Girsa reads absence as the reader's own citation
+      // style, and this is the same rule `refresh` keeps.
+      ...(style === undefined ? {} : { style }),
+    });
+    if (out.error) throw new Error(out.error);
+    return {
+      form: out.form ?? "one",
+      places: out.places ?? [],
+      unread: out.unread ?? [],
+      ask: out.ask ?? null,
+      forms: {
+        both: out.forms?.both ?? "",
+        words: out.forms?.words ?? "",
+        citation: out.forms?.citation ?? "",
+      },
+    };
+  }
+
   async clipboardSource(): Promise<string | null> {
     // No `error` branch, deliberately: every way this can go wrong — no
     // clipboard on the machine, bytes that are not UTF-8, a build without the
@@ -465,9 +714,12 @@ abstract class ServiceClient {
   }
 }
 
-
-export class HttpBackend extends ServiceClient implements Backend, Sources {
+export class HttpBackend extends SourcesClient implements Backend, Sources {
   readonly kind = "server";
+  readonly hasSources = true;
+  readonly background = false;
+  readonly hasMachine = true;
+  readonly isDesktop = false;
   constructor(private base = "") {
     super();
   }
@@ -560,31 +812,18 @@ const COMPILE_TIMEOUT_MESSAGE =
   "בדקו את הגבולות של #עבור/#כלעוד · compilation timed out and was stopped — a loop or " +
   "repetition with a very large count can cause this; check any #for/#while bounds";
 
-/** What a compile timeout says in the builds that **abandon** rather than stop.
+/** The browser engine trapped (a Rust panic) and its worker was discarded.
  *
- *  This is the desktop's, and it is the server's own wording on purpose:
- *  `server.rs` races the layout against a deadline and lets the overran
- *  computation finish on a detached thread (*"abandoned — it will finish in the
- *  background and holds one of N slots until it does"*). The desktop does the
- *  same over tokio's blocking pool, which is what the comment above this call
- *  says it is relying on.
- *
- *  **So the desktop was reporting "was stopped" for a compile that is still
- *  running** — and a writer who took it at its word would sit waiting for a page
- *  that was never coming, having been told the work was cancelled. That is #54's
- *  "the message contradicts the engine", and it was the desktop half, not the
- *  browser half.
- *
- *  The two builds now say different true things: the browser kills the worker and
- *  the compute dies with it (**stopped**); the desktop and the server detach the
- *  thread and let it land (**abandoned**). The advice — a `#for`/`#while` with a
- *  wrong bound — is the same in both, because it is the part that helps.
- */
-const COMPILE_ABANDONED_MESSAGE =
-  "ההידור ארך יותר מדי ולכן ננטש — הוא ימשיך ברקע עד שיסתיים. לולאה או חזרה עם מספר גדול " +
-  "מאוד עלולה לגרום לכך; בדקו את הגבולות של #עבור/#כלעוד · the compile ran longer than " +
-  "expected and was abandoned — it will finish in the background. A loop or repetition " +
-  "with a very large count can cause this; check any #for/#while bounds";
+ *  The wasm instance cannot be used again after a trap, so every later call on
+ *  it would fail too. The host terminates it on the fatal reply and the next
+ *  request boots a fresh one, so the writer only loses the call that panicked
+ *  and is told plainly that it happened. */
+class EngineCrashedError extends Error {
+  constructor(readonly service?: ServiceName) {
+    super(ENGINE_CRASHED_MESSAGE);
+    this.name = "EngineCrashedError";
+  }
+}
 
 /** A compile result carrying a single error diagnostic — the shape the engine
  *  returns on failure, so a client-side timeout reads identically to a real one. */
@@ -629,6 +868,10 @@ class WorkerGoneError extends Error {
 
 export class WasmBackend extends ServiceClient implements Backend {
   readonly kind = "wasm";
+  readonly hasSources = false;
+  readonly background = true;
+  readonly hasMachine = false;
+  readonly isDesktop = false;
   private worker: Worker | null = null;
   private booting: Promise<Worker> | null = null;
   private nextId = 1;
@@ -670,13 +913,27 @@ export class WasmBackend extends ServiceClient implements Backend {
     // written inline it is a *static* construct the bundler resolves before it
     // ever evaluates this branch. See `wasm-worker-host.ts`.
     if (!__WASM__) throw new Error("wasm backend not built");
-    const host = await import("@wasm-worker-host");
-    const w = host.createEngineWorker();
-    this.releaseHost = () => host.releaseEngineWorker(w);
-    w.onmessage = (e: MessageEvent<{ id: number; ok: boolean; output?: string; error?: string }>) => {
-      const { id, ok, output, error } = e.data;
+    const { createEngineWorker, releaseEngineWorker } = await import("@wasm-worker-host");
+    const w = createEngineWorker();
+    this.releaseHost = () => releaseEngineWorker(w);
+    return this.attach(w);
+  }
+
+  /** Wire a worker's answers to the pending calls. Extracted so a test can
+   *  attach a fake worker without loading the 28 MB module. */
+  private attach(w: Worker): Worker {
+    w.onmessage = (e: MessageEvent<{ id: number; ok: boolean; output?: string; error?: string; fatal?: boolean }>) => {
+      const { id, ok, output, error, fatal } = e.data;
       const slot = this.pending.get(id);
       if (!slot) return;
+      if (!ok && fatal) {
+        // The wasm module trapped and is poisoned: no later call can use it.
+        // failAll terminates the worker and clears every pending call (this one
+        // included) with the plain sentence; the next call spawns a fresh worker
+        // and a clean module.
+        this.failAll(new EngineCrashedError(slot.service));
+        return;
+      }
       this.pending.delete(id);
       if (slot.timer) clearTimeout(slot.timer);
       if (ok) slot.resolve(output ?? "");
@@ -818,15 +1075,21 @@ export class WasmBackend extends ServiceClient implements Backend {
       return errorResult(
         e instanceof WorkerGoneError
           ? COMPILE_TIMEOUT_MESSAGE
-          : `מנוע ההידור נעצר · the compile engine stopped${e instanceof Error ? `: ${e.message}` : ""}`,
+          : e instanceof EngineCrashedError
+            ? ENGINE_CRASHED_MESSAGE
+            : `מנוע ההידור נעצר · the compile engine stopped${e instanceof Error ? `: ${e.message}` : ""}`,
       );
     }
   }
 }
 
 /** Runs the engine in-process inside the Tauri desktop app (no HTTP). */
-export class TauriBackend extends ServiceClient implements Backend, Sources, Dictionary {
+export class TauriBackend extends SourcesClient implements Backend, Sources, Dictionary {
   readonly kind = "desktop";
+  readonly hasSources = true;
+  readonly background = false;
+  readonly hasMachine = true;
+  readonly isDesktop = true;
   private invoke: ((cmd: string, args?: Record<string, unknown>) => Promise<string>) | null = null;
 
   private async inv() {
@@ -846,8 +1109,10 @@ export class TauriBackend extends ServiceClient implements Backend, Sources, Dic
    * is a runtime rejection rather than a compile error. There is one now, and
    * `ServiceName` is generated from the registry it dispatches through.
    */
-  protected async call(service: ServiceName, input = ""): Promise<string> {
-    return (await this.inv())("ksav_call", { name: service, input });
+  protected async call(service: ServiceName, input = "", opts: CallOpts = {}): Promise<string> {
+    const args: Record<string, unknown> = { name: service, input };
+    if (opts.timeoutMs !== undefined) args.deadlineMs = opts.timeoutMs;
+    return (await this.inv())("ksav_call", args);
   }
   /**
    * The writer's dictionary as a file, and how to write it back (B29).
@@ -877,35 +1142,25 @@ export class TauriBackend extends ServiceClient implements Backend, Sources, Dic
     };
   }
 
-  async compile(body: string, cfg: DocConfig, assets = NO_ASSETS): Promise<CompileResult> {
-    const run = this.cache.compile(
+  async compile(
+    body: string,
+    cfg: DocConfig,
+    assets = NO_ASSETS,
+    opts: CompileOpts = {},
+  ): Promise<CompileResult> {
+    // The deadline is the engine's now: one dispatch policy for every build,
+    // and the answer arrives as the compile-shaped failure the preview already
+    // knows how to read.
+    return this.cache.compile(
       async (extra) =>
-        JSON.parse(await this.call("compile", JSON.stringify({ body, ...cfg, ...extra }))) as WireCompileResult,
+        JSON.parse(
+          await this.call("compile", JSON.stringify({ body, ...cfg, ...extra }), {
+            timeoutMs: compileDeadlineMs(),
+            background: opts.background,
+          }),
+        ) as WireCompileResult,
       assets,
     );
-    // Typst cannot be interrupted, and the in-process compile runs off the UI
-    // thread, so a runaway `#for` leaves the window alive but the writer waiting
-    // with nothing said. A deadline on this side unblocks the editor and shows
-    // why; the abandoned compile finishes on tokio's blocking pool, which is
-    // large enough that one lost thread does not wedge a single-user desktop app.
-    // And when the deadline wins, the abandoned compile is *nobody's*. Nothing
-    // is attached to `run`, so a later rejection — a Tauri `invoke` that fails,
-    // a JSON parse of a truncated answer — is an unhandled promise rejection.
-    // `crash.install` listens for exactly that and puts the **full-screen crash
-    // panel** over the application: on the desktop build, a compile that
-    // overruns twenty seconds and then fails told the writer "Ksav has crashed",
-    // over an application that had not, in the middle of a document that was
-    // fine. Abandoning a promise means saying so.
-    void run.catch(() => {});
-    let timer: ReturnType<typeof setTimeout>;
-    const deadline = new Promise<CompileResult>((resolve) => {
-      timer = setTimeout(() => resolve(errorResult(COMPILE_ABANDONED_MESSAGE)), compileDeadlineMs());
-    });
-    try {
-      return await Promise.race([run, deadline]);
-    } finally {
-      clearTimeout(timer!);
-    }
   }
 
 }

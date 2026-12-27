@@ -73,7 +73,7 @@ whether a language boundary is genuinely in the way:
   now, `cargo test --test facts` keeps the artefact honest, and `runner.test.mjs`
   sweeps `test/` and `tools/` for anything that opens a `.rs` file at all.
 
-  The command tables in `markdown.ts`, `spans.ts`
+  The command tables in the exporter (`engine/src/docformat.rs`), `spans.ts`
   and `ksav-lang.ts` are now keyed by the Hebrew name alone and expanded through
   the prelude's own pairing — which also gets them the four tiers per note
   family that the palette registry deliberately stops short of.
@@ -149,9 +149,10 @@ written against it. (That constant is gone: it exempted nine commands from
 nestings by `insertion.rs` at the same time, and both tests were green. The file
 is deleted and `the_grid_exempts_nothing` asserts the grid has no holes instead.)
 
-Two facts live in `test/run.mjs` instead: how many assertions the suite runs and
-across how many files. Nothing knows those without running, and a test that
-counted itself would never settle.
+The two test counts that used to be fenced here — assertions and files — were
+deleted from the README (#315): a test that counted itself would never settle,
+and a number that drifts is worse than no number. The suite prints its own tally
+and the page says the engine has a test suite.
 
 ### Nesting depth
 

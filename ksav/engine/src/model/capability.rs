@@ -30,6 +30,8 @@ use super::{
 pub enum Feature {
     Paragraph,
     Heading,
+    Contents,
+    Index,
     List(ListKind),
     Table,
     Mark(Mark),
@@ -42,6 +44,11 @@ pub enum Feature {
     Channel(Option<Placement>),
     /// A region declared with this placement, or with none.
     Region(Option<Placement>),
+    /// Two texts kept in step, in this layout and by this anchoring (#277).
+    Parallel {
+        layout: super::ParallelLayout,
+        anchoring: super::ParallelAnchoring,
+    },
     /// A channel set in this many columns (`טורים`).
     NoteColumns(i64),
     /// A setting of a channel, by its Hebrew name: one of the prelude's
@@ -71,18 +78,34 @@ pub enum Feature {
         command: &'static str,
         positional: usize,
         named: bool,
+        /// Bit `i` is set when positional argument `i` is a list or a map.
+        lists: u32,
+        maps: u32,
     },
     /// A call whose body the document gives itself: a command it defines
-    /// (`#let`), or one of the vocabulary whose LaTeX body it replaces. Each
+    /// (`#let`), or one of the vocabulary whose body it replaces. Each
     /// engine prints it through the body the document gives that engine:
-    /// LaTeX's is the `\ksavdefine` in one of its `#לטך` blocks, if any.
+    /// LaTeX's is the `\ksavdefine` in one of its `#לטך` blocks, ConTeXt's
+    /// the `\ksavdefine` in one of its `#קונטקסט` blocks, if any.
     Own {
+        /// The vocabulary command this call is, when the document replaced
+        /// its body; `None` for a command the document defined itself.
+        vocab: Option<&'static str>,
         latex: Option<super::latex::Body>,
+        context: Option<super::latex::Body>,
         positional: usize,
         named: bool,
+        lists: u32,
+        maps: u32,
     },
     /// An argument value of this shape, in a call.
     Argument(ArgShape),
+    /// A knee whose neighbour sits in the middle of the measure, with the text
+    /// down both sides of it (#65): `#ברך(…, מיקום: "מרכז")`. The edge knee is
+    /// [`Feature::Command`].
+    CentralKnee,
+    /// A table cell spanning several columns (`#מיזוג`).
+    TableSpan,
     /// Typst the model could not type.
     TypstSource,
 }
@@ -96,6 +119,8 @@ pub enum On {
     Mark,
     Note,
     Image,
+    /// A setting on a region declaration (`#אזור`).
+    Region,
 }
 
 impl On {
@@ -107,6 +132,7 @@ impl On {
             On::Mark => "mark",
             On::Note => "note",
             On::Image => "image",
+            On::Region => "region",
         }
     }
 }
@@ -157,6 +183,45 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
         // Typst in a body is the body. Kept total for the table's sake.
         (_, F::Foreign(Typst)) => Refused("Typst source: only Typst prints it"),
 
+        // A central block with the text down both sides (#65). Typst measures
+        // the two cuts, `_ct_fit` twice. wrapfig and `\starthanging` each put
+        // the neighbour at one edge and nothing beside it, so the two TeX
+        // engines refuse the central knee rather than set the edge knee under
+        // the wrong name.
+        (Latex, F::CentralKnee) => Refused(
+            "a central block with the text down both sides is not set in LaTeX: \
+             wrapfig places the neighbour at one edge, and the route is cutwin's \
+             opencutcenter, which ksav.sty does not load (#65)",
+        ),
+        (Context, F::CentralKnee) => Refused(
+            "a central block with the text down both sides is not set in ConTeXt: \
+             its hanging indent is one-sided, and a middle span is a page of columns, \
+             not a knee (#65)",
+        ),
+        // A merged cell is a model feature of its own: LaTeX writes
+        // `\multicolumn` and Typst a colspan cell; ConTeXt's tabulate carries
+        // no column span here, so the cell is set in one column and the report
+        // says so rather than letting the merge vanish.
+        (Context, F::TableSpan) => Refused(
+            "a merged table cell is not set in ConTeXt: its tabulate has no \
+             column span, so the cell is set in one column",
+        ),
+
+        // reledpar prints paired texts chunk by chunk on facing pages or
+        // columns (#277). Typst and ConTeXt set the two flows beside each
+        // other without keeping their chunks together.
+        (Latex, F::Parallel { .. }) => Native,
+        (Typst, F::Parallel { .. }) => {
+            Approximate("the two texts are set side by side, with no chunk synchronisation")
+        }
+        (Context, F::Parallel { .. }) => Approximate(
+            "the two texts are set side by side in a two-column table, one row per chunk: \
+             a pair breaks across pages, a note in a chunk is set at the foot of the page \
+             where that chunk ends (a note in a chunk that crosses a page waits for that \
+             chunk's last page), a heading inside a chunk is set as plain bold text, and \
+             there is no chunk synchronisation across pages",
+        ),
+
         (Typst, _) => Native,
 
         // Each engine prints a command through a body of its own for it
@@ -166,6 +231,17 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
         (_, F::Command(c) | F::Signature { command: c, .. }) if super::heading::is_settings(c) => {
             Native
         }
+        // A formula is written in Typst's own math notation. The TeX bodies
+        // print the argument as text, which is not the formula the writer
+        // asked for: say so rather than flattening it in silence.
+        (Latex, F::Command("נוסחה" | "נוסחה_בשורה")) => Approximate(
+            "a formula is written in Typst's math notation, which LaTeX does not read: \
+             its source is set as text",
+        ),
+        (Context, F::Command("נוסחה" | "נוסחה_בשורה")) => Approximate(
+            "a formula is written in Typst's math notation, which ConTeXt does not read: \
+             its source is set as text",
+        ),
         (Latex, F::Command(c)) if super::latex::body(c).is_some() => Native,
         (Latex, F::Command(_)) => Refused("no LaTeX body for this command yet"),
         (Context, F::Command(c)) if super::context::body(c).is_some() => Native,
@@ -177,12 +253,17 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
                 command,
                 positional,
                 named,
+                lists,
+                maps,
             },
         ) => match super::latex::body(command) {
             Some(b) if b.positional != positional => {
                 Refused("its LaTeX body takes another number of arguments")
             }
             Some(b) if named && !b.named => Refused("its LaTeX body takes no named arguments"),
+            Some(b) if !b.takes(lists, maps) => {
+                Refused("its LaTeX body takes another shape of positional argument")
+            }
             _ => Native,
         },
         (
@@ -191,6 +272,8 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
                 command,
                 positional,
                 named,
+                lists,
+                maps,
             },
         ) => match super::context::body(command) {
             Some(b) if b.positional != positional => {
@@ -199,34 +282,70 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
             Some(b) if named && !b.named => {
                 Refused("its ConTeXt body takes no named arguments")
             }
+            Some(b) if !b.takes(lists, maps) => {
+                Refused("its ConTeXt body takes another shape of positional argument")
+            }
             _ => Native,
         },
-        (Latex, F::Own { latex: None, .. }) => Refused(
-            "no LaTeX body for this command of the document's; give it one with \\ksavdefine in a #לטך block",
-        ),
         (
             Latex,
             F::Own {
-                latex: Some(b),
+                vocab,
+                latex,
                 positional,
+                named,
+                lists,
+                maps,
                 ..
             },
-        ) if b.positional != positional => {
-            Refused("the document's LaTeX body for it takes another number of arguments")
+        ) => {
+            let body = latex.or_else(|| vocab.and_then(super::latex::body));
+            match body {
+                None if vocab.is_some() => Refused("no LaTeX body for this command yet"),
+                None => Refused(
+                    "no LaTeX body for this command of the document's; give it one with \\ksavdefine in a #לטך block",
+                ),
+                Some(b) if b.positional != positional => {
+                    Refused("the document's LaTeX body for it takes another number of arguments")
+                }
+                Some(b) if named && !b.named => {
+                    Refused("the document's LaTeX body for it takes no named arguments")
+                }
+                Some(b) if !b.takes(lists, maps) => {
+                    Refused("the document's LaTeX body for it takes another shape of positional argument")
+                }
+                Some(_) => Native,
+            }
         }
         (
-            Latex,
+            Context,
             F::Own {
-                latex: Some(b),
-                named: true,
+                vocab,
+                context,
+                positional,
+                named,
+                lists,
+                maps,
                 ..
             },
-        ) if !b.named => Refused("the document's LaTeX body for it takes no named arguments"),
-        (Latex, F::Own { .. }) => Native,
-        (Context, F::Own { .. }) => Refused("no ConTeXt body for this command of the document's"),
-        (_, F::Argument(ArgShape::List | ArgShape::Map)) => {
-            Refused("a list or a dictionary as an argument has no TeX form yet")
+        ) => {
+            let body = context.or_else(|| vocab.and_then(super::context::body));
+            match body {
+                None if vocab.is_some() => Refused("no ConTeXt body for this command yet"),
+                None => Refused("no ConTeXt body for this command of the document's"),
+                Some(b) if b.positional != positional => {
+                    Refused("its ConTeXt body takes another number of arguments")
+                }
+                Some(b) if named && !b.named => {
+                    Refused("its ConTeXt body takes no named arguments")
+                }
+                Some(b) if !b.takes(lists, maps) => {
+                    Refused("its ConTeXt body takes another shape of positional argument")
+                }
+                Some(_) => Native,
+            }
         }
+        (_, F::Argument(ArgShape::List | ArgShape::Map)) => Native,
         (_, F::Argument(ArgShape::Fraction)) => {
             Refused("a fraction of the free space has no TeX form as an argument")
         }
@@ -238,16 +357,34 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
             Approximate("a band above the text is set at the page foot, as a series of its own")
         }
         (
+            Latex,
+            F::Channel(Some(
+                Placement::Side
+                | Placement::Outside
+                | Placement::Inside
+                | Placement::Right
+                | Placement::Left,
+            )),
+        ) => Native,
+        (
             _,
             F::Channel(Some(
                 Placement::Side
                 | Placement::Outside
                 | Placement::Inside
                 | Placement::Right
-                | Placement::Left
-                | Placement::Body,
+                | Placement::Left,
             )),
         ) => Approximate("set at the page foot, as a series of its own, for now (#269)"),
+        // A stream in the page body — a column beside the text (#79) or a band
+        // under it (#43) — is laid out as a document of its own and composited
+        // page by page, which is the Typst engine's (`bodystream`). Neither TeX
+        // engine has that compositor: its notes print at the page foot as a
+        // series of its own, one column, and are not divided off the sheet.
+        (Latex | Context, F::Channel(Some(Placement::Body))) => Approximate(
+            "a stream in the page body — a column beside the text or a band under it — is \
+             set at the page foot, as a series of its own (#79, #43)",
+        ),
         // reledmac arranges a familiar series as `normal`, `twocol`,
         // `threecol` or `paragraph` (`BACKENDS.md` §5, step 6).
         (Latex, F::NoteColumns(1..=3)) => Native,
@@ -260,6 +397,7 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
              and it applies to every page rather than only to a full one",
         ),
         (Latex, F::EntryHead { part: "מספר", .. }) => Native,
+        (Latex, F::EntryHead { part: "ציטוט", kept: true }) => Native,
         (Latex, F::EntryHead { part: "ציטוט" | "שורה", kept: false }) => Native,
         (Latex, F::EntryHead { part: "תווית", .. }) => {
             Approximate("a channel's label is not printed in LaTeX yet")
@@ -278,7 +416,9 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
             "only the run-in move reaches ConTeXt, as the series' paragraph setting, \
              and it applies to every page rather than only to a full one",
         ),
+        (Context, F::ChannelOption("כותרת")) => Native,
         (Context, F::EntryHead { part: "מספר", .. }) => Native,
+        (Context, F::EntryHead { part: "ציטוט", kept: true }) => Native,
         (Context, F::EntryHead { kept: true, .. }) => {
             Approximate("collected notes in ConTeXt are headed by their number only")
         }
@@ -308,13 +448,19 @@ impl Feature {
         match entry {
             E::Mark(m) => Feature::Mark(m),
             E::Heading(_) => Feature::Heading,
+            E::Contents => Feature::Contents,
+            E::TopicsIndex | E::SourcesIndex | E::MarkList | E::PlacesIndex => Feature::Index,
             E::List(k) => Feature::List(k),
             E::Table => Feature::Table,
-            E::Note => Feature::Note,
+            E::Note | E::NoteIn(_) | E::NoteTier(_) | E::TierNote | E::StreamNote => Feature::Note,
             E::Channel => Feature::Channel(None),
             E::Region => Feature::Region(None),
             E::ShowRegion => Feature::ShowRegion,
-            E::Anchor => Feature::Anchor,
+            E::Anchor | E::ChunkAnchor => Feature::Anchor,
+            E::Parallel => Feature::Parallel {
+                layout: super::ParallelLayout::Pages,
+                anchoring: super::ParallelAnchoring::Blocks,
+            },
             E::Reference => Feature::Reference,
             E::Image => Feature::Image,
             E::Foreign(e) => Feature::Foreign(e),
@@ -431,7 +577,7 @@ pub fn portable(body: &Flow) -> Vec<Engine> {
 #[must_use]
 pub fn uses(body: &Flow) -> Vec<(Feature, Span, Option<String>)> {
     let own = own_bodies(body);
-    walk(body, &own.latex).out
+    walk(body, &own).out
 }
 
 /// The bodies a document gives commands for engines other than Typst.
@@ -443,13 +589,21 @@ pub struct OwnBodies {
     pub latex_sources: Vec<String>,
     /// The bodies they declare, by command name. A later one wins, as in TeX.
     pub latex: std::collections::BTreeMap<String, super::latex::Body>,
+    /// Every ConTeXt escape block that declares a body (`\ksavdefine{…}`), in
+    /// order, for the same reason.
+    pub context_sources: Vec<String>,
+    /// The ConTeXt bodies they declare, by command name.
+    pub context: std::collections::BTreeMap<String, super::latex::Body>,
 }
 
 /// What [`OwnBodies`] a document declares.
 #[must_use]
 pub fn own_bodies(body: &Flow) -> OwnBodies {
+    let empty = OwnBodies::default();
+    let found = walk(body, &empty);
     let mut out = OwnBodies {
-        latex_sources: walk(body, &std::collections::BTreeMap::new()).latex,
+        latex_sources: found.latex,
+        context_sources: found.context,
         ..OwnBodies::default()
     };
     out.latex_sources.retain(|s| super::latex::declares(s));
@@ -458,19 +612,23 @@ pub fn own_bodies(body: &Flow) -> OwnBodies {
             out.latex.insert(name.to_string(), b);
         }
     }
+    out.context_sources.retain(|s| super::context::declares(s));
+    for source in &out.context_sources {
+        for (name, b) in super::context::declared(source) {
+            out.context.insert(name.to_string(), b);
+        }
+    }
     out
 }
 
-fn walk<'a>(
-    body: &Flow,
-    own: &'a std::collections::BTreeMap<String, super::latex::Body>,
-) -> Walk<'a> {
+fn walk<'a>(body: &Flow, own: &'a OwnBodies) -> Walk<'a> {
     let mut walk = Walk {
         out: Vec::new(),
         span: Span::default(),
         notes: 0,
         own,
         latex: Vec::new(),
+        context: Vec::new(),
     };
     for block in &body.blocks {
         walk.span = block.span;
@@ -484,10 +642,12 @@ struct Walk<'a> {
     span: Span,
     /// How many notes deep the walk is.
     notes: usize,
-    /// The document's own LaTeX bodies.
-    own: &'a std::collections::BTreeMap<String, super::latex::Body>,
+    /// The document's own bodies.
+    own: &'a OwnBodies,
     /// The source of every LaTeX escape block, in order.
     latex: Vec<String>,
+    /// The source of every ConTeXt escape block, in order.
+    context: Vec<String>,
 }
 
 impl Walk<'_> {
@@ -512,6 +672,18 @@ impl Walk<'_> {
                 self.settings_but(On::Heading, &h.options, super::heading::reads);
                 self.inlines(&h.body);
             }
+            BlockKind::Contents(c) => {
+                self.add(Feature::Contents, None);
+                for opt in &c.options {
+                    self.value(&opt.value);
+                }
+            }
+            BlockKind::Index(i) => {
+                self.add(Feature::Index, None);
+                for opt in &i.options {
+                    self.value(&opt.value);
+                }
+            }
             BlockKind::List(l) => {
                 self.add(Feature::List(l.kind), None);
                 self.settings(On::List, &l.options);
@@ -527,6 +699,9 @@ impl Walk<'_> {
                 self.settings(On::Table, &t.options);
                 for row in &t.rows {
                     for cell in row {
+                        if cell.span > 1 {
+                            self.add(Feature::TableSpan, None);
+                        }
                         self.flow(&cell.body);
                     }
                 }
@@ -560,7 +735,12 @@ impl Walk<'_> {
             }
             BlockKind::Region(d) => {
                 self.add(Feature::Region(d.placement), Some(d.name.clone()));
-                self.options(&d.options);
+                if d.height.is_some() {
+                    self.add(Feature::Setting(On::Region), Some("גובה".to_string()));
+                }
+                // `כותרת` is printed where the region is shown; every other
+                // setting of a region is one the TeX writers do not pass on.
+                self.settings_but(On::Region, &d.options, |o| o.name == "כותרת");
             }
             BlockKind::ShowRegion(s) => {
                 self.add(Feature::ShowRegion, Some(s.name.clone()));
@@ -577,6 +757,20 @@ impl Walk<'_> {
                         self.value(v);
                     }
                 }
+            }
+            BlockKind::Anchor(a) => self.add(Feature::Anchor, Some(a.name.clone())),
+            BlockKind::Parallel(p) => {
+                self.add(
+                    Feature::Parallel {
+                        layout: p.layout,
+                        anchoring: p.anchoring,
+                    },
+                    p.other.clone(),
+                );
+                for flow in [&p.left, &p.right].into_iter().flatten() {
+                    self.flow(flow);
+                }
+                self.options(&p.options);
             }
             BlockKind::Raw(raw) => self.add(Feature::TypstSource, Some(describe(&raw.why))),
         }
@@ -623,6 +817,8 @@ impl Walk<'_> {
                 Inline::Foreign(f) => {
                     if f.engine == Engine::Latex {
                         self.latex.push(f.source.clone());
+                    } else if f.engine == Engine::Context {
+                        self.context.push(f.source.clone());
                     }
                     self.add(Feature::Foreign(f.engine), None);
                 }
@@ -631,11 +827,17 @@ impl Walk<'_> {
                         .args
                         .as_ref()
                         .map_or((0, false), |a| (a.positional.len(), !a.named.is_empty()));
-                    for feature in call_features(c, self.own, positional, named) {
+                    let (lists, maps) = c
+                        .args
+                        .as_ref()
+                        .map_or((0, 0), |a| positional_shapes(&a.positional));
+                    for feature in call_features(c, self.own, positional, named, lists, maps) {
                         self.add(feature, Some(format!("#{}", c.command.name())));
                     }
                     let settings = matches!(&c.command, super::Command::Vocab(name)
-                        if super::heading::is_settings(name) && !self.own.contains_key(*name));
+                        if super::heading::is_settings(name)
+                            && !self.own.latex.contains_key(*name)
+                            && !self.own.context.contains_key(*name));
                     if let Some(args) = &c.args {
                         if settings {
                             self.settings_but(On::Heading, &args.named, super::heading::reads);
@@ -816,8 +1018,11 @@ impl std::fmt::Display for Feature {
         match self {
             Feature::Paragraph => write!(f, "paragraph"),
             Feature::Heading => write!(f, "heading"),
+            Feature::Contents => write!(f, "table of contents"),
+            Feature::Index => write!(f, "index"),
             Feature::List(k) => write!(f, "list (#{})", k.command()),
             Feature::Table => write!(f, "table"),
+            Feature::TableSpan => write!(f, "a merged table cell"),
             Feature::Mark(m) => match m.delimiter() {
                 Some(d) => write!(f, "{d}{}{d}", m.command()),
                 None => write!(f, "#{}", m.command()),
@@ -836,6 +1041,12 @@ impl std::fmt::Display for Feature {
             Feature::Region(None) => write!(f, "region"),
             Feature::Region(Some(p)) => write!(f, "region placed {}", p.hebrew()),
             Feature::ShowRegion => write!(f, "region shown"),
+            Feature::Parallel { layout, anchoring } => write!(
+                f,
+                "parallel texts ({} layout, {} anchoring)",
+                layout.hebrew(),
+                anchoring.hebrew()
+            ),
             Feature::Anchor => write!(f, "anchor"),
             Feature::Reference => write!(f, "reference"),
             Feature::Image => write!(f, "image"),
@@ -846,6 +1057,7 @@ impl std::fmt::Display for Feature {
                 command,
                 positional,
                 named,
+                ..
             } => {
                 write!(f, "#{command} with {positional} positional argument")?;
                 if *positional != 1 {
@@ -861,6 +1073,7 @@ impl std::fmt::Display for Feature {
             Feature::Argument(ArgShape::Map) => write!(f, "a dictionary argument"),
             Feature::Argument(ArgShape::Fraction) => write!(f, "a fraction argument"),
             Feature::Argument(ArgShape::Angle) => write!(f, "an angle argument"),
+            Feature::CentralKnee => write!(f, "#ברך with a central block"),
             Feature::TypstSource => write!(f, "Typst source"),
         }
     }
@@ -871,25 +1084,94 @@ impl std::fmt::Display for Feature {
 #[must_use]
 pub fn call_features(
     c: &super::Call,
-    own: &std::collections::BTreeMap<String, super::latex::Body>,
+    own: &OwnBodies,
     positional: usize,
     named: bool,
+    lists: u32,
+    maps: u32,
 ) -> Vec<Feature> {
     match &c.command {
-        super::Command::Vocab(name) if !own.contains_key(*name) => vec![
-            Feature::Command(name),
-            Feature::Signature {
-                command: name,
-                positional,
-                named,
-            },
-        ],
-        command => vec![Feature::Own {
-            latex: own.get(command.name()).copied(),
+        super::Command::Vocab(name)
+            if !own.latex.contains_key(*name) && !own.context.contains_key(*name) =>
+        {
+            let mut out = vec![
+                Feature::Command(name),
+                Feature::Signature {
+                    command: name,
+                    positional,
+                    named,
+                    lists,
+                    maps,
+                },
+            ];
+            if let Some(feature) = setting_feature(name, c.args.as_ref()) {
+                out.push(feature);
+            }
+            out
+        }
+        super::Command::Vocab(name) => vec![Feature::Own {
+            vocab: Some(name),
+            latex: own.latex.get(*name).copied(),
+            context: own.context.get(*name).copied(),
             positional,
             named,
+            lists,
+            maps,
+        }],
+        command => vec![Feature::Own {
+            vocab: None,
+            latex: own.latex.get(command.name()).copied(),
+            context: own.context.get(command.name()).copied(),
+            positional,
+            named,
+            lists,
+            maps,
         }],
     }
+}
+
+/// The setting of a call that changes what an engine can do, by the command's
+/// Hebrew name.
+///
+/// A knee's `מיקום` names where the neighbour sits: at the reading side's far
+/// edge (`"צד"`, the default) or in the middle of the measure, which only
+/// Typst sets (#65). The value is read in either language, because an English
+/// document writes `placement: "center"` and the model sees the value as the
+/// writer spelled it.
+#[must_use]
+pub fn setting_feature(command: &str, args: Option<&super::Args>) -> Option<Feature> {
+    let args = args?;
+    match command {
+        "ברך" => args
+            .named
+            .iter()
+            .find(|o| o.name == "מיקום")
+            .and_then(|o| match &o.value {
+                Value::Str(s) if matches!(s.as_str(), "מרכז" | "center" | "centre") => {
+                    Some(Feature::CentralKnee)
+                }
+                _ => None,
+            }),
+        _ => None,
+    }
+}
+
+/// The positional arguments' shapes as two bit masks, one for lists and one
+/// for maps, as a body's spec states them.
+#[must_use]
+pub fn positional_shapes(values: &[Value]) -> (u32, u32) {
+    let (mut lists, mut maps) = (0u32, 0u32);
+    for (i, value) in values.iter().enumerate() {
+        if i >= 32 {
+            break;
+        }
+        match arg_shape(value) {
+            Some(ArgShape::List) => lists |= 1 << i,
+            Some(ArgShape::Map) => maps |= 1 << i,
+            _ => {}
+        }
+    }
+    (lists, maps)
 }
 
 /// The shape of an argument, when not every engine writes it.

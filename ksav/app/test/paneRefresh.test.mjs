@@ -31,9 +31,8 @@
 import { ok } from "./harness.mjs";
 import { srcOf } from "./source.mjs";
 import { SEFER_810 } from "../tools/seferfixture.mjs";
-import { scan, scanFromScratch } from "../.tmp-test/spans.mjs";
-import { notesOf } from "../.tmp-test/notes.mjs";
-import { outlineOf } from "../.tmp-test/ksav-lang.mjs";
+import { scanFromScratch } from "../.tmp-test/spans.mjs";
+import { notesIn } from "../.tmp-test/notes.mjs";
 
 /** Time `fn`, after one warm-up pass. */
 function ms(fn, n) {
@@ -73,27 +72,22 @@ export async function run() {
       "…and it asks `scanForBackend` rather than walking the document",
       /scanForBackend\(runtime\.backend, text\)/u.test(block),
     );
-    ok(
-      "…and hands that answer to the outline",
-      /renderOutline\(scanned\)/u.test(block),
-      block.slice(0, 0),
-    );
-    ok("…and to the notes pane", /renderNotesPane\(scanned\)/u.test(block));
-    ok("…and to the marks pane", /renderMarksPane\(scanned\)/u.test(block));
+    ok("…and asks the engine for the outline", /await renderOutline\(\)/u.test(block));
+    ok("…and the notes pane takes no scan", /renderNotesPane\(\)/u.test(block) && !/renderNotesPane\(scanned\)/u.test(block));
+    ok("…while the marks pane asks the engine itself", /await renderMarksPane\(\)/u.test(block));
     ok("…and to the review panel", /renderReviewPanel\(scanned\)/u.test(block));
     ok(
       "…and drops an answer that arrived after another keystroke",
       /text !== docTextNow\(\)/u.test(block),
     );
 
-    // The renderers must accept the scan, and the pane module must not take one.
+    // The renderers that still take a scan build over it; the outline asks the engine.
     const rows = srcOf("rowlists.ts");
-    ok("the outline renderer takes a scan", /export function renderOutline\(scanned\?: Scan\)/u.test(rows));
-    ok("the notes renderer takes one too", /export function renderNotesPane\(scanned\?: Scan\)/u.test(rows));
+    ok("the outline renderer asks the engine", /export async function renderOutline\(\)/u.test(rows) && /backend\.outline\(doc\)/u.test(rows));
+    ok("the notes renderer takes no scan", /export async function renderNotesPane\(\)/u.test(rows));
     ok(
-      "…and both renderers build over that scan when they are given one",
-      /scanned \? notesOf\(doc, scanned\) : notesIn\(doc\)/u.test(rows) &&
-        /scanned \? outlineOf\(doc, scanned\) : outline\(doc\)/u.test(rows),
+      "…and reads the engine's installed rows instead of walking",
+      /const notes = notesIn\(doc\)/u.test(rows) && !/notesOf/u.test(rows),
     );
     ok(
       "…and the pane module never scans the document itself",
@@ -102,56 +96,59 @@ export async function run() {
 
     const lang = srcOf("ksav-lang.ts");
     ok(
-      "the outline is built over a scan it was given",
-      /export function outlineOf\(text: string, scanned: Scan\)/u.test(lang),
+      "the outline is not built in the view any more",
+      !/export function outline(Of)?\(/u.test(lang),
     );
     const notes = srcOf("notes.ts");
     ok(
-      "and so is the notes index",
-      /export function notesOf\(doc: string, scanned: Scan\)/u.test(notes),
+      "and so is the notes index: the walk is deleted (#443)",
+      !/notesOf|wholeIndex/u.test(notes) && /export function notesIn\(doc: string\)/u.test(notes),
     );
     ok(
-      "…and the marks, and the review marks",
-      /export function marksOf\(doc: string, scanned: Scan\)/u.test(srcOf("marks.ts")) &&
-        /export function scanMarks\(doc: string, scanned\?: Scan\)/u.test(srcOf("review.ts")),
+      "…and the review marks still build over the scan it was given",
+      /export function scanMarks\(doc: string, scanned\?: Scan\)/u.test(srcOf("review.ts")),
     );
     ok(
-      "…passing the scan on to the deferred half rather than letting it scan again",
-      /scanDeferred\(doc, scanned\)/u.test(notes),
+      "…while the marks pane asks the engine's marks service instead of walking the scan",
+      !/marksIn|marksOf/u.test(srcOf("marks.ts")) && /backend\.marks\(doc\)/u.test(rows),
+    );
+    ok(
+      "…and the deferred operations read the deferred scanner's own facts",
+      /scanDeferred\(doc\)/u.test(notes),
     );
   }
 
   // ----------------------------------------------------------- what it costs
   //
   // The document is the one the audit measured, and the four variants are four
-  // keystrokes: a scan belongs to its text (`assertScanText`), so they are scanned
-  // up front — that is the worker's half and deliberately outside the timer.
+  // keystrokes. `notesIn` no longer walks anything — the rows are the engine's,
+  // installed by `indexmirror.ts` (#443), and a text no answer has described
+  // yet reads empty — so what is timed here is that read against one
+  // whole-document scan of the same document.
   {
     const at = Math.floor(doc.length / 2);
     const variants = Array.from({ length: 4 }, (_, i) =>
       [doc.slice(0, at), String.fromCharCode(0x5d0 + i), doc.slice(at)].join(""),
     );
-    const scans = variants.map((text) => scan(text));
 
     const paneWork = quickest((i) => {
-      notesOf(variants[i % 4], scans[i % 4]);
-      outlineOf(variants[i % 4], scans[i % 4]);
+      notesIn(variants[i % 4]);
     }, 4);
 
-    // The whole-document walk, on the same document, in the same process. Eight
+    // The whole-document scan, on the same document, in the same process. Eight
     // distinct texts, because `spans.ts` keeps a four-slot memo of scans keyed on
-    // the string: measuring the walk over the same four texts would time the
-    // memo's hits and report the walk as 0.08 ms, which is the number a fence
-    // would happily believe (it did, once). And from scratch: a `scan` of a
-    // text one keystroke from a cached one is a rescan of a window (#238), which
-    // is the point of it and not the walk this compares against.
+    // the string: measuring over the same four texts would time the memo's hits
+    // and report the scan as 0.08 ms, which is the number a fence would happily
+    // believe (it did, once). And from scratch: a `scan` of a text one keystroke
+    // from a cached one is a rescan of a window (#238), which is the point of it
+    // and not the walk this compares against.
     const walkTexts = Array.from({ length: 8 }, (_, i) =>
       [doc.slice(0, at), String.fromCharCode(0x5d0 + i), doc.slice(at), " "].join(""),
     );
     const walk = quickest((i) => scanFromScratch(walkTexts[i % 8]), 8);
 
     ok(
-      "one refresh with the scan in hand costs less than one walk of the document",
+      "one index read costs less than one walk of the document",
       paneWork < walk * 0.75,
       `pane ${paneWork.toFixed(1)} ms, walk ${walk.toFixed(1)} ms`,
     );

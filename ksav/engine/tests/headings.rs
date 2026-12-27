@@ -267,3 +267,140 @@ fn a_level_past_the_ramp_is_slanted() {
         "the setting and the default upright are the same page"
     );
 }
+
+/// An unknown heading knob is refused by both TeX writers, naming the knob
+/// (#370, #5). Typst's `_cfg_validate` already refuses it; the TeX writers read
+/// the settings off the call themselves, so a misspelling was stored only when
+/// it happened to be a setting they knew and ignored otherwise — an unchanged
+/// page with nothing said.
+#[test]
+fn both_tex_writers_refuse_an_unknown_heading_knob() {
+    use ksav_engine::assets::Assets;
+    use ksav_engine::model::{context, latex, Document};
+    let refused = |source: &str| {
+        let doc = Document::read(source, &DocConfig::default(), &Assets::default());
+        [latex::emit(&doc), context::emit(&doc)]
+    };
+    let typo = "#הגדרות_כותרות(טיפא_שגיאה: true)\n\n#כותרת1[פרק א]\n\nטקסט.\n";
+    for out in refused(typo) {
+        assert!(
+            out.contains("\\ksavrefused{")
+                && out
+                    .replace("\\_", "_")
+                    .replace("\\letterunderscore{}", "_")
+                    .replace("_{}", "_")
+                    .contains("טיפא_שגיאה"),
+            "the unknown knob was not refused by name:\n{out}"
+        );
+    }
+    let known = "#הגדרות_כותרות(גודל: 2em)\n\n#כותרת1[פרק א]\n\nטקסט.\n";
+    for out in refused(known) {
+        assert!(
+            !out.contains("\\ksavrefused{"),
+            "a legal heading knob was refused:\n{out}"
+        );
+    }
+}
+
+/// Depth 10, 12 and 30 are real in the engine as well as the page (#484): the
+/// outline reports them, promote/demote/set-level move them without a ceiling,
+/// and level-under opens the next level rather than stopping at nine.
+#[test]
+fn headings_deeper_than_nine_keep_their_depth_in_the_heading_services() {
+    use serde_json::{json, Value};
+    fn ask(request: Value) -> Value {
+        let text = ksav_engine::docmodel::heading_edit_request(&request.to_string()).json();
+        serde_json::from_str(&text).expect("a json answer")
+    }
+    for level in [10u32, 12, 30] {
+        let source = format!("#כותרת(רמה: {level})[כותרת]\n\nגוף.\n");
+        let answer = ask(json!({"text": source, "op": "headings"}));
+        let rows = answer["headings"].as_array().expect("headings rows");
+        assert_eq!(rows.len(), 1, "{answer}");
+        assert_eq!(rows[0]["level"], level, "{answer}");
+
+        let outlined: Value = serde_json::from_str(
+            &ksav_engine::docmodel::outline_request(&json!({"text": source}).to_string()).json(),
+        )
+        .expect("outline json");
+        assert_eq!(outlined["rows"][0]["level"], level, "{outlined}");
+
+        let demoted = ask(json!({"text": source, "op": "demote", "pos": 0}));
+        assert_eq!(
+            demoted["edit"]["text"].as_str().unwrap_or(""),
+            format!("#כותרת(רמה: {})[כותרת]\n\nגוף.\n", level + 1),
+            "{demoted}"
+        );
+        let promoted = ask(json!({"text": source, "op": "promote", "pos": 0}));
+        assert_eq!(
+            promoted["edit"]["text"].as_str().unwrap_or(""),
+            format!("#כותרת(רמה: {})[כותרת]\n\nגוף.\n", level - 1),
+            "{promoted}"
+        );
+        let under = ask(json!({"text": source, "op": "level-under", "pos": 0}));
+        assert_eq!(under["level"], level + 1, "{under}");
+        let can = ask(json!({"text": source, "op": "can", "action": "demote", "pos": 0}));
+        assert_eq!(can["enabled"], true, "{can}");
+    }
+    let source = "#כותרת1[ראשית]\n\nגוף.\n";
+    let levelled = ask(json!({"text": source, "op": "set-level", "pos": 0, "level": 30}));
+    assert_eq!(
+        levelled["edit"]["text"].as_str().unwrap_or(""),
+        "#כותרת(רמה: 30)[ראשית]\n\nגוף.\n",
+        "{levelled}"
+    );
+}
+
+/// The smallest document with a heading compiles.
+///
+/// The level guard was written below `_hd_show`, which is its first reader,
+/// and a `#let` in Typst is bound where it is written: every heading in every
+/// document — the contents, the numbering, the page — was an unknown variable
+/// until the two were put in order.
+#[test]
+fn the_smallest_document_with_a_heading_compiles() {
+    for src in ["#כותרת1[א]\n", "#h2[two]\n", "#כותרת(רמה: 8)[deep]\n"] {
+        probe::layout(src, &DocConfig::default())
+            .unwrap_or_else(|d| panic!("{src:?} did not compile: {d:?}"));
+    }
+}
+
+/// A heading level the writer typed by accident — a number past any real
+/// depth — is refused at once with the limit in the sentence, not handed to
+/// Typst where every level costs time and a hundred million never returns.
+#[test]
+fn a_gigantic_heading_level_is_refused_instead_of_hanging() {
+    let source = "#כותרת(רמה: 4294967295)[א]\n";
+    let started = std::time::Instant::now();
+    let diags = probe::layout(source, &DocConfig::default())
+        .expect_err("a heading four billion levels deep is not a heading");
+    let said = diags
+        .iter()
+        .map(|d| d.message.clone())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    assert!(
+        said.contains("1000") && (said.contains("רמה") || said.to_lowercase().contains("level")),
+        "the refusal has to name the limit and the argument: {said}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "refusing an impossible level took {:?}",
+        started.elapsed()
+    );
+}
+
+/// The page itself lays out headings at 10, 12 and 30, and each enters the
+/// table of contents as a heading rather than disappearing or flattening.
+#[test]
+fn headings_at_depth_ten_twelve_and_thirty_reach_the_page() {
+    for level in [10u32, 12, 30] {
+        let src = format!("#תוכן()\n\n#כותרת(רמה: {level})[{MARK}]\n\nגוף.\n");
+        let lines = lines_of(&src);
+        let hits = lines.iter().filter(|l| l.contains(MARK)).count();
+        assert!(
+            hits >= 2,
+            "level {level} should appear in the contents and on the page, found {hits}: {lines:?}"
+        );
+    }
+}

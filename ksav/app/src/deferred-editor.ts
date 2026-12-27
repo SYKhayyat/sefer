@@ -8,7 +8,7 @@ import { type Diagnostic } from "@codemirror/lint";
 // body was never written prints a red `?`; a body no marker points at prints
 // nothing at all, which is worse).
 
-import { docTextOf } from "./spans";
+import { docTextOf, nodesNamed, scan as scanSpans } from "./spans";
 import { settings } from "./settings";
 
 /**
@@ -24,24 +24,24 @@ function grouping(): boolean {
   return settings.deferGrouped === true;
 }
 import { EditorView, hoverTooltip } from "@codemirror/view";
+import { isolateHistory } from "@codemirror/commands";
 import {
-  bodyOf,
-  createBody,
-  deferAllInlineNotes,
-  deferInlineNote,
-  inlineAllDeferredNotes,
-  inlineDeferredNote,
-  inlineNoteAt,
-  insertDeferred,
+  deferredNear,
   jump,
+  NOTE_COMMANDS,
   problems,
   scan,
   sortBodies,
   type Elsewhere,
+  type Ref,
 } from "./deferred";
+import { noteFlow } from "./edits";
 import type { Problem } from "./deferred";
+import * as runtime from "./runtime";
 import { setStatus } from "./runtime";
+import { beginEdit } from "./editgate";
 import { scanLinter } from "./lintkit";
+import { voidAction } from "./asyncaction";
 import { t, tf } from "./i18n";
 
 /** Replace the whole document and put the caret somewhere. */
@@ -50,6 +50,7 @@ function apply(view: EditorView, text: string, caret: number) {
     changes: { from: 0, to: view.state.doc.length, insert: text },
     selection: { anchor: Math.min(caret, text.length) },
     scrollIntoView: true,
+    annotations: isolateHistory.of("full"),
   });
 }
 
@@ -68,25 +69,48 @@ function goTo(view: EditorView, pos: number) {
  */
 export function jumpDeferred(view: EditorView): boolean {
   const text = docTextOf(view.state.doc);
-  const j = jump(text, view.state.selection.main.head);
-  if (!j) {
+  const pos = view.state.selection.main.head;
+  // The presence question is the scan's and is synchronous, so a key with no
+  // deferred note under it still declines in the same frame. Where the other
+  // half is, is the engine's `deferred` answer (#442).
+  if (!deferredNear(text, pos)) {
     setStatus(t("deferNothingHere"), "");
     return false;
   }
-  if (j.kind === "toBody" || j.kind === "toMarker") {
-    goTo(view, j.pos);
-    setStatus(tf(j.kind === "toBody" ? "deferWentToBody" : "deferWentToMarker", j.name), "");
-    return true;
-  }
-  if (j.kind === "bodyMissing") {
-    const c = createBody(text, j.name, grouping());
-    apply(view, c.text, c.caret);
-    setStatus(tf("deferWroteBody", j.name), "ok");
-    return true;
-  }
-  // A body nothing points at: the marker is what is missing, and only the
-  // writer knows where in the sentence it belongs.
-  setStatus(tf("deferOrphanHere", j.name), "warn");
+  // The jump is a caret move the engine answers: a key pressed while it is
+  // out waits for it (`editgate.ts`) instead of typing at the old caret and
+  // then being moved away from.
+  const end = beginEdit();
+  voidAction("general", async () => {
+    try {
+      const j = await jump(text, pos);
+      // The writer may have typed while the answer was on its way: its offsets
+      // are about the text it was asked about, not the one on screen now.
+      if (docTextOf(view.state.doc) !== text) return;
+      if (!j) {
+        setStatus(t("deferNothingHere"), "");
+        return;
+      }
+      if (j.kind === "toBody" || j.kind === "toMarker") {
+        goTo(view, j.pos);
+        setStatus(tf(j.kind === "toBody" ? "deferWentToBody" : "deferWentToMarker", j.name), "");
+        return;
+      }
+      if (j.kind === "bodyMissing") {
+        const answer = await noteFlow(text, "create-body", { name: j.name, grouped: grouping() });
+        const c = answer.edit;
+        if (!c || docTextOf(view.state.doc) !== text) return;
+        apply(view, c.text, c.caret ?? 0);
+        setStatus(tf("deferWroteBody", j.name), "ok");
+        return;
+      }
+      // A body nothing points at: the marker is what is missing, and only the
+      // writer knows where in the sentence it belongs.
+      setStatus(tf("deferOrphanHere", j.name), "warn");
+    } finally {
+      end();
+    }
+  });
   return true;
 }
 
@@ -100,63 +124,101 @@ export function jumpDeferred(view: EditorView): boolean {
 export function deferHere(view: EditorView, lang: "he" | "en" = "he"): boolean {
   const text = docTextOf(view.state.doc);
   const pos = view.state.selection.main.head;
-  const note = inlineNoteAt(text, pos);
-  if (note) {
-    // Exiling an existing note takes its spelling from the note itself; only a
-    // note written from nothing has to be told the document's language.
-    const c = deferInlineNote(text, pos, grouping());
-    if (!c) return false;
-    apply(view, c.text, c.caret);
-    setStatus(t("deferMoved"), "ok");
-    return true;
-  }
-  const c = insertDeferred(text, pos, null, lang, grouping());
-  apply(view, c.text, c.caret);
-  setStatus(t("deferStarted"), "ok");
+  const end = beginEdit();
+  voidAction("general", async () => {
+    try {
+      const answer = await noteFlow(text, "defer", { pos, lang, grouped: grouping() });
+      const c = answer.edit as ({ text: string; caret?: number; moved?: boolean } | null) | undefined;
+      if (!c || docTextOf(view.state.doc) !== text) return;
+      apply(view, c.text, c.caret ?? 0);
+      setStatus(t(c.moved ? "deferMoved" : "deferStarted"), "ok");
+    } finally {
+      end();
+    }
+  });
   return true;
 }
 
 /** Bring the deferred note under the caret back inline. */
 export function recallHere(view: EditorView): boolean {
   const text = docTextOf(view.state.doc);
-  const c = inlineDeferredNote(text, view.state.selection.main.head);
-  if (!c) {
+  const pos = view.state.selection.main.head;
+  // Nothing deferred under the caret: decline in the same frame, so the key
+  // falls through instead of swallowing the keystroke for an answer that can
+  // only be "nothing".
+  if (!deferredNear(text, pos)) {
     setStatus(t("deferCannotRecall"), "warn");
     return false;
   }
-  apply(view, c.text, c.caret);
-  setStatus(t("deferRecalled"), "ok");
+  const end = beginEdit();
+  voidAction("general", async () => {
+    try {
+      const answer = await noteFlow(text, "inline", { pos });
+      const c = answer.edit;
+      if (docTextOf(view.state.doc) !== text) return;
+      if (!c) {
+        setStatus(t("deferCannotRecall"), "warn");
+        return;
+      }
+      apply(view, c.text, c.caret ?? pos);
+      setStatus(t("deferRecalled"), "ok");
+    } finally {
+      end();
+    }
+  });
   return true;
 }
 
 /** Send every inline note in the document to the end. */
 export function deferAll(view: EditorView): boolean {
-  const { text, moved } = deferAllInlineNotes(docTextOf(view.state.doc), grouping());
-  if (!moved) {
+  const text = docTextOf(view.state.doc);
+  if (!nodesNamed(scanSpans(text), NOTE_COMMANDS).some((n) => n.bodies.length)) {
     setStatus(t("deferNothingToMove"), "");
     return false;
   }
-  apply(view, text, view.state.selection.main.head);
-  setStatus(tf("deferMovedCount", moved), "ok");
+  const end = beginEdit();
+  voidAction("general", async () => {
+    try {
+      const answer = await noteFlow(text, "defer-all", { grouped: grouping() });
+      const c = answer.edit as ({ text: string; moved?: number } | null) | undefined;
+      if (docTextOf(view.state.doc) !== text) return;
+      if (!c || !c.moved) {
+        setStatus(t("deferNothingToMove"), "");
+        return;
+      }
+      apply(view, c.text, view.state.selection.main.head);
+      setStatus(tf("deferMovedCount", c.moved), "ok");
+    } finally {
+      end();
+    }
+  });
   return true;
 }
 
-/**
- * Bring every deferred note back into its sentence.
- *
- * The other direction, and the one that was missing: *where the bodies live* is
- * only changeable after the fact if it is changeable both ways. A note whose
- * name carries two markers, or whose prose has not been written, is left where
- * it is and the count says so — a partly-deferred document is a legal one.
- */
+/** Bring every deferred note back into its sentence. */
 export function inlineAll(view: EditorView): boolean {
-  const { text, moved } = inlineAllDeferredNotes(docTextOf(view.state.doc));
-  if (!moved) {
+  const text = docTextOf(view.state.doc);
+  const s = scan(text);
+  if (!s.refs.some((r) => s.defs.some((d) => d.name === r.name))) {
     setStatus(t("deferNothingToRecall"), "");
     return false;
   }
-  apply(view, text, view.state.selection.main.head);
-  setStatus(tf("deferRecalledCount", moved), "ok");
+  const end = beginEdit();
+  voidAction("general", async () => {
+    try {
+      const answer = await noteFlow(text, "inline", { all: true });
+      const c = answer.edit as ({ text: string; moved?: number } | null) | undefined;
+      if (docTextOf(view.state.doc) !== text) return;
+      if (!c || !c.moved) {
+        setStatus(t("deferNothingToRecall"), "");
+        return;
+      }
+      apply(view, c.text, view.state.selection.main.head);
+      setStatus(tf("deferRecalledCount", c.moved), "ok");
+    } finally {
+      end();
+    }
+  });
   return true;
 }
 
@@ -204,6 +266,7 @@ function deleteBody(view: EditorView, name: string, which: "first" | "last") {
     changes: alone
       ? { from: ls === 0 ? 0 : ls - 1, to: le, insert: "" }
       : { from: d.from, to: d.to, insert: "" },
+    annotations: isolateHistory.of("full"),
   });
 }
 
@@ -234,8 +297,11 @@ const deferredLinter = scanLinter((text, spans) =>
               {
                 name: t("deferWriteBodyAction"),
                 apply: (v: EditorView) => {
-                  const c = createBody(docTextOf(v.state.doc), p.name, grouping());
-                  apply(v, c.text, c.caret);
+                  const doc = docTextOf(v.state.doc);
+                  void noteFlow(doc, "create-body", { name: p.name, grouped: grouping() }).then((answer) => {
+                    const c = answer.edit;
+                    if (c && docTextOf(v.state.doc) === doc) apply(v, c.text, c.caret ?? 0);
+                  });
                 },
               },
             ]
@@ -277,13 +343,18 @@ function excerpt(s: string): string {
  * that you cannot see it while you read the sentence. This gives it back for
  * the two seconds it takes to check, which is most of what the jump is used for.
  */
-const deferredHover = hoverTooltip((view, pos) => {
+const deferredHover = hoverTooltip(async (view, pos) => {
+  const backend = runtime.backend;
+  if (!backend) return null;
   const text = docTextOf(view.state.doc);
-  const ref = scan(text)
-    .refs.filter((r) => pos >= r.from && pos <= r.to)
-    .sort((a, b) => b.from - a.from)[0];
-  if (!ref) return null;
-  const body = bodyOf(text, ref.name);
+  try {
+    const scanned = await backend.deferred(text, "scan");
+    const ref = ((scanned.refs ?? []) as Ref[])
+      .filter((r) => pos >= r.from && pos <= r.to)
+      .sort((a, b) => b.from - a.from)[0];
+    if (!ref) return null;
+    const answer = await backend.deferred(text, "body", undefined, ref.name);
+    const body = answer.body ?? null;
   return {
     pos: ref.from,
     end: ref.to,
@@ -296,6 +367,11 @@ const deferredHover = hoverTooltip((view, pos) => {
       return { dom };
     },
   };
+  } catch (e) {
+    // A dropped hover ask is no tooltip, not an unhandled rejection.
+    console.warn("ksav: the deferred note hover did not answer", e);
+    return null;
+  }
 });
 
 const deferredTheme = EditorView.baseTheme({

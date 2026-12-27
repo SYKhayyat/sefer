@@ -1,32 +1,33 @@
 // Getting a document out of Ksav.
 //
-// Seven routes, and the interesting thing about them is that they are not
+// The routes out, and the interesting thing about them is that they are not
 // interchangeable. Print and the HTML fallback want *pictures* of pages, because
-// what comes out of a printer must look exactly like the PDF. The Word handoff
-// wants reflowable HTML and must refuse to fall back to pictures, because a
-// picture is precisely what Word cannot edit. Markdown and plain text want
-// neither and go straight from the source.
+// what comes out of a printer must look exactly like the PDF. The office formats
+// (Word, ODT, EPUB) are written by the engine from the document model and must
+// refuse to fall back to pictures, because a picture is precisely what the
+// reader cannot edit. Markdown and plain text want neither and go straight from
+// the source. The clipboard Word route is the one HTML paste left, and it says so.
 
-import { analyze } from "./brackets";
-import { scanForBackend } from "./scanmemo";
+import type { DocConfig, DocxAnswer, EpubAnswer, OdtAnswer, ShemosRules, ShemosStyle } from "./api";
+import { bracketAnalysis, brackets } from "./edits";
 import {
-  destinationForChannel,
-  noteCounts,
-  TIER_CHANNELS,
-  type DestinationId,
-} from "./channels";
-import { buildForExport, compileForExport, reflowableHtml, sourceForExport } from "./compile";
+  buildForExport,
+  compileForExport,
+  exportBody,
+  includedParts,
+  reflowableHtml,
+  sourceForExport,
+} from "./compile";
 import { escapeAttr } from "./dom";
+import * as docs from "./docs";
 import { PAPERS, paperName } from "./engine.gen";
 import { saveExportAs } from "./files";
 import { troubleSaid } from "./diagnostics";
 import { voidAction } from "./asyncaction";
 import { zip } from "./zip";
 import { t, tf } from "./i18n";
-import { toMarkdown, toPlainText } from "./markdown";
-import { toOrg } from "./org";
 import * as pagerange from "./pagerange";
-import { currentPages, flattenGlyphs } from "./preview";
+import { currentPages } from "./preview";
 import * as runtime from "./runtime";
 import { docConfig } from "./settings";
 import { flushSaves } from "./save";
@@ -49,6 +50,56 @@ import { flushSaves } from "./save";
 // the intention behind it.
 let range: pagerange.PageSpec = pagerange.ALL;
 let rangeText = "";
+
+// ---------------------------------------------------------------- print cleaning
+//
+// Nikud, taamim and the sacred names are a fact about one printed page, not
+// about the sefer: the source stays pointed and the names stay as the writer
+// typed them, and the next reader or proof still sees every mark.
+// Like the page range these are **deliberately not persisted** — a toggle left
+// on from last week's print job is how a sefer quietly goes out unpointed.
+//
+// Which routes they reach is stated rather than assumed (#44): PDF and print
+// carry all three, the Word handoff and HTML carry all three too (both lay the
+// document out through the engine, so the printed copy is the cleaned one) —
+// including HTML's page-picture fallback. The source exports — `.typ`, LaTeX
+// source and Markdown/Org/plain text, which rewrite the text this side of the
+// wire — are the source itself and carry none of them.
+export interface CleanOptions {
+  stripNikud: boolean;
+  stripTaamim: boolean;
+  /** The legacy one-word style: ה׳ or י״י; empty leaves it written. */
+  shemos: ShemosStyle;
+  /**
+   * The five built-in sacred-name rules and the writer's own replace table
+   * (see `ShemosRules` in api.ts). When present this is what reaches the
+   * engine; the legacy `shemos` selection is the fallback.
+   */
+  shemosRules?: ShemosRules;
+}
+
+let clean: CleanOptions = { stripNikud: false, stripTaamim: false, shemos: "" };
+
+/** The cleaning choices in force for the next export. */
+export function cleanOptions(): CleanOptions {
+  return { ...clean };
+}
+
+/** Set one or more cleaning choices; returns the state now in force. */
+export function setCleanOptions(patch: Partial<CleanOptions>): CleanOptions {
+  clean = { ...clean, ...patch };
+  return { ...clean };
+}
+
+/** The export's own fields, merged with anything the route already carries. */
+function exportConfig(extra: Partial<DocConfig> = {}): Partial<DocConfig> | undefined {
+  const out: Partial<DocConfig> = { ...extra };
+  if (clean.stripNikud) out.strip_nikud = true;
+  if (clean.stripTaamim) out.strip_taamim = true;
+  if (clean.shemosRules) out.shemos = clean.shemosRules;
+  else if (clean.shemos) out.shemos = clean.shemos;
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** What the writer typed into the pages box, verbatim. */
 export function pagesText(): string {
@@ -79,8 +130,7 @@ export function setPages(text: string): pagerange.PageSpec {
 async function warnIfHealed() {
   const text = runtime.docText();
   const docId = runtime.currentDoc?.id ?? null;
-  const scanned = await scanForBackend(runtime.backend, text);
-  const n = analyze(text, { delims: scanned.delims, comments: scanned.recoveryComments }).problems.length;
+  const n = (await brackets(text, "analyze")).problems?.length ?? 0;
   // An export can outlive a document switch. Do not report the old document's
   // repair count over the new document's status bar.
   if (docId !== (runtime.currentDoc?.id ?? null) || text !== runtime.docText()) return;
@@ -119,6 +169,7 @@ async function handOver(
   blob: Blob,
   said = tf("exported", name),
   kind: "ok" | "warn" = "ok",
+  detail = "",
 ) {
   let outcome: Awaited<ReturnType<typeof saveExportAs>>;
   try {
@@ -143,7 +194,7 @@ async function handOver(
     runtime.setStatus("", "");
     return;
   }
-  runtime.setStatus(`✓ ${said}`, kind);
+  runtime.setStatus(`✓ ${said}`, kind, detail);
 }
 
 /**
@@ -161,7 +212,9 @@ function fileKind(name: string): { filter: string; extensions: string[] } {
     typ: "Typst source",
     zip: "ZIP archive",
     html: "HTML page",
-    doc: "Word document",
+    docx: "Word document",
+    odt: "OpenDocument text",
+    epub: "EPUB book",
     md: "Markdown",
     org: "Org",
     txt: "Plain text",
@@ -261,7 +314,7 @@ export async function exportPdf() {
     await exportByEngine();
     return;
   }
-  const res = await compileForExport(rangeText ? { pdf_pages: rangeText } : undefined);
+  const res = await compileForExport(exportConfig(rangeText ? { pdf_pages: rangeText } : {}));
   if (!res?.pdf_base64) {
     // A PDF/A export can be refused for a real, nameable reason — an
     // unembeddable font, a missing title — and "compile error" over the top of
@@ -299,7 +352,7 @@ export async function exportPdf() {
  * writer who chose `omit` still learns what was left out of the file.
  */
 async function exportByEngine() {
-  const res = await buildForExport("pdf");
+  const res = await buildForExport("pdf", undefined, exportConfig());
   if (!res) return;
   const refused = res.report.filter((g) => g.kind === "refused");
   const approximate = res.report.filter((g) => g.kind === "approximate");
@@ -366,7 +419,7 @@ export async function exportLatex() {
   );
 }
 
-function base64Bytes(b64: string): Uint8Array {
+function base64Bytes(b64: string): Uint8Array<ArrayBuffer> {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -421,9 +474,12 @@ export async function exportTypst() {
  * The same document as two small files: a `.typ` that `#import`s its prelude,
  * and the prelude (#130).
  *
- * This is the arrangement a compile already uses — the editor has always handed
- * the engine `#import "ksav.typ": *` plus the prelude as a file — so the export
- * is not a new assembly but the one that exists, taken out of the program.
+ * This is the arrangement a compile used before the prelude became the `@ksav/he`
+ * package (#306), and the export keeps it deliberately: the writer's own Typst
+ * has no Ksav packages installed, so a `@ksav/he:…` import in an exported file
+ * would not resolve. The sibling file beside it does. It is the same assembly the
+ * engine compiles — one import line, one `#show` rule, the writer's body — with
+ * the file's name in place of the package's.
  *
  * Both files go out, and the pair is either whole or nothing: the engine sends
  * the prelude in the same response as the document, so a document that names a
@@ -465,7 +521,7 @@ export async function exportTypstCompact() {
  * fallback for the web export when Typst's HTML backend cannot handle a
  * document. It is not reflowable and is not what "Export HTML" should mean.
  */
-function pageImageHtml(banner = ""): string {
+function pageImageHtml(banner = "", pages: readonly string[] = currentPages()): string {
   // `currentPages()`, not `runtime.lastResult`. They are two records of the
   // pages on screen and they disagree exactly when it matters: a failed compile
   // returns `pages_svg: []`, `compile.ts` stores it unconditionally and skips
@@ -476,14 +532,12 @@ function pageImageHtml(banner = ""): string {
   // pages, one SVG each, so "pages 4 to 9" is a filter and nothing more. It
   // covers print — which is where the question is actually asked — and the HTML
   // fallback, which is the same pictures under a different extension.
-  // Flattened, for the same reason the preview flattens: a page as the engine
+  // Flat glyphs arrive already flattened from the engine: a page as Typst
   // writes it is 2,254 `<use>` elements and half a second of layout, and this
-  // path lays out *every* page at once with a `print()` waiting on it. See
-  // `flattenGlyphs`. A fifty-page document was twenty-five seconds of frozen
-  // window between pressing Print and the dialog appearing.
-  const pages = pagerange
-    .select(range, currentPages())
-    .map((s) => `<div class="page">${flattenGlyphs(s)}</div>`)
+  // path lays out *every* page at once with a `print()` waiting on it.
+  const shown = pagerange
+    .select(range, pages)
+    .map((s) => `<div class="page">${s}</div>`)
     .join("\n");
   return `<!doctype html><html dir="${docConfig().dir}"><head><meta charset="utf-8">
 <title>${escapeAttr(runtime.currentDoc?.title ?? "Ksav")}</title><style>body{background:#e5e7eb;margin:0;padding:24px}
@@ -491,12 +545,15 @@ function pageImageHtml(banner = ""): string {
 .page svg{width:100%;height:auto;display:block}
 .healed{background:#fef3c7;border:1px solid #d97706;color:#78350f;max-width:820px;
   margin:0 auto 24px;padding:10px 14px;border-radius:6px;font:14px system-ui,sans-serif}
-@media print{.healed{display:none}}</style></head><body>${banner}${pages}</body></html>`;
+@media print{.healed{display:none}}</style></head><body>${banner}${shown}</body></html>`;
 }
 
 /** How many closers the preview is holding that the writer never typed. */
 function healedCount(): number {
-  return analyze(runtime.docText()).problems.length;
+  // Synchronous because the print window has to open inside the click (#175's
+  // neighbour): the answer is the engine's, read off the shelf when it has
+  // landed, and the ask this misses is the one `warnIfHealed` goes on to make.
+  return bracketAnalysis(runtime.docText())?.problems?.length ?? 0;
 }
 
 /**
@@ -509,10 +566,22 @@ function healedCount(): number {
  */
 export async function exportHtml() {
   runtime.closeMenus();
-  const { html, why } = await reflowableHtml();
+  const override = exportConfig();
+  const { html, why } = await reflowableHtml(override);
+  let fallback = "";
+  if (!html) {
+    // Cleaning is applied to pages too. The preview's pages are of the pointed
+    // source, so an export that asked for clean text has to lay the document
+    // out again with the same choices rather than print the old pictures.
+    fallback = pageImageHtml();
+    if (override) {
+      const res = await compileForExport(override);
+      if (res?.pages_svg?.length) fallback = pageImageHtml("", res.pages_svg);
+    }
+  }
   await handOver(
     runtime.fileStem() + ".html",
-    new Blob([html ?? pageImageHtml()], { type: "text/html;charset=utf-8" }),
+    new Blob([html ?? fallback], { type: "text/html;charset=utf-8" }),
   );
   // This is the one route the fallback sentence is true of, so this is where it
   // is said. A file *was* produced; it is pictures rather than text, and that is
@@ -521,19 +590,18 @@ export async function exportHtml() {
   else await warnIfHealed();
 }
 
-// ---------------------------------------------------------------- Word handoff
+// ---------------------------------------------------------------- office formats
 //
-// `.docx` from Typst is not feasible and is correctly ruled out. But "produce a
-// .docx" was never the requirement — the requirement is that the rebbi, the
-// chavrusa or the kovetz editor this document is sent to can *edit* it, and all
-// of them open Word. Word reads HTML natively and converts it to a real editable
-// document, so Typst's own reflowable HTML export reaches them after all.
+// Word, ODT and EPUB are written by the engine from the document model — the
+// same tree the Typst, LaTeX and ConTeXt backends read (#482). The service
+// answers a package in base64 and the list of constructs the format has no
+// equivalent for; the text of each of those is kept and named here, so a stated
+// downgrade stays stated rather than being discovered by whoever opens the file.
 //
-// What crosses over: prose, headings, bold/italic, lists, tables and plain
-// footnotes. What flattens: the multi-stream apparatus, fixed bands and side
-// columns — which is honest, and no loss, because nobody edits an eleven-layer
-// apparatus in Word anyway. `wordFlattenNote` says so rather than letting it be
-// discovered.
+// This replaces the old Word route, which wrapped Typst's reflowable HTML in a
+// Word envelope under a `.doc` name. That lost everything the HTML flattens and
+// showed the writer a web page; the label, the extension and the MIME type now
+// agree on a real `.docx`.
 
 // This used to be a `PAPER_CSS` table here — four papers, and A4 for the rest.
 // It was the **fourth** copy of the paper-size table (#106): `lib.rs::paper_cm_of`,
@@ -549,12 +617,29 @@ function paperCss(name: string): string {
 /**
  * Wrap reflowable HTML in the envelope Word looks for.
  *
- * The `mso` namespaces plus the `<w:WordDocument>` block are what make Word treat
- * the file as its own document rather than a web page it is merely displaying —
- * without them it opens in Web Layout with no page size, and "Save As .docx"
- * produces something that prints wrong. `@page` carries the real paper and
- * margins across, and `dir` carries the RTL.
+ * This is the **clipboard** route's envelope now, and only that: Word pastes
+ * HTML as a real editable document, and the writer is told the paste is HTML.
+ * The file route writes a real `.docx` from the model and does not use this.
  */
+/**
+ * A CSS double-quoted string, escaped for the value inside it.
+ *
+ * A font family is a document setting the writer can type freely; a quote,
+ * newline or `<` in it must not end the declaration, the style element, or the
+ * whole envelope.
+ */
+function cssString(value: string): string {
+  let out = '"';
+  for (const ch of value) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (ch === "\\") out += "\\\\";
+    else if (ch === '"') out += '\\"';
+    else if (code < 0x20 || code === 0x7f || ch === "<" || ch === ">") out += `\\${code.toString(16)} `;
+    else out += ch;
+  }
+  return out + '"';
+}
+
 function wordEnvelope(inner: string, styles: string): string {
   // The document's own page setup (B26): an export is of a sefer, and which
   // paper and direction that sefer is on is a fact about it.
@@ -573,7 +658,7 @@ function wordEnvelope(inner: string, styles: string): string {
 <style>
 @page WordSection1 { size: ${size}; margin: ${page.margin_cm}cm; }
 div.WordSection1 { page: WordSection1; }
-body { font-family: "${page.font}", serif; font-size: ${page.size_pt}pt;
+body { font-family: ${cssString(page.font)}, serif; font-size: ${page.size_pt}pt;
        direction: ${dir}; text-align: ${dir === "rtl" ? "right" : "left"};
        line-height: ${1 + page.line_spacing_em}; }
 table { border-collapse: collapse; }
@@ -595,127 +680,179 @@ function splitHtml(html: string): { inner: string; styles: string } {
 }
 
 /**
- * Say that the Word handoff produced nothing, and why.
+ * Say that the clipboard paste produced nothing, and why.
  *
- * Both Word routes used to `return` here in silence, on top of a status line
- * `reflowableHtml` had already set to "exporting page images instead" — so the
- * writer was told an export had happened, in a shape they did not ask for, when
- * in fact no file existed and nothing was on the clipboard. Refusing is correct;
- * refusing quietly under somebody else's announcement is not.
+ * It used to `return` here in silence, on top of a status line `reflowableHtml`
+ * had already set to "exporting page images instead" — so the writer was told
+ * something had happened when in fact nothing was on the clipboard.
  */
 function wordUnavailable(why: string) {
-  runtime.setStatus(`✗ ${t("wordNoHtml")}${why ? ` — ${why}` : ""}`, "err", why);
+  runtime.setStatus(`✗ ${t("copyNeedsHtml")}${why ? ` — ${why}` : ""}`, "err", why);
+}
+
+/** The engine refuser's reason, when it sent one. */
+function reasonOf(res: { error?: string } | null | undefined): string {
+  return res && typeof res.error === "string" ? res.error : "";
+}
+
+/** One warning per line, with the source line when the node carried a span. */
+function warningLines(warnings: readonly { feature: string; detail: string; line?: number }[]): string {
+  return warnings
+    .map((w) => `${w.line ? `${w.line}: ` : ""}${w.feature} — ${w.detail}`)
+    .join("\n");
+}
+
+/** The document request the export services read, with its assets and parts. */
+async function officeAssets(body: string) {
+  return {
+    ...docs.requestAssets(runtime.currentDoc?.assets ?? []),
+    parts: await includedParts(body),
+  };
 }
 
 /**
- * What *this* sefer loses on the way to Word, named destination by destination.
- *
- * `NOTES-PLAN` decision 15 puts export in its place: it is **the only** point at
- * which a note becomes a different kind of note, and it never happens in layout.
- * And it says what that costs the writer — *"say so at export: a stated
- * downgrade beats a silent one."*
- *
- * This used to be one constant sentence, printed on every Word export whether or
- * not the document had anything to lose. Two things wrong with that, and they
- * pull in opposite directions: a sefer of plain footnotes was warned about an
- * apparatus it does not have, and a sefer with a side column was told that
- * "the multi-layer apparatus flattens" without being told **into what**. A
- * warning that is always the same is a warning nobody reads.
- *
- * So it reads the document's own destinations. Foot notes and end notes cross
- * over as Word's own footnotes and endnotes and are not mentioned, because
- * nothing happens to them; the rest are named, each with what it becomes.
+ * Hand over a package the engine wrote, naming what it wrote and what the
+ * format has no equivalent for.
  */
-function wordDegradations(doc: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<DestinationId>();
-  for (const [channel] of noteCounts(doc)) {
-    // The seven tier channels are the native apparatus written the short way —
-    // an ordinary footnote and its sub-notes — and they are the destination
-    // Word has. Asked through `destinationForChannel` alone they come back
-    // `null`, because the foot's channel is `רגל` and a bare `#הערה` never
-    // writes one: which reported every plain sefer as carrying a region it does
-    // not have, and warned it about losing a section commentary it never wrote.
-    if (TIER_CHANNELS.includes(channel)) {
-      seen.add("foot");
-      continue;
-    }
-    const dest = destinationForChannel(channel);
-    // A channel that is not one of the five destinations is a **region** — the
-    // named list — which is where a section commentary lives.
-    seen.add(dest ?? "region");
-  }
-  // Ordered as the writer would meet them rather than as the map iterates, so
-  // two exports of one document say the same thing in the same order.
-  if (seen.has("side")) out.push(t("wordLosesSide"));
-  if (seen.has("region") || seen.has("section")) out.push(t("wordLosesSection"));
-  if (seen.has("file")) out.push(t("wordLosesFile"));
-  return out;
-}
-
-/**
- * What the handoff cost, or that it cost nothing, as a sentence and a severity.
- *
- * Split out from the announcement because it is no longer the whole status line
- * (#131): the file that reaches the writer is an HTML document under a `.doc`
- * name, and saying what it is has to come first — `Wrote sefer.doc.` on its own
- * reads as a real Word file, and `Saved. Everything crosses over unchanged.` on
- * its own reads as one too, which was the actual state of the status bar before
- * this: the fidelity sentence *replaced* the filename, so the writer was told
- * neither the name of the file nor what kind of file it was.
- */
-function wordCost(doc: string): { said: string; kind: "ok" | "warn" } {
-  const lost = wordDegradations(doc);
-  return lost.length === 0
-    ? { said: t("wordKeepsEverything"), kind: "ok" }
-    : { said: `${t("wordFlattenNote")} ${lost.join(" ")}`, kind: "warn" };
-}
-
-export async function exportWord() {
-  runtime.closeMenus();
-  const { html, why } = await reflowableHtml();
-  if (!html) return wordUnavailable(why);
-  const { inner, styles } = splitHtml(html);
-  // `.doc` (not `.docx`): Word opens HTML under this extension and converts it,
-  // and the writer can then Save As a genuine .docx from inside Word. That is a
-  // **contract**, not an accident, and #131 is what happens when a contract is
-  // only written in a source comment: the writer got a file called `.doc`, and
-  // found out what it really was by opening it. So the label names the
-  // extension (`Word (.doc)`), the file is that extension, the MIME type is
-  // `application/msword`, and the status line says the rest — that this is HTML
-  // Word will convert, and where the conversion happens.
-  const name = runtime.fileStem() + ".doc";
-  const cost = wordCost(runtime.docText());
+async function handOverPackage(
+  name: string,
+  mime: string,
+  base64: string,
+  warnings: readonly { feature: string; detail: string; line?: number }[],
+  wroteKey: string,
+) {
+  const said = warnings.length
+    ? tf("exportWarnings", name, String(warnings.length))
+    : tf(wroteKey, name);
   await handOver(
     name,
-    new Blob([wordEnvelope(inner, styles)], { type: "application/msword;charset=utf-8" }),
-    `${tf("wordIsHtml", name)} ${cost.said}`,
-    cost.kind,
+    new Blob([base64Bytes(base64)], { type: mime || "application/octet-stream" }),
+    said,
+    warnings.length ? "warn" : "ok",
+    warningLines(warnings),
   );
 }
 
-/** The same content onto the clipboard, for pasting into an already-open Word. */
+/**
+ * The document as a real Word package (`.docx`), written from the model.
+ *
+ * The service's `warnings` are the constructs Word has no equivalent for; their
+ * text is kept in the file and each one is named in the status line (its detail
+ * on hover), replacing the old document scan that guessed from note channels.
+ */
+export async function exportWord() {
+  runtime.closeMenus();
+  await flushSaves();
+  const backend = runtime.backend;
+  if (!backend) return runtime.setStatus(`✗ ${t("exportFailed")}`, "err");
+  const name = runtime.fileStem() + ".docx";
+  try {
+    const body = exportBody().body;
+    const res: DocxAnswer = await backend.docx(
+      body,
+      { ...docConfig(), ...exportConfig() },
+      await officeAssets(body),
+    );
+    if (!res?.ok || !res.docx_base64) {
+      const why = reasonOf(res);
+      return runtime.setStatus(`✗ ${t("exportFailed")}${why ? ` — ${why}` : ""}`, "err", why);
+    }
+    await handOverPackage(
+      name,
+      res.mime || "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      res.docx_base64,
+      res.warnings ?? [],
+      "wordWrote",
+    );
+  } catch (e) {
+    const bad = troubleSaid(e, "compile");
+    runtime.setStatus(`✗ ${t("exportFailed")} — ${bad.said}`, "err", bad.detail);
+  }
+}
+
+/** The document as an OpenDocument text (`.odt`), written from the model. */
+export async function exportOdt() {
+  runtime.closeMenus();
+  await flushSaves();
+  const backend = runtime.backend;
+  if (!backend) return runtime.setStatus(`✗ ${t("exportFailed")}`, "err");
+  const name = runtime.fileStem() + ".odt";
+  try {
+    const body = exportBody().body;
+    const res: OdtAnswer = await backend.odt(
+      body,
+      { ...docConfig(), ...exportConfig() },
+      await officeAssets(body),
+    );
+    if (!res?.ok || !res.odt_base64) {
+      const why = reasonOf(res);
+      return runtime.setStatus(`✗ ${t("exportFailed")}${why ? ` — ${why}` : ""}`, "err", why);
+    }
+    await handOverPackage(
+      name,
+      res.mime || "application/vnd.oasis.opendocument.text",
+      res.odt_base64,
+      res.warnings ?? [],
+      "odtWrote",
+    );
+  } catch (e) {
+    const bad = troubleSaid(e, "compile");
+    runtime.setStatus(`✗ ${t("exportFailed")} — ${bad.said}`, "err", bad.detail);
+  }
+}
+
+/** The document as an EPUB book (`.epub`), written from the model. */
+export async function exportEpub() {
+  runtime.closeMenus();
+  await flushSaves();
+  const backend = runtime.backend;
+  if (!backend) return runtime.setStatus(`✗ ${t("exportFailed")}`, "err");
+  const name = runtime.fileStem() + ".epub";
+  try {
+    const body = exportBody().body;
+    const res: EpubAnswer = await backend.epub(
+      body,
+      { ...docConfig(), ...exportConfig() },
+      await officeAssets(body),
+    );
+    if (!res?.ok || !res.epub_base64) {
+      const why = reasonOf(res);
+      return runtime.setStatus(`✗ ${t("exportFailed")}${why ? ` — ${why}` : ""}`, "err", why);
+    }
+    await handOverPackage(
+      name,
+      res.mime || "application/epub+zip",
+      res.epub_base64,
+      res.warnings ?? [],
+      "epubWrote",
+    );
+  } catch (e) {
+    const bad = troubleSaid(e, "compile");
+    runtime.setStatus(`✗ ${t("exportFailed")} — ${bad.said}`, "err", bad.detail);
+  }
+}
+
+/**
+ * The same content onto the clipboard, as **HTML** for pasting into an
+ * already-open Word document. It says it is an HTML paste; the file route is
+ * the real `.docx`.
+ */
 export async function copyForWord() {
   runtime.closeMenus();
-  const { html, why } = await reflowableHtml();
+  const { html, why } = await reflowableHtml(exportConfig());
   if (!html) return wordUnavailable(why);
   const { inner, styles } = splitHtml(html);
   const full = wordEnvelope(inner, styles);
+  const plain = await inDialect(runtime.docText(), "plaintext");
+  if (plain === null) return;
   try {
     await navigator.clipboard.write([
       new ClipboardItem({
         "text/html": new Blob([full], { type: "text/html" }),
-        "text/plain": new Blob([toPlainText(runtime.docText())], { type: "text/plain" }),
+        "text/plain": new Blob([plain], { type: "text/plain" }),
       }),
     ]);
-    // The same sentence the file route says: it is the same handoff, and a
-    // stated downgrade beats a silent one whichever door it leaves by.
-    const lost = wordDegradations(runtime.docText());
-    if (lost.length === 0) {
-      runtime.setStatus(t("copiedForWord"), "ok");
-    } else {
-      runtime.setStatus(`${t("copiedForWord")} — ${t("wordFlattenNote")} ${lost.join(" ")}`, "warn");
-    }
+    runtime.setStatus(t("copiedForWord"), "ok");
   } catch {
     runtime.setStatus(t("copyFailed"), "warn");
   }
@@ -723,11 +860,44 @@ export async function copyForWord() {
 
 // ---------------------------------------------------------------- plain formats
 
+/**
+ * The document in another dialect, converted by the engine (#442).
+ *
+ * The three text exports used to walk the document in the view — `markdown.ts`
+ * and `org.ts`, over `interchange.ts` — which was a second implementation of a
+ * question the engine already answers (`format`). The service is the only
+ * implementation now, and this is the client's one door to it.
+ *
+ * `null` means nothing is exported and the status line already says why.
+ */
+async function inDialect(text: string, to: "markdown" | "org" | "plaintext"): Promise<string | null> {
+  const backend = runtime.backend;
+  if (!backend) {
+    runtime.setStatus(t("networkError"), "err");
+    return null;
+  }
+  try {
+    const answer = await backend.format(text, "ksav", to, { parts: await includedParts(text) });
+    if (answer.ok === false || typeof answer.text !== "string") {
+      const why = answer.error ?? t("networkError");
+      runtime.setStatus(why, "err", answer.error ?? "");
+      return null;
+    }
+    return answer.text;
+  } catch (e) {
+    const bad = troubleSaid(e, "general");
+    runtime.setStatus(`${t("networkError")} — ${bad.said}`, "err", bad.detail);
+    return null;
+  }
+}
+
 export async function exportMarkdown() {
   runtime.closeMenus();
+  const text = await inDialect(runtime.docText(), "markdown");
+  if (text === null) return;
   await handOver(
     runtime.fileStem() + ".md",
-    new Blob([toMarkdown(runtime.docText())], { type: "text/markdown;charset=utf-8" }),
+    new Blob([text], { type: "text/markdown;charset=utf-8" }),
   );
 }
 
@@ -739,21 +909,25 @@ export async function exportMarkdown() {
  */
 export async function exportOrg() {
   runtime.closeMenus();
+  const text = await inDialect(runtime.docText(), "org");
+  if (text === null) return;
   await handOver(
     runtime.fileStem() + ".org",
-    new Blob([toOrg(runtime.docText())], { type: "text/plain;charset=utf-8" }),
+    new Blob([text], { type: "text/plain;charset=utf-8" }),
   );
 }
 
 export async function exportText() {
   runtime.closeMenus();
+  const text = await inDialect(runtime.docText(), "plaintext");
+  if (text === null) return;
   await handOver(
     runtime.fileStem() + ".txt",
-    new Blob([toPlainText(runtime.docText())], { type: "text/plain;charset=utf-8" }),
+    new Blob([text], { type: "text/plain;charset=utf-8" }),
   );
 }
 
-export function doPrint() {
+export function doPrint(): void | Promise<void> {
   runtime.closeMenus();
   // Same refusal as the PDF, and for a stronger reason: paper is the one route
   // that cannot be undone by deleting a file.
@@ -769,6 +943,7 @@ export function doPrint() {
   }
   const w = window.open("", "_blank");
   if (!w) return;
+  const override = exportConfig();
   // Printing wants the page images: what comes out of the printer must look
   // exactly like the PDF, which reflowable HTML would not.
   //
@@ -788,15 +963,42 @@ export function doPrint() {
   const banner = healed
     ? `<div class="healed">⚠ ${escapeAttr(tf("previewHealed", healed))}</div>`
     : "";
-  w.document.write(pageImageHtml(banner));
-  w.document.close();
-  w.focus();
-  // Keep the click handler's immediate UI truthful even when the service is
-  // asynchronous; the shared scan below can refine the same answer later.
-  if (healed) runtime.setStatus(`⚠ ${tf("previewHealed", healed)}`, "warn");
-  // Reported, not swallowed: a backend that is down makes this throw, and an
-  // unhandled rejection in an export handler is a print that never happens with
-  // nothing said about why.
-  voidAction("general", warnIfHealed);
-  setTimeout(() => w.print(), 300);
+  // With no cleaning asked for, the preview's pages are the printed pages and
+  // nothing needs laying out again. That path stays synchronous, which is what
+  // opening the window before the user gesture ends requires.
+  if (!override) {
+    w.document.write(pageImageHtml(banner));
+    w.document.close();
+    w.focus();
+    // Keep the click handler's immediate UI truthful even when the service is
+    // asynchronous; the shared scan below can refine the same answer later.
+    if (healed) runtime.setStatus(`⚠ ${tf("previewHealed", healed)}`, "warn");
+    // Reported, not swallowed: a backend that is down makes this throw, and an
+    // unhandled rejection in an export handler is a print that never happens with
+    // nothing said about why.
+    voidAction("general", warnIfHealed);
+    setTimeout(() => w.print(), 300);
+    return;
+  }
+  // Cleaned pages are not the preview's pages, so they are laid out once, on a
+  // copy of the document with the choices applied — the same request Export PDF
+  // makes. The window was opened before the await, so the popup blocker has
+  // already been answered by the click.
+  runtime.setStatus(t("rendering"), "");
+  return (async () => {
+    const res = await compileForExport(override);
+    if (!res?.pages_svg?.length) {
+      const why = res?.diagnostics?.find((d) => d.severity === "error")?.message;
+      runtime.setStatus(why ? `${t("compileError")} — ${why}` : t("compileError"), "err");
+      w.document.write(`<p dir="auto">${escapeAttr(why ?? t("compileError"))}</p>`);
+      w.document.close();
+      return;
+    }
+    w.document.write(pageImageHtml(banner, res.pages_svg));
+    w.document.close();
+    w.focus();
+    if (healed) runtime.setStatus(`⚠ ${tf("previewHealed", healed)}`, "warn");
+    else runtime.setStatus("", "");
+    setTimeout(() => w.print(), 300);
+  })();
 }

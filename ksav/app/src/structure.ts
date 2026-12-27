@@ -29,16 +29,40 @@
 // So an action carries `enabled(ctx)` beside `run`, answered from a context that
 // resolves the caret's list, table geometry and heading **once** and hands the
 // same answer to all of them. The two are not allowed to drift: every predicate
-// lives next to the operation it guards, in `lists.ts`, `table.ts` and
-// `headings.ts`, and each operation asks its own before doing anything — so
+// lives next to the operation it guards, in this file's list, table and heading
+// entries and in `headings.ts`, and each operation asks its own before doing anything — so
 // "the control is enabled" and "the operation acts" are one sentence. What keeps
-// them honest is `test/structure.test.mjs`, which sweeps every action over every
-// caret position of a corpus and fails if `enabled` and `run` ever disagree.
+// them honest is the corpus sweep in `test/rules/editrules.mjs`, which asks every
+// action at every caret of a corpus over the loopback and fails if `can` and the
+// operation ever disagree.
 
+import type {
+  HeadingEditOp,
+  ListEditAnswer,
+  ListInfoAnswer,
+  ListItemInfo,
+  NoteFlowAnswer,
+  StructureAnswer,
+  TableEditAnswer,
+  TableInfoAnswer,
+} from "./api";
+import { listEdit, noteFlow, onEditAnswer, remembered, rememberedNow, shelfState, structure, tableEdit } from "./edits";
 import * as heads from "./headings";
-import * as lists from "./lists";
-import * as tables from "./table";
-import * as notes from "./notes";
+import { atPos, inBody } from "./spans";
+import { canonicalName } from "./mode";
+import { opensNoteBody } from "./note-commands";
+
+/** One item of a list, and where it stands in its list. */
+type Here = { item: ListItemInfo; index: number } | null;
+
+/** A cell of a table's grid: which row, which column. */
+interface Cell {
+  row: number;
+  col: number;
+}
+
+/** The arguments an engine operation takes beyond the caret. */
+type Args = Record<string, unknown>;
 
 export interface Edit {
   text: string;
@@ -114,6 +138,15 @@ export interface StructureAction {
    * just calls this still cannot be lied to.
    */
   run(doc: string, pos: number): Edit | null;
+  /**
+   * The same operation awaited, for a key pressed before the answer has landed.
+   *
+   * A key handler cannot wait — Enter must decide now whether it is a list's
+   * "next item" or a newline — so a structural key that has not got an answer
+   * yet is claimed here and applied when the engine answers. A surface that
+   * cannot wait (the ribbon, the palette) uses `run`.
+   */
+  resolve?(doc: string, pos: number): Promise<Edit | null>;
 }
 
 // ---------------------------------------------------------------- the context
@@ -125,9 +158,9 @@ export interface StructureAction {
  * on demand and at most once each.
  *
  * Lazy rather than eager, because the ribbon in a list must not pay to lay out a
- * table it is not in, and the fields differ wildly in price: `item()` is a scan
- * of one list's items, `geometry()` lays out every cell in the table, `headings()`
- * walks every node in the document. Lazy also means this stays cheap to
+ * table it is not in, and the fields differ in what they cost: `item()` is part
+ * of the `listedit at` answer, `table()` asks `tableedit at` once, and
+ * `headings()` walks the document. Lazy also means this stays cheap to
  * construct, which is what lets `run` build one for a single click without
  * anybody having to thread a context through the call.
  */
@@ -135,13 +168,11 @@ export interface StructureContext {
   readonly doc: string;
   readonly pos: number;
   /** The innermost list containing the caret. */
-  list(): lists.ListInfo | null;
+  list(): ListInfoAnswer | null;
   /** The item of that list the caret is in, and its index. */
-  item(): lists.Here;
-  /** The innermost table containing the caret. */
-  table(): tables.TableInfo | null;
-  /** That table laid out — cells padded to a rectangle, rows indexed. */
-  geometry(): tables.TableGeometry | null;
+  item(): Here;
+  /** The innermost table containing the caret, laid out. */
+  table(): TableInfoAnswer | null;
   /**
    * The grid cell the table operations act on.
    *
@@ -149,17 +180,13 @@ export interface StructureContext {
    * column instead of nothing: "add a row" should always mean something while
    * the caret is inside a table.
    */
-  cursor(): { row: number; col: number };
-  /** The innermost note containing the caret — its marker for an inline note, its body for a deferred one. */
-  note(): notes.NoteSpan | null;
+  cursor(): Cell;
   /** Every heading in the document, in source order. */
   headings(): heads.HeadingInfo[];
   /** The heading whose section contains the caret — the one at or above it. */
   section(): heads.HeadingInfo | null;
   /** The heading the caret is *on*, which is a different question. */
   headingHere(): heads.HeadingInfo | null;
-  /** The line the caret is on, trimmed. */
-  line(): string;
 }
 
 /** Compute once, on first ask. */
@@ -176,27 +203,23 @@ function once<T>(compute: () => T): () => T {
 }
 
 function makeContext(doc: string, pos: number): StructureContext {
-  const list = once(() => lists.listAt(doc, pos));
-  const item = once(() => {
-    const l = list();
-    return l ? lists.itemAt(l, pos, doc) : null;
-  });
-  const table = once(() => tables.tableAt(doc, pos));
-  const geometry = once(() => {
-    const t = table();
-    return t ? tables.geometry(t) : null;
-  });
-  const cursor = once(() => {
-    const t = table();
-    const g = geometry();
-    if (!t || !g) return { row: 0, col: 0 };
-    const idx = tables.cellIndexAt(t, pos);
-    const p = idx == null ? undefined : g.grid[idx];
-    return p
-      ? { row: p.row, col: p.col }
-      : { row: Math.max(0, g.rows - 1), col: Math.max(0, g.cols - 1) };
-  });
-  const note = once(() => notes.noteAt(doc, pos));
+  // The list around the caret and the item it is in are one question to the
+  // engine (`listedit at`, #444), which answers both or neither. Read off the
+  // shelf: the ribbon asks eleven predicates on every caret move, and a miss
+  // asks once and answers "no list" for that frame.
+  const listAnswer = once(() =>
+    remembered<ListEditAnswer>(`listedit:at:${pos}`, doc, () => listEdit(doc, "at", { pos })),
+  );
+  const list = once(() => listAnswer()?.list ?? null);
+  const item = once<Here>(() => listAnswer()?.item ?? null);
+  // The table around the caret and the cell the caret is in are one question to
+  // the engine (`tableedit at`, #444), which answers both or neither.
+  const tableAnswer = once(() => tableAtAnswer(doc, pos));
+  const table = once(() => tableAnswer()?.table ?? null);
+  const cursor = once<Cell>(() => ({
+    row: tableAnswer()?.row ?? 0,
+    col: tableAnswer()?.col ?? 0,
+  }));
   const all = once(() => heads.headings(doc));
   return {
     doc,
@@ -204,13 +227,10 @@ function makeContext(doc: string, pos: number): StructureContext {
     list,
     item,
     table,
-    geometry,
     cursor,
-    note,
     headings: all,
     section: once(() => heads.sectionAt(doc, pos, all())),
     headingHere: once(() => heads.headingAt(doc, pos, all())),
-    line: once(() => heads.lineAt(doc, pos).line),
   };
 }
 
@@ -227,6 +247,14 @@ export function contextAt(doc: string, pos: number): StructureContext {
   last = makeContext(doc, pos);
   return last;
 }
+
+// A context resolves each question once, so one built before an answer landed
+// would keep that answer's conservative reading for as long as the caret stayed
+// there. The shelf says when an answer lands; the resolved caret is dropped so
+// the redraw that follows asks again and gets the engine's answer.
+onEditAnswer(() => {
+  last = null;
+});
 
 /** Can this operation act here? For a surface holding a document, not a context. */
 export function isEnabled(action: StructureAction, doc: string, pos: number): boolean {
@@ -245,51 +273,354 @@ export function isEnabled(action: StructureAction, doc: string, pos: number): bo
 export function whyNot(action: StructureAction, doc: string, pos: number): string | null {
   const ctx = contextAt(doc, pos);
   if (action.enabled(ctx)) return null;
-  const inside =
-    action.structure === "list"
-    ? ctx.list() !== null
-    : action.structure === "table"
-      ? ctx.table() !== null
-      : action.structure === "note"
-        ? ctx.note() !== null
-        : ctx.section() !== null;
+  // *you are not in a table* is about where the caret is, and *this is the top
+  // row* is about this operation at this caret: the first is the engine's
+  // answer for the caret, the second is this entry's own `why`.
+  const inside = structureAt(doc, pos) === action.structure;
   return inside ? action.why : `why.notIn.${action.structure}`;
-}
-
-/**
- * One decision, two callers.
- *
- * `can` is the authority: `run` performs the edit only when `can` agrees, so an
- * operation cannot act where its control is greyed out, and a control cannot be
- * live where the operation would do nothing.
- */
-function op(
-  can: (ctx: StructureContext) => boolean,
-  edit: (ctx: StructureContext) => Edit | null,
-): Pick<StructureAction, "enabled" | "run"> {
-  return {
-    enabled: can,
-    run(doc, pos) {
-      const ctx = contextAt(doc, pos);
-      return can(ctx) ? edit(ctx) : null;
-    },
-  };
 }
 
 // ---------------------------------------------------------------- lists
 
-/** Wrap a list operation so it finds its own list and reports inapplicability. */
-function onList(
-  can: (list: lists.ListInfo, here: lists.Here) => boolean,
-  fn: (doc: string, list: lists.ListInfo, pos: number) => Edit | null,
-): Pick<StructureAction, "enabled" | "run"> {
-  return op(
-    (ctx) => {
-      const list = ctx.list();
-      return list !== null && can(list, ctx.item());
-    },
-    (ctx) => fn(ctx.doc, ctx.list()!, ctx.pos),
+/**
+ * A list operation that is one `listedit` operation (#444).
+ *
+ * `can` is the engine's own predicate for this caret and this action, and the
+ * edit is the engine's answer for the same caret — so "the control is enabled"
+ * and "the operation acts" cannot drift apart, they are one question asked
+ * twice. Both are shelf reads: the registry is asked on every caret move and a
+ * key handler has to answer now.
+ */
+/**
+ * What one registry entry asks the engine: two questions under **one** key.
+ *
+ * The enablement question and the edit are asked together and kept together,
+ * because the control is coloured by the first on every caret move and pressed
+ * for the second. Asked under separate keys, a press would be a miss on the
+ * shelf — and an answer that has not arrived is "no edit", so the button would
+ * do nothing the first time it was pressed. One key means "this control is
+ * live" and "pressing it does this" are the same landed answer.
+ */
+interface Asked {
+  can: boolean;
+  edit: Edit | null;
+}
+
+/** The next list item written right after `item`, when it is empty. */
+function emptyItemAfter(doc: string, item: { to: number; name: string }): number | null {
+  const after = doc.slice(item.to);
+  const m = /^\s*,?\s*([^\s[\]]+)\s*\[([^\]]*)\]/u.exec(after);
+  if (!m || m[1] !== item.name || m[2].trim() !== "") return null;
+  return item.to + m[0].indexOf("[") + 1;
+}
+
+/**
+ * Enter on an empty last item ends the list: the item is removed and the caret
+ * goes into a new paragraph after the list, in the note or body it sits in.
+ */
+function localListExit(
+  doc: string,
+  item: { from: number; to: number; children: readonly { role?: string }[] },
+  list: { from: number; to: number; children: readonly { role?: string }[] },
+): Edit | null {
+  const items = list.children.filter((c) => c.role === "item");
+  if (items.length <= 1) {
+    return { text: doc.slice(0, list.from) + doc.slice(list.to), caret: list.from };
+  }
+  const lineStart = doc.lastIndexOf("\n", item.from - 1) + 1;
+  const nl = doc.indexOf("\n", item.to);
+  const lineEnd = nl < 0 ? doc.length : nl;
+  const before = doc.slice(lineStart, item.from);
+  const after = doc.slice(item.to, lineEnd);
+  let cutFrom = lineStart;
+  let cutTo = nl < 0 ? lineEnd : nl + 1;
+  if (before.trim() !== "" || !/^\s*,?\s*$/u.test(after)) {
+    // An item written inline in a one-line list: take the comma before it
+    // (or after it when it is first) with it.
+    let back = item.from - 1;
+    while (back >= list.from && /\s/u.test(doc[back])) back--;
+    if (back >= list.from && doc[back] === ",") {
+      cutFrom = back;
+      cutTo = item.to;
+    } else {
+      let fwd = item.to;
+      while (fwd < list.to && /\s/u.test(doc[fwd])) fwd++;
+      if (doc[fwd] === ",") fwd++;
+      cutFrom = item.from;
+      cutTo = fwd;
+    }
+  }
+  const removed = cutTo - cutFrom;
+  let text = doc.slice(0, cutFrom) + doc.slice(cutTo);
+  const listEnd = list.to - (cutTo <= list.to ? removed : 0);
+  // The list usually already ends its line; consuming that newline keeps the
+  // paragraph after it one blank line away instead of two.
+  const tailAt = text[listEnd] === "\n" ? listEnd + 1 : listEnd;
+  text = text.slice(0, listEnd) + "\n\n" + text.slice(tailAt);
+  return { text, caret: listEnd + 2 };
+}
+
+/**
+ * The indentation of a list's own items, as the engine's `indent_of` reads it:
+ * the whitespace the first item's line begins with when it is all whitespace,
+ * and two spaces per list level otherwise. Reading the line up to whichever
+ * item was being edited put the previous item's text into the indent when two
+ * items were written on one line.
+ */
+function listIndentOf(
+  doc: string,
+  list: { children: readonly { role?: string; from: number }[] },
+  depth: number,
+): string {
+  const fallback = "  ".repeat(depth);
+  const first = list.children.find((c) => c.role === "item");
+  if (!first) return fallback;
+  const line = doc.lastIndexOf("\n", first.from - 1) + 1;
+  const lead = doc.slice(line, first.from);
+  return lead.trim() === "" ? lead : fallback;
+}
+
+/**
+ * Split the list item at the caret without an engine round trip.
+ *
+ * Enter at the end of a bullet and the next line's words arrive long before the
+ * registry answers; a writer filling a list is already typing in the next item.
+ * The item's own text is in the scan, so the closed item and the new `פריט[` are
+ * spliced in now. A fresh list already carries a second, empty item — Enter at
+ * the end of the first carries the caret into it instead of adding a third. And
+ * Enter on an empty last item ends the list into a paragraph after it, which is
+ * the only way out of a list inside a note (the closer it would step past is
+ * hidden). Anything the local shape does not cover is left to the registry.
+ */
+function localListSplit(doc: string, pos: number): Edit | null {
+  const { nodes } = atPos(doc, pos);
+  if (nodes.length < 2) return null;
+  const item = nodes[nodes.length - 1];
+  const list = nodes[nodes.length - 2];
+  if (item.role !== "item" || list.role !== "list") return null;
+  const body = item.bodies[0];
+  if (!body || pos < body.from || pos > body.to) return null;
+  // The list's own indentation, not the current line's: two items written on
+  // one line must not carry the first item's text into the second's newline.
+  const depth = nodes.slice(0, nodes.length - 1).filter((n) => n.role === "list").length;
+  const indent = listIndentOf(doc, list, depth);
+  const text = doc.slice(body.from, body.to);
+  if (text.trim() === "") {
+    const next = emptyItemAfter(doc, item);
+    if (next !== null) return { text: doc, caret: next };
+    const items = list.children.filter((c) => c.role === "item");
+    // Only the last item leaves the list on Enter. An empty item in the middle
+    // is just another item with nothing in it: Enter adds an item after it.
+    if (items.length === 0 || items[items.length - 1].from === item.from) {
+      return localListExit(doc, item, list);
+    }
+  }
+  if (pos === body.to) {
+    const next = emptyItemAfter(doc, item);
+    if (next !== null) return { text: doc, caret: next };
+  }
+  // A nested list written on one line separates its items with `, `, not the
+  // multiline `],\n<indent>`. Only a multiline list has an indent to keep.
+  const multiline = list.args ? doc.slice(list.args.from, list.args.to).includes("\n") : true;
+  const lead = multiline ? `,\n${indent}` : ", ";
+  const insert = `]${lead}${item.name}[`;
+  return { text: doc.slice(0, pos) + insert + doc.slice(pos), caret: pos + insert.length };
+}
+
+/**
+ * Where a line's own item source begins: its indentation when the item sits
+ * alone on its line, and the item itself when it shares the line with the
+ * separator before it. Leaving the old line's spaces behind doubled the next
+ * item's indentation on every move.
+ */
+function lineIndentStart(doc: string, from: number): number {
+  const lineStart = doc.lastIndexOf("\n", from - 1) + 1;
+  return doc.slice(lineStart, from).trim() === "" ? lineStart : from;
+}
+
+/**
+ * Indent one list item under the item before it, without a round trip.
+ *
+ * Tab is pressed in bursts — twice or three times to sink a bullet two or three
+ * levels — and each of those presses must see the item the one before left,
+ * not the text and caret all of them were asked about. Ported from the engine's
+ * `indent_item`: move the item into the previous item's nested list, making one
+ * when the previous item has none yet.
+ */
+function localListIndent(doc: string, pos: number): Edit | null {
+  const { nodes: stack } = atPos(doc, pos);
+  let itemIndex = -1;
+  let listIndex = -1;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (itemIndex < 0 && stack[i].role === "item") itemIndex = i;
+    else if (itemIndex >= 0 && stack[i].role === "list") {
+      listIndex = i;
+      break;
+    }
+  }
+  if (itemIndex < 0 || listIndex < 0) return null;
+  const item = stack[itemIndex];
+  const list = stack[listIndex];
+  const items = list.children.filter((c) => c.role === "item");
+  const index = items.indexOf(item);
+  if (index <= 0) return null;
+  const prev = items[index - 1];
+  const prevBody = prev.bodies[0];
+  if (!prevBody) return null;
+  const argsTo = list.args?.to ?? list.to;
+  // The item's source without the leading `#`: inside a nested list's argument
+  // list the name is an item, and `#פריט` there is a command where a bare name
+  // belongs.
+  const raw = doc.slice(item.from, item.to).replace(/^#/u, "");
+  let cut = item.to;
+  while (cut < argsTo && (doc[cut] === "," || doc[cut] === " ")) cut++;
+  if (doc[cut] === "\n") cut++;
+  const from = lineIndentStart(doc, item.from);
+  const without = doc.slice(0, from) + doc.slice(cut);
+  const shift = (n: number) => (n > from ? n - (cut - from) : n);
+  const nested = prev.children.find(
+    (c) => c.role === "list" && c.from > prevBody.from && c.to <= prevBody.to,
   );
+  if (nested?.args) {
+    const at = shift(nested.args.to);
+    const snippet = ` ${raw},`;
+    return {
+      text: without.slice(0, at) + snippet + without.slice(at),
+      caret: at + snippet.length - 2,
+    };
+  }
+  const at = shift(prevBody.to);
+  // The indent of the list's own items: read off the first item's line, which
+  // is what the engine does — not the edited item's line, which may hold the
+  // previous item's text when the list was written on one line.
+  const listDepth = stack.slice(0, listIndex + 1).filter((n) => n.role === "list").length;
+  const indent = listIndentOf(doc, list, listDepth);
+  const kind = list.listKind ?? "bullets";
+  const cmd =
+    list.lang === "en"
+      ? kind === "numbered"
+        ? "numbered"
+        : kind === "hebrew"
+          ? "henum"
+          : "bullets"
+      : kind === "numbered"
+        ? "ממוספרת"
+        : kind === "hebrew"
+          ? "ממוספרת_עברית"
+          : "רשימה";
+  const spacer = doc.slice(prevBody.from, prevBody.to).trim() === "" ? "" : `\n${indent}  `;
+  const snippet = `${spacer}#${cmd}(${raw},)`;
+  return {
+    text: without.slice(0, at) + snippet + without.slice(at),
+    caret: at + snippet.length - 3,
+  };
+}
+
+/** Outdent one list item into its parent list, ported from the engine. */
+function localListOutdent(doc: string, pos: number): Edit | null {
+  const { nodes: stack } = atPos(doc, pos);
+  let itemIndex = -1;
+  let listIndex = -1;
+  for (let i = stack.length - 1; i >= 0; i--) {
+    if (itemIndex < 0 && stack[i].role === "item") itemIndex = i;
+    else if (itemIndex >= 0 && stack[i].role === "list") {
+      listIndex = i;
+      break;
+    }
+  }
+  if (itemIndex < 0 || listIndex < 0) return null;
+  let outerIndex = -1;
+  for (let i = listIndex - 1; i >= 0; i--) {
+    if (stack[i].role === "list") {
+      outerIndex = i;
+      break;
+    }
+  }
+  if (outerIndex < 0) return null;
+  const item = stack[itemIndex];
+  const list = stack[listIndex];
+  const outer = stack[outerIndex];
+  const items = list.children.filter((c) => c.role === "item");
+  const raw = doc.slice(item.from, item.to).replace(/^#/u, "");
+  const argsTo = list.args?.to ?? list.to;
+  let cut = item.to;
+  while (cut < argsTo && (doc[cut] === "," || doc[cut] === " ")) cut++;
+  if (doc[cut] === "\n") cut++;
+  const emptied = items.length === 1;
+  const from = emptied ? list.from : lineIndentStart(doc, item.from);
+  const to = emptied ? list.to : cut;
+  const without = doc.slice(0, from) + doc.slice(to);
+  const shift = (n: number) => (n > from ? n - (to - from) : n);
+  const holder = stack.slice(outerIndex + 1, listIndex).find((n) => n.role === "item");
+  const at = shift(holder ? holder.to : (outer.args?.to ?? outer.to));
+  const outerArgs = outer.args ? doc.slice(outer.args.from, outer.args.to) : "";
+  const multiline = outerArgs.includes("\n");
+  const outerDepth = stack.slice(0, outerIndex + 1).filter((n) => n.role === "list").length;
+  const lead = multiline ? `,\n${listIndentOf(doc, outer, outerDepth)}` : ", ";
+  const snippet = `${lead}${raw}`;
+  return {
+    text: without.slice(0, at) + snippet + without.slice(at),
+    caret: at + snippet.length - 1,
+  };
+}
+
+function onList(
+  op: string,
+  action: string,
+  args: (doc: string, pos: number) => Args = () => ({}),
+): Pick<StructureAction, "enabled" | "run" | "resolve"> {
+  const shelfKey = (doc: string, pos: number) => {
+    const extra = args(doc, pos);
+    return `listedit:${action}:${JSON.stringify(extra)}:${pos}`;
+  };
+  const fetch = async (doc: string, pos: number): Promise<Asked> => {
+    const extra = args(doc, pos);
+    const can = await listEdit(doc, "can", { pos, action, ...extra });
+    const edit = await listEdit(doc, op, { pos, ...extra });
+    const found = edit.edit ?? null;
+    return {
+      can: can.enabled === true,
+      edit: found ? { text: found.text, caret: found.caret } : null,
+    };
+  };
+  const ask = (doc: string, pos: number): Asked | null =>
+    remembered<Asked>(shelfKey(doc, pos), doc, () => fetch(doc, pos));
+  return {
+    enabled(ctx) {
+      return ctx.list() !== null && ask(ctx.doc, ctx.pos)?.can === true;
+    },
+    run(doc, pos) {
+      if (op === "split" && action === "splitItem") {
+        const local = localListSplit(doc, pos);
+        if (local) return local;
+      }
+      if (op === "indent" && action === "indentItem") {
+        const local = localListIndent(doc, pos);
+        if (local) return local;
+      }
+      if (op === "outdent" && action === "outdentItem") {
+        const local = localListOutdent(doc, pos);
+        if (local) return local;
+      }
+      return ask(doc, pos)?.edit ?? null;
+    },
+    async resolve(doc, pos) {
+      if (op === "split" && action === "splitItem") {
+        const local = localListSplit(doc, pos);
+        if (local) return local;
+      }
+      if (op === "indent" && action === "indentItem") {
+        const local = localListIndent(doc, pos);
+        if (local) return local;
+      }
+      if (op === "outdent" && action === "outdentItem") {
+        const local = localListOutdent(doc, pos);
+        if (local) return local;
+      }
+      const answer = await rememberedNow<Asked>(shelfKey(doc, pos), doc, () => fetch(doc, pos));
+      return answer?.edit ?? null;
+    },
+  };
 }
 
 const LIST_ACTIONS: StructureAction[] = [
@@ -301,10 +632,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "items",
     glyph: "＋",
     label: "listAddItem",
-    ...onList(
-      () => lists.canAddItem(),
-      (doc, list, pos) => lists.addItem(doc, list, pos),
-    ),
+    ...onList("add", "addItem"),
   },
   {
     id: "list.splitItem",
@@ -314,17 +642,11 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "items",
     glyph: "⤶",
     label: "listSplitItem",
-    // Not `canAddItem`, which is always true: splitting declines inside a nested
-    // body of an item, where Enter is the editor's line break and this is not a
-    // list operation at all. The reason says which case it is, because "the
-    // caret is not inside a list" would be false there.
-    ...op(
-      (ctx) => {
-        const list = ctx.list();
-        return list !== null && lists.canSplitItem(ctx.doc, list, ctx.pos);
-      },
-      (ctx) => lists.splitItem(ctx.doc, ctx.list()!, ctx.pos),
-    ),
+    // Not `addItem`, which is always offered inside a list: splitting declines
+    // inside a nested body of an item, where Enter is the editor's line break
+    // and this is not a list operation at all. The reason says which case it is,
+    // because "the caret is not inside a list" would be false there.
+    ...onList("split", "splitItem"),
   },
   {
     id: "list.breakInItem",
@@ -335,12 +657,8 @@ const LIST_ACTIONS: StructureAction[] = [
     label: "listBreakInItem",
     // The one the writer asked for by name: a newline *inside* a bullet — and
     // only inside one. `\` is content markup, so in the list's argument list it
-    // is a syntax error rather than a line break; this used to be `() => true`
-    // and wrote it there. See `lists.canBreakInItem`.
-    ...onList(
-      (_list, here) => lists.canBreakInItem(here),
-      (doc, list, pos) => lists.breakInItem(doc, list, pos),
-    ),
+    // is a syntax error rather than a line break.
+    ...onList("break", "breakInItem"),
   },
   {
     id: "list.paraInItem",
@@ -353,10 +671,7 @@ const LIST_ACTIONS: StructureAction[] = [
     // a second *paragraph* under one number, which is what a se'if with two
     // paragraphs needs. Enter makes the next item and Shift+Enter makes a line
     // in this one; neither of those is this.
-    ...onList(
-      (_list, here) => lists.canBreakInItem(here),
-      (doc, list, pos) => lists.paraInItem(doc, list, pos),
-    ),
+    ...onList("para", "paraInItem"),
   },
   {
     id: "list.deleteItem",
@@ -365,10 +680,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "items",
     glyph: "✕",
     label: "listDeleteItem",
-    ...onList(
-      (_list, here) => lists.canDeleteItem(here),
-      (doc, list, pos) => lists.deleteItem(doc, list, pos),
-    ),
+    ...onList("delete", "deleteItem"),
   },
   {
     id: "list.indent",
@@ -378,10 +690,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "level",
     glyph: "⇥",
     label: "listIndentItem",
-    ...onList(
-      (_list, here) => lists.canIndentItem(here),
-      (doc, list, pos) => lists.indentItem(doc, list, pos),
-    ),
+    ...onList("indent", "indentItem"),
   },
   {
     id: "list.outdent",
@@ -390,13 +699,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "level",
     glyph: "⇤",
     label: "listOutdentItem",
-    ...op(
-      (ctx) => {
-        const list = ctx.list();
-        return list !== null && lists.canOutdentItem(ctx.doc, list, ctx.item());
-      },
-      (ctx) => lists.outdentItem(ctx.doc, ctx.list()!, ctx.pos),
-    ),
+    ...onList("outdent", "outdentItem"),
   },
   {
     id: "list.moveUp",
@@ -405,10 +708,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "order",
     glyph: "▲",
     label: "listMoveUp",
-    ...onList(
-      (list, here) => lists.canMoveItem(list, here, -1),
-      (doc, list, pos) => lists.moveItem(doc, list, pos, -1),
-    ),
+    ...onList("move", "moveUp", () => ({ by: -1 })),
   },
   {
     id: "list.moveDown",
@@ -417,10 +717,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "order",
     glyph: "▼",
     label: "listMoveDown",
-    ...onList(
-      (list, here) => lists.canMoveItem(list, here, 1),
-      (doc, list, pos) => lists.moveItem(doc, list, pos, 1),
-    ),
+    ...onList("move", "moveDown", () => ({ by: 1 })),
   },
   {
     id: "list.bullets",
@@ -429,10 +726,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "kind",
     glyph: "•",
     label: "listAsBullets",
-    ...onList(
-      (list) => lists.canSetKind(list, "bullets"),
-      (doc, list, pos) => lists.setKind(doc, list, "bullets", pos),
-    ),
+    ...onList("set-kind", "setKind", () => ({ kind: "bullets" })),
   },
   {
     id: "list.numbered",
@@ -441,10 +735,7 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "kind",
     glyph: "1.",
     label: "listAsNumbered",
-    ...onList(
-      (list) => lists.canSetKind(list, "numbered"),
-      (doc, list, pos) => lists.setKind(doc, list, "numbered", pos),
-    ),
+    ...onList("set-kind", "setKind", () => ({ kind: "numbered" })),
   },
   {
     id: "list.hebrew",
@@ -453,60 +744,211 @@ const LIST_ACTIONS: StructureAction[] = [
     group: "kind",
     glyph: "א.",
     label: "listAsHebrew",
-    ...onList(
-      (list) => lists.canSetKind(list, "hebrew"),
-      (doc, list, pos) => lists.setKind(doc, list, "hebrew", pos),
-    ),
+    ...onList("set-kind", "setKind", () => ({ kind: "hebrew" })),
   },
 ];
 
 // ---------------------------------------------------------------- tables
 
 /**
- * Wrap a table operation.
+ * A table operation that is one `tableedit` operation (#444).
  *
- * Both halves work from the geometry the context laid out once — the question
- * eighteen times per caret move, the edit once per click — and the operations in
- * `table.ts` ask the same `can*` before they touch anything, so neither half can
- * be right while the other is wrong.
+ * `can` is the engine's own predicate for this cell, and the edit is its answer
+ * for the same cell. The engine's table edits return the document and no caret,
+ * so where the caret goes is its second answer — `tableedit caret-in`, asked
+ * against the text the edit produced: the sentences "the caret's distance from
+ * the end of its cell" is the distance the rebuilt cell still has, and "the row
+ * the writer was in" is `moves` below. Nothing here clamps an offset: that is how
+ * a caret came to sit inside a command name and turn a table back into prose.
+ *
+ * Both are shelf reads, like the list operations: the registry is asked
+ * eighteen times per caret move, and a key handler has to answer now.
  */
 function onTable(
-  can: (
-    t: tables.TableInfo,
-    g: tables.TableGeometry,
-    row: number,
-    col: number,
-  ) => boolean,
-  fn: (doc: string, t: tables.TableInfo, row: number, col: number) => string,
+  action: string,
+  op: string,
+  /**
+   * The arguments the operation takes beside the caret: which row, which column,
+   * how far. `row` and `col` are the caret's own cell unless this overrides them.
+   */
+  args: (cell: Cell, t: TableInfoAnswer) => Args = () => ({}),
   /**
    * Where the writer's own cell ended up, when the operation moved it.
    *
    * Defaults to "where it was", which is the answer for most of these: adding a
    * row below, merging, splitting, toggling the header and every width control
    * leave the caret's cell exactly where it was in the grid. The six that do
-   * move it say so, and `tables.caretIn` does the rest. Nothing here clamps an
-   * offset — see the note above `caretIn` for what that cost.
+   * move it say so, and the engine's `caret-in` does the rest.
    */
-  moves: (at: tables.CellAt) => tables.CellAt = (at) => at,
-): Pick<StructureAction, "enabled" | "run"> {
-  return op(
-    (ctx) => {
-      const g = ctx.geometry();
-      if (!g) return false;
-      const { row, col } = ctx.cursor();
-      return can(ctx.table()!, g, row, col);
+  moves: (cell: Cell) => Cell = (cell) => cell,
+): Pick<StructureAction, "enabled" | "run" | "resolve"> {
+  const packed = (cell: Cell, t: TableInfoAnswer) => ({ row: cell.row, col: cell.col, ...args(cell, t) });
+  const key = (cell: Cell, t: TableInfoAnswer) => JSON.stringify(packed(cell, t));
+  // One key for the enablement question and the edit — see `Asked`.
+  // `fromEnd` is part of the key: it is what the engine's `caret-in` is asked,
+  // and two carets in the same cell at different distances ask different things.
+  const fetch = async (
+    doc: string,
+    pos: number,
+    t: TableInfoAnswer,
+    cell: Cell,
+    fromEnd: number,
+  ): Promise<Asked> => {
+    const can = await tableEdit(doc, "can", { pos, action, ...packed(cell, t) }).catch(() => null);
+    const edited = await tableEdit(doc, op, { pos, ...packed(cell, t) }).catch(() => null);
+    const text = edited?.edit?.text;
+    const yes = can?.enabled === true;
+    if (typeof text !== "string") return { can: yes, edit: null };
+    const where = moves(cell);
+    const put = await tableEdit(text, "caret-in", {
+      pos: t.from,
+      row: where.row,
+      col: where.col,
+      fromEnd,
+    }).catch(() => null);
+    const edit = typeof put?.caret === "number" ? { text, caret: put.caret } : null;
+    return { can: yes, edit };
+  };
+  const shelfKey = (pos: number, t: TableInfoAnswer, cell: Cell, fromEnd: number) =>
+    `tableedit:${action}:${pos}:${key(cell, t)}:${fromEnd}`;
+  const ask = (doc: string, pos: number, t: TableInfoAnswer, cell: Cell, fromEnd: number): Asked | null =>
+    remembered<Asked>(shelfKey(pos, t, cell, fromEnd), doc, () => fetch(doc, pos, t, cell, fromEnd));
+  const params = (pos: number, at: TableEditAnswer | null) => {
+    const t = at?.table ?? null;
+    if (!t) return null;
+    const cell = { row: at?.row ?? 0, col: at?.col ?? 0 };
+    const index = at?.cellIndex ?? null;
+    // Distance from the end of the cell, not from its start: the closing
+    // bracket is the fixed point a rebuilt cell keeps.
+    const fromEnd = index === null ? 1 : Math.max(0, t.cells[index].to - pos);
+    return { t, cell, fromEnd };
+  };
+  return {
+    enabled(ctx) {
+      const t = ctx.table();
+      if (!t) return false;
+      const cell = ctx.cursor();
+      return ask(ctx.doc, ctx.pos, t, cell, 1)?.can === true;
     },
-    (ctx) => {
-      const t = ctx.table()!;
-      const { row, col } = ctx.cursor();
-      const cell = tables.cellIndexAt(t, ctx.pos);
+    run(doc, pos) {
+      const ctx = contextAt(doc, pos);
+      const t = ctx.table();
+      if (!t) return null;
+      const cell = ctx.cursor();
+      const index = contextAnswer(doc, pos)?.cellIndex ?? null;
       // Distance from the end of the cell, not from its start: the closing
       // bracket is the fixed point a rebuilt cell keeps.
-      const fromEnd = cell === null ? 1 : Math.max(0, t.cells[cell].to - ctx.pos);
-      const text = fn(ctx.doc, t, row, col);
-      return { text, caret: tables.caretIn(text, t.from, moves({ row, col }), fromEnd) };
+      const fromEnd = index === null ? 1 : Math.max(0, t.cells[index].to - pos);
+      return ask(doc, pos, t, cell, fromEnd)?.edit ?? null;
     },
-  );
+    async resolve(doc, pos) {
+      const at = await rememberedNow<TableEditAnswer>(`tableedit:at:${pos}`, doc, () =>
+        tableEdit(doc, "at", { pos }),
+      ).catch(() => null);
+      const p = params(pos, at);
+      if (!p) return null;
+      const answer = await rememberedNow<Asked>(
+        shelfKey(pos, p.t, p.cell, p.fromEnd),
+        doc,
+        () => fetch(doc, pos, p.t, p.cell, p.fromEnd),
+      ).catch(() => null);
+      return answer?.edit ?? null;
+    },
+  };
+}
+
+/** The `tableedit at` answer, on the shelf under one key. */
+function tableAtAnswer(doc: string, pos: number): TableEditAnswer | null {
+  return remembered<TableEditAnswer>(`tableedit:at:${pos}`, doc, () => tableEdit(doc, "at", { pos }));
+}
+
+/** The `tableedit at` answer a context was built from — for the cell index. */
+function contextAnswer(doc: string, pos: number): TableEditAnswer | null {
+  return tableAtAnswer(doc, pos);
+}
+
+/**
+ * A table operation that only moves the caret: `step-cell` and `step-grid`.
+ *
+ * The text is the document itself and the caret is the engine's `caret`
+ * answer, which is why these are marked `moves` rather than excused.
+ */
+/**
+ * Move to the next/previous cell without an engine round trip, for Tab.
+ *
+ * A writer types in a cell, presses Tab and is already typing in the next cell
+ * before a round trip could answer. The cells are in the scan already, so the
+ * caret can move now; leaving it to the registry put the second cell's word
+ * into the first.
+ */
+function localCellStep(doc: string, pos: number, dir: number): Edit | null {
+  const { nodes } = atPos(doc, pos);
+  let table: (typeof nodes)[number] | null = null;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i].role === "table") {
+      table = nodes[i];
+      break;
+    }
+  }
+  if (!table) return null;
+  const cells = table.children.filter((c) => c.role === "cell" && c.bodies[0]);
+  const idx = cells.findIndex((c) => {
+    const b = c.bodies[0];
+    return (b.from <= pos && pos <= b.to) || (c.from <= pos && pos <= c.to);
+  });
+  if (idx < 0) return null;
+  const next = cells[idx + dir];
+  if (!next) return null;
+  return { text: doc, caret: next.bodies[0].from };
+}
+
+function tableCaret(
+  action: string,
+  op: string,
+  args: () => Args,
+): Pick<StructureAction, "enabled" | "run" | "resolve"> {
+  const shelfKey = (pos: number) => `tableedit:${action}:${JSON.stringify(args())}:${pos}`;
+  const fetch = async (doc: string, pos: number): Promise<Asked> => {
+    const can = await tableEdit(doc, "can", { pos, action, ...args() }).catch(() => null);
+    const step = await tableEdit(doc, op, { pos, ...args() }).catch(() => null);
+    return {
+      can: can?.enabled === true,
+      edit: typeof step?.caret === "number" ? { text: doc, caret: step.caret } : null,
+    };
+  };
+  const ask = (doc: string, pos: number): Asked | null =>
+    remembered<Asked>(shelfKey(pos), doc, () => fetch(doc, pos));
+  return {
+    enabled(ctx) {
+      if (!ctx.table()) return false;
+      return ask(ctx.doc, ctx.pos)?.can === true;
+    },
+    run(doc, pos) {
+      const a = args();
+      const by = typeof a.by === "number" ? a.by : 0;
+      // Only the written-order cell walk (Tab and Shift+Tab) answers from the
+      // scan. A horizontal grid step needs the table's geometry to stop at the
+      // edge of its row; walking the cells linearly wrapped into the next row.
+      if (by === 1 || by === -1) {
+        const local = localCellStep(doc, pos, by);
+        if (local) return local;
+      }
+      if (!contextAt(doc, pos).table()) return null;
+      return ask(doc, pos)?.edit ?? null;
+    },
+    async resolve(doc, pos) {
+      const a = args();
+      const by = typeof a.by === "number" ? a.by : 0;
+      if (by === 1 || by === -1) {
+        const local = localCellStep(doc, pos, by);
+        if (local) return local;
+      }
+      const answer = await rememberedNow<Asked>(shelfKey(pos), doc, () => fetch(doc, pos)).catch(
+        () => null,
+      );
+      return answer?.edit ?? null;
+    },
+  };
 }
 
 /**
@@ -518,7 +960,7 @@ function onTable(
  * starts from 1fr, which is what `auto` looks like once its neighbours are
  * sized.
  */
-function stepWidth(t: tables.TableInfo, col: number, by: 1 | -1): string {
+function stepWidth(t: TableInfoAnswer, col: number, by: 1 | -1): string {
   const current = t.widths?.[col] ?? "auto";
   const m = /^([\d.]+)fr$/.exec(current);
   const n = m ? parseFloat(m[1]) : 1;
@@ -534,12 +976,8 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "rows",
     glyph: "↑＋",
     label: "insertRowAbove",
-    ...onTable(
-      () => tables.canInsertRow(),
-      (doc, t, row) => tables.insertRow(doc, t, row - 1),
-      // The new row goes in above, so the writer's row is one further down.
-      (at) => ({ ...at, row: at.row + 1 }),
-    ),
+    // The new row goes in above, so the writer's row is one further down.
+    ...onTable("insertRow", "insert-row", ({ row }) => ({ index: row - 1 }), (c) => ({ ...c, row: c.row + 1 })),
   },
   {
     id: "table.rowBelow",
@@ -549,10 +987,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "rows",
     glyph: "↓＋",
     label: "insertRowBelow",
-    ...onTable(
-      () => tables.canInsertRow(),
-      (doc, t, row) => tables.insertRow(doc, t, row),
-    ),
+    ...onTable("insertRow", "insert-row", ({ row }) => ({ index: row })),
   },
   {
     id: "table.rowUp",
@@ -561,12 +996,8 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "rows",
     glyph: "▲",
     label: "moveRowUp",
-    ...onTable(
-      (_t, g, row) => tables.canMoveRow(g, row, -1),
-      (doc, t, row) => tables.moveRow(doc, t, row, -1),
-      // The caret follows the row it moved, which is the point of pressing it.
-      (at) => ({ ...at, row: at.row - 1 }),
-    ),
+    // The caret follows the row it moved, which is the point of pressing it.
+    ...onTable("moveRow", "move-row", ({ row }) => ({ row, by: -1 }), (c) => ({ ...c, row: c.row - 1 })),
   },
   {
     id: "table.rowDown",
@@ -575,11 +1006,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "rows",
     glyph: "▼",
     label: "moveRowDown",
-    ...onTable(
-      (_t, g, row) => tables.canMoveRow(g, row, 1),
-      (doc, t, row) => tables.moveRow(doc, t, row, 1),
-      (at) => ({ ...at, row: at.row + 1 }),
-    ),
+    ...onTable("moveRow", "move-row", ({ row }) => ({ row, by: 1 }), (c) => ({ ...c, row: c.row + 1 })),
   },
   {
     id: "table.rowDelete",
@@ -588,10 +1015,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "rows",
     glyph: "⊖",
     label: "deleteRow",
-    ...onTable(
-      (_t, g) => tables.canDeleteRow(g),
-      (doc, t, row) => tables.deleteRow(doc, t, row),
-    ),
+    ...onTable("deleteRow", "delete-row"),
   },
   {
     id: "table.colBefore",
@@ -600,12 +1024,8 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cols",
     glyph: "＋←",
     label: "insertColBefore",
-    ...onTable(
-      () => tables.canInsertColumn(),
-      (doc, t, _row, col) => tables.insertColumn(doc, t, col - 1),
-      // As with a row above: the new column pushes the writer's one along.
-      (at) => ({ ...at, col: at.col + 1 }),
-    ),
+    // As with a row above: the new column pushes the writer's one along.
+    ...onTable("insertColumn", "insert-column", ({ col }) => ({ index: col - 1 }), (c) => ({ ...c, col: c.col + 1 })),
   },
   {
     id: "table.colAfter",
@@ -615,10 +1035,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cols",
     glyph: "→＋",
     label: "insertColAfter",
-    ...onTable(
-      () => tables.canInsertColumn(),
-      (doc, t, _row, col) => tables.insertColumn(doc, t, col),
-    ),
+    ...onTable("insertColumn", "insert-column", ({ col }) => ({ index: col })),
   },
   {
     id: "table.colStart",
@@ -627,11 +1044,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cols",
     glyph: "◀",
     label: "moveColStart",
-    ...onTable(
-      (_t, g, _row, col) => tables.canMoveColumn(g, col, -1),
-      (doc, t, _row, col) => tables.moveColumn(doc, t, col, -1),
-      (at) => ({ ...at, col: at.col - 1 }),
-    ),
+    ...onTable("moveColumn", "move-column", ({ col }) => ({ col, by: -1 }), (c) => ({ ...c, col: c.col - 1 })),
   },
   {
     id: "table.colEnd",
@@ -640,11 +1053,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cols",
     glyph: "▶",
     label: "moveColEnd",
-    ...onTable(
-      (_t, g, _row, col) => tables.canMoveColumn(g, col, 1),
-      (doc, t, _row, col) => tables.moveColumn(doc, t, col, 1),
-      (at) => ({ ...at, col: at.col + 1 }),
-    ),
+    ...onTable("moveColumn", "move-column", ({ col }) => ({ col, by: 1 }), (c) => ({ ...c, col: c.col + 1 })),
   },
   {
     id: "table.colDelete",
@@ -653,13 +1062,10 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cols",
     glyph: "⊗",
     label: "deleteCol",
-    ...onTable(
-      (_t, g) => tables.canDeleteColumn(g),
-      (doc, t, _row, col) => tables.deleteColumn(doc, t, col),
-    ),
+    ...onTable("deleteColumn", "delete-column"),
   },
   // Moving through the table, which is the thing a writer does most and the one
-  // thing a table had no key for. See `table.stepCell`.
+  // thing a table had no key for: `tableedit step-cell`.
   {
     id: "table.nextCell",
     why: "why.lastCell",
@@ -669,10 +1075,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "⇥",
     label: "nextCell",
     moves: true,
-    ...op(
-      (ctx) => !!ctx.table() && tables.canStepCell(ctx.table()!, ctx.pos, 1),
-      (ctx) => ({ text: ctx.doc, caret: tables.stepCell(ctx.table()!, ctx.pos, 1)! }),
-    ),
+    ...tableCaret("stepCell", "step-cell", () => ({ by: 1 })),
   },
   {
     id: "table.prevCell",
@@ -682,10 +1085,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "⇤",
     label: "prevCell",
     moves: true,
-    ...op(
-      (ctx) => !!ctx.table() && tables.canStepCell(ctx.table()!, ctx.pos, -1),
-      (ctx) => ({ text: ctx.doc, caret: tables.stepCell(ctx.table()!, ctx.pos, -1)! }),
-    ),
+    ...tableCaret("stepCell", "step-cell", () => ({ by: -1 })),
   },
   // Through the **grid**, which is a different question from through the cells.
   //
@@ -709,10 +1109,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "↑",
     label: "cellUp",
     moves: true,
-    ...op(
-      (ctx) => !!ctx.table() && tables.canStepGrid(ctx.table()!, ctx.pos, -1, 0),
-      (ctx) => ({ text: ctx.doc, caret: tables.stepGrid(ctx.table()!, ctx.pos, -1, 0)! }),
-    ),
+    ...tableCaret("stepGrid", "step-grid", () => ({ drow: -1, dcol: 0 })),
   },
   {
     id: "table.cellDown",
@@ -722,10 +1119,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "↓",
     label: "cellDown",
     moves: true,
-    ...op(
-      (ctx) => !!ctx.table() && tables.canStepGrid(ctx.table()!, ctx.pos, 1, 0),
-      (ctx) => ({ text: ctx.doc, caret: tables.stepGrid(ctx.table()!, ctx.pos, 1, 0)! }),
-    ),
+    ...tableCaret("stepGrid", "step-grid", () => ({ drow: 1, dcol: 0 })),
   },
   {
     id: "table.cellStartward",
@@ -735,10 +1129,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "⇤",
     label: "cellStartward",
     moves: true,
-    ...op(
-      (ctx) => !!ctx.table() && tables.canStepGrid(ctx.table()!, ctx.pos, 0, -1),
-      (ctx) => ({ text: ctx.doc, caret: tables.stepGrid(ctx.table()!, ctx.pos, 0, -1)! }),
-    ),
+    ...tableCaret("stepGrid", "step-grid", () => ({ drow: 0, dcol: -1 })),
   },
   {
     id: "table.cellEndward",
@@ -748,10 +1139,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "⇥",
     label: "cellEndward",
     moves: true,
-    ...op(
-      (ctx) => !!ctx.table() && tables.canStepGrid(ctx.table()!, ctx.pos, 0, 1),
-      (ctx) => ({ text: ctx.doc, caret: tables.stepGrid(ctx.table()!, ctx.pos, 0, 1)! }),
-    ),
+    ...tableCaret("stepGrid", "step-grid", () => ({ drow: 0, dcol: 1 })),
   },
   {
     id: "table.mergeRight",
@@ -760,10 +1148,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cells",
     glyph: "⇥⇤",
     label: "mergeRight",
-    ...onTable(
-      (_t, g, row, col) => tables.canMergeRight(g, row, col),
-      (doc, t, row, col) => tables.mergeRight(doc, t, row, col),
-    ),
+    ...onTable("mergeRight", "merge"),
   },
   {
     id: "table.splitCell",
@@ -772,10 +1157,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "cells",
     glyph: "⇤⇥",
     label: "splitCell",
-    ...onTable(
-      (_t, g, row, col) => tables.canSplitCell(g, row, col),
-      (doc, t, row, col) => tables.splitCell(doc, t, row, col),
-    ),
+    ...onTable("splitCell", "split"),
   },
   {
     id: "table.widerColumn",
@@ -785,8 +1167,9 @@ const TABLE_ACTIONS: StructureAction[] = [
     glyph: "↔＋",
     label: "widerColumn",
     ...onTable(
-      (t, g, _row, col) => tables.canSetColumnWidth(t, g, col, stepWidth(t, col, 1)),
-      (doc, t, _row, col) => tables.setColumnWidth(doc, t, col, stepWidth(t, col, 1)),
+      "setColumnWidth",
+      "set-width",
+      ({ col }, t) => ({ col, width: stepWidth(t, col, 1) }),
     ),
   },
   {
@@ -799,8 +1182,9 @@ const TABLE_ACTIONS: StructureAction[] = [
     // Greyed at the floor rather than clamping silently: a quarter-width column
     // pressed narrower again would look like the button had stopped working.
     ...onTable(
-      (t, g, _row, col) => tables.canSetColumnWidth(t, g, col, stepWidth(t, col, -1)),
-      (doc, t, _row, col) => tables.setColumnWidth(doc, t, col, stepWidth(t, col, -1)),
+      "setColumnWidth",
+      "set-width",
+      ({ col }, t) => ({ col, width: stepWidth(t, col, -1) }),
     ),
   },
   {
@@ -810,10 +1194,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "width",
     glyph: "≡",
     label: "equalColumns",
-    ...onTable(
-      (t, g) => tables.canEqualColumns(t, g),
-      (doc, t) => tables.equalColumns(doc, t),
-    ),
+    ...onTable("equalColumns", "equal-columns"),
   },
   {
     id: "table.autoColumns",
@@ -822,10 +1203,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "width",
     glyph: "⤢",
     label: "autoColumns",
-    ...onTable(
-      (t, g) => tables.canAutoColumns(t, g),
-      (doc, t) => tables.autoColumns(doc, t),
-    ),
+    ...onTable("autoColumns", "auto-columns"),
   },
   {
     id: "table.headerRow",
@@ -835,10 +1213,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "whole",
     glyph: "H",
     label: "toggleHeaderRow",
-    ...onTable(
-      (_t, g, row) => tables.canToggleHeaderRow(g, row),
-      (doc, t, row) => tables.toggleHeaderRow(doc, t, row),
-    ),
+    ...onTable("toggleHeaderRow", "toggle-header"),
   },
   {
     id: "table.delete",
@@ -847,10 +1222,7 @@ const TABLE_ACTIONS: StructureAction[] = [
     group: "whole",
     glyph: "🗑",
     label: "deleteTable",
-    ...onTable(
-      () => tables.canDeleteTable(),
-      (doc, t) => tables.deleteTable(doc, t),
-    ),
+    ...onTable("deleteTable", "delete"),
   },
 ];
 
@@ -863,21 +1235,54 @@ const TABLE_ACTIONS: StructureAction[] = [
  * saying "move this section up" is the ordinary case, and refusing there would
  * make the operation useless exactly when it is wanted.
  */
+/**
+ * A heading operation that is one `headingedit` operation (#444).
+ *
+ * `where` says which heading the operation is about: the section the caret is
+ * *inside* (promote, demote, move, delete — standing in the body text and
+ * saying "move this section" is the ordinary case), or the heading the caret is
+ * *on* (the level buttons and the contents mark, which act on the line in hand
+ * and nowhere else).
+ */
 function onHeading(
-  can: (h: heads.HeadingInfo, ctx: StructureContext) => boolean,
-  // `pos` because an operation that rewrites the section around the caret has to
-  // put the caret back, and only the caller knows where it was. Moving a section
-  // used to land on its first character — the `#` — so the next keystroke wrote
-  // `ץ#כותרת2[…]` and the heading became prose.
-  fn: (doc: string, h: heads.HeadingInfo, pos: number) => Edit | null,
-): Pick<StructureAction, "enabled" | "run"> {
-  return op(
-    (ctx) => {
-      const h = ctx.section();
-      return h !== null && can(h, ctx);
+  action: string,
+  op: HeadingEditOp,
+  where: "section" | "here" = "section",
+  args: () => Args = () => ({}),
+): Pick<StructureAction, "enabled" | "run" | "resolve"> {
+  const posOf = (ctx: StructureContext): number | null => {
+    // `make` is the one action on "here" that must reach a line which is not a
+    // heading yet: the paragraph style control turns a prose line into a
+    // heading, and requiring `headingHere()` first made every level button a
+    // no-op on the line the writer was standing on.
+    if (where === "here") return op === "make" || ctx.headingHere() ? ctx.pos : null;
+    return ctx.section() ? ctx.pos : null;
+  };
+  const ask = (doc: string, pos: number) => {
+    const ctx = contextAt(doc, pos);
+    const at = posOf(ctx);
+    if (at === null) return null;
+    return heads.asked(doc, at, action, op, args(), at);
+  };
+  return {
+    enabled(ctx) {
+      const at = posOf(ctx);
+      if (at === null) return false;
+      return heads.asked(ctx.doc, at, action, op, args(), at)?.can === true;
     },
-    (ctx) => fn(ctx.doc, ctx.section()!, ctx.pos),
-  );
+    run(doc, pos) {
+      return ask(doc, pos)?.edit ?? null;
+    },
+    async resolve(doc, pos) {
+      // Asked at the caret, not at the section read off the memoised context:
+      // the engine's own `promote`, `demote`, `move` and `delete` find the
+      // section above the caret, and `make`/`toggle-in-contents` find the
+      // heading on it. Reading `contextAt` here answered from a heading list
+      // that had not landed yet on a fresh document, so the first key press
+      // was claimed and then dropped.
+      return heads.editNow(doc, pos, op, args());
+    },
+  };
 }
 
 const HEADING_ACTIONS: StructureAction[] = [
@@ -889,10 +1294,7 @@ const HEADING_ACTIONS: StructureAction[] = [
     group: "level",
     glyph: "⇤",
     label: "headingPromote",
-    ...onHeading(
-      (h) => heads.canPromote(h),
-      (doc, h) => heads.promote(doc, h),
-    ),
+    ...onHeading("promote", "promote"),
   },
   {
     id: "heading.demote",
@@ -902,10 +1304,7 @@ const HEADING_ACTIONS: StructureAction[] = [
     group: "level",
     glyph: "⇥",
     label: "headingDemote",
-    ...onHeading(
-      (h) => heads.canDemote(h),
-      (doc, h) => heads.demote(doc, h),
-    ),
+    ...onHeading("demote", "demote"),
   },
   ...Array.from({ length: heads.MAX_LEVEL }, (_, i) => ({
     // All nine, because the engine has always had all nine and the toolbar
@@ -917,13 +1316,10 @@ const HEADING_ACTIONS: StructureAction[] = [
     group: "levels",
     glyph: `${i + 1}`,
     label: `headingLevel${i + 1}`,
-    // Not `onHeading`: this one applies to the line in hand, exactly as a style
-    // button does in a word processor. Wrapped in `sectionAt` it would restyle
+    // Not the section: this one applies to the line in hand, exactly as a style
+    // button does in a word processor. Wrapped in the section it would restyle
     // the heading *above* the caret while the writer looked at their paragraph.
-    ...op(
-      (ctx) => heads.canMakeHeading(ctx.headingHere(), ctx.line(), i + 1),
-      (ctx) => heads.makeHeading(ctx.doc, ctx.pos, i + 1),
-    ),
+    ...onHeading("make", "make", "here", () => ({ level: i + 1 })),
   })),
   {
     id: "heading.moveUp",
@@ -932,10 +1328,7 @@ const HEADING_ACTIONS: StructureAction[] = [
     group: "order",
     glyph: "▲",
     label: "headingMoveUp",
-    ...onHeading(
-      (h, ctx) => heads.canMoveSection(ctx.doc, h, -1, ctx.headings()),
-      (doc, h, pos) => heads.moveSection(doc, h, -1, pos),
-    ),
+    ...onHeading("move", "move", "section", () => ({ by: -1 })),
   },
   {
     id: "heading.moveDown",
@@ -944,10 +1337,7 @@ const HEADING_ACTIONS: StructureAction[] = [
     group: "order",
     glyph: "▼",
     label: "headingMoveDown",
-    ...onHeading(
-      (h, ctx) => heads.canMoveSection(ctx.doc, h, 1, ctx.headings()),
-      (doc, h, pos) => heads.moveSection(doc, h, 1, pos),
-    ),
+    ...onHeading("move", "move", "section", () => ({ by: 1 })),
   },
   {
     id: "heading.delete",
@@ -956,10 +1346,7 @@ const HEADING_ACTIONS: StructureAction[] = [
     group: "whole",
     glyph: "🗑",
     label: "headingDelete",
-    ...onHeading(
-      () => heads.canDeleteSection(),
-      (doc, h) => heads.deleteSection(doc, h),
-    ),
+    ...onHeading("delete", "delete"),
   },
   {
     // *"Choose exactly what enters the table of contents, including excluding
@@ -967,23 +1354,17 @@ const HEADING_ACTIONS: StructureAction[] = [
     // heading operation in the way `heading.contents` never was: it acts on the
     // heading the caret is on and changes nothing else about it.
     //
-    // `headingHere` rather than `onHeading`, for the same reason the level
-    // buttons use it: `onHeading` resolves to the section the caret is *inside*,
-    // so standing in a paragraph this would have marked the heading above —
-    // silently, and three lines away from where the writer was looking.
+    // The heading in hand rather than the section, for the same reason the level
+    // buttons use it: the section the caret is *inside* would have marked the
+    // heading above — silently, and three lines away from where the writer was
+    // looking.
     id: "heading.inContents",
     why: "why.notOnHeading",
     structure: "heading",
     group: "whole",
     glyph: "☰",
     label: "headingInContents",
-    ...op(
-      (ctx) => !!ctx.headingHere() && heads.canToggleInContents(),
-      (ctx) => {
-        const h = ctx.headingHere();
-        return h ? heads.toggleInContents(ctx.doc, h, ctx.pos) : null;
-      },
-    ),
+    ...onHeading("toggle-in-contents", "toggle-in-contents", "here"),
   },
   // `heading.contents` was here, and a table of contents is not a heading
   // operation. It was wrapped in `onHeading`, which means it required the caret
@@ -1006,18 +1387,51 @@ const HEADING_ACTIONS: StructureAction[] = [
 // invisible to the palette, the settings drawer, the help list and the keymap
 // gate that certifies which actions may share a key.
 
-/** Wrap a note operation so it finds its own note and reports inapplicability. */
-function onNote(
-  can: (note: notes.NoteSpan, pos: number) => boolean,
-  fn: (doc: string, note: notes.NoteSpan, pos: number) => Edit | null,
-): Pick<StructureAction, "enabled" | "run"> {
-  return op(
-    (ctx) => {
-      const note = ctx.note();
-      return note !== null && can(note, ctx.pos);
+/**
+ * The engine's `noteflow` operation as a registry entry.
+ *
+ * The registry's two questions are synchronous — `enabled(ctx)` colours a
+ * control on every caret move, and `run` is called from a key handler — and the
+ * service is asked asynchronously. `edits.remembered` answers with the engine's
+ * last answer for this text and caret and asks once when it has none, so a
+ * control is grey for the frame before the answer lands and is never wrong; a
+ * key pressed before it lands does nothing rather than guess.
+ */
+function onNoteParabreak(): Pick<StructureAction, "enabled" | "run" | "resolve"> {
+  // Inside a note body (and not in a list in it) the paragraph break is a
+  // blank line at the caret. Writing it now rather than after the engine's
+  // answer is what keeps the writer's next key — the list they start, the
+  // first words of the next paragraph — in the paragraph they just made.
+  const local = (doc: string, pos: number): Edit | null =>
+    likelyStructure(doc, pos, "note")
+      ? { text: doc.slice(0, pos) + "\n\n" + doc.slice(pos), caret: pos + 2 }
+      : null;
+  const ask = (doc: string, pos: number) =>
+    remembered<NoteFlowAnswer>(`para-in-note:${pos}`, doc, () =>
+      noteFlow(doc, "para-in-note", { pos }),
+    );
+  const editOf = (answer: NoteFlowAnswer | null) =>
+    !answer || answer.enabled !== true || !answer.edit
+      ? null
+      : { text: answer.edit.text, caret: answer.edit.caret };
+  return {
+    enabled(ctx) {
+      return local(ctx.doc, ctx.pos) !== null || ask(ctx.doc, ctx.pos)?.enabled === true;
     },
-    (ctx) => fn(ctx.doc, ctx.note()!, ctx.pos),
-  );
+    run(doc, pos) {
+      const here = local(doc, pos);
+      if (here) return here;
+      return editOf(ask(doc, pos));
+    },
+    async resolve(doc, pos) {
+      const here = local(doc, pos);
+      if (here) return here;
+      const answer = await rememberedNow<NoteFlowAnswer>(`para-in-note:${pos}`, doc, () =>
+        noteFlow(doc, "para-in-note", { pos }),
+      );
+      return editOf(answer);
+    },
+  };
 }
 
 const NOTE_ACTIONS: StructureAction[] = [
@@ -1028,10 +1442,7 @@ const NOTE_ACTIONS: StructureAction[] = [
     group: "notes",
     glyph: "¶",
     label: "noteParaInNote",
-    ...onNote(
-      (note, here) => notes.canParaInNote(note, here),
-      (doc, note, pos) => notes.paraInNote(doc, note, pos),
-    ),
+    ...onNoteParabreak(),
   },
 ];
 
@@ -1048,34 +1459,76 @@ export function actionById(id: string): StructureAction | undefined {
 }
 
 /**
- * Which structure the caret is in.
+ * Which structure the caret is in — the engine's `structure` service (#444).
  *
- * Innermost wins: a list inside a table cell is a list, because that is what
- * the writer is typing into.
+ * Innermost wins: a list inside a table cell is a list, a note inside one of
+ * those is a note, and a heading is the last answer because every position
+ * after the first heading is inside *some* section. Which of them wins was a
+ * rule of the view until #444; it is asked now, and read off the shelf because
+ * the ribbon asks it on every caret move.
  */
 export function structureAt(doc: string, pos: number): Structure | null {
-  return structureOf(contextAt(doc, pos));
+  return asStructure(structureAnswer(doc, pos, "at")?.structure);
 }
 
-function structureOf(ctx: StructureContext): Structure | null {
-  // Innermost wins: a list inside a table cell is a list, a note inside one of
-  // those is a note. The compare is by span start, so a note whose marker sits
-  // inside a list item is a list where both can act — the note's *body*
-  // (inline) reaches the caret first only when the body starts after the list's
-  // opening, and then the note wins.
-  const spans = [
-    ...(ctx.list() ? [{ structure: "list" as const, from: ctx.list()!.from }] : []),
-    ...(ctx.table() ? [{ structure: "table" as const, from: ctx.table()!.from }] : []),
-    ...(ctx.note() ? [{ structure: "note" as const, from: ctx.note()!.from }] : []),
-  ];
-  if (spans.length) return spans.sort((a, b) => b.from - a.from)[0].structure;
-  // A heading last, and deliberately so: every position after the first heading
-  // is inside *some* section, so it would otherwise claim the caret everywhere
-  // and no list or table would ever get the ribbon. A blank line is not a
-  // heading either (#345): the ribbon offered heading numbering on the empty
-  // line between two mishnayos because the section above claimed it.
-  if (ctx.section() && ctx.line().trim() !== "") return "heading";
+/**
+ * Is the engine's `structure at` answer for this caret still on its way?
+ *
+ * `structureAt` answers null both for "in prose" and for "not asked yet", and
+ * a surface that redraws on `onEditAnswer` needs to tell them apart: drawing a
+ * pending question as prose closed the context strip and then reopened it a
+ * frame later, a visible blink every time the caret moved into a structure.
+ * The shelf records which question is out, so the reader can wait for the
+ * answer the same way `onEditAnswer` will tell it.
+ */
+export function structurePending(doc: string, pos: number): boolean {
+  return shelfState(`structure:at:${pos}`, doc) === "pending";
+}
+
+/**
+ * Is `pos` inside `structure` according to the scanner already in hand?
+ *
+ * This is the local half of the question, for a key handler that must decide
+ * *now* whether Enter belongs to a list or to a line break. It reads the same
+ * scan the editor draws from, so a list the writer has just typed is a list
+ * here before the engine has answered; `structureAt` stays the authority for
+ * what the engine offers once its answer lands.
+ */
+export function structureNow(doc: string, pos: number): Structure | null {
+  const { scan: sc, nodes: stack } = atPos(doc, pos);
+  // Innermost wins, read off the nesting order the scan already has: a note
+  // inside a list item is a note, and a list inside a note body is a list.
+  // Taking the note whenever one appears anywhere in the stack made Enter
+  // inside a list in a note into a newline in the note and refused the list's
+  // own operations there.
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const n = stack[i];
+    if (n.hash && opensNoteBody(canonicalName(n.name))) {
+      if (inBody(sc, n, pos)) return "note";
+      continue;
+    }
+    if (n.role === "list" || n.role === "table" || n.role === "heading") {
+      // `n.to` is one past the closing bracket: a caret just after the list is
+      // outside it. Treating that boundary as inside claimed Enter at the end
+      // of a list and swallowed the new paragraph the writer was starting.
+      if (pos < n.to) return n.role;
+      continue;
+    }
+  }
   return null;
+}
+
+export function likelyStructure(doc: string, pos: number, structure: Structure): boolean {
+  return structureNow(doc, pos) === structure;
+}
+
+function asStructure(name: string | null | undefined): Structure | null {
+  return name === "list" || name === "table" || name === "heading" || name === "note" ? name : null;
+}
+
+/** The engine's `structure` answer, kept for the question it was asked. */
+function structureAnswer(doc: string, pos: number, op: "at" | "near"): StructureAnswer | null {
+  return remembered<StructureAnswer>(`structure:${op}:${pos}`, doc, () => structure(doc, pos, op));
 }
 
 /**
@@ -1094,16 +1547,10 @@ function structureOf(ctx: StructureContext): Structure | null {
  * ribbon: every surface acts at this position too.
  */
 export function structureNear(doc: string, pos: number): { structure: Structure; pos: number } | null {
-  const here = structureAt(doc, pos);
-  if (here) return { structure: here, pos };
-  let i = Math.min(pos, doc.length);
-  while (i > 0 && /\s/.test(doc[i - 1])) i--;
-  if (i > 0 && (doc[i - 1] === ")" || doc[i - 1] === "]")) {
-    const inside = i - 1;
-    const s = structureAt(doc, inside);
-    if (s) return { structure: s, pos: inside };
-  }
-  return null;
+  const answer = structureAnswer(doc, pos, "near");
+  const structure = asStructure(answer?.structure);
+  if (!structure) return null;
+  return { structure, pos: answer?.at ?? pos };
 }
 
 /**
@@ -1117,7 +1564,7 @@ export function availableAt(
   pos: number,
 ): { action: StructureAction; enabled: boolean }[] {
   const ctx = contextAt(doc, pos);
-  const structure = structureOf(ctx);
+  const structure = structureAt(doc, pos);
   if (!structure) return [];
   return STRUCTURE_ACTIONS.filter((a) => a.structure === structure).map((action) => ({
     action,
@@ -1130,44 +1577,9 @@ export function whereAmI(
   doc: string,
   pos: number,
 ): { structure: Structure; row: number; rows: number; col: number; cols: number } | null {
-  const ctx = contextAt(doc, pos);
-  const structure = structureOf(ctx);
-  if (structure === "list") {
-    const list = ctx.list()!;
-    const here = ctx.item();
-    return {
-      structure,
-      row: (here?.index ?? list.items.length - 1) + 1,
-      rows: list.items.length,
-      col: list.depth + 1,
-      cols: list.depth + 1,
-    };
-  }
-  if (structure === "heading") {
-    const h = ctx.section()!;
-    const all = ctx.headings();
-    return {
-      structure,
-      row: all.findIndex((o) => o.from === h.from) + 1,
-      rows: all.length,
-      col: h.level,
-      cols: heads.MAX_LEVEL,
-    };
-  }
-  if (structure === "note") {
-    const n = ctx.note()!;
-    return { structure, row: n.depth + 1, rows: n.depth + 1, col: 1, cols: 1 };
-  }
-  if (structure === "table") {
-    const g = ctx.geometry()!;
-    const { row, col } = ctx.cursor();
-    return {
-      structure,
-      row: row + 1,
-      rows: Math.max(1, g.rows),
-      col: col + 1,
-      cols: g.cols,
-    };
-  }
-  return null;
+  const answer = structureAnswer(doc, pos, "at");
+  const structure = asStructure(answer?.structure);
+  const where = answer?.where;
+  if (!structure || !where) return null;
+  return { structure, row: where.row, rows: where.rows, col: where.col, cols: where.cols };
 }

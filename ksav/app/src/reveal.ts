@@ -14,13 +14,12 @@ import { setStatus } from "./runtime";
 import { t, tf } from "./i18n";
 import { el } from "./dom";
 import { openPanel, closePanel } from "./panels";
-import { printingAnchor } from "./deferred";
 import { docTextOf } from "./spans";
 import { bodyOnScreen } from "./compile";
 import { settings } from "./settings";
-import { currentPages, pageBox } from "./preview";
+import { currentPages, pageBox, previewHosts } from "./preview";
 import { drawMark, pixelInPage } from "./jump";
-import { clamp01, matchFraction, clampScroll, cancelCaretFollow } from "./panescroll";
+import { clamp01, matchFraction, clampScroll, cancelCaretFollow, holdExactScroll, revealScroll } from "./panescroll";
 import { viewportFraction } from "./scrollmap";
 import { docConfig } from "./settings";
 import * as docs from "./docs";
@@ -51,20 +50,30 @@ export async function revealCursor(opts: { quiet?: boolean; from?: number; ancho
   // cancels before asking). This is the same rule for every caller, in the one
   // place all of them arrive at.
   cancelCaretFollow();
+  // Whatever booked a linked-scroll estimate or settle for the preview panes is
+  // superseded by the exact answer this is about to ask for.
+  if (typeof document !== "undefined") {
+    holdExactScroll(
+      previewHosts()
+        .map((host) => host.id.replace(/^pane-host-/, ""))
+        .filter(Boolean),
+    );
+  }
   if (!runtime.backend) return true;
   const pages = currentPages();
   if (!pages.length) {
     if (!quiet) setStatus(t("revealNoPages"), "warn");
     return true;
   }
-  const { body, offset } = bodyOnScreen();
+  const { body, offset } = await bodyOnScreen();
   const raw = runtime.view.state.selection.main.head;
   // A caret on a deferred note is a caret on a command, and a command prints
   // nothing — so the most obvious thing in the document to click, the footnote
-  // marker, was the one thing this could not answer about. `printingAnchor`
-  // hands back the prose that marker puts on the page; everywhere else it says
-  // nothing and the caret speaks for itself.
-  const head = printingAnchor(docTextOf(runtime.view.state.doc), raw) ?? raw;
+  // marker, was the one thing this could not answer about. The engine's
+  // `deferred` `anchor` op (#442) hands back the prose that marker puts on the
+  // page; everywhere else it says nothing and the caret speaks for itself.
+  const anchor = await runtime.backend.deferred(docTextOf(runtime.view.state.doc), "anchor", raw);
+  const head = anchor.anchor ?? raw;
   const line = runtime.view.state.doc.lineAt(head);
   if (!quiet) setStatus(t("revealWorking"));
   const points = await runtime.backend.reveal(
@@ -86,25 +95,43 @@ export async function revealCursor(opts: { quiet?: boolean; from?: number; ancho
     if (!quiet) setStatus(t("revealNowhere"), "warn");
     return true;
   }
-  const node = document.querySelector<HTMLElement>(`#preview .page[data-page="${at.page}"]`);
-  if (!node) return true;
-  // Land **the spot**, not the page it is on.
-  //
-  // This was `node.scrollIntoView({ block })`, where `node` is the whole `.page`
-  // element — so having asked the compiler which glyph the caret printed as, and
-  // having got back a point in Typst points, it centred a sheet of A4 and threw
-  // the point away. On a full page the answer is wrong by up to a page height,
-  // and it is wrong in a way that looks like it works: the right page arrives,
-  // the mark is drawn on the right word, and the word is off-screen or halfway
-  // up the pane depending on where it happened to sit on the sheet.
-  //
-  // `pixelInPage` is the inverse of the arithmetic that produced `at` in the
-  // first place (`jump.ts`), and it goes through the drawn element's own
-  // bounding box — which carries the zoom, the fit-to-width setting and the
-  // device pixel ratio, so dividing by it cancels all three. The same reason
-  // `drawMark` positions in percentages.
-  const host = node.closest<HTMLElement>(".preview-host");
-  if (host) {
+  // Every preview box is a target, linked or not (#460): a click in the source
+  // asks *where did this print*, and a box that points at no box still shows
+  // the pages the answer is on. The selector used to be `#preview .page`, which
+  // no longer exists — the window is a tree of panes — so the answer was thrown
+  // away after the compiler had already computed it.
+  const hosts = previewHosts();
+  if (!hosts.length) return true;
+  holdExactScroll(hosts.map((host) => host.id.replace(/^pane-host-/, "")).filter(Boolean));
+  const mp = opts.anchor !== undefined
+    ? opts.anchor
+    : settings.clickTarget === "keep" && opts.from !== undefined
+      ? clamp01(opts.from)
+      : matchFraction();
+  let landed = false;
+  for (const host of hosts) {
+    const node = host.querySelector<HTMLElement>(`.page[data-page="${at.page}"]`);
+    // A narrowed preview hides the pages its siman did not print on, but they
+    // are still children; scrolling to a hidden one measures a zero-sized box.
+    if (!node || node.hidden) continue;
+    landed = true;
+    // Land **the spot**, not the page it is on.
+    //
+    // This was `node.scrollIntoView({ block })`, where `node` is the whole
+    // `.page` element — so having asked the compiler which glyph the caret
+    // printed as, and having got back a point in Typst points, it centred a
+    // sheet of A4 and threw the point away. On a full page the answer is wrong
+    // by up to a page height, and it is wrong in a way that looks like it
+    // works: the right page arrives, the mark is drawn on the right word, and
+    // the word is off-screen or halfway up the pane depending on where it
+    // happened to sit on the sheet.
+    //
+    // `pixelInPage` is the inverse of the arithmetic that produced `at` in the
+    // first place (`jump.ts`), and it goes through the drawn element's own
+    // bounding box — which carries the zoom, the fit-to-width setting and the
+    // device pixel ratio, so dividing by it cancels all three. The same reason
+    // `drawMark` positions in percentages.
+    const scroller = node.closest<HTMLElement>(".preview-host") ?? host;
     const spot = pixelInPage(at, node.getBoundingClientRect(), box);
     // Where in the *viewport* the writer wants it.
     //
@@ -119,26 +146,21 @@ export async function revealCursor(opts: { quiet?: boolean; from?: number; ancho
     // the eye does not have to travel. `from` is that height, and it is absent
     // for everything that is not a click — which is why `clickTarget` cannot
     // silently change what the reveal *command* does.
-    const mp = opts.anchor !== undefined
-      ? opts.anchor
-      : settings.clickTarget === "keep" && opts.from !== undefined
-        ? clamp01(opts.from)
-        : matchFraction();
+    //
     // The page's offset inside the scroller, plus the point's offset inside the
     // page, minus where in the viewport it should sit.
-    const pageTop = node.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop;
-    host.scrollTo({
-      top: clampScroll(pageTop + spot.y - mp * host.clientHeight, host),
+    const pageTop = node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const want = pageTop + spot.y - mp * scroller.clientHeight;
+    scroller.scrollTo({
+      // An outline jump (an explicit anchor) agrees with the source pane at the
+      // document's ends: the first heading returns the preview to its top and
+      // the last leaves the last page's foot on the pane's foot.
+      top: opts.anchor !== undefined ? revealScroll(scroller, want, runtime.view) : clampScroll(want, scroller),
       behavior: "smooth",
     });
-  } else {
-    // No scroller found — an arrangement this code does not know about. The page
-    // is still the right page, so the old behaviour is the right fallback rather
-    // than doing nothing.
-    const block = settings.syncMatch === "top" ? "start" : settings.syncMatch === "bottom" ? "end" : "center";
-    node.scrollIntoView({ block, behavior: "smooth" });
+    drawMark(node, at, box);
   }
-  drawMark(node, at, box);
+  if (!landed) return true;
   if (!quiet)
     setStatus(
       points.length > 1 ? tf("revealFoundMany", points.length) : tf("revealFound", at.page + 1),
@@ -168,7 +190,7 @@ export async function revealPlaces(): Promise<boolean> {
     setStatus(t("revealNoPages"), "warn");
     return true;
   }
-  const { body, offset } = bodyOnScreen();
+  const { body, offset } = await bodyOnScreen();
   const doc = runtime.view.state.doc;
   const head = runtime.view.state.selection.main.head;
   const line = doc.lineAt(head);
@@ -235,7 +257,7 @@ export function renderPlaces() {
         type: "button",
         onClick: () => {
           closePlaces();
-          revealToExpandedLine(line);
+          voidAction("general", () => revealToExpandedLine(line));
         },
       }, [el("span", { class: "row-main" }, [tf("placesRow", line)])]),
     ),
@@ -250,8 +272,8 @@ export function renderPlaces() {
  * writer's document is arithmetic with an offset in it, and a second copy of that
  * arithmetic is a second thing to be wrong.
  */
-function revealToExpandedLine(expandedLine: number) {
-  const { offset } = bodyOnScreen();
+async function revealToExpandedLine(expandedLine: number) {
+  const { offset } = await bodyOnScreen();
   const doc = runtime.view.state.doc;
   const target = Math.max(1, expandedLine - offset);
   const line = doc.line(Math.min(target, doc.lines));

@@ -31,29 +31,34 @@ import { EXPORTS, saveAsLabel } from "./header";
 import { getLang, t, hasKey } from "./i18n";
 import { el, glyphBtn } from "./dom";
 import { icon } from "./icons";
-import { closeMenus } from "./panels";
+import { closeMenus, foldShellMenubar } from "./panels";
 import { keybindings, hintFor } from "./keyhint";
 import { actionName } from "./actions";
 import { askText } from "./formmodal";
-import { docLang, insertSnippet } from "./insert";
+import { dirLang, docLang, insertSnippet } from "./insertion";
+import { forget, insertEdit, rememberAnswer, rememberPending, remembered, shelfState } from "./edits";
+import type { InsertEditAnswer } from "./api";
 import { closeOpenDoc, removeDoc } from "./docswitch";
 import { savedMacros, playMacro, deleteMacro, currentRecording, savedNameMap } from "./macros";
-import { legalAt } from "./mode";
 import { voidAction } from "./asyncaction";
 import { BUILT_IN, runAction } from "./actionsurface";
+import * as boxlayers from "./boxlayers";
 import { chromeWiring, contentsDepthRow, docTextNow, keyCode, lazyMenu } from "./ribbon";
-import { menuTree, placed, type MenuExtra, type PlacedAction } from "./placement";
+import { btnKey, menuTree, placed, type MenuExtra, type PlacedAction } from "./placement";
 
 /** Every placed action, read off the running application. */
 export function currentPlaced(): PlacedAction[] {
-  return placed({
-    builtIns: BUILT_IN.map((a) => a.id),
-    commands: runtime.commandsReg,
-    macros: savedMacros().map((m) => ({ id: macros.actionIdOf(m), name: m.name })),
-    styles: runtime.view
-      ? styles.findCustomStyles(docTextNow()).map((s) => ({ id: styles.styleActionId(s.name), name: s.name }))
-      : [],
-  });
+  return placed(
+    {
+      builtIns: BUILT_IN.map((a) => a.id),
+      commands: runtime.commandsReg,
+      macros: savedMacros().map((m) => ({ id: macros.actionIdOf(m), name: m.name })),
+      styles: runtime.view
+        ? styles.findCustomStyles(docTextNow()).map((s) => ({ id: styles.styleActionId(s.name), name: s.name }))
+        : [],
+    },
+    boxlayers.placesFor(runtime.view),
+  );
 }
 
 /** The extras a menu draws that need something only the header has. */
@@ -92,8 +97,16 @@ function whyNot(a: PlacedAction, h: Here): string | null {
   if (a.id === "tieredNote" && !notes.canTierNoteAt(h.doc, h.pos)) return "whyNoteOnNoteNeedsANote";
   if (a.id === "toc" && !heads.canAddContents(h.doc)) return "why.contentsAlready";
   if (a.command) {
-    const legality = legalAt(h.doc, h.pos, a.command.he);
-    if (!legality.ok) return legality.reason!;
+    // Whether a command may be written here is the engine's `insertedit plan`
+    // (#444) — the same answer a refusal comes back as when the writer tries
+    // it. Shelf read: the menus are drawn synchronously.
+    const answer = remembered<InsertEditAnswer>(
+      planKey(a.command.he, h.pos),
+      h.doc,
+      () => insertEdit(h.doc, "plan", { pos: h.pos, snippet: "#" + a.command!.he, whenSilent: dirLang() }),
+    );
+    const refused = answer?.result;
+    if (refused && refused.kind === "refuse") return refused.reason;
   }
   if ((EXPORTS as readonly string[]).includes(a.id) && exports.pagesSpec().spans) return pagerange.whyNoRange(a.id);
   return null;
@@ -103,14 +116,100 @@ function whyNot(a: PlacedAction, h: Here): string | null {
 export function shellLabel(a: PlacedAction): string {
   if (a.id === "saveAs") return saveAsLabel(files.supportsRealFiles());
   if (a.id === "macroRecord" && currentRecording()) return t("macroStop");
+  // A command placement has no `sc.` name: its id is `cmd:<Hebrew name>` and the
+  // dictionary keys the short label by the command's own name (`btn.<hebrew>`).
+  // Falling through to `actionName` asked for `sc.cmd:…`, which is not a key in
+  // either shelf, so `t` handed the key back and the customize drawer listed
+  // commands as `sc.cmd:גופן_שונה`. The ribbon's own faces already answer this
+  // way (`faceLabel` in `shelltabs.ts`).
+  if (a.kind === "command" && a.command) {
+    const key = btnKey(a);
+    if (hasKey(key)) return t(key);
+    return getLang() === "he" ? a.command.he.replace(/_/g, " ") : a.command.en.replace(/_/g, " ");
+  }
   return actionName(a.id, savedNameMap());
+}
+
+/** The batch a menu is waiting on, and the switch that says the engine cannot answer one. */
+let prefetch: AbortController | null = null;
+let batchUnsupported = false;
+
+/** Stop the menu's prefetch: a click is a question that must not queue behind one. */
+function abortMenuPrefetch(): void {
+  if (!prefetch) return;
+  prefetch.abort();
+  prefetch = null;
+}
+
+/** The shelf key one command row reads. */
+export function planKey(command: string, pos: number): string {
+  return `insertedit:legal:${command}:${pos}:${dirLang()}`;
+}
+
+/**
+ * Ask the engine about every command row of a menu in one request.
+ *
+ * Each row asks whether the caret can take that command (`insertedit plan`), to
+ * grey the row with the reason when it cannot. Asked from each row that was one
+ * request per command — 53 of them for the Insert menu — and the engine answered
+ * them one after another, so the command the writer actually clicked queued
+ * behind the whole list. One `plan-many` carries them all and is one scan of the
+ * document; an engine that does not know the operation is caught by its own
+ * refusal and the rows fall back to asking for themselves.
+ */
+export function prefetchMenuPlans(h: Here, items: readonly PlacedAction[]): void {
+  if (batchUnsupported) return;
+  const commands = [...new Set(items.filter((a) => a.command).map((a) => a.command!.he))];
+  const missing = commands.filter((he) => shelfState(planKey(he, h.pos), h.doc) === "miss");
+  if (!missing.length) return;
+  abortMenuPrefetch();
+  const ctrl = new AbortController();
+  prefetch = ctrl;
+  for (const he of missing) rememberPending(planKey(he, h.pos), h.doc);
+  const askOne = (he: string) =>
+    remembered<InsertEditAnswer>(planKey(he, h.pos), h.doc, () =>
+      insertEdit(h.doc, "plan", { pos: h.pos, snippet: "#" + he, whenSilent: dirLang() }),
+    );
+  void insertEdit(
+    h.doc,
+    "plan-many",
+    { pos: h.pos, whenSilent: dirLang(), snippets: missing.map((he) => "#" + he) },
+    { signal: ctrl.signal },
+  ).then(
+    (raw) => {
+      if (prefetch === ctrl) prefetch = null;
+      const answer = raw;
+      if (!Array.isArray(answer?.results)) {
+        // An older engine: `insertedit` knows no `plan-many` and answered its
+        // refusal. Drop the pending slots and ask the rows one at a time as
+        // before, so the menu still greys what the caret cannot take.
+        batchUnsupported = true;
+        for (const he of missing) {
+          forget(planKey(he, h.pos));
+          void askOne(he);
+        }
+        return;
+      }
+      missing.forEach((he, i) => {
+        const one = answer.results?.[i];
+        if (one) rememberAnswer(planKey(he, h.pos), h.doc, one);
+        else forget(planKey(he, h.pos));
+      });
+    },
+    () => {
+      if (prefetch === ctrl) prefetch = null;
+      for (const he of missing) forget(planKey(he, h.pos));
+    },
+  );
 }
 
 /** Run a placed action, the one way every surface does: a command inserts, a structure action goes through the chrome, anything else is `runAction`. */
 export function runPlaced(a: PlacedAction): void {
+  abortMenuPrefetch();
   closeMenus();
+  foldShellMenubar();
   if (a.kind === "command") {
-    insertSnippet(a.command!.insert);
+    void insertSnippet(a.command!.insert);
     return;
   }
   const act = structure.actionById(a.id);
@@ -167,6 +266,7 @@ function macroRow(a: PlacedAction, btn: HTMLElement): HTMLElement {
     el("button", {
       class: "menu-del",
       title: t("macroRepeat"),
+      "aria-label": t("macroRepeat"),
       onClick: async (e: Event) => {
         e.stopPropagation();
         const n = parseInt((await askText(t("macroRepeatPrompt"), "10")) ?? "", 10);
@@ -200,6 +300,7 @@ function docRow(id: string, title: string, desc: string, mark: string, active: b
         "data-doc": id,
         onClick: () => {
           closeMenus();
+          foldShellMenubar();
           voidAction("save_file", () => tabstrip.enterDoc(id));
         },
       },
@@ -213,6 +314,8 @@ function docRow(id: string, title: string, desc: string, mark: string, active: b
       t("openInNewTab"),
       (e: Event) => {
         e.stopPropagation();
+        closeMenus();
+        foldShellMenubar();
         voidAction("save_file", () => tabstrip.openInNewTab(id));
       },
       "menu-newtab",
@@ -260,6 +363,8 @@ export function extraRows(x: MenuExtra, r: MenuExtraRenderers): (Node | string)[
               t("closeDoc"),
               (e: Event) => {
                 e.stopPropagation();
+                closeMenus();
+                foldShellMenubar();
                 voidAction("save_file", () => closeOpenDoc(entry.id));
               },
               "menu-close",
@@ -301,6 +406,10 @@ export function extraRows(x: MenuExtra, r: MenuExtraRenderers): (Node | string)[
 function menuItems(menu: string, r: MenuExtraRenderers): (Node | string)[] {
   const h = here();
   const node = menuTree(currentPlaced()).find((m) => m.menu === menu)!;
+  prefetchMenuPlans(
+    h,
+    node.groups.flatMap((g) => g.items),
+  );
   const out: (Node | string)[] = [];
   node.groups.forEach((g, i) => {
     if (i) out.push(el("div", { class: "menu-sep" }));

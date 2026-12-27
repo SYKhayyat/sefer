@@ -23,10 +23,32 @@ pub enum Entry {
     List(ListKind),
     Table,
     Note,
+    /// A note in a fixed channel of the prelude's own: `#הערה_א`…`#הערה_ז`,
+    /// `#הערת_תוכן`, `#הערת_מקור`.
+    NoteIn(&'static str),
+    /// A note at a fixed tier of the layered apparatus: `#הערה_על_הערה`.
+    NoteTier(u32),
+    /// `#הערה_בדרגה(דרגה, body)`: a note at the tier its first argument names.
+    TierNote,
+    /// `#הערה_זרם(זרם, body)`: a note in the channel its first argument names.
+    StreamNote,
+    Contents,
+    /// `#מפתח_ענינים` — the topic index.
+    TopicsIndex,
+    /// `#מפתח_מקורות` — the source index.
+    SourcesIndex,
+    /// `#רשימת_סימונים(class)` — every mark of one class.
+    MarkList,
+    /// `#מראה_מקומות` — the list of cited places.
+    PlacesIndex,
     Channel,
     Region,
     ShowRegion,
     Anchor,
+    /// A block-level chunk anchor for a parallel text (#277).
+    ChunkAnchor,
+    /// Two flows printed side by side (#277).
+    Parallel,
     Reference,
     Image,
     /// An escape block: that engine's source, verbatim.
@@ -58,11 +80,30 @@ pub const COMMANDS: &[(&str, Entry)] = &[
     ("ממוספרת", Entry::List(ListKind::Numbered)),
     ("ממוספרת_עברית", Entry::List(ListKind::HebrewNumbered)),
     ("טבלה", Entry::Table),
+    ("תוכן", Entry::Contents),
+    ("מפתח_ענינים", Entry::TopicsIndex),
+    ("מפתח_מקורות", Entry::SourcesIndex),
+    ("רשימת_סימונים", Entry::MarkList),
+    ("מראה_מקומות", Entry::PlacesIndex),
     ("הערה", Entry::Note),
+    ("הערה_א", Entry::NoteIn("הערה")),
+    ("הערה_ב", Entry::NoteIn("הערה_ב")),
+    ("הערה_ג", Entry::NoteIn("הערה_ג")),
+    ("הערה_ד", Entry::NoteIn("הערה_ד")),
+    ("הערה_ה", Entry::NoteIn("הערה_ה")),
+    ("הערה_ו", Entry::NoteIn("הערה_ו")),
+    ("הערה_ז", Entry::NoteIn("הערה_ז")),
+    ("הערה_על_הערה", Entry::NoteTier(2)),
+    ("הערה_בדרגה", Entry::TierNote),
+    ("הערה_זרם", Entry::StreamNote),
+    ("הערת_תוכן", Entry::NoteIn("תוכן")),
+    ("הערת_מקור", Entry::NoteIn("מקורות")),
     ("ערוץ", Entry::Channel),
     ("אזור", Entry::Region),
     ("הצג_אזור", Entry::ShowRegion),
     ("סמן", Entry::Anchor),
+    ("עוגן", Entry::ChunkAnchor),
+    ("מקביל", Entry::Parallel),
     ("הפניה", Entry::Reference),
     ("תמונה", Entry::Image),
     ("לטך", Entry::Foreign(Engine::Latex)),
@@ -88,6 +129,8 @@ pub const SOURCE: &str = "מקור";
 pub const PLACEMENT: &str = "מיקום";
 pub const HEIGHT: &str = "גובה";
 pub const COLUMNS: &str = "עמודות";
+pub const LAYOUT: &str = "פריסה";
+pub const ANCHORING: &str = "עיגון";
 
 impl Mark {
     /// The command that writes this mark.

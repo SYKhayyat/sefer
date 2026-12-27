@@ -69,10 +69,9 @@ export function run() {
   // both are things the engine emits on every page.
   {
     const page =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="595pt" height="842pt" viewBox="0 0 595 842" overflow="hidden">' +
-      '<defs><clipPath id="c0"><rect x="0" y="0" width="10" height="10"/></clipPath>' +
-      '<symbol id="gABC" overflow="visible"><path d="M0 0 L1 1 Z" fill="#000" fill-rule="nonzero"/></symbol></defs>' +
-      '<g transform="translate(147.98 70.34)"><use xlink:href="#gABC" x="0" y="0" fill="#000000" fill-rule="nonzero"/></g>' +
+      '<svg xmlns="http://www.w3.org/2000/svg" width="595pt" height="842pt" viewBox="0 0 595 842">' +
+      '<defs><clipPath id="c0"><rect width="10" height="10"/></clipPath></defs>' +
+      '<g transform="translate(147.98 70.34)"><path d="M0 0 L1 1 Z" fill="#000000" fill-rule="nonzero"/></g>' +
       '<a transform="translate(511 741)"><rect width="2.89" height="11.5" fill="transparent" stroke="none"/></a>' +
       '<image xlink:href="data:image/png;base64,AAA=" width="30" height="30" preserveAspectRatio="none"/>' +
       "</svg>";
@@ -80,8 +79,27 @@ export function run() {
     check("a real page's own shapes come through unchanged", safe, page);
     check("…including the link hit-area", /<a transform=/.test(safe), true);
     check("…and the image", /<image xlink:href="data:image\/png;base64,AAA="/.test(safe), true);
-    check("…and the symbol's path data, commas and all", /M0 0 L1 1 Z/.test(safe), true);
+    check("…and the glyph's path data, commas and all", /M0 0 L1 1 Z/.test(safe), true);
     check("…nothing reported", report.dropped, []);
+  }
+
+  // A PDF vectorised by `hayro-svg` for the printed box (#273): glyph outlines
+  // are already flattened by the engine, and what remains of its own vocabulary
+  // — a mask, a pattern, an internal fragment `use` — has to come through.
+  {
+    const page =
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 200" width="100" height="200">' +
+      '<g clip-path="url(#c0)" mask="url(#m0)"><use xlink:href="#g0" transform="translate(1 2)" fill="#000000"/></g>' +
+      '<defs id="mask"><mask id="m0" maskUnits="userSpaceOnUse"><path d="M0 0"/></mask></defs>' +
+      '<defs id="shading-pattern"><pattern id="p0" patternUnits="userSpaceOnUse" patternTransform="matrix(1 0 0 1 0 0)"><use xlink:href="#s0"/></pattern></defs>' +
+      '<path d="M0 0 L1 1" stroke-dasharray="1,2" stroke-dashoffset="0"/>' +
+      "</svg>";
+    const { safe, report } = sanitizeSvg(page);
+    check("a hayro-svg page comes through unchanged", safe, page);
+    check("…and nothing on it is reported dropped", report.dropped, []);
+    const ext = sanitizeSvg('<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.com/x.svg#a"/></svg>');
+    notOk("a use pointing outside the page is refused", ext.safe.includes("href"));
+    ok("…and said so", ext.report.dropped.some((d) => d.startsWith("use@href")));
   }
 
   // ------------------------------------------------------- 1. a payload dies

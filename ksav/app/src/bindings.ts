@@ -235,6 +235,9 @@ export const DEFAULT_KEYS: Record<string, string> = {
   // moves to `Mod-Alt-l`, beside the other application-scale errands.
   citePhrase: "Mod-Shift-m",
   linkifyCitations: "Mod-Alt-l",
+  // Smart navigation (#66). `Mod-Shift-b` for the book: free, beside the other
+  // two application-scale errands, and not a chord Word or CodeMirror holds.
+  smartNav: "Mod-Shift-b",
   // Structural keys. Bare Enter/Tab rather than a modifier chord because that
   // is what they are in Word and in every outliner — and they are only consulted
   // while the caret is inside a list, falling through to ordinary Enter and Tab
@@ -450,6 +453,56 @@ export const RENAMED_ACTIONS: Record<string, string> = {
   comment: "hideBlock",
 };
 
+/**
+ * The shipped table as a layer binds it: `key → action`, with the aliases that
+ * are in force. The ribbon's key hints, the keys drawer, help and the card read
+ * this through the focused box's layers rather than off the table directly.
+ */
+export function shippedKeyKeys(): Record<string, string | string[]> {
+  const out: Record<string, string | string[]> = {};
+  const add = (key: string, id: string) => {
+    const cur = out[key];
+    if (cur === undefined) out[key] = id;
+    else if (typeof cur === "string") {
+      if (cur !== id) out[key] = [cur, id];
+    } else if (!cur.includes(id)) cur.push(id);
+  };
+  for (const [id, key] of Object.entries(DEFAULT_KEYS)) add(key, id);
+  for (const [id, keys] of Object.entries(aliasesInForce(DEFAULT_KEYS))) {
+    for (const key of keys) add(key, id);
+  }
+  return out;
+}
+
+/**
+ * The writer's rebindings as a layer contribution over [`shippedKeyKeys`]:
+ * the keys that changed, and the `null`s that unbind the ones that moved away.
+ */
+export function userKeyLayer(changed: Record<string, string> | undefined): Record<string, string | string[] | null> {
+  const shipped = shippedKeyKeys();
+  const bound = keybindingsFrom(changed);
+  const desired: Record<string, string | string[]> = {};
+  const add = (key: string, id: string) => {
+    const cur = desired[key];
+    if (cur === undefined) desired[key] = id;
+    else if (typeof cur === "string") {
+      if (cur !== id) desired[key] = [cur, id];
+    } else if (!cur.includes(id)) cur.push(id);
+  };
+  for (const [id, key] of Object.entries(bound)) if (key) add(key, id);
+  for (const [id, keys] of Object.entries(aliasesInForce(bound))) {
+    for (const key of keys) add(key, id);
+  }
+  const same = (a: string | string[] | null, b: string | string[] | null) => JSON.stringify(a) === JSON.stringify(b);
+  const out: Record<string, string | string[] | null> = {};
+  for (const key of new Set([...Object.keys(shipped), ...Object.keys(desired)])) {
+    const was = shipped[key] ?? null;
+    const want = desired[key] ?? null;
+    if (!same(was, want)) out[key] = want;
+  }
+  return out;
+}
+
 /** The bindings in force: the shipped table with the writer's changes over it. */
 export function keybindingsFrom(changed: Record<string, string> | undefined): Record<string, string> {
   const mine: Record<string, string> = {};
@@ -470,11 +523,18 @@ export function keybindingsFrom(changed: Record<string, string> | undefined): Re
  * something of their own, redo does not also answer to it — two actions on one
  * combination is a keystroke whose effect depends on which list was consulted
  * first, which is not a thing anybody can debug from the writing side.
+ *
+ * An alias also belongs to an action that has a key of its own. Clearing an
+ * action's chord in Settings is an instruction to leave it unbound, so an alias
+ * must not turn that into "still bound to the other combination": the row's
+ * clear button was honest about the primary key and silently ignored by the
+ * alias, and the key the writer removed stayed live.
  */
 export function aliasesInForce(bound: Record<string, string>): Record<string, string[]> {
   const claimed = new Set(Object.values(bound));
   const out: Record<string, string[]> = {};
   for (const [id, keys] of Object.entries(KEY_ALIASES)) {
+    if (!bound[id]) continue;
     const free = keys.filter((key) => !claimed.has(key));
     if (free.length) out[id] = free;
   }
@@ -518,9 +578,11 @@ export type KeyPress = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey
  *   digit lands here too, so `Mod-Shift-8` is not `Mod-*`.
  *
  * `keylayout.test.mjs` puts the same keydowns through CodeMirror and through
- * this, layout by layout, and they must agree. What it cannot hold, because
- * what the keyboard sends is not knowable from here, is still read by position
- * and may differ from the editor:
+ * this, layout by layout, and they must agree. It also refuses a shipped
+ * binding on a bare or Shift-only character key — the one class where the two
+ * readers disagree by construction — so the split cannot widen silently. What
+ * it cannot hold, because what the keyboard sends is not knowable from here, is
+ * still read by position and may differ from the editor:
  *
  * - **Punctuation on a layout that moves it** (`hideBlock` and `hiddenBreak`
  *   on `/`, `narrow` and `widen` on `,` and `.`, the zoom pair on `=` and `-`,
@@ -555,6 +617,40 @@ export function fixShiftLetter(e: { key?: string; shiftKey?: boolean }): string 
   return upper;
 }
 
+/**
+ * A Hebrew-layout Ctrl+Alt chord sends the Hebrew letter as `key`.
+ *
+ * On Windows Ctrl+Alt is AltGr, so CodeMirror deliberately skips its fallback
+ * from the character to the key's position — the character is what AltGr is
+ * supposed to type. Under a Hebrew layout there is no Latin character to match,
+ * so every Mod-Alt shortcut was dead in the editor while the same press worked
+ * outside it, where `eventToKey` already reads the position. Rewrite the letter
+ * to the US base of its position for the editor, and leave AltGr's own symbols
+ * alone.
+ */
+export function fixAltLetter(e: {
+  key?: string;
+  code?: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  shiftKey?: boolean;
+}): string | null {
+  if (!(e.ctrlKey || e.metaKey) || !e.altKey) return null;
+  const key = e.key;
+  if (!key || key.length !== 1 || /[A-Za-z0-9]/.test(key) || !/\p{L}/u.test(key)) return null;
+  const code = e.code ?? "";
+  let base: string | null = null;
+  if (/^Key[A-Z]$/.test(code)) base = code.slice(3).toLowerCase();
+  else if (/^Digit[0-9]$/.test(code)) base = code.slice(5);
+  if (!base) return null;
+  if (e.shiftKey) base = base.toUpperCase();
+  // An event that refuses the redefinition keeps its own key, so the caller has
+  // no base letter to lay out and leaves the press alone.
+  if (!Reflect.defineProperty(e, "key", { value: base, configurable: true })) return null;
+  return base;
+}
+
 export function eventToKey(e: KeyPress): string | null {
   const code = e.code;
   if (["ControlLeft", "ControlRight", "MetaLeft", "MetaRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight"].includes(code)) return null;
@@ -565,6 +661,23 @@ export function eventToKey(e: KeyPress): string | null {
   parts.push(/^[A-Za-z0-9]$/.test(e.key ?? "") ? e.key.toLowerCase() : codeToKey(code));
   return parts.join("-");
 }
+/**
+ * Whether a chord may be answered while focus is outside the editor.
+ *
+ * The first version admitted every Ctrl/Alt/Meta chord and nothing else, which
+ * left F1, Shift+F1, F3, F4, F6 and F9 dead the moment the writer clicked a
+ * toolbar button or a panel. Bare Enter, Tab and arrows still belong to
+ * whatever has focus, but a function key is an application shortcut wherever
+ * focus is.
+ */
+export function shortcutOutsideEditor(
+  key: string,
+  e: Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey">,
+): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return true;
+  return /^(?:Shift-)?F(?:[1-9]|1[0-9]|2[0-4])$/.test(key);
+}
+
 /** A key position as the table names it — what that position types on a US layout. */
 export function codeToKey(code: string): string {
   if (code.startsWith("Key")) return code.slice(3).toLowerCase();
@@ -608,6 +721,37 @@ export function actionOnChord(bound: Record<string, string>, key: string): strin
   if (held) return held;
   const aliases = aliasesInForce(bound);
   return Object.keys(aliases).find((id) => aliases[id].includes(key));
+}
+
+/**
+ * The spellings a CodeMirror keymap needs for one chord.
+ *
+ * Shift makes a letter event arrive as its uppercase character, and
+ * CodeMirror's usual lowercase fallback is skipped for Ctrl+Alt on Windows
+ * because that is AltGr there. So `Mod-Alt-Shift-m` matched neither
+ * `Ctrl-Alt-Shift-M` (the binding was lowercase) nor the base-letter fallback,
+ * and every Ctrl+Alt+Shift+letter shortcut did nothing in the editor on
+ * Windows. Register the uppercase spelling too; the outside-the-editor resolver
+ * already lowercases through `eventToKey`.
+ */
+/** What Shift types for a punctuation or digit key on a US keyboard. */
+const SHIFTED: Readonly<Record<string, string>> = {
+  "1": "!", "2": "@", "3": "#", "4": "$", "5": "%", "6": "^", "7": "&", "8": "*", "9": "(", "0": ")",
+  "`": "~", "-": "_", "=": "+", "[": "{", "]": "}", "\\": "|", ";": ":", "'": "\"", ",": "<", ".": ">", "/": "?",
+};
+
+export function chordSpellings(key: string): string[] {
+  const parts = key.split(/-(?!$)/);
+  const name = parts.pop() ?? "";
+  const out = [key];
+  if (parts.includes("Shift")) {
+    if (/^[a-z]$/.test(name)) out.push([...parts, name.toUpperCase()].join("-"));
+    // With Alt held CodeMirror does not fall back to the key's position, so a
+    // shifted punctuation binding has to be registered under the character the
+    // press actually types (`}` for Shift+]) or it never matches.
+    else if (SHIFTED[name]) out.push([...parts, SHIFTED[name]].join("-"));
+  }
+  return out;
 }
 
 /**

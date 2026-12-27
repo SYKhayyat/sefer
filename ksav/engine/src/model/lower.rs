@@ -11,10 +11,12 @@ use typst::syntax::{LinkedNode, SyntaxKind, SyntaxNode};
 
 use super::vocab::{self, Entry};
 use super::{
-    Anchor, Block, BlockKind, Call, Cell, ChannelDecl, Command, Comment, Define, Flow, Foreign,
-    Gap, Heading, Image, Inline, List, ListEntry, Marked, Measure, Note, Opt, Param, Placement,
-    Raw, RawShape, RawWhy, Reference, RegionDecl, ShowRegion, Span, Value,
+    Anchor, Block, BlockKind, Call, Cell, ChannelDecl, Command, Comment, Contents, Define, Flow,
+    Foreign, Gap, Heading, Image, Index, IndexKind, Inline, List, ListEntry, Marked, Measure, Note,
+    Opt, Parallel, ParallelAnchoring, ParallelLayout, Param, Placement, Raw, RawShape, RawWhy,
+    Reference, RegionDecl, ShowRegion, Span, Value,
 };
+use crate::diagnostics::Offsets;
 
 /// Read a body into the model. Total: any text at all comes back as a flow,
 /// and a body Typst cannot parse comes back as one [`Raw`] holding all of it.
@@ -24,7 +26,10 @@ pub fn lower(source: &str) -> Flow {
     if root.diagnosis().errors {
         return whole(source, RawWhy::Syntax);
     }
-    if depends_on_columns(&LinkedNode::new(&root), source) {
+    // Typst's node offsets drift after a raw block that trims a space; every
+    // offset this walk reads goes through the map back to the source's bytes.
+    let offsets = Offsets::of_node(&root, source);
+    if depends_on_columns(&LinkedNode::new(&root), source, &offsets) {
         return whole(
             source,
             RawWhy::Markup("an item measured from the middle of a line"),
@@ -39,12 +44,13 @@ pub fn lower(source: &str) -> Flow {
     let rebound = Rebound::in_tree(&root);
     let own = match rebound {
         Rebound::Everything => HashMap::new(),
-        Rebound::Names(_) => own_commands(&LinkedNode::new(&root)),
+        Rebound::Names(_) => own_commands(&LinkedNode::new(&root), &offsets),
     };
     let cx = Cx {
         source,
         rebound,
         own,
+        offsets,
     };
     let flow = cx.flow(&LinkedNode::new(&root));
     if !super::typst::measured_alike(source, &super::typst::emit(&flow)) {
@@ -88,15 +94,17 @@ fn whole(source: &str, why: RawWhy) -> Flow {
 ///
 /// `source[at..]` and the line it is on are read as text here, not as nodes,
 /// because a column is a property of the text.
-fn depends_on_columns(node: &LinkedNode, source: &str) -> bool {
+fn depends_on_columns(node: &LinkedNode, source: &str, offsets: &Offsets) -> bool {
     use typst::syntax::is_newline;
     if matches!(
         node.kind(),
         SyntaxKind::ListItem | SyntaxKind::EnumItem | SyntaxKind::TermItem
     ) {
-        let at = node.offset();
+        let at = offsets.at(node.offset());
         let line = source[..at].rfind(is_newline).map_or(0, |n| n + 1);
-        let within = node.parent().map_or(source.len(), |p| p.range().end);
+        let within = node
+            .parent()
+            .map_or(source.len(), |p| offsets.at(p.range().end));
         if !source[line..at].trim().is_empty() {
             // The first line after the marker's that is not blank.
             let next = source[at..within]
@@ -138,7 +146,7 @@ fn depends_on_columns(node: &LinkedNode, source: &str) -> bool {
         }
     }
     node.children()
-        .any(|child| depends_on_columns(&child, source))
+        .any(|child| depends_on_columns(&child, source, offsets))
 }
 
 /// Is there line markup that a `]` cuts short?
@@ -326,6 +334,7 @@ struct Cx<'s> {
     rebound: Rebound,
     /// The document's own commands, each with where its definition ends.
     own: HashMap<String, usize>,
+    offsets: Offsets,
 }
 
 /// The commands a document defines for itself: a `#let name(…) = …` at its
@@ -334,7 +343,7 @@ struct Cx<'s> {
 /// document, so a name bound twice is left to Typst ([`RawWhy::Rebound`]).
 /// Each maps to where its definition ends: a call before that calls whatever
 /// the name meant before it.
-fn own_commands(root: &LinkedNode) -> HashMap<String, usize> {
+fn own_commands(root: &LinkedNode, offsets: &Offsets) -> HashMap<String, usize> {
     fn count(node: &SyntaxNode, counts: &mut HashMap<String, usize>) {
         if let Some(binding) = node.cast::<ast::LetBinding>() {
             for ident in binding.kind().bindings() {
@@ -347,7 +356,7 @@ fn own_commands(root: &LinkedNode) -> HashMap<String, usize> {
     count(root.get(), &mut counts);
     root.children()
         .filter(|node| node.kind() == SyntaxKind::LetBinding)
-        .filter_map(|node| Some((definition(&node)?.0, node.range().end)))
+        .filter_map(|node| Some((definition(&node)?.0, offsets.at(node.range().end))))
         .filter(|(name, _)| counts.get(name) == Some(&1))
         .collect()
 }
@@ -377,8 +386,8 @@ fn definition<'a>(binding: &LinkedNode<'a>) -> Option<(String, Vec<LinkedNode<'a
     plain.then_some((name, params))
 }
 
-fn span_of(node: &LinkedNode) -> Span {
-    let range = node.range();
+fn span_of(node: &LinkedNode, offsets: &Offsets) -> Span {
+    let range = offsets.span(node.range());
     Span {
         from: range.start,
         to: range.end,
@@ -449,7 +458,7 @@ impl Cx<'_> {
         let mut i = 0;
         while i < children.len() {
             let node = &children[i];
-            let span = span_of(node);
+            let span = span_of(node, &self.offsets);
             match node.kind() {
                 SyntaxKind::Space => b.sep(Gap::Space),
                 SyntaxKind::Parbreak => b.sep(Gap::Break),
@@ -501,7 +510,7 @@ impl Cx<'_> {
                     };
                     let mut whole = Span {
                         from: span.from,
-                        to: expr.range().end,
+                        to: self.offsets.at(expr.range().end),
                     };
                     i += 1;
                     // The `;` that ends an embedded expression is punctuation,
@@ -517,7 +526,7 @@ impl Cx<'_> {
                         if let Some(space) =
                             children.get(next).filter(|n| n.kind() == SyntaxKind::Space)
                         {
-                            whole.to = space.range().end;
+                            whole.to = self.offsets.at(space.range().end);
                             next += 1;
                         }
                     }
@@ -525,7 +534,7 @@ impl Cx<'_> {
                         .get(next)
                         .filter(|n| n.kind() == SyntaxKind::Semicolon)
                     {
-                        whole.to = semi.range().end;
+                        whole.to = self.offsets.at(semi.range().end);
                         next += 1;
                     }
                     i = next - 1;
@@ -548,7 +557,7 @@ impl Cx<'_> {
                     while let Some(next) = children.get(end) {
                         match next.kind() {
                             SyntaxKind::LineComment | SyntaxKind::BlockComment => {
-                                span.to = next.range().end;
+                                span.to = self.offsets.at(next.range().end);
                                 i = end;
                             }
                             SyntaxKind::Space
@@ -604,7 +613,7 @@ impl Cx<'_> {
     /// One embedded expression, `hash` being where its `#` is.
     fn code(&self, expr: &LinkedNode, hash: usize) -> Lowered {
         let raw = |why: RawWhy| Raw {
-            source: self.source[hash..expr.range().end].to_string(),
+            source: self.source[hash..self.offsets.at(expr.range().end)].to_string(),
             shape: RawShape::Code,
             why,
         };
@@ -618,9 +627,7 @@ impl Cx<'_> {
         match expr.kind() {
             SyntaxKind::FuncCall => self.call(expr).unwrap_or_else(expression),
             // A bare name: `#מעבר_עמוד`, the command's value.
-            SyntaxKind::Ident => self
-                .bare(expr.leaf_text())
-                .map_or_else(expression, Lowered::Inline),
+            SyntaxKind::Ident => self.bare(expr.leaf_text()).unwrap_or_else(expression),
             SyntaxKind::LetBinding => match self.define(expr, hash) {
                 Some(define) => Lowered::Block(BlockKind::Define(define)),
                 None => statement("let"),
@@ -644,7 +651,7 @@ impl Cx<'_> {
     /// other `let`.
     fn define(&self, binding: &LinkedNode, hash: usize) -> Option<Define> {
         let (name, nodes) = definition(binding)?;
-        if self.own.get(&name) != Some(&binding.range().end) {
+        if self.own.get(&name) != Some(&self.offsets.at(binding.range().end)) {
             return None;
         }
         let params = nodes
@@ -664,7 +671,7 @@ impl Cx<'_> {
         Some(Define {
             name,
             params,
-            source: self.source[hash..binding.range().end].to_string(),
+            source: self.source[hash..self.offsets.at(binding.range().end)].to_string(),
         })
     }
 
@@ -691,22 +698,40 @@ impl Cx<'_> {
         })))
     }
 
-    /// A bare command name, as a [`Call`] without arguments — or the reason it
-    /// cannot be one.
-    fn bare(&self, written: &str) -> Result<Inline, RawWhy> {
+    /// A bare command name, as a [`Call`] without arguments (or the contents
+    /// block for a bare `#תוכן`) — or the reason it cannot be one.
+    fn bare(&self, written: &str) -> Result<Lowered, RawWhy> {
         let unread = || RawWhy::Command(written.to_string());
         let spelled = vocab::spelled(written).ok_or_else(unread)?;
         if self.rebound.holds(written) || self.rebound.holds(spelled.hebrew) {
             return Err(RawWhy::Rebound(written.to_string()));
         }
+        if spelled.entry == Entry::Contents {
+            return Ok(Lowered::Block(BlockKind::Contents(Contents {
+                options: Vec::new(),
+                bare: true,
+            })));
+        }
+        let bare_index = match spelled.entry {
+            Entry::TopicsIndex => Some(IndexKind::Topics),
+            Entry::SourcesIndex => Some(IndexKind::Sources),
+            Entry::PlacesIndex => Some(IndexKind::Places),
+            _ => None,
+        };
+        if let Some(kind) = bare_index {
+            return Ok(Lowered::Block(BlockKind::Index(Index {
+                kind,
+                options: Vec::new(),
+            })));
+        }
         // A typed command's value is a function, not what the node means.
         if spelled.entry != Entry::Call {
             return Err(unread());
         }
-        Ok(Inline::Call(Call {
+        Ok(Lowered::Inline(Inline::Call(Call {
             command: Command::Vocab(spelled.hebrew),
             args: None,
-        }))
+        })))
     }
 
     /// `*strong*` or `_emph_` markup, as a mark over one run of prose.
@@ -735,7 +760,7 @@ impl Cx<'_> {
         if self
             .own
             .get(&written)
-            .is_some_and(|&end| call.offset() >= end)
+            .is_some_and(|&end| self.offsets.at(call.offset()) >= end)
         {
             return self.own_call(call, written);
         }
@@ -797,15 +822,27 @@ impl Cx<'_> {
             Entry::Table => {
                 let columns = match args.take(vocab::COLUMNS) {
                     None => 2,
-                    Some(node) => match node.cast::<ast::Int>() {
-                        Some(n) if n.get() >= 1 => usize::try_from(n.get()).unwrap_or(2),
-                        _ => return Err(refuse("its columns are not a whole number")),
+                    Some(node) => match node.kind() {
+                        // The toolbar inserts a track list, `עמודות: (1fr, 1fr)`:
+                        // the prelude takes either a count or a list of tracks,
+                        // and the number of tracks is the number of columns.
+                        SyntaxKind::Array => node
+                            .children()
+                            .filter(|c| !is_punctuation(c.kind()))
+                            .count(),
+                        _ => match node.cast::<ast::Int>() {
+                            Some(n) if n.get() >= 1 => usize::try_from(n.get()).unwrap_or(2),
+                            _ => return Err(refuse("its columns are not a whole number")),
+                        },
                     },
                 };
+                if columns == 0 {
+                    return Err(refuse("its columns are not a whole number"));
+                }
                 let mut cells = Vec::new();
                 for node in &args.positional {
-                    cells.push(
-                        self.table_cell(node)
+                    cells.extend(
+                        self.table_cells(node)
                             .ok_or_else(|| refuse("a cell that is not a תא body"))?,
                     );
                 }
@@ -827,25 +864,112 @@ impl Cx<'_> {
                     rows,
                 }))
             }
-            Entry::Note => {
-                let body = match args.positional.as_slice() {
-                    [one] if one.kind() == SyntaxKind::ContentBlock => markup_of(one),
+            Entry::Note
+            | Entry::NoteIn(_)
+            | Entry::NoteTier(_)
+            | Entry::TierNote
+            | Entry::StreamNote => {
+                // `#הערה`, its tier and stream spellings, and `#הערה_בדרגה`:
+                // one node, with the channel and tier each spelling fixes or
+                // the call names.
+                let mut channel: Option<String> = match spelled.entry {
+                    Entry::NoteIn(name) => Some(name.to_string()),
                     _ => None,
-                }
-                .map(|markup| self.flow(&markup))
-                .ok_or_else(|| refuse("its text is not one […] body"))?;
-                let mut name = |param: &str| match args.take(param) {
-                    None => Ok(None),
-                    Some(node) => string(&node)
-                        .map(Some)
-                        .ok_or_else(|| refuse(&format!("{param} is not a quoted name"))),
                 };
+                let mut tier: Option<u32> = match spelled.entry {
+                    Entry::NoteTier(tier) => Some(tier),
+                    _ => None,
+                };
+                let body = match spelled.entry {
+                    Entry::TierNote => {
+                        if args.positional.len() != 2 {
+                            return Err(refuse("a tiered note takes a tier and one […] body"));
+                        }
+                        tier = Some(
+                            args.positional[0]
+                                .cast::<ast::Int>()
+                                .and_then(|n| u32::try_from(n.get()).ok())
+                                .ok_or_else(|| refuse("its tier is not a whole number"))?,
+                        );
+                        let markup = markup_of(&args.positional[1])
+                            .ok_or_else(|| refuse("its text is not one […] body"))?;
+                        self.flow(&markup)
+                    }
+                    Entry::StreamNote => {
+                        if args.positional.len() != 2 {
+                            return Err(refuse(
+                                "a stream note takes a channel name and one […] body",
+                            ));
+                        }
+                        channel = Some(
+                            string(&args.positional[0])
+                                .ok_or_else(|| refuse("its channel is not a quoted name"))?,
+                        );
+                        let markup = markup_of(&args.positional[1])
+                            .ok_or_else(|| refuse("its text is not one […] body"))?;
+                        self.flow(&markup)
+                    }
+                    _ => {
+                        let markup = match args.positional.as_slice() {
+                            [one] if one.kind() == SyntaxKind::ContentBlock => markup_of(one),
+                            _ => None,
+                        }
+                        .ok_or_else(|| refuse("its text is not one […] body"))?;
+                        self.flow(&markup)
+                    }
+                };
+                let region = self
+                    .note_name(&mut args, vocab::REGION)
+                    .map_err(|what| refuse(&what))?;
+                let name = self
+                    .note_name(&mut args, vocab::NAME)
+                    .map_err(|what| refuse(&what))?;
+                if matches!(spelled.entry, Entry::Note) {
+                    channel = self
+                        .note_name(&mut args, vocab::CHANNEL)
+                        .map_err(|what| refuse(&what))?;
+                }
                 Lowered::Inline(Inline::Note(Note {
-                    channel: name(vocab::CHANNEL)?,
-                    region: name(vocab::REGION)?,
-                    name: name(vocab::NAME)?,
+                    channel,
+                    tier,
+                    region,
+                    name,
                     options: self.options(args).map_err(|what| refuse(&what))?,
                     body,
+                }))
+            }
+            Entry::Contents => {
+                if !args.positional.is_empty() {
+                    return Err(refuse("its contents take settings only"));
+                }
+                Lowered::Block(BlockKind::Contents(Contents {
+                    options: self.options(args).map_err(|what| refuse(&what))?,
+                    bare: false,
+                }))
+            }
+            Entry::TopicsIndex | Entry::SourcesIndex | Entry::PlacesIndex => {
+                if !args.positional.is_empty() {
+                    return Err(refuse("its list takes settings only"));
+                }
+                let kind = match spelled.entry {
+                    Entry::TopicsIndex => IndexKind::Topics,
+                    Entry::SourcesIndex => IndexKind::Sources,
+                    _ => IndexKind::Places,
+                };
+                Lowered::Block(BlockKind::Index(Index {
+                    kind,
+                    options: self.options(args).map_err(|what| refuse(&what))?,
+                }))
+            }
+            Entry::MarkList => {
+                if args.positional.len() != 1 {
+                    return Err(refuse("its class is one quoted name"));
+                }
+                let class = string(&args.positional[0])
+                    .ok_or_else(|| refuse("its class is not a quoted name"))?;
+                Lowered::Block(BlockKind::Index(Index {
+                    kind: IndexKind::Marks(class.trim().to_string()),
+                    options: self.options(args).map_err(|what| refuse(&what))?,
                 }))
             }
             Entry::Channel => {
@@ -885,6 +1009,72 @@ impl Cx<'_> {
                 } else {
                     Inline::Reference(Reference { name })
                 })
+            }
+            Entry::ChunkAnchor => {
+                let name = self.one_name(&args).map_err(&refuse)?;
+                if !args.named.is_empty() {
+                    return Err(refuse("it takes no settings"));
+                }
+                Lowered::Block(BlockKind::Anchor(Anchor { name }))
+            }
+            Entry::Parallel => {
+                let mut other = None;
+                let mut bodies = Vec::new();
+                for node in &args.positional {
+                    if let Some(name) = string(node) {
+                        if other.is_some() || !bodies.is_empty() {
+                            return Err(refuse("it names one document before its bodies"));
+                        }
+                        other = Some(name);
+                    } else if node.kind() == SyntaxKind::ContentBlock {
+                        let markup =
+                            markup_of(node).ok_or_else(|| refuse("a body that is not markup"))?;
+                        bodies.push(self.flow(&markup));
+                    } else {
+                        return Err(refuse(
+                            "an argument that is neither a document name nor a body",
+                        ));
+                    }
+                }
+                if !bodies.is_empty() && bodies.len() != 2 {
+                    return Err(refuse("a parallel text takes one document or two bodies"));
+                }
+                if other.is_none() && bodies.is_empty() {
+                    return Err(refuse("it names no document and carries no two bodies"));
+                }
+                let layout = match args.take(vocab::LAYOUT) {
+                    None => ParallelLayout::Pages,
+                    Some(node) => string(&node)
+                        .and_then(|s| ParallelLayout::read(&s))
+                        .ok_or_else(|| refuse("its layout is not עמודים or טורים"))?,
+                };
+                let anchoring = match args.take(vocab::ANCHORING) {
+                    None => ParallelAnchoring::Blocks,
+                    Some(node) => string(&node)
+                        .and_then(|s| ParallelAnchoring::read(&s))
+                        .ok_or_else(|| refuse("its anchoring is not עוגנים or בלוקים"))?,
+                };
+                let (left, right) = if bodies.len() == 2 {
+                    let mut it = bodies.into_iter();
+                    (it.next(), it.next())
+                } else {
+                    (None, None)
+                };
+                // `פריסה` and `עיגון` are the whole of what a parallel text
+                // takes; another setting is refused rather than stored and
+                // dropped by every writer.
+                let options = self.options(args).map_err(|what| refuse(&what))?;
+                if !options.is_empty() {
+                    return Err(refuse("it takes only its layout and its anchoring"));
+                }
+                Lowered::Block(BlockKind::Parallel(Parallel {
+                    other,
+                    layout,
+                    anchoring,
+                    left,
+                    right,
+                    options,
+                }))
             }
             Entry::Image => {
                 let asset = self.one_name(&args).map_err(&refuse)?;
@@ -978,6 +1168,16 @@ impl Cx<'_> {
         inline_run(self.flow(&markup)).ok_or("its text is more than one run of prose")
     }
 
+    /// One named argument that is a quoted name, read if it is there.
+    fn note_name(&self, args: &mut Args, param: &str) -> Result<Option<String>, String> {
+        match args.take(param) {
+            None => Ok(None),
+            Some(node) => string(&node)
+                .map(Some)
+                .ok_or_else(|| format!("{param} is not a quoted name")),
+        }
+    }
+
     /// The one quoted name a declaration, a reference or an image takes.
     ///
     /// Written first, which is where the model writes it: the engine's reserve
@@ -990,6 +1190,60 @@ impl Cx<'_> {
             [one] => string(one).ok_or("its name is not a quoted name"),
             _ => Err("it does not take exactly one name"),
         }
+    }
+
+    /// The cells one positional argument of `#טבלה(…)` stands for.
+    ///
+    /// A content block that holds nothing but cell calls is the bracket form
+    /// writers type — `#טבלה(עמודות: 2)[#כותרת_תא[א] #תא[ב]]` — and each call
+    /// is a cell of its own, as in the prelude's `_kd_all`. Any other content
+    /// block is one plain cell.
+    fn table_cells(&self, node: &LinkedNode) -> Option<Vec<Cell>> {
+        if node.kind() != SyntaxKind::ContentBlock {
+            return self.table_cell(node).map(|cell| vec![cell]);
+        }
+        let mut cells = Vec::new();
+        let mut all_cells = true;
+        let markup = node.children().find(|c| c.kind() == SyntaxKind::Markup)?;
+        let children: Vec<LinkedNode> = markup.children().collect();
+        let mut i = 0;
+        while i < children.len() {
+            let child = &children[i];
+            i += 1;
+            if child.kind().is_trivia() || child.kind() == SyntaxKind::Space {
+                continue;
+            }
+            // In markup a call is a `#` token followed by the expression.
+            let expr = if child.kind() == SyntaxKind::Hash {
+                match children.get(i) {
+                    Some(expr) => {
+                        i += 1;
+                        expr
+                    }
+                    None => {
+                        all_cells = false;
+                        break;
+                    }
+                }
+            } else {
+                child
+            };
+            if expr.kind() != SyntaxKind::FuncCall {
+                all_cells = false;
+                break;
+            }
+            match self.table_cell(expr) {
+                Some(cell) => cells.push(cell),
+                None => {
+                    all_cells = false;
+                    break;
+                }
+            }
+        }
+        if all_cells && !cells.is_empty() {
+            return Some(cells);
+        }
+        self.table_cell(node).map(|cell| vec![cell])
     }
 
     /// One cell of a `#טבלה(…)` argument list: `תא[…]`, `כותרת_תא[…]`,
@@ -1060,7 +1314,10 @@ impl Cx<'_> {
                 Ok(Lowered::Inline(inline)) => inline,
                 _ => return None,
             },
-            SyntaxKind::Ident => self.bare(node.leaf_text()).ok()?,
+            SyntaxKind::Ident => match self.bare(node.leaf_text()) {
+                Ok(Lowered::Inline(inline)) => inline,
+                _ => return None,
+            },
             _ => return None,
         };
         (!matches!(

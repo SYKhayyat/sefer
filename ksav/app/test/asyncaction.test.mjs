@@ -94,6 +94,7 @@ const INVENTORY = {
   "src/compile.ts:compileUnfocused": "guarded; the same walk, reached the same way",
   "src/actionsurface.ts:refreshSources": "guarded; reports through troubleSaid and setStatus",
   "src/texpanel.ts:refresh": "guarded; a failed answer is drawn into the panel, and render only builds elements",
+  "src/compat.ts:refreshCompat": "guarded; a failed report leaves the panel as it was, and render only builds elements",
   "src/boot.ts:refreshBaseline": "guarded; a stale baseline is a Girsa answer, not a crash",
   "src/noteschooser.ts:runErrand": "guarded; a background errand reports its own failure",
   "src/docswitch.ts:saveNow": "guarded; reports a failed save as a notice, which is the point",
@@ -103,6 +104,61 @@ const INVENTORY = {
   "src/actionsurface.ts:askForMekor": "guarded; asks the OS, and a refusal is an answer",
   "src/girsa.ts:askForMekor": "guarded; asks the OS, and a refusal is an answer",
   "src/noteschooser.ts:fillNotePreview": "guarded; a note that will not preview is left alone",
+  // The words of a range (#373) come from the engine's `words` service; a
+  // refused ask answers empty rather than rejecting, so these three call sites
+  // have nothing to report.
+  "src/ksav-lang.ts:wordsOf": "guarded; wordsOf never rejects — a refused ask answers empty",
+  // The note-deletion hint's words are the engine's `noteflow` answer now (#444),
+  // so `notedelete.ts` is gone and its `void wordsOf` with it. The three sites
+  // that replaced it in the noteflow commit:
+  "src/edits.ts:ask": "guarded; the shelf asks once and answers with the engine's reply or nothing",
+  // The structure commands claim their key and ask the engine (#444).
+  "src/editorstate.ts:commandEdit": "guarded; a failed fold-closer ask leaves the brace the writer typed alone",
+  "src/editoracts.ts:pumpStructure": "guarded; a failed structural answer is caught and reported through console.warn",
+  // The insertion path is the engine's `insertedit` now (#444): `insertSnippet`
+  // answers whether anything went in (false on a refusal, which is a status
+  // line), and it catches its own failed ask, so every call site that starts it
+  // without waiting is safe.
+  "src/actionsurface.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/assets.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/compartments.ts:insertSnippet": "guarded; a completed note is handed to the one insertion path, which cannot reject",
+  "src/destinations.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/formulas.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/girsa.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/macros.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/reviewpanel.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/ribbon.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/rowlists.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  // The find that lands in a notes box opens the note beside the body box:
+  // `revealNoteAt` catches its own failed `noteflow at` ask and leaves the
+  // caret where the find put it.
+  "src/paneview.ts:revealNoteAt": "guarded; a refused note answer leaves the caret where the find put it",
+  "src/rowlists.ts:revealNoteAt": "guarded; a refused note answer leaves the caret where the find put it",
+  "src/sectionsetup.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/shellmenu.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  // The menu's one batch ask has both handlers: the answer fills the rows and
+  // the refusal clears the pending slots. `askOne` goes through `remembered`,
+  // which drops the slot on a failed ask and never rejects.
+  "src/shellmenu.ts:insertEdit": "guarded; both the answer and the refusal are handled in the menu's one batch ask",
+  "src/shellmenu.ts:askOne": "guarded; remembered swallows a failed ask and drops the pending slot",
+  "src/smartnav.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/stylespanel.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  "src/editorstate.ts:followMarker": "guarded; a refused note lookup falls back to the click's own reveal",
+  "src/noteschooser.ts:followIntoNote": "guarded; a refused placement leaves the caret where the insertion put it",
+  "src/deferred-editor.ts:noteFlow": "guarded; a failed noteflow answer leaves the lint's offer to write a body alone",
+  // The pane redraws went async when the words came from the engine's `words`
+  // service (#373): every await inside them is `wordsOf`, which answers empty
+  // rather than rejecting, and the rest is DOM they build themselves.
+  "src/layout.ts:renderFindPane": "guarded; the words ask answers empty rather than rejecting",
+  "src/main.ts:renderFindPane": "guarded; the words ask answers empty rather than rejecting",
+  "src/main.ts:renderMarksPane": "guarded; the words ask answers empty rather than rejecting",
+  "src/main.ts:renderNotesPane": "guarded; the words ask answers empty rather than rejecting",
+  "src/main.ts:renderReviewPanel": "guarded; the words ask answers empty rather than rejecting",
+  // The outline ask is wrapped in its own try/catch (`rowlists.ts`): a dropped
+  // or failed answer leaves the panel as it was, so the three call sites that
+  // start it without waiting are safe.
+  "src/main.ts:renderOutline": "guarded; a dropped outline ask leaves the panel unchanged",
+  "src/reviewpanel.ts:renderReviewPanel": "guarded; the words ask answers empty rather than rejecting",
   "src/actionsurface.ts:openSpellMenu": "guarded; the menu's own failure path",
   // The extension list moved here in the `main.ts` split; the same call, the
   // same guard, at its new address.
@@ -119,6 +175,12 @@ const INVENTORY = {
   // already wrapped in `.catch(...)` and `setStatus` (`main.ts`'s
   // `adoptDictionary`), so there is nothing left for this call site to report.
   "src/spell.ts:write": "guarded; the supplied callback reports its own failure through setStatus",
+  // The box's debounce timer starts `lookup`, whose whole body is a try/catch
+  // that shows a failed query through `troubleSaid` in the box itself.
+  "src/smartnav.ts:lookup": "guarded; a failed query is shown in the box through troubleSaid",
+  // `askTag` answers null on any failed ask, so the two fire-and-forget call
+  // sites (`tagselect.ts` itself) only ever see a tag or nothing.
+  "src/tagselect.ts:askTag": "guarded; a dropped tag ask answers null rather than rejecting",
 
   // --- added by the one session store (merge-session) ------------------------
   // `saveSnapshot` returns a promise whose `then`/`catch`/`finally` chain is
@@ -134,9 +196,16 @@ const INVENTORY = {
   // noise pretending to be safety. `startFind` and `renumberAll` were on this
   // list and were briefly wrapped; the typechecker said `number` and `boolean`
   // are not `Promise<unknown>`, which is the honest answer.
-  "src/bracket-lint.ts:healAll": "returns the number of fixes applied; no promise",
+  // The repairs are the engine's `brackets analyze` answer now (#444), so
+  // `healAll` answers a promise and the two callers that fire it without waiting
+  // — the lint's own "fix all" action and `healBrackets` — rely on its guard:
+  // `analysis()` catches a dropped ask and answers "nothing to repair", so the
+  // promise cannot reject. `healOne` is the same guard on the one-click repair.
+  "src/bracket-lint.ts:healAll": "guarded; a dropped ask repairs nothing and the promise cannot reject",
+  "src/bracket-lint.ts:healOne": "guarded; the same ask as healAll, and a dropped ask dispatches nothing",
+  "src/actionsurface.ts:healAll": "guarded; healAll cannot reject, and the `then` only writes the status line",
+  "src/bracket-lint.ts:applyBracketList": "guarded; a dropped ask changes nothing — the lists are in the engine's `brackets analyze` answer",
   "src/apparatus-lint.ts:renderAllNotes": "returns the number of dumps added; no promise",
-  "src/numbering-lint.ts:renumberAll": "returns the number of fields renumbered; no promise",
   "src/appheader.ts:undoHere": "a synchronous command that returns a boolean; no promise",
   // moved with the layout scan (wave 5 of #188)
   "src/layout.ts:takeSnapshot": "returns a promise the snapshot module already handles",

@@ -83,10 +83,47 @@ export async function run() {
   }
 
   {
+    // Removing a style call must not reformat spacing elsewhere in the sefer.
+    const doc = "א\n\n\nב\n#הגדרות_כותרות(קו: true)";
+    const out = styles.setStyleArgs(doc, "headings", { קו: null });
+    check("removing a call leaves unrelated blank lines alone", out, "א\n\n\nב\n");
+  }
+
+  {
+    // A call on the document's first line has no text before its newline to
+    // separate from, so removing it must not leave a blank first line.
+    const doc = "#הגדרות_כותרות(קו: true)\nגוף";
+    const out = styles.setStyleArgs(doc, "headings", { קו: null });
+    check("removing a call at the very top leaves no blank first line", out, "גוף");
+  }
+
+  {
     check(
       "writing nothing to a document that has nothing changes nothing",
       styles.setStyleArgs("גוף", "headings", { קו: null }),
       "גוף",
+    );
+  }
+
+  {
+    // A scalar says a value for every tier; editing one tier must not throw the
+    // scalar away for the tiers the edit does not mention.
+    const full = (v) => Array.from({ length: 9 }, () => v);
+    const sizeDefaults = ["1em", "0.9em", "0.82em", "0.76em", "0.72em", "0.7em", "0.7em", "0.7em", "0.7em"];
+    check(
+      "writing one tier of a scalar keeps the scalar for the other tiers",
+      styles.withTier("1.2em", 2, "1.5em", full("0.9em")),
+      "(1.2em, 1.5em, 1.2em, 1.2em, 1.2em, 1.2em, 1.2em, 1.2em, 1.2em)",
+    );
+    check(
+      "clearing a middle tier of a tuple restores its default without shifting later tiers",
+      styles.withoutTier("(1em, 1.2em, 0.8em)", 2, sizeDefaults),
+      "(1em, 0.9em, 0.8em)",
+    );
+    check(
+      "clearing a tier of a scalar keeps the scalar in every other tier",
+      styles.withoutTier("1.2em", 2, sizeDefaults),
+      "(1.2em, 0.9em, 1.2em, 1.2em, 1.2em, 1.2em, 1.2em, 1.2em, 1.2em)",
     );
   }
 
@@ -231,6 +268,22 @@ Body`;
   {
     // A command with no style of its own has no instance layer to write on.
     check("emphasis is not a styleable element", styles.findInstance("#הדגשה[חזק]\n", "lists", 8), null);
+  }
+
+  {
+    // The end of a call is exclusive: a caret standing on the space right after
+    // `#כותרת1[פרק]` is in the prose, not inside the heading.
+    const doc = "#כותרת1[פרק] אחר";
+    check(
+      "a caret at the end of the body is inside the heading",
+      styles.findInstance(doc, "headings", doc.indexOf("פרק") + 2)?.name,
+      "כותרת1",
+    );
+    check(
+      "a caret right after the closing bracket is outside",
+      styles.findInstance(doc, "headings", doc.indexOf(" אחר")),
+      null,
+    );
   }
 
   // -------------------------------------- writing one element's own settings
@@ -507,46 +560,20 @@ Body`;
 
   // ------------------------------------------------------ the writer's own styles
   //
-  // A custom style is a `#let` in the document whose body is one `#עיצוב` call.
-  // Two properties carry the whole feature: the definition is found *inside* a
-  // `#let` (where Typst writes the call bare, with no `#`), and a `#let` of any
-  // other shape is left completely alone.
-  {
-    const doc = '#let שאלה(תוכן) = עיצוב(תוכן, גודל: 1.15em, משקל: "bold")\n#שאלה[מה הדין]';
-    const found = styles.findCustomStyles(doc);
-    check("the style is found", found.map((s) => s.name), ["שאלה"]);
-    check("its knobs are read", [...found[0].args.keys()], ["גודל", "משקל"]);
-    check("values keep their source form", found[0].args.get("משקל"), '"bold"');
-    check(
-      "the range is the definition and nothing after it",
-      doc.slice(found[0].from, found[0].to),
-      '#let שאלה(תוכן) = עיצוב(תוכן, גודל: 1.15em, משקל: "bold")',
-    );
-    check("the content parameter is the writer's word", found[0].param, "תוכן");
-  }
-
-  {
-    // The one that would silently break the feature: `#let` bodies are code
-    // context, so the call has no `#` and a scanner looking for `#עיצוב` sees
-    // nothing at all.
-    notOk(
-      "a hash before the call is not what a #let body looks like",
-      '#let שאלה(תוכן) = עיצוב(תוכן)'.includes("#עיצוב"),
-    );
-    ok("and it is still found", styles.findCustomStyles("#let שאלה(תוכן) = עיצוב(תוכן)").length === 1);
-  }
-
-  {
-    // Anything else a writer wrote with `#let` is theirs, not a style. Offering
-    // it in the dropdown would apply arbitrary code as a paragraph style, and
-    // rewriting it would destroy it.
-    const doc = '#let דגש(x) = text(fill: red, strong(x))\n#let שאלה(תוכן) = עיצוב(תוכן, גודל: 2em)';
-    check("only the one shaped like a style", styles.findCustomStyles(doc).map((s) => s.name), ["שאלה"]);
-  }
-
+  // What a custom style is, and which one a caret is inside, are the engine's
+  // `styles` service (#442) — `test/rules/editrules.mjs` holds those answers.
+  // What is left here is the rewriting: a knob set or cleared on the style the
+  // engine returned, and a new definition placed above the text.
   {
     const doc = "#let שאלה(תוכן) = עיצוב(תוכן, גודל: 2em)\n#שאלה[מה]";
-    const style = styles.findCustomStyle(doc, "שאלה");
+    const style = {
+      name: "שאלה",
+      param: "תוכן",
+      from: 0,
+      to: doc.indexOf("\n"),
+      args: new Map([["גודל", "2em"]]),
+      lang: "he",
+    };
     check(
       "a knob is set without disturbing the rest",
       styles.setCustomStyleArgs(doc, style, { משקל: '"bold"' }),
@@ -566,11 +593,19 @@ Body`;
   {
     // Typst binds in reading order, so a definition under the paragraph that
     // uses it is an unknown-variable error rather than a style.
-    const made = styles.defineCustomStyle("פסקה ראשונה", "שאלה", { גודל: "2em" });
+    const made = styles.defineCustomStyle("פסקה ראשונה", "שאלה", { גודל: "2em" }, "he", []);
     ok("a new style goes above the text", made.startsWith("#let שאלה(תוכן) = עיצוב(תוכן, גודל: 2em)\n"));
-    const twice = styles.defineCustomStyle(made, "שאלה", { גודל: "3em" });
+    const known = (doc, name) => ({
+      name,
+      param: "תוכן",
+      from: 0,
+      to: doc.indexOf("\n"),
+      args: new Map(),
+      lang: "he",
+    });
+    const twice = styles.defineCustomStyle(made, "שאלה", { גודל: "3em" }, "he", [known(made, "שאלה")]);
     check("defining the same name again changes nothing", twice, made);
-    const second = styles.defineCustomStyle(made, "תשובה");
+    const second = styles.defineCustomStyle(made, "תשובה", {}, "he", [known(made, "שאלה")]);
     check(
       "a second one goes under the first",
       second.indexOf("תשובה") > second.indexOf("שאלה"),
@@ -578,32 +613,9 @@ Body`;
     );
     ok(
       "an English document gets the English spelling",
-      styles.defineCustomStyle("text", "question", { גודל: "2em" }, "en")
+      styles.defineCustomStyle("text", "question", { גודל: "2em" }, "en", [])
         .startsWith("#let question(body) = styled(body, size: 2em)"),
     );
-  }
-
-  {
-    const doc = "#let שאלה(תוכן) = עיצוב(תוכן, גודל: 2em)\n#שאלה[מה הדין] אחר כך";
-    check(
-      "the caret inside styled text knows which style it is in",
-      styles.customStyleAt(doc, doc.indexOf("הדין"))?.name,
-      "שאלה",
-    );
-    check("and outside it, none", styles.customStyleAt(doc, doc.indexOf("אחר")), null);
-    // Standing on the definition is standing in the document, not in styled text:
-    // the dropdown must not claim the paragraph is a style because the caret
-    // happens to be on the `#let` line.
-    check("the definition is not the style", styles.customStyleAt(doc, 5), null);
-  }
-
-  {
-    check("a name is required", styles.styleNameError("", []), "styleNameEmpty");
-    check("and must be an identifier", styles.styleNameError("two words", []), "styleNameBad");
-    check("Hebrew is an identifier", styles.styleNameError("שאלה", []), null);
-    // Shadowing `#הערה` with a paragraph style would take the footnote away from
-    // the whole document, and the error would surface a hundred lines later.
-    check("a registry name is taken", styles.styleNameError("הערה", ["הערה"]), "styleNameTaken");
   }
 
   {

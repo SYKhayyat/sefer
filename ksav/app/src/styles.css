@@ -86,6 +86,9 @@
   --pm-ok-bg: #f0fdf4;
   --pm-ok-ink: #14532d;
   --pm-ok-edge: #16a34a;
+  --pm-color-ink: #b91c1c;
+  --pm-ins-ink: #15803d;
+  --pm-del-ink: #b91c1c;
   --hebrew: "Frank Ruhl Libre", "David Libre", "Segoe UI", sans-serif;
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
 
@@ -131,6 +134,11 @@
    takes it to (1,1,0), which wins without an `!important` that would then have
    to be worked around by anything wanting the panel higher for a good reason. */
 #app .cm-panels { z-index: var(--z-cm-panels); }
+/* The find/replace panel is interface chrome, not document text, so it follows
+   the interface's direction. Its ancestor is `main`, which is forced LTR so the
+   pane layout stays physical; without this the Hebrew panel's labels and its
+   close button sat in left-to-right order under a right-to-left page. */
+[dir="rtl"] #app .cm-panels { direction: rtl; }
 :root[data-theme="dark"] {
   --bg: #0f172a;
   --panel: #1e293b;
@@ -157,6 +165,9 @@
   --pm-ok-bg: #052e16;
   --pm-ok-ink: #dcfce7;
   --pm-ok-edge: #4ade80;
+  --pm-color-ink: #fca5a5;
+  --pm-ins-ink: #4ade80;
+  --pm-del-ink: #f87171;
 }
 
 * { box-sizing: border-box; }
@@ -377,6 +388,15 @@ main { flex: 1; display: flex; min-height: 0; direction: ltr; }
 .pane-split { flex: 1 1 0; display: flex; min-height: 0; min-width: 0; }
 .pane-split[data-dir="row"] { flex-direction: row; }
 .pane-split[data-dir="col"] { flex-direction: column; }
+/* A column of note boxes keeps a readable height per box and scrolls as a
+   whole. Without this the derived layout divided the window by the number of
+   levels, so a sefer with twenty levels of notes gave every box a 31px strip
+   and a 6px text area (and past that, 0px): all twenty boxes were on screen
+   and none of them could be read or edited. The minimum is a floor, not a
+   cap — every level is still shown, the column simply scrolls. */
+.pane-split[data-dir="col"]:has(.cm-notes-list) { overflow-y: auto; }
+.pane-split[data-dir="col"]:has(.cm-notes-list) > .pane { flex: 0 0 auto !important; min-height: 140px; }
+.pane-split[data-dir="col"]:has(.cm-notes-list) > .pane-split { flex: 0 0 auto !important; min-height: min-content; }
 .pane { min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; flex: 1 1 0; }
 .pane-host { flex: 1; min-height: 0; overflow: auto; }
 
@@ -433,6 +453,11 @@ body.dragging-split * { user-select: none !important; }
    mark decoration covers the whole source line, and in the notes box it made
    the note's own text and caption heading-sized. The box's text is body text. */
 .cm-notes-list .pm-h1, .cm-notes-list .pm-h2, .cm-notes-list .pm-h3 { font-size: inherit; font-weight: inherit; }
+/* A heading *written inside* the note is the note's own, not the body line's:
+   it keeps heading size and weight in the box (`ksav-lang.ts` marks it). */
+.cm-notes-list .pm-h1.pm-in-note { font-size: 1.6em; font-weight: 800; }
+.cm-notes-list .pm-h2.pm-in-note { font-size: 1.35em; font-weight: 700; }
+.cm-notes-list .pm-h3.pm-in-note { font-size: 1.15em; font-weight: 700; }
 .notes-box-head:first-child { border-top: none; margin-top: 0; }
 /* The note the leader's caret is in (the scroll link, Q4). */
 .notes-box-caret { background: var(--hl, #ffd70033); }
@@ -574,7 +599,10 @@ body.dragging-pane * { cursor: grabbing !important; }
    background and nobody noticed — the pages were on screen, flush against the
    splitter. Found by a guard asking where a selector was declared and being
    answered by a dead rule. */
-.preview-host, #preview-modal-body { flex: 1; overflow: auto; padding: 20px; background: var(--bg); }
+.preview-host, .printed-host, #preview-modal-body { flex: 1; overflow: auto; padding: 20px; background: var(--bg); }
+/* What a printed box says when the document's own engine has no page to show yet. */
+.printed-empty { padding: 12px; color: var(--muted); font-size: 13px; }
+.printed-empty ul { margin: 6px 0 0; padding-inline-start: 18px; color: var(--err, #b42318); font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
 .page {
   background: #fff; margin: 0 auto 20px; box-shadow: 0 2px 14px rgba(0,0,0,.14);
   width: var(--page-width, min(100%, 820px)); transition: width .15s;
@@ -695,7 +723,7 @@ body.dragging-pane * { cursor: grabbing !important; }
 }
 .diag-dismiss:hover { color: var(--danger); }
 /* The line the compiler is complaining about. A tint rather than a squiggle:
-   `brackets.ts` already owns the squiggle, and two underlines on one line reads
+   `bracket-lint.ts` already owns the squiggle, and two underlines on one line reads
    as two mistakes. */
 .cm-error-line { background: color-mix(in srgb, var(--danger) 12%, transparent); }
 .engine-badge { font-size: 11px; color: var(--muted); font-family: var(--mono); }
@@ -1020,6 +1048,7 @@ body.dragging-pane * { cursor: grabbing !important; }
 .pm-fn::after { content: ""; position: absolute; inset: -4px; }
 .pm-quote { font-style: italic; color: var(--muted); border-inline-start: 3px solid var(--line); padding-inline-start: 8px; }
 .pm-source { font-size: 0.85em; font-style: italic; color: var(--muted); }
+.pm-parallel { border-inline-start: 3px solid var(--line); padding-inline-start: 6px; }
 .pm-code { font-family: var(--mono); font-size: 0.9em; background: var(--accent-soft); border-radius: 3px; padding: 0 3px; }
 .pm-formula { font-style: italic; font-family: var(--mono); font-size: 0.92em; }
 .pm-callout {
@@ -1039,8 +1068,11 @@ body.dragging-pane * { cursor: grabbing !important; }
 .pm-right { display: inline-block; width: 100%; text-align: right; }
 .pm-left { display: inline-block; width: 100%; text-align: left; }
 
-/* prose-mode rendered table (WYSIWYG) */
+/* prose-mode rendered table (WYSIWYG). A table written mid-line, or inside the
+   body of a note the notes box is reading, is an inline widget and keeps its
+   place in the sentence instead of becoming a block of its own. */
 .pm-table-wrap { margin: 0.6em 0; overflow-x: auto; }
+.pm-table-wrap.pm-table-inline { display: inline-block; vertical-align: middle; max-width: 100%; margin: 0 0.15em; }
 .pm-table-wrap.pm-selected { outline: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .pm-tbl { border-collapse: collapse; width: 100%; font-size: 0.95em; }
 .pm-tbl th, .pm-tbl td {
@@ -1356,7 +1388,8 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
    Everything below is an approximation of the printed result, not the result
    itself — prose mode is a legible stand-in for the page, and the live preview
    is the authority. */
-.pm-color { color: #b91c1c; }
+.pm-color { color: var(--pm-c, var(--pm-color-ink)); }
+:root[data-theme="dark"] .pm-color[style*="--pm-c"] { color: color-mix(in srgb, var(--pm-c) 55%, white); }
 .pm-scaps { font-variant: small-caps; }
 .pm-sup { vertical-align: super; font-size: .78em; }
 .pm-sub { vertical-align: sub; font-size: .78em; }
@@ -1772,8 +1805,8 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .git-said pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 
 /* Review marks in prose mode look like what they mean on the page. */
-.pm-ins { color: #15803d; text-decoration: underline; }
-.pm-del { color: #b91c1c; text-decoration: line-through; }
+.pm-ins { color: var(--pm-ins-ink); text-decoration: underline; }
+.pm-del { color: var(--pm-del-ink); text-decoration: line-through; }
 
 /* ---- the shared form modal (section page setup, formulas) --------------- */
 .form-modal-box { padding: 14px 16px 16px; max-height: 84vh; overflow: auto; }
@@ -1965,6 +1998,15 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .emitted-gap-line { font-family: var(--mono); opacity: 0.7; }
 .emitted-error { font-family: var(--mono); font-size: 12px; color: var(--err, #b42318); white-space: pre-wrap; }
 .emitted-text { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 1.5; white-space: pre; tab-size: 2; text-align: left; unicode-bidi: plaintext; }
+.emitted-code { display: flex; align-items: flex-start; direction: ltr; text-align: left; }
+.emitted-gutter { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 3.2em; padding-right: 0.7em; font-family: var(--mono); font-size: 12px; line-height: 1.5; opacity: 0.75; user-select: none; }
+.emitted-gutter-line { display: flex; align-items: center; gap: 0.25em; height: 1.5em; white-space: nowrap; }
+.emitted-gutter-no { min-width: 2.2em; text-align: right; opacity: 0.65; }
+.emitted-line { cursor: pointer; }
+.emitted-line:hover { background: var(--hover, rgba(0,0,0,.05)); }
+.emitted-gutter .emitted-gap { cursor: help; font-size: 11px; }
+.emitted-gutter .emitted-gap-refused { color: var(--err, #b42318); }
+.emitted-gutter .emitted-gap-approximate { color: var(--warn, #b45309); }
 .pane-name { flex: 1; }
 /* The mode line: scope · mode · link, each part a quiet button that opens the
    menu changing it. Quiet because it is read far more than it is clicked. */
@@ -2300,3 +2342,18 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .font-boxes { display: inline-flex; gap: 3px; align-items: center; }
 .font-box { width: 9.5em; height: 24px; font: inherit; font-size: 12px; }
 .size-box { width: 4.2em; height: 24px; font: inherit; font-size: 12px; }
+
+/* ---- smart navigation (#66) ------------------------------------------------
+   The preview is the library's text before anything has gone into the
+   document, and it can be a whole daf — so it scrolls inside a bound rather
+   than pushing the Insert button off the dialog. */
+.smartnav-preview {
+  max-height: 40vh; overflow: auto; margin: 8px 0;
+  border: 1px solid var(--rule, #ccc); border-radius: 4px; padding: 6px 8px;
+}
+.smartnav-ref { font-weight: 600; margin-bottom: 2px; }
+.smartnav-text { white-space: pre-wrap; }
+.smartnav-place + .smartnav-place { margin-top: 10px; }
+.smartnav-trouble, .smartnav-question { margin: 4px 0; }
+.smartnav-amount { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.smartnav-option { display: inline-flex; gap: 4px; align-items: center; }

@@ -14,18 +14,23 @@ import * as runtime from "./runtime";
 import * as structure from "./structure";
 import * as heads from "./headings";
 import * as styles from "./styles";
+import * as fonts from "./fonts";
 import { ALIGN_ORDER, BUNDLED_FONTS, settings } from "./settings";
 import { edgeAt } from "./alignment";
+import { onEditAnswer } from "./edits";
 import { type Wrapper, pointsArg, quotedArg, wrappersIn } from "./pressed";
 import { scanDoc } from "./spans";
 import { getLang, t, tf, hasKey } from "./i18n";
 import { el, iconBtn, noticeHost } from "./dom";
 import { closeMenus, toggleMenu } from "./panels";
 import { hintFor, hintIsMode } from "./keyhint";
-import { docLang, insertSnippet } from "./insert";
+import { docLang, insertSnippet } from "./insertion";
 import { docTextOf } from "./spans";
 import { typstString } from "./typst-escape";
 import { scheduleCompile } from "./compile";
+import { voidAction } from "./asyncaction";
+import { beginEdit } from "./editgate";
+import { bothSpellings } from "./engine.gen";
 
 // ------------------------------------------------------------------- wiring
 //
@@ -86,6 +91,23 @@ export const chromeWiring = (): ChromeWiring => {
  * second implementation of one choice, which is the shape this repository keeps
  * having to collapse.
  */
+/** Set the depth on this document's contents, or write one with it. */
+async function applyContentsDepth(has: boolean, depth: number | null): Promise<void> {
+  const doc = docTextNow();
+  // The gate stays open until the answer has been applied: the heading calls
+  // return the edit, they do not put it in the document.
+  const end = beginEdit();
+  try {
+    const made = has ? await heads.setContentsDepth(doc, depth) : await heads.addContents(doc, docLang(), depth);
+    closeMenus();
+    if (!made) return;
+    runtime.editDoc(made.text, made.caret);
+    runtime.view?.focus();
+  } finally {
+    end();
+  }
+}
+
 export function contentsDepthRow(): HTMLElement {
   const doc = docTextNow();
   const live = heads.contentsDepth(doc);
@@ -97,13 +119,10 @@ export function contentsDepthRow(): HTMLElement {
       onChange: (e: Event) => {
         const raw = (e.target as HTMLSelectElement).value;
         const depth = raw === "" ? null : Number(raw);
-        const made = has
-          ? heads.setContentsDepth(doc, depth)
-          : heads.addContents(doc, docLang(), depth);
-        closeMenus();
-        if (!made) return;
-        runtime.editDoc(made.text, made.caret);
-        runtime.view?.focus();
+        // The contents call, and the depth written on it, are the engine's
+        // `commandedit add-contents` and `headingedit set-contents-depth`
+        // (#444): the choice is applied when the answer lands.
+        voidAction("general", () => applyContentsDepth(has, depth));
       },
     },
     [
@@ -202,27 +221,37 @@ export function paragraphStyleControl(): HTMLElement {
   fillParagraphStyles(sel);
   sel.addEventListener("change", () => applyParagraphStyle(sel.value));
 
-  // 1 to `MAX_LEVEL`, and no zero: "not a heading" is a different answer and it
-  // is the dropdown's, where it can be named. A blank box means *this paragraph
-  // is not one*, which is also what it shows when the caret is in body text.
+  // Any level from 1 down, with no ceiling: the dropdown lists the first nine
+  // as a menu, and the box beside it reaches any deeper level the document
+  // needs. A blank box means *this paragraph is not one*, which is also what it
+  // shows when the caret is in body text.
   const level = el("input", {
     type: "number",
     class: "heading-number",
     min: 1,
-    max: heads.MAX_LEVEL,
     step: 1,
     id: "heading-level-number",
     title: t("headingLevel"),
     "aria-label": t("headingLevel"),
   });
-  level.addEventListener("change", () => {
+  const applyLevelNumber = () => {
     const want = parseInt(level.value, 10);
-    if (!Number.isFinite(want) || want < 1 || want > heads.MAX_LEVEL) {
-      runtime.setStatus(tf("headingLevelRange", String(heads.MAX_LEVEL)), "warn");
+    if (!Number.isFinite(want) || want < 1) {
+      runtime.setStatus(t("headingLevelRange"), "warn");
       chromeWiring().refreshContextBar();
       return;
     }
     applyParagraphStyle(String(want));
+  };
+  level.addEventListener("change", applyLevelNumber);
+  // Enter applies the number as it is typed: the box's `change` event waits for
+  // a blur, and a writer who has typed 4 and pressed Enter has said what they
+  // want. The level was left a plain paragraph until they clicked elsewhere.
+  level.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    applyLevelNumber();
+    level.blur();
   });
 
   return el("span", { class: "tb-split" }, [
@@ -262,11 +291,47 @@ export function fillParagraphStyles(sel: HTMLSelectElement) {
 }
 
 /** What the dropdown should be showing, given where the caret is. */
-export function paragraphStyleAt(doc: string, pos: number): string {
+function paragraphStyleAt(doc: string, pos: number): string {
   const own = styles.customStyleAt(doc, pos);
   if (own) return `custom:${own.name}`;
   const heading = heads.headingAt(doc, pos);
   return String(heading ? heading.level : 0);
+}
+
+/**
+ * Redraw the paragraph-style readout from the engine's last answer.
+ *
+ * `paragraphStyleAt` reads the heading list off the shelf (`headings.ts`), so
+ * the frame before the answer lands reads no heading and the box shows body
+ * text. This is the redraw that corrects it: called by the context strip on
+ * every caret move and by `onEditAnswer` when an answer lands, so a readout is
+ * never left saying "body text" until the next caret move.
+ */
+export function refreshParagraphStyleBox(): void {
+  // The guard is the whole of "is there a document to draw on": the redraw
+  // runs from `onEditAnswer`, which fires in a test that installed a document
+  // with less than the browser has (and while the writer's view is a fake with
+  // no selection). A surface that cannot draw says nothing rather than throwing
+  // out of the listener, where the catch would only log it.
+  if (typeof document === "undefined" || typeof document.getElementById !== "function") return;
+  const v = runtime.view;
+  const sel = document.getElementById("heading-level") as HTMLSelectElement | null;
+  if (!v || !sel || !v.state?.selection?.main) return;
+  const doc = docTextOf(v.state.doc);
+  const pos = v.state.selection.main.head;
+  const want = paragraphStyleAt(doc, pos);
+  // Assigning `value` on a `<select>` is not free and fires no change event,
+  // but it does invalidate style and can close a native dropdown the writer has
+  // open. Most caret moves do not change the answer.
+  if (sel.value !== want) sel.value = want;
+  const num = document.getElementById("heading-level-number") as HTMLInputElement | null;
+  // Blank for anything that is not a heading — body text and a custom style
+  // alike. A number box showing 0, or showing the level of the last heading
+  // you were in, would be saying something untrue about where the caret is.
+  if (num) {
+    const level = /^\d+$/.test(want) && want !== "0" ? want : "";
+    if (num.value !== level) num.value = level;
+  }
 }
 
 /**
@@ -283,16 +348,26 @@ export function paragraphStyleAt(doc: string, pos: number): string {
  * remembered value would then be a control lying about the file.
  */
 export function refreshAlignState(): void {
-  if (typeof document === "undefined" || !document.querySelectorAll) return;
+  // `onEditAnswer` calls this from a listener, so it runs in whatever the suite
+  // has installed as a document, and with whatever it left as the view. The
+  // redraw needs both halves of a browser document and a view with a selection;
+  // without them there is no surface to redraw, and that is not an error.
+  if (
+    typeof document === "undefined" ||
+    typeof document.querySelectorAll !== "function" ||
+    typeof document.querySelector !== "function"
+  )
+    return;
   const v = runtime.view;
+  const head = v?.state?.selection?.main?.head;
   const buttons = document.querySelectorAll(".tb-align-btn[data-align]");
   if (buttons.length) {
-    const edge = v ? edgeAt(docTextOf(v.state.doc), v.state.selection.main.head) : null;
+    const edge = v && head !== undefined ? edgeAt(docTextOf(v.state.doc), head) : null;
     for (const btn of buttons) setPressed(btn, btn.getAttribute("data-align") === edge);
   }
   // The toggles (#233, §8): B/I/U and the rest are pressed when the caret is
   // inside their body — read from the markup until the engine says (#118).
-  const calls = v ? wrappersIn(scanDoc(v.state.doc), v.state.selection.main.head) : [];
+  const calls = v && head !== undefined ? wrappersIn(scanDoc(v.state.doc), head) : [];
   refreshFontBoxes(calls);
   const toggles = document.querySelectorAll(".tb-toggle-btn[data-command]");
   if (!toggles.length) return;
@@ -300,7 +375,10 @@ export function refreshAlignState(): void {
   for (const { name } of calls) {
     // The document may spell a command in the other language, and the registry
     // may not have arrived yet; either way `data-command` is the Hebrew name.
-    if (TOGGLES.has(name)) inside.add(name);
+    // The spelling table is the prelude's own, so `#bold` lights the same button
+    // as `#הדגשה` even before the registry lands.
+    const toggle = TOGGLE_NAMES.get(name);
+    if (toggle) inside.add(toggle);
     const c = runtime.commandsReg.find((r) => r.he === name || r.en === name);
     if (c) inside.add(c.he);
   }
@@ -323,23 +401,38 @@ export function refreshAlignState(): void {
   }
 }
 
+/** The commands whose face is a toggle: a wrapper the caret is either in or not. */
+export const TOGGLES: ReadonlySet<string> = new Set(["הדגשה", "נטוי", "קו_תחתון", "קו_חוצה", "סימון", "עילי", "תחתי", "רברבתי", "כתב_רשי", "קוד"]);
+
+/**
+ * Every spelling of a toggle, mapped to the Hebrew name `data-command` carries.
+ *
+ * Built from the prelude's pairing rather than a second English list, so a
+ * command rename cannot leave an English document's `#bold` unlit.
+ */
+const TOGGLE_NAMES: ReadonlyMap<string, string> = new Map(
+  [...TOGGLES].flatMap((he) => bothSpellings(he).map((name) => [name, he] as const)),
+);
+
 /** The mark commands whose class prints italic (see `typst/ksav.typ`). */
-const ITALIC_BY_CLASS: ReadonlySet<string> = new Set([
-  "גמרא",
-  "gemara",
-  "פסוק",
-  "verse",
-  "ציון_מקור",
-  "sourcenote",
-  "מקור",
-]);
+const ITALIC_BY_CLASS: ReadonlySet<string> = new Set(
+  ["גמרא", "פסוק", "ציון_מקור", "מקור"].flatMap((he) => [...bothSpellings(he)]),
+);
 
 function setPressed(btn: Element, on: boolean): void {
   if ((btn.getAttribute("aria-pressed") === "true") !== on) btn.setAttribute("aria-pressed", String(on));
 }
 
-/** The commands whose face is a toggle: a wrapper the caret is either in or not. */
-export const TOGGLES: ReadonlySet<string> = new Set(["הדגשה", "נטוי", "קו_תחתון", "קו_חוצה", "סימון", "עילי", "תחתי", "רברבתי", "כתב_רשי", "קוד"]);
+// The alignment buttons, the font boxes and the paragraph-style readout are
+// shelf reads (`alignment.edgeAt`, `headings.headingAt`), so the frame before
+// the engine's answer lands draws them from the conservative answer: three
+// unlit buttons, blank boxes, "body text". The context strip redraws on every
+// caret move and on an answer landing; the ribbon does not depend on the strip
+// having been drawn, so it redraws its own readouts when an answer lands.
+onEditAnswer(() => {
+  refreshAlignState();
+  refreshParagraphStyleBox();
+});
 
 /**
  * Why a face cannot be pressed (§8): said in its tooltip, never by striking it
@@ -348,6 +441,27 @@ export const TOGGLES: ReadonlySet<string> = new Set(["הדגשה", "נטוי", "
  */
 function whyNot(): string {
   return t(runtime.commandsReg.length ? "whyNot.registry" : "whyNot.loading");
+}
+
+/** Unwrap the heading at `pos` into prose — the engine's answer, applied when it lands. */
+async function unwrapToProse(doc: string, pos: number): Promise<void> {
+  // The gate stays open until the answer has been applied: the heading call
+  // returns the edit, it does not put it in the document.
+  const end = beginEdit();
+  try {
+    // The rows are awaited, not read off the shelf: the paragraph-style box is
+    // pressed once, and a frame whose prefetch is still out used to read "no
+    // heading here" and refuse silently on a line that was one (#534).
+    const h = heads.headingAt(doc, pos, await heads.headingsNow(doc));
+    if (!h) return;
+    const e = await heads.unwrapHeading(doc, h);
+    if (!e) return;
+    runtime.editDoc(e.text, e.caret);
+    scheduleCompile();
+    runtime.view.focus();
+  } finally {
+    end();
+  }
 }
 
 function applyParagraphStyle(value: string) {
@@ -371,20 +485,38 @@ function applyParagraphStyle(value: string) {
       chromeWiring().unwrapCustomStyle(own.name);
       return;
     }
-    const h = heads.headingAt(doc, pos);
-    if (!h) return;
     // Null for a heading whose level the prelude fixes (`#סימן`): unwrapping
-    // one would drop its number, which is the writer's text.
-    const e = heads.unwrapHeading(doc, h);
-    if (!e) return;
-    runtime.editDoc(e.text, e.caret);
-    scheduleCompile();
-    runtime.view.focus();
+    // one would drop its number, which is the writer's text. The rule is the
+    // engine's `headingedit unwrap` now (#444), so the answer arrives a frame
+    // after the press.
+    voidAction("general", () => unwrapToProse(doc, pos));
     return;
   }
   const action = structure.actionById(`heading.level${want}`);
-  if (action) chromeWiring().runStructureAction(action);
-  runtime.view.focus();
+  // The registry lists levels 1–9, but the model has no ceiling: the number box
+  // is documented as the way to reach a deeper level, and asking for 12 found
+  // no action and did nothing at all. Ask the engine for any level it did not
+  // list, the same `headingedit make` the listed levels use.
+  if (action) {
+    chromeWiring().runStructureAction(action);
+    runtime.view.focus();
+    return;
+  }
+  voidAction("general", async () => {
+    // The gate stays open until the answer has been applied: the heading call
+    // returns the edit, it does not put it in the document.
+    const end = beginEdit();
+    try {
+      const edit = await heads.makeHeading(doc, pos, want);
+      if (!edit) return;
+      runtime.editDoc(edit.text, edit.caret, { scrollIntoView: true });
+      if (edit.text !== doc) scheduleCompile();
+      chromeWiring().refreshContextBar();
+      runtime.view.focus();
+    } finally {
+      end();
+    }
+  });
 }
 
 /**
@@ -472,7 +604,7 @@ export function colourControl(command: string, label: string, lead: Node[] = [],
   // snippet: an English document gets `#mark(color: …)` / `#color(…)`.
   const apply = () => {
     lastColour.set(command, swatch.value);
-    insertSnippet(spec.snippet(swatch.value));
+    void insertSnippet(spec.snippet(swatch.value));
   };
   // Picking a colour applies it. A swatch that only *records* a choice
   // would make every use two gestures, and the second one invisible.
@@ -543,9 +675,13 @@ export function fontBoxes(): HTMLElement {
     "aria-label": t("fontFace"),
   });
   font.append(el("option", { value: "" }, [t("fontDefault")]));
-  for (const f of BUNDLED_FONTS) font.append(el("option", { value: f }, [f]));
+  // Same list the settings drawer builds, so a font attached to the document
+  // is offered here too (#506). The ribbon used to loop over `BUNDLED_FONTS`
+  // alone, which left an attached family pickable in Settings and absent here.
+  const assets = runtime.currentDoc?.assets ?? [];
+  for (const f of fonts.fontOptions(BUNDLED_FONTS, assets)) font.append(el("option", { value: f.name }, [f.name]));
   font.addEventListener("change", () => {
-    if (font.value) insertSnippet(`#גופן_שונה(${typstString(font.value)})[|]`);
+    if (font.value) void insertSnippet(`#גופן_שונה(${typstString(font.value)})[|]`);
     runtime.view?.focus();
   });
   const size = el("input", {
@@ -562,7 +698,7 @@ export function fontBoxes(): HTMLElement {
   const sizes = el("datalist", { id: "font-sizes" }, [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72].map((n) => el("option", { value: String(n) })));
   size.addEventListener("change", () => {
     const n = Number(size.value);
-    if (Number.isFinite(n) && n > 0) insertSnippet(`#גודל_גופן(${n}pt)[|]`);
+    if (Number.isFinite(n) && n > 0) void insertSnippet(`#גודל_גופן(${n}pt)[|]`);
     runtime.view?.focus();
   });
   return el("span", { class: "font-boxes" }, [font, size, sizes]);

@@ -12,11 +12,15 @@
 //! name is what the document refers to. Fonts arrive the same way, on the same
 //! channel, and are simply handed to the font book instead of the file resolver.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
+use typst::diag::{FileError, FileResult};
+use typst::foundations::Bytes;
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 
 /// One asset accompanying a compile request.
 #[derive(Debug, Clone)]
@@ -195,6 +199,104 @@ impl Assets {
     }
 }
 
+/// One request's files, served where a writer's document and the language's
+/// package both look for them.
+///
+/// # Why the same asset has two names now
+///
+/// Before the prelude became the package `@ksav/he` (#306), the prelude was the
+/// sibling file `ksav.typ` at the project root, so a relative path inside a
+/// prelude command — `#תמונה("logo.png")` calling `image(נתיב)` — resolved
+/// against the parent of `/ksav.typ`, which is the writer's own folder. A Typst
+/// path is resolved against the file the call is written in, and the call is
+/// written in the prelude, not in the document.
+///
+/// Now that the prelude is served from the package root, the same call resolves
+/// `logo.png` to the package's own directory instead of the document's. The
+/// document's files are not there. So the same bytes are answered at **both**
+/// roots: the project root a writer's own `#image("logo.png")` already uses, and
+/// the `@ksav/he` package root the prelude's calls resolve to. Only the one
+/// package is mapped — a bundled `@preview/…` package keeps its own root, and
+/// cannot reach the document's files by a relative path.
+///
+/// Both halves of the file API are served: binaries for `image`, `read`,
+/// `json`, `csv`, `toml`, `yaml`, `xml` and `bibliography`, and sources for
+/// `include` and `import`. The bytes are the same `Arc` the request carried, so
+/// an 8 MB image is not copied a second time per compile.
+#[derive(Clone)]
+pub(crate) struct DocumentFiles {
+    files: HashMap<FileId, Bytes>,
+}
+
+/// A borrowed `Arc<Vec<u8>>` that `Bytes::new` can wrap without copying it.
+struct SharedBytes(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for SharedBytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+impl DocumentFiles {
+    pub(crate) fn new(assets: &[Asset]) -> Self {
+        let mut files = HashMap::with_capacity(assets.len());
+        for asset in assets {
+            // The same gate `engine_for` used to apply before handing names to
+            // `typst-as-lib`, which `.expect()`s a valid virtual path.
+            if diagnose_name(&asset.name).is_some() {
+                continue;
+            }
+            let Ok(vpath) = VirtualPath::new(&asset.name) else {
+                continue;
+            };
+            files.insert(
+                RootedPath::new(VirtualRoot::Project, vpath).intern(),
+                Bytes::new(SharedBytes(Arc::clone(&asset.bytes))),
+            );
+        }
+        Self { files }
+    }
+
+    /// The project-rooted file an id names, whether it was asked at the project
+    /// root or under the language package.
+    fn in_document(&self, id: FileId) -> Option<FileId> {
+        match id.root() {
+            VirtualRoot::Project => Some(id),
+            VirtualRoot::Package(spec) if *spec == crate::lang::prelude::package_spec() => {
+                Some(RootedPath::new(VirtualRoot::Project, id.vpath().clone()).intern())
+            }
+            _ => None,
+        }
+    }
+
+    fn bytes(&self, id: FileId) -> Option<&Bytes> {
+        self.in_document(id).and_then(|id| self.files.get(&id))
+    }
+}
+
+fn file_not_found(id: FileId) -> FileError {
+    FileError::NotFound(id.vpath().get_without_slash().into())
+}
+
+impl typst_as_lib::file_resolver::FileResolver for DocumentFiles {
+    fn resolve_binary(&self, id: FileId) -> FileResult<Cow<'_, Bytes>> {
+        self.bytes(id)
+            .map(Cow::Borrowed)
+            .ok_or_else(|| file_not_found(id))
+    }
+
+    fn resolve_source(&self, id: FileId) -> FileResult<Cow<'_, Source>> {
+        let Some(bytes) = self.bytes(id) else {
+            return Err(file_not_found(id));
+        };
+        let text = std::str::from_utf8(bytes.as_slice()).map_err(|_| FileError::InvalidUtf8)?;
+        Ok(Cow::Owned(Source::new(
+            id,
+            text.trim_start_matches('\u{feff}').to_owned(),
+        )))
+    }
+}
+
 /// Every name the resolver will be asked, checked before it is asked.
 ///
 /// # What this refuses, and which of the rules is a crash rather than a theft
@@ -214,10 +316,12 @@ impl Assets {
 ///    process died.
 /// 2. **An absolute path**, and **the prelude's own name** — the second is the one
 ///    the issue was about, and measuring it is how the impact turned out to be
-///    *not* what the issue said. `main_source` does `#import "ksav.typ"`, and the
-///    resolver chain puts the prelude **first**:
-///    `with_static_source_file_resolver([prelude_source()])` before
-///    `with_static_file_resolver(files)`. A document carrying an asset called
+///    *not* what the issue said. The prelude is the `@ksav/he` package now
+///    (#306), served by `PreludePackage` **first**, and the sibling `ksav.typ`
+///    a compact export writes is served before the document's assets too:
+///    `with_static_source_file_resolver([prelude_file_source()])` comes before
+///    `DocumentFiles` (and `PreludePackage` / the sibling source before both).
+///    A document carrying an asset called
 ///    `ksav.typ` therefore cannot replace the prelude — the attacker's `#let`s
 ///    never bind and their command is reported as unknown. The asset is simply
 ///    shadowed, which is a confusing no-op rather than a compromise.
@@ -274,6 +378,16 @@ pub fn diagnose_name(name: &str) -> Option<String> {
         return Some(format!(
             "“{}” contains a control character",
             escape_it(name)
+        ));
+    }
+    // Typst resolves an image by a virtual path, and its path grammar has no
+    // backslash: `image("a\\b.png")` fails with "path must not contain a
+    // backslash" and the asset is never reachable. A Linux or macOS writer can
+    // attach such a file, so this is refused by name with the reason here
+    // rather than passing the gate and failing later as a compiler error.
+    if name.contains('\\') {
+        return Some(format!(
+            "“{name}” contains a backslash — a document's file name uses “/” between folders"
         ));
     }
     None
@@ -478,8 +592,9 @@ fn digest_bytes(bytes: &[u8]) -> String {
 /// changes the answer.
 ///
 /// A payload that fails all four is corrupt, and the caller says so by name
-/// rather than dropping it.
-fn decode_payload(data: &str) -> Option<Vec<u8>> {
+/// rather than dropping it. `docformat::format_request` decodes a `.docx`
+/// file's bytes through this same function: one base64 grammar on the wire.
+pub(crate) fn decode_payload(data: &str) -> Option<Vec<u8>> {
     let payload = match data.find(";base64,") {
         Some(i) => &data[i + 8..],
         None => data,

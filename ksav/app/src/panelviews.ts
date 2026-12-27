@@ -446,8 +446,11 @@ const MARK_ICON: Record<review.MarkKind, string> = { insert: "＋", delete: "－
  * through changes means reading them against the text they are in, so the
  * document has to stay on screen.
  */
-export function reviewPanel(view: ReviewView, act: ReviewActions): Node[] {
+export async function reviewPanel(view: ReviewView, act: ReviewActions): Promise<Node[]> {
   const changes = view.marks.filter((m) => m.kind !== "comment").length;
+  // The excerpt of each mark is the engine's words of that mark (#373). Asked
+  // together so the panel waits once for the whole list, not once per row.
+  const excerpts = await Promise.all(view.marks.map((m) => review.excerpt(m.body)));
 
   const reading = el(
     "div",
@@ -465,14 +468,14 @@ export function reviewPanel(view: ReviewView, act: ReviewActions): Node[] {
     ),
   );
 
-  const markRow = (m: review.ReviewMark) =>
+  const markRow = (m: review.ReviewMark, excerpt: string) =>
     el("div", { class: `rv-item rv-${m.kind}`, "data-mark": m.kind }, [
       el(
         "button",
         { class: "rv-main", title: m.body, onClick: () => act.goTo(m) },
         [
           el("span", { class: "rv-kind" }, [MARK_ICON[m.kind] + " " + t("rv." + m.kind)]),
-          el("span", { class: "rv-text" }, [review.excerpt(m.body) || "—"]),
+          el("span", { class: "rv-text" }, [excerpt || "—"]),
           ...(m.author ? [el("span", { class: "rv-author" }, [m.author])] : []),
         ],
       ),
@@ -520,7 +523,7 @@ export function reviewPanel(view: ReviewView, act: ReviewActions): Node[] {
             el("button", { class: "sc-key", onClick: () => act.decideAll("accept") }, [t("acceptAll")]),
             el("button", { class: "sc-key", onClick: () => act.decideAll("reject") }, [t("rejectAll")]),
           ]),
-          ...view.marks.map(markRow),
+          ...view.marks.map((m, i) => markRow(m, excerpts[i] ?? "")),
         ]
       : [el("div", { class: "set-note", "data-empty": "review" }, [t("reviewEmpty")])]),
   ];
@@ -858,17 +861,6 @@ export interface NotesActions {
    * destination was asked to preview.
    */
   preview(host: HTMLElement, pick: NotePick): void;
-}
-
-/**
- * Which destination a pick names, for the row that has to look selected.
- *
- * Exported because the shell asks the same question — the preview is drawn from
- * it and `Enter` acts on it — and two functions deciding what "the current pick"
- * means is how the highlighted row and the button that writes it come apart.
- */
-export function pickedDestination(view: NotesView): DestinationId {
-  return view.pick.dest;
 }
 
 /**

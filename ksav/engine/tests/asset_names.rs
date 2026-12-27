@@ -11,8 +11,8 @@
 //!
 //! **The shadowing is closed, by resolver order.** `main_source` does
 //! `#import "ksav.typ"`, and the chain is
-//! `with_static_source_file_resolver([prelude_source()])` **then**
-//! `with_static_file_resolver(files)`, so the prelude is consulted first. A
+//! `PreludePackage` and `with_static_source_file_resolver([prelude_file_source()])
+//! **then** `DocumentFiles`, so the prelude is consulted first. A
 //! document carrying an asset called `ksav.typ` gets its asset shadowed: the
 //! attacker's `#let`s never bind and their command is reported as unknown. That
 //! is a confusing no-op, not a compromise — and `ksav.TYP` is inert too, because
@@ -235,4 +235,25 @@ fn the_gate_does_not_refuse_an_ordinary_document() {
     assert!(refused.is_empty(), "{refused:?}");
     assert_eq!(assets.files.len(), 1, "the data: entry");
     assert_eq!(assets.fonts.len(), 1, "the font");
+}
+
+/// A backslash in an asset's name is a name the engine cannot reach.
+///
+/// Typst resolves an image by virtual path, and its path grammar refuses a
+/// backslash — `image("a\b.png")` failed with "path must not contain a
+/// backslash" instead of the asset resolving. The gate used to accept the name
+/// (only `..` as a segment was refused), the resolver silently skipped it, and
+/// the writer was left with a compiler error naming the path rather than the
+/// asset. A Linux or macOS writer can attach a file with a backslash in its
+/// name, so the refusal has to be the gate's, by name.
+#[test]
+fn a_name_with_a_backslash_is_refused_with_its_reason() {
+    for name in ["a\\b.png", "my\\photo.jpg", "תמונה\\ראשית.png"] {
+        let why = diagnose_name(name).unwrap_or_else(|| panic!("{name:?} was accepted"));
+        assert!(
+            why.contains("backslash"),
+            "the reason should say why: {why}"
+        );
+        assert!(why.contains(name), "and name the asset: {why}");
+    }
 }

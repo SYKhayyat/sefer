@@ -10,7 +10,6 @@
 //! them there.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::str::FromStr;
 
 use typst::model::NumberingPattern;
@@ -18,15 +17,27 @@ use typst::syntax::ast;
 
 use super::paint;
 use super::register::register;
+use super::tex::{tex, Tex};
 use super::{Align, Args, Call, Command, Measure, Opt, Unit, Value};
 use crate::DocConfig;
 
-/// The levels the prelude's ramp tells apart, and so the heads the TeX macros
-/// have. A deeper heading is the sixth with a look of its own.
+/// The levels the prelude's ramp tells apart, and so the named heads the TeX
+/// macros have. Deeper headings use `\ksavdeepheading`, which takes the level
+/// itself, so this is how many built-in names exist rather than a ceiling.
 pub(super) const LEVELS: usize = 6;
 
-/// The levels `#הגדרות_כותרת1` … `9` can set.
+/// The levels `#הגדרות_כותרת1` … `9` name, and the width of the shipped ramps.
+/// A settings call for a deeper level is still honoured: the tuple grows to it.
 const SETTABLE: usize = 9;
+
+/// Which TeX head command a heading is written with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Head {
+    /// One of the six built-in names (`\section` … `\subsubparagraph`).
+    Named(usize),
+    /// A level deeper than the six names: `\ksavdeepheading{level}{…}`.
+    Deep,
+}
 
 const ALL: &str = "הגדרות_כותרות";
 const ONE: &str = "הגדרות_כותרת";
@@ -40,7 +51,7 @@ pub(super) struct Headings {
     /// Typst's heading counter.
     counter: Vec<u64>,
     /// The look each head was last written with.
-    written: [String; LEVELS],
+    written: [Tex; LEVELS],
 }
 
 /// One heading's look. Lengths are multiples of the body's type size.
@@ -85,6 +96,25 @@ impl Headings {
         }
     }
 
+    /// The names in a settings call that are no heading knob at all.
+    ///
+    /// Typst refuses one before any layout (`_cfg_validate`); the TeX writers
+    /// read the settings off the call themselves, so without this they stored
+    /// what they knew and left a misspelling ignored — an unchanged page with
+    /// nothing said (#370, #5).
+    pub fn unknown(&self, call: &Call) -> Vec<String> {
+        call.args
+            .as_ref()
+            .map(|a| {
+                a.named
+                    .iter()
+                    .filter(|o| o.name != FORCE && !self.knobs.contains_key(&o.name))
+                    .map(|o| o.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Apply a settings call. `false` when it is not one.
     pub fn settle(&mut self, call: &Call) -> bool {
         let Some(level) = settings_call(&call.command) else {
@@ -111,8 +141,9 @@ impl Headings {
             None => vec![Value::None],
         };
         let last = each.last().cloned().unwrap_or(Value::None);
-        if each.len() < SETTABLE {
-            each.resize(SETTABLE, last);
+        let width = SETTABLE.max(level);
+        if each.len() < width {
+            each.resize(width, last);
         }
         each[level - 1] = value.clone();
         Value::List(each)
@@ -195,7 +226,7 @@ impl Headings {
 
     /// The heads whose look is not the one they were last written with, by
     /// their level from 0, each with the look to write.
-    pub fn changed(&mut self, text: fn(&str) -> String) -> Vec<(usize, String)> {
+    pub fn changed(&mut self, text: fn(&str) -> Tex) -> Vec<(usize, Tex)> {
         let mut out = Vec::new();
         for i in 0..LEVELS {
             let keys = self.look(i + 1, &[]).keys(text);
@@ -207,54 +238,63 @@ impl Headings {
         out
     }
 
-    /// The head a heading of this level is written with, from 0, and the look
-    /// to write beside it when the head's own is another.
-    pub fn head(
-        &self,
-        level: u32,
-        look: &Look,
-        text: fn(&str) -> String,
-    ) -> (usize, Option<String>) {
-        let head = (level.max(1) as usize).min(LEVELS) - 1;
+    /// The head a heading of this level is written with, and the look to write
+    /// beside it when the head's own is another. A level past the six named
+    /// heads is never flattened to the sixth: it gets `Head::Deep` and its own
+    /// look, which carries its size, slant and indent.
+    pub fn head(&self, level: u32, look: &Look, text: fn(&str) -> Tex) -> (Head, Option<Tex>) {
+        let level = level.max(1) as usize;
         let keys = look.keys(text);
-        (head, (keys != self.written[head]).then_some(keys))
+        if level <= LEVELS {
+            let head = level - 1;
+            (
+                Head::Named(head),
+                (keys != self.written[head]).then_some(keys),
+            )
+        } else {
+            (Head::Deep, Some(keys))
+        }
     }
 }
 
 impl Look {
     /// The look as `key={value},…`, as `\ksavheading` takes it. The size, the
     /// spaces and the weight are always written; anything else only when set.
-    fn keys(&self, text: fn(&str) -> String) -> String {
-        let mut out = format!(
-            "גודל={{{}}},ריווח_לפני={{{}}},ריווח_אחרי={{{}}},משקל={{{}}}",
+    fn keys(&self, text: fn(&str) -> Tex) -> Tex {
+        let mut out = tex![
+            "גודל={",
             round(self.size),
+            "},ריווח_לפני={",
             round(self.above),
+            "},ריווח_אחרי={",
             round(self.below),
+            "},משקל={",
             if self.bold { "bold" } else { "regular" },
-        );
-        let mut key = |name: &str, value: String| {
-            let _ = write!(out, ",{name}={{{value}}}");
+            "}",
+        ];
+        let mut key = |name: &'static str, value: Tex| {
+            out.push(&tex![",", name, "={", &value, "}"]);
         };
         if self.italic {
-            key("סגנון", "italic".to_owned());
+            key("סגנון", tex!["italic"]);
         }
         if let Some(font) = &self.font {
             key("גופן", text(font));
         }
         if let Some(colour) = &self.colour {
-            key("צבע", colour.clone());
+            key("צבע", text(colour));
         }
         if let Some(align) = self.align {
-            key("יישור", align.name().to_owned());
+            key("יישור", text(align.name()));
         }
         if round(self.tracking) != 0.0 {
-            key("מרווח_אותיות", round(self.tracking).to_string());
+            key("מרווח_אותיות", tex![round(self.tracking)]);
         }
         if round(self.indent) != 0.0 {
-            key("הזחה", round(self.indent).to_string());
+            key("הזחה", tex![round(self.indent)]);
         }
         if let Some(gap) = self.rule {
-            key("קו", round(gap).to_string());
+            key("קו", tex![round(gap)]);
         }
         out
     }
@@ -416,8 +456,8 @@ fn round(v: f64) -> f64 {
 
 /// Text with each run of lower case in `\ksavcaps`, which prints it as the
 /// prelude's `_ks_smallcaps` does.
-pub(super) fn small_caps(s: &str, text: fn(&str) -> String) -> String {
-    let mut out = String::new();
+pub(super) fn small_caps(s: &str, text: fn(&str) -> Tex) -> Tex {
+    let mut out = Tex::new();
     let mut rest = s;
     while let Some(first) = rest.chars().next() {
         let low = first.is_lowercase();
@@ -426,9 +466,9 @@ pub(super) fn small_caps(s: &str, text: fn(&str) -> String) -> String {
             .unwrap_or(rest.len());
         let (run, after) = rest.split_at(end);
         if low {
-            let _ = write!(out, "\\ksavcaps{{{}}}", text(run));
+            out.push(&tex!["\\ksavcaps{", text(run), "}"]);
         } else {
-            out.push_str(&text(run));
+            out.push(&text(run));
         }
         rest = after;
     }

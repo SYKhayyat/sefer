@@ -180,7 +180,21 @@ export function facts() {
     oracleDocuments: (read("ksav/engine/tests/fixtures/scan-oracle.json").match(
       /^\s*\{"id":/gmu,
     ) ?? []).length,
+    // Heading levels the editor's paragraph-style dropdown offers, from the one
+    // constant the prelude's heading commands read. The README says "nine
+    // levels" in two places and `readme.test.mjs` asserted the word "nine" as
+    // a literal — a tenth level in `ksav.typ` would have left both a true-
+    // looking sentence and a green test. This is the number they are about.
+    headingLevels: headingLevels(),
   };
+}
+
+/** `#let _hd_levels = N` in the Typst prelude, which is where the count lives. */
+function headingLevels() {
+  const prelude = read("ksav/engine/typst/ksav.typ");
+  const m = /^#let\s+_hd_levels\s*=\s*(\d+)\s*$/mu.exec(prelude);
+  if (!m) throw new Error("ksav.typ no longer declares _hd_levels");
+  return Number(m[1]);
 }
 
 /**
@@ -230,19 +244,13 @@ function ciJobs() {
   return n;
 }
 
-/** The two facts only a finished run knows. `run.mjs` supplies them. */
-export const RUNTIME = ["appAssertions", "appTestFiles"];
+/** Facts only a finished run knows. None remain: the test counts were deleted
+ * from the prose (#315), so every claim here is measured from the tree. */
+export const RUNTIME = [];
 
-// Test counts are floors, not exact equality (#427). Adding a test must not
-// turn main red after a push, and an ordinary local run (without the engine in
-// `dist/`) cannot measure the exact browser-build tally anyway. A page says
-// "more than N" and the fence checks that the measurement still reaches N.
-export const FLOORS = {
-  appAssertions: 16_000,
-  appTestFiles: 200,
-  engineTests: 1_300,
-  engineBinaries: 100,
-};
+// Floors, for a fact a run cannot pin exactly. Empty since #315: the test
+// counts these used to cover are gone from the documentation.
+export const FLOORS = {};
 
 /** The number a claim is spelled with: its floor, or the measured value. */
 export function claimNumber(factName, measured) {
@@ -289,18 +297,8 @@ export function claimHolds(factName, stated, measured) {
 export const LOGS = {
   "decisions/": "The dated record — nine waves, audits and resolutions, each true on its date and never edited afterwards. See decisions/README.md.",
   "lamdan/": "Audit reports, each dated and kept verbatim so its fixes are legible beside it.",
-  // **One file, thirty-two days, appended and never edited** — the same
-  // lifecycle as the two directories above, and it was missing from this list
-  // only because its dates are in its body rather than in its name, which is
-  // what `logDate` had to learn to read. Without it the backward sweep treated
-  // a dated entry as a claim about today, and #81 landed on a red suite over a
-  // sentence that was true and must not be rewritten. See `logDate`.
-  "SESSION_LOG.md":
-    "The session log: one append-only file holding a dated entry per working session, each true on its date and never edited afterwards. Its counts are measurements of that day and are stale by definition.",
   "issue-notes.md":
     "The same lifecycle as the session log, and it was found by the same kind of red suite: a dated note saying *\"Current local fix restored `all 100 bindings`\"* is a **measurement of 27 August**, and the fence read it as a claim about today — which is #81's failure again, in the one file that was not in this list. Editing the number to 102 would make the fence green and the record a lie, and the note's own text says *\"Leave issue/PR state unchanged per request.\"* So the file is exempted for the reason the entry above gives: its dates are in its body rather than in its name.",
-  "HANDOFF.md":
-    "The working brief, and it is the session log's twin: a `## Current handoff — <date>` per sitting, appended and never edited, each recording what was done and the counts at the time. *\"Counts moved: 13,012 assertions across 130 files\"* under the 2026-10-28 entry is a **measurement of that day**, and the fence read it as a claim about today — #81's failure again. Rewriting the number to today's would make the fence green and the record a lie about a past sitting. Dated in its body rather than in its name, exactly like the two entries above.",
 };
 
 /** Does this exemption cover that page? A trailing `/` means the directory. */
@@ -394,10 +392,6 @@ export const CLAIMS = [
   ["ksav/README.md", "templates", (n) => `${n} templates (all compile)`],
   ["ksav/README.md", "noteDestinations", (n) => `all ${word(n)} destinations`],
   ["ksav/README.md", "ciJobs", (n) => `green across all ${word(n)} jobs`],
-  ["ksav/README.md", "appAssertions", (n) => `more than ${group(n)} assertions`],
-  ["ksav/README.md", "appTestFiles", (n) => `more than ${n} files`],
-  ["ksav/README.md", "engineTests", (n) => `more than ${group(n)} tests`],
-  ["ksav/README.md", "engineBinaries", (n) => `more than ${n} binaries`],
   // The one claim that carries a marker: `documents` is too common a noun to
   // fence, so the reverse sweep declines it and the marker is what closes the
   // gap. See `markedClaimsIn`.
@@ -419,6 +413,12 @@ export const CLAIMS = [
   // noun this sweep knows, so it belongs in this table rather than in prose.
   ["ksav/README.md", "gateChecks", (n) => `runs ${word(n)} checks`],
   ["HANDOFF.md", "gateChecks", (n) => `the whole gate, ${word(n)} checks`],
+  // Both spellings of the heading-level count in the README, derived from the
+  // prelude's `_hd_levels`. `readme.test.mjs` used to assert the word "nine" as
+  // a literal, which is the fence shape that drifts: it would stay green with a
+  // tenth level in the prelude and the page still saying nine.
+  ["ksav/README.md", "headingLevels", (n) => `${word(n)} levels`],
+  ["ksav/README.md", "headingLevels", (n) => `${word(n)} heading levels`],
 ];
 
 /**
@@ -439,7 +439,12 @@ export const CLAIMS = [
  * `run.mjs`, which owns the two claims only a finished run can measure.
  */
 export function says(body, want) {
-  const flat = (s) => s.replace(/\s+/gu, " ");
+  // A count may carry its generated marker — `110<!--=bindings-->` — and the
+  // sentence it belongs to is still the sentence the claim says. Stripping the
+  // comments here is what lets a generated number and a declared claim be the
+  // same sentence instead of two statements that have to be kept in step by
+  // hand.
+  const flat = (s) => s.replace(/<!--=[A-Za-z][A-Za-z0-9]*-->/gu, "").replace(/\s+/gu, " ");
   return flat(body).includes(flat(want));
 }
 
@@ -482,9 +487,6 @@ export const NOUNS = [
   ["commands?", ["commands", "offered"]],
   ["bindings?", "bindings"],
   ["templates?", "templates"],
-  ["assertions?", "appAssertions"],
-  ["engine tests?", "engineTests"],
-  ["binaries", "engineBinaries"],
   ["Hebrew entries", "hebrewEntries"],
   // "documents" is deliberately **not** here, though `oracleDocuments` is a
   // measured fact with a declared claim. The word is too common to fence: it
@@ -560,16 +562,79 @@ export function livingPages(tracked = trackedMarkdown()) {
  *
  * A marker needs no noun. `**1,035**<!--=oracleDocuments-->` renders as
  * nothing, so a reader sees the sentence and the fence sees which fact the
- * number is about. It is the escape hatch for exactly the numbers the sweep has
- * to decline, and it is not a replacement for it: a marker is something
- * somebody has to add, and the sweep's whole value is over prose nobody marked.
+ * number is about. It is still not a replacement for the sweep: the sweep's
+ * whole value is over prose nobody marked.
+ *
+ * **And the marker is generated now (#315).** It began as a check — somebody
+ * still had to edit the number and hope the marker caught a typo — which is
+ * still a prose count that drifts. `rewriteMarkedCounts` writes the number from
+ * the fact, `tools/doc-counts.mjs --write` applies it to every living page, and
+ * the documentation test refuses a page that is not already what it returns.
  */
+/** The value of a marker's number token: digits, or one of the words prose uses. */
+function markerNumber(token) {
+  if (/^\d/u.test(token)) return Number(token.replace(/,/g, ""));
+  const at = WORDS.indexOf(token);
+  return at < 0 ? NaN : at;
+}
+
 export function markedClaimsIn(text) {
   const out = [];
-  for (const m of text.matchAll(/(\d{1,3}(?:,\d{3})+|\d+)\*{0,2}<!--=([A-Za-z][A-Za-z0-9]*)-->/gu)) {
-    out.push({ number: Number(m[1].replace(/,/g, "")), fact: m[2], said: m[0] });
+  const re = new RegExp(
+    String.raw`(?<![\w,])(\d{1,3}(?:,\d{3})+|\d+|${WORDS.join("|")})\*{0,2}<!--=([A-Za-z][A-Za-z0-9]*)-->`,
+    "gu",
+  );
+  for (const m of text.matchAll(re)) {
+    const number = markerNumber(m[1]);
+    if (Number.isNaN(number)) continue;
+    out.push({ number, fact: m[2], said: m[0] });
   }
   return out;
+}
+
+/**
+ * Write what every marked number measures, in place.
+ *
+ * The markers are the generated half of the count fence: `110<!--=bindings-->`
+ * is not a sentence somebody has to remember to edit when `bindings.ts` gains
+ * an action — the marker names the fact, and this writes the number from it.
+ * `tools/doc-counts.mjs --write` runs this over every living page, and
+ * `documentation.test.mjs` runs it in memory and refuses a page that is not
+ * already what this returns. So the prose count is derived from the tree rather
+ * than checked against it after the fact.
+ *
+ * The comma style is the page's, not ours: a page that wrote `4,503` gets the
+ * grouped spelling back, and a page that wrote `4503` keeps its plain one.
+ *
+ * A fact with a floor (`appAssertions`, `engineTests`, …) is written at the
+ * floor `claimNumber` declares, because that is the number the page's "more
+ * than" is a claim about. A marker naming a fact that does not exist is
+ * reported in `missing` and left untouched, so the test can fail loudly instead
+ * of the fixer quietly deleting the sentence.
+ */
+export function rewriteMarkedCounts(text, F = facts()) {
+  const missing = new Set();
+  const re = new RegExp(
+    String.raw`(?<![\w,])(\d{1,3}(?:,\d{3})+|\d+|${WORDS.join("|")})(\*{0,2})<!--=([A-Za-z][A-Za-z0-9]*)-->`,
+    "gu",
+  );
+  const out = text.replace(re, (whole, shown, stars, fact) => {
+    const n = claimNumber(fact, F[fact]);
+    if (typeof n !== "number" || !Number.isFinite(n)) {
+      missing.add(fact);
+      return whole;
+    }
+    // A word stays a word and a grouped number stays grouped: the page's
+    // spelling is the author's, only the value is generated.
+    const wrote = /^\d/u.test(shown);
+    const rendered = wrote
+      ? shown.includes(",")
+        ? group(n)
+        : String(n)
+      : word(n);
+    return `${rendered}${stars}<!--=${fact}-->`;
+  });
+  return { text: out, missing: [...missing] };
 }
 
 export function numericClaimsIn(text) {

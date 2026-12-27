@@ -21,6 +21,7 @@
 
 import { check, notOk, ok } from "./harness.mjs";
 import * as panestate from "../.tmp-test/panestate.mjs";
+import * as panes from "../.tmp-test/panes.mjs";
 import * as paneview from "../.tmp-test/paneview.mjs";
 import * as panehost from "../.tmp-test/panehost.mjs";
 import * as panedrag from "../.tmp-test/panedrag.mjs";
@@ -145,4 +146,80 @@ export async function run() {
   check("clampScroll floors an overshoot", panescroll.clampScroll(-50, scroller), 0);
   check("clampScroll ceilings an undershoot", panescroll.clampScroll(10000, scroller), 900);
   check("clampScroll passes a legal value through", panescroll.clampScroll(450, scroller), 450);
+
+  // 4a. A heading jump that lands at an end of the source pane agrees with
+  // that end in the preview: scrollTop 0 at the top, and the last page's foot
+  // on the pane's foot at the bottom — not on its trailing padding and margin.
+  {
+    const page = { getBoundingClientRect: () => ({ top: 0, bottom: 980, left: 0, right: 0 }) };
+    const host = {
+      scrollHeight: 1000,
+      clientHeight: 80,
+      scrollTop: 0,
+      querySelectorAll: () => [page],
+      getBoundingClientRect: () => ({ top: 0, bottom: 100, left: 0, right: 0, height: 100 }),
+    };
+    check("the bottom end is the last page's foot, not the trailing gap", panescroll.previewBottom(host), 880);
+    check("a middle reveal is clamped as before", panescroll.revealScroll(host, 500, undefined), 500);
+    const top = { scrollDOM: { scrollTop: 0, scrollHeight: 2000, clientHeight: 500 }, documentPadding: { top: 10 } };
+    check("a reveal with its source at the top lands at 0", panescroll.revealScroll(host, 120, top), 0);
+    const bottom = { scrollDOM: { scrollTop: 1500, scrollHeight: 2000, clientHeight: 500 }, documentPadding: { top: 10 } };
+    check("…and one with its source at the bottom lands on the last page's foot", panescroll.revealScroll(host, 1500, bottom), 880);
+    const middle = { scrollDOM: { scrollTop: 750, scrollHeight: 2000, clientHeight: 500 }, documentPadding: { top: 10 } };
+    check("…and one in the middle keeps its exact spot", panescroll.revealScroll(host, 120, middle), 120);
+    check("…and a target past the scroller's maximum stops on the last page's foot", panescroll.revealScroll(host, 5000, middle), 880);
+  }
+
+  // 4b. Same-kind panes follow the scrollable range, not the content height.
+  // Two source panes show one document at two sizes: reaching the bottom of
+  // one has to reach the bottom of the other, which only the scrollable range
+  // (content minus viewport) has in common. Using scrollHeight alone leaves
+  // the follower short of its bottom by the difference in viewport heights.
+  {
+    const from = panes.leaf("source");
+    const to = panes.leaf("source");
+    const srcScroll = { scrollHeight: 2000, clientHeight: 500, scrollTop: 0 };
+    panestate.registerPaneView(from.id, { scrollDOM: srcScroll, state: { field: () => null } });
+    const target = { scrollHeight: 4000, clientHeight: 500, scrollTop: 0 };
+    panescroll.syncLinkedScroll(from, to, 1500, target, 1);
+    check("at the bottom of the shorter source, the taller one reaches its bottom", target.scrollTop, 3500);
+    panescroll.syncLinkedScroll(from, to, 750, target, 1);
+    check("…and halfway down maps halfway down the scrollable range", target.scrollTop, 1750);
+  }
+
+  // 4c. Preview → source has the same two ends. A preview's scrollTop is a
+  // fraction of its content only in the middle; at its bottom the last screenful
+  // still lies inside scrollHeight, so mapping that fraction leaves the source
+  // short of its own end.
+  {
+    const from = panes.leaf("preview");
+    const to = panes.leaf("source");
+    const host = { id: `pane-host-${from.id}`, scrollHeight: 5000, clientHeight: 1000, scrollTop: 4000 };
+    const wasDocument = globalThis.document;
+    globalThis.document = {
+      getElementById: (id) => (id === host.id ? host : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const target = { scrollHeight: 3000, clientHeight: 500, scrollTop: 0 };
+    panestate.registerPaneView(to.id, { scrollDOM: target, state: { field: () => null } });
+    try {
+      panescroll.syncLinkedScroll(from, to, 4000, target, 1);
+      check("the bottom of the preview reaches the bottom of the source", target.scrollTop, 2500);
+      panescroll.syncLinkedScroll(from, to, 0, target, -1);
+      check("…and the top of the preview reaches the top of the source", target.scrollTop, 0);
+    } finally {
+      if (wasDocument === undefined) delete globalThis.document;
+      else globalThis.document = wasDocument;
+    }
+  }
+
+  // 4d. A settle is aimed with rectangles, not offsetTop. offsetTop is relative
+  // to the positioned pane (which has a head strip above the scroller), not to
+  // the scroller whose content coordinates scrollTop uses.
+  {
+    const host = { scrollTop: 500, getBoundingClientRect: () => ({ top: 100 }) };
+    const node = { getBoundingClientRect: () => ({ top: 160 }) };
+    check("a page's offset in its scroller counts from the scroller's own edge", panescroll.pageTopInScroller(host, node), 560);
+  }
 }

@@ -229,6 +229,12 @@ export async function run() {
       "and does not carry a second one",
       !/const MODULES = \[/.test(runner),
     );
+    // #495: a runner that dies names the file it was in.
+    ok("the runner announces each file before running it", runner.includes("console.log(`▶ ${f}`)"));
+    ok(
+      "and reports the file it was in if the process exits mid-file",
+      runner.includes("the test runner stopped while in"),
+    );
   }
 
   nothingIsCopiedBackIn();
@@ -341,8 +347,11 @@ export function nothingIsCopiedBackIn() {
   //     there (`pub fn read_ribbon_file`) rather than in TypeScript. It reads no
   //     value out of the Rust and nothing it reads reaches the bundle; the
   //     TypeScript half is asserted on the line beside it.
+  //   - `gate.test.mjs` names engine `.rs` **paths** to check that `gate.mjs
+  //     quick` selects the engine for them. It opens no Rust file and reads no
+  //     value from one; the path is the whole input to the mapping it tests.
   {
-    const allowed = ["facts.mjs", "docfacts.mjs", "wire.test.mjs", "skips.test.mjs", "openlink.test.mjs", "mutants.mjs", "ribbonlayout.test.mjs"];
+    const allowed = ["facts.mjs", "docfacts.mjs", "wire.test.mjs", "skips.test.mjs", "openlink.test.mjs", "mutants.mjs", "ribbonlayout.test.mjs", "gate.test.mjs"];
     const guilty = files
       .filter(([f]) => !allowed.includes(path.basename(f)))
       .filter(([, s]) => /\.rs"|\.rs'|\.rs`/.test(s))

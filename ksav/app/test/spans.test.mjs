@@ -22,14 +22,9 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import * as spans from "../.tmp-test/spans.mjs";
-import { plainText } from "../.tmp-test/plaintext.mjs";
-import * as lists from "../.tmp-test/lists.mjs";
-import * as headings from "../.tmp-test/headings.mjs";
-import * as tables from "../.tmp-test/table.mjs";
-import * as structure from "../.tmp-test/structure.mjs";
-import * as markdown from "../.tmp-test/markdown.mjs";
+// `markdown.ts` is gone (#442): the Markdown and plain-text exports are the
+// engine's `format` service now, and `rules/exports.mjs` asks it.
 import * as spell from "../.tmp-test/spell.mjs";
-import * as brackets from "../.tmp-test/brackets.mjs";
 import { dirOf } from "../tools/paths.mjs";
 
 const HERE = dirOf(import.meta.url);
@@ -51,6 +46,33 @@ export async function run() {
   // matcher, it was that writing a new one was the path of least resistance.
   const names = (await readdir(SRC)).filter((f) => f.endsWith(".ts"));
   check("there is source to check", names.length > 15, true);
+
+  // #304: the name class is the lexer's too. Sixteen modules used to spell
+  // `[A-Za-z0-9֐-׿_]` (or `[A-Za-z֐-׿_]`) for themselves — a `#name` reader
+  // here, a named-argument reader there — so the rule for what a command name
+  // is lived in sixteen places and the one file that decides what markup is
+  // did not own it. One reader now: `spans.commandAt` / `nameEnd` /
+  // `isNameStart` / `isNameCh`, built on the lexer's own two predicates.
+  const NAME_CLASS = /\[[^\]]*(?:A-Za-z|\\w)[^\]]*֐-׿[^\]]*\]|\[[^\]]*֐-׿[^\]]*(?:A-Za-z|\\w)[^\]]*\]/u;
+  const namers = [];
+  for (const f of names) {
+    if (f === "spans.ts") continue;
+    const body = await readFile(path.join(SRC, f), "utf8");
+    body.split("\n").forEach((line, i) => {
+      if (!isComment(line) && NAME_CLASS.test(line)) namers.push(`${f}:${i + 1}`);
+    });
+  }
+  check("no module but spans.ts spells the command-name character class", namers, []);
+
+  // The reader the sweep points at (#304).
+  {
+    check("a name is read with its digits", spans.commandAt("#כותרת1[")?.name, "כותרת1");
+    check("a bare name needs `bare`", spans.commandAt("פריט[", 0), null);
+    check("…and with it reads", spans.commandAt("פריט[", 0, true)?.name, "פריט");
+    check("a digit cannot begin a name", spans.commandAt("#1x"), null);
+    check("the name that ends before a point", spans.nameStartBefore("abc #שם", 7), 5);
+    check("and none before a space", spans.nameStartBefore("abc ", 4), 4);
+  }
 
   /** A function whose job is to find the delimiter matching another one. */
   const MATCHER = /\bfunction\s+match(?:Bracket|Group|Paren|Delim|InText|Delimiter)\s*\(/;
@@ -162,26 +184,30 @@ export async function run() {
   // file's matcher read `"` as a string opener and the engine does not.
   {
     const withG = `#רשימה(\n  פריט[דברי רש"י],\n  פריט[שני],\n)`;
-    const plain = `#רשימה(\n  פריט[דברי רשי],\n  פריט[שני],\n)`;
-    const at = withG.indexOf("דברי") + 2;
-    ok("a list survives a gershayim", lists.listAt(withG, at) !== null);
+    // The list operations are the engine's `listedit` now (#444), so what this
+    // holds is the scanner's half: the gershayim did not swallow the item.
     check(
-      "and offers exactly what the same list without one offers",
-      structure.availableAt(withG, at).length,
-      structure.availableAt(plain, plain.indexOf("דברי") + 2).length,
+      "a list survives a gershayim",
+      spans.scan(withG).nodes.filter((n) => n.role === "list").length,
+      1,
     );
-    check("both items are found", lists.listAt(withG, at).items.length, 2);
+    check("with both its items", spans.scan(withG).nodes.filter((n) => n.role === "item").length, 2);
     // The same text in a table cell always worked, which is how one document
     // had two answers. Now they are the same answer.
     const tbl = `#טבלה(עמודות: 2,\n  תא[דברי רש"י], תא[שני],\n)`;
-    check("a table cell reads it the same way", tables.tableAt(tbl, tbl.indexOf("דברי") + 2).cells.length, 2);
-    ok("and the export keeps the abbreviation", markdown.toMarkdown(withG).includes(`רש"י`));
+    check(
+      "a table cell reads it the same way",
+      spans.scan(tbl).nodes.filter((n) => n.role === "cell").length,
+      2,
+    );
   }
 
   // (2) `list.hebrew` produced a list that prose mode had never heard of.
   {
-    const src = `#רשימה(פריט[א],)`;
-    const hebrew = lists.setKind(src, lists.listAt(src, 10), "hebrew").text;
+    // What the ribbon writes for `list.hebrew`: the engine's `listedit set-kind`
+    // answer (`test/rules/editrules.mjs`, `listedit · set-kind`), read here for
+    // what the scanner makes of it.
+    const hebrew = `#ממוספרת_עברית(פריט[א],)`;
     ok("the ribbon writes #ממוספרת_עברית", hebrew.includes("ממוספרת_עברית"));
     const node = spans.scan(hebrew).nodes.find((n) => n.role === "list");
     ok("and the scanner every surface reads knows it is a list", node != null);
@@ -193,12 +219,19 @@ export async function run() {
   }
 
   // (3) `heading.demote` on `#h6` erased the section from the outline.
+  //
+  // That demoting past six writes `#hlevel(level: 7)` is the engine's
+  // `headingedit demote` (`test/rules/editrules.mjs`, `headingedit · demote`);
+  // what is held here is that the scanner reads the written form as a heading.
   {
-    const doc = `#h6[Six]\n\nbody\n`;
-    const demoted = headings.demote(doc, headings.headingAt(doc, 2)).text;
-    ok("demote past six writes #hlevel", demoted.includes("hlevel"));
+    const demoted = `#hlevel(level: 7)[Six]\n\nbody\n`;
+    ok("a heading past six is written #hlevel", demoted.includes("hlevel"));
     check("and the section is still in the outline", markdownOutlineLevels(demoted), [7]);
-    check("and the editing model still finds it", headings.headings(demoted).length, 1);
+    check(
+      "and the scanner reads it as a heading",
+      spans.scan(demoted).nodes.filter((n) => n.role === "heading").length,
+      1,
+    );
   }
 
   // (4) English headings past three printed their own markup in prose mode.
@@ -210,6 +243,9 @@ export async function run() {
       ["#hlevel(level: 8)[Deep]", 8],
       ["#כותרת[רגילה]", 1],
       ["#כותרת(רמה: 7)[עמוקה]", 7],
+      ["#כותרת(רמה: 10)[עשירית]", 10],
+      ["#כותרת(רמה: 12)[שתים עשרה]", 12],
+      ["#כותרת(רמה: 30)[שלשים]", 30],
     ]) {
       const n = spans.scan(doc).nodes[0];
       check(`${doc} is a heading`, n.role, "heading");
@@ -221,32 +257,27 @@ export async function run() {
   {
     const doc = `#סימן("א", [דיני תפילה])\n\nראשון\n\n#סימן("ב", [דיני ברכות])\n\nשני\n`;
     check("both simanim are in the outline", markdownOutlineLevels(doc), [1, 1]);
-    check("and in the editing model", headings.headings(doc).length, 2);
-    const at = doc.indexOf("ראשון");
-    check("standing in a siman's body is standing in a heading", structure.structureAt(doc, at), "heading");
-    ok("and the ribbon offers operations there", structure.availableAt(doc, at).length > 0);
-    const h = headings.sectionAt(doc, at);
-    ok("moving a siman works — it is a text move", headings.moveSection(doc, h, 1) !== null);
-    ok("deleting one works", headings.deleteSection(doc, h) !== null);
-    // The prelude writes `heading(level: 1, …)` with the level in the
-    // definition, so there is no `#סימן` at level 2. Refusing is the honest
-    // answer; rewriting it to `#כותרת2` would drop the siman's number.
-    check("demoting one does not, and says so", headings.demote(doc, h), null);
-    check("neither does unwrapping it", headings.unwrapHeading(doc, h), null);
+    check(
+      "and the scanner sees both as headings",
+      spans.scan(doc).nodes.filter((n) => n.role === "heading").length,
+      2,
+    );
+    // That a siman can be moved and deleted but not demoted or unwrapped is the
+    // engine's `headingedit can` for `move`, `delete`, `demote` and `unwrap`
+    // (`test/rules/editrules.mjs`), not a rule of the view.
   }
 
   // (6) One click on `table.widerColumn` reflowed a three-column table into two.
+  //
+  // Which columns a table has, and what widening one does to them, is the
+  // engine's `tableedit` now (#444): `test/rules/editrules.mjs` asks it
+  // (`tableedit · set-width`, `tableedit · at`). What is left here is the
+  // scanner's reading of the same table.
   {
     const doc = `#טבלה(עמודות: (2fr, 1fr, 1fr),\n  תא[א], תא[ב], תא[ג],\n)`;
-    const t = tables.tableAt(doc, doc.indexOf("תא") + 1);
-    check("the editing model reads three columns", t.cols, 3);
     const node = spans.scan(doc).nodes.find((n) => n.role === "table");
-    check("and so does every other reader", node.cols, 3);
+    check("the scanner reads three columns", node.cols, 3);
     check("with the track list intact", node.widths, ["2fr", "1fr", "1fr"]);
-    ok("the export agrees", markdown.toMarkdown(doc).split("\n")[0].split("|").length === 5);
-    // And the round trip the ribbon actually performs.
-    const wider = structure.actionById("table.widerColumn").run(doc, doc.indexOf("תא") + 1);
-    check("after widening a column it is still three columns", tables.tableAt(wider.text, wider.text.indexOf("תא") + 1).cols, 3);
   }
 
   // ------------------------------ 2b. a parenthesis inside a content body
@@ -276,36 +307,29 @@ export async function run() {
     check("both bodies are still content", s.contentGroups.length, 2);
     check(
       "and the words inside the parentheses are prose",
-      plainText(paren).includes(`(רש"י)`),
+      spell.checkableText(paren).includes(`(רש"י)`),
       true,
     );
 
-    // The four surfaces that went blind, each asserted from its own side.
-    check("the bracket linter finds nothing wrong", brackets.analyze(paren).problems.length, 0);
-    check("so the speculative heal is a no-op", brackets.analyze(paren).healed, paren);
+    // The four surfaces that went blind, each asserted from its own side. The
+    // bracket analysis is the engine's now (#444); that it also finds nothing
+    // wrong with this document is asked of the service in
+    // `test/rules/editrules.mjs` (`brackets · analyze · a parenthesis in prose`).
     ok("the spell checker can still see the prose", spell.checkableText(paren).includes("כאן"));
-    ok("and the export keeps it", markdown.toPlainText(paren).includes("פרק ב"));
+    ok("and the spell checker keeps the heading's words", spell.checkableText(paren).includes("פרק ב"));
   }
   {
     // The ribbon. This is verbatim the failure the top of `spans.ts` names as
     // the worst of the fourteen old matchers, narrowed by exactly one character.
     const withParen = `#רשימה(\n  פריט[דברי (רש"י) כאן],\n  פריט[שני],\n)`;
-    const plain = `#רשימה(\n  פריט[דברי רשי כאן],\n  פריט[שני],\n)`;
-    const at = withParen.indexOf("דברי") + 2;
-    ok("a list survives a parenthetical citation", lists.listAt(withParen, at) !== null);
-    // Read through `?.` deliberately, and the reason is worth recording. When
-    // this assertion was run against the pre-fix scanner to check that it went
-    // red, it did not merely fail — it *threw*, because `listAt` returned null.
-    // A test that throws is not contained: it unwinds into an unhandled
-    // rejection, takes the other fifty-nine files with it, and skips the
-    // documentation fence that runs after the tally. So the assertion reports
-    // instead. (The containment hole in the runner is a separate finding and a
-    // separate fix; this is a test not relying on it.)
-    check("both items are found", lists.listAt(withParen, at)?.items.length, 2);
+    ok(
+      "a list survives a parenthetical citation",
+      spans.scan(withParen).nodes.some((n) => n.role === "list"),
+    );
     check(
-      "and the ribbon offers exactly what it offers without one",
-      structure.availableAt(withParen, at).length,
-      structure.availableAt(plain, plain.indexOf("דברי") + 2).length,
+      "both items are found",
+      spans.scan(withParen).nodes.filter((n) => n.role === "item").length,
+      2,
     );
     // `splitArgs` walks the argument list separately (`walkArgs`), so it had the
     // same bug in its own copy: the string opened by the gershayim swallowed the
@@ -316,8 +340,9 @@ export async function run() {
   {
     // A table cell, which is a content body reached through an argument list.
     const tbl = `#טבלה(עמודות: 2,\n  תא[ראה (שו"ע סי' ב') שם], תא[שני],\n)`;
-    check("a table cell reads it the same way", tables.tableAt(tbl, tbl.indexOf("ראה")).cells.length, 2);
-    check("and the column count is untouched", tables.tableAt(tbl, tbl.indexOf("ראה")).cols, 2);
+    const cellNode = spans.scan(tbl).nodes.find((n) => n.role === "table");
+    check("a table cell reads it the same way", spans.scan(tbl).nodes.filter((n) => n.role === "cell").length, 2);
+    check("and the column count is untouched", cellNode.cols, 2);
   }
   {
     // Top level, with no call around it at all.
@@ -325,7 +350,6 @@ export async function run() {
     const s = spans.scan(bare);
     check("a bare parenthesis at top level opens nothing", s.strings.length, 0);
     check("the call after it is still found", s.nodes.length, 1);
-    check("the bracket linter agrees", brackets.analyze(bare).problems.length, 0);
   }
   {
     // The one place a `(` in content mode *does* open code: the writer's own
@@ -336,7 +360,6 @@ export async function run() {
     check("a #let statement's array is code", s.strings.length, 2);
     check("…and the strings are its two elements", s.strings.map((g) => def.slice(g.from, g.to)), ["אלף", "בית"]);
     check("the statement ends at its newline", spans.ctxAt(s, def.indexOf("גוף")), "content");
-    check("the bracket linter finds nothing wrong", brackets.analyze(def).problems.length, 0);
   }
   {
     // The same question asked where the answer is not masked, which is why the
@@ -404,36 +427,27 @@ export async function run() {
     const s = spans.scan(doc);
     const label = JSON.stringify(doc.slice(0, 34));
 
-    // Every list the scanner reports, the list editor finds — and vice versa.
-    for (const n of s.nodes.filter((n) => n.role === "list")) {
-      const found = lists.listAt(doc, n.args.from);
-      ok(`${label}: the list editor finds the list at ${n.from}`, found !== null);
-      if (found) check(`${label}: …at the same place`, found.from, n.from);
-    }
-    // Every table the scanner reports, the table editor finds, with the same
-    // column count. This is the pair that disagreed about track lists.
-    for (const n of s.nodes.filter((n) => n.role === "table")) {
-      const found = tables.tableAt(doc, n.args.from);
-      ok(`${label}: the table editor finds the table`, found !== null);
-      if (found) check(`${label}: …with the same columns`, found.cols, n.cols);
-    }
-    // Every heading the scanner reports is in the outline and in the model.
+    // Every list the scanner reports is one the engine's `listedit at` finds is
+    // asked over the loopback in `test/rules/editrules.mjs` (#444): `lists.ts` is
+    // deleted and the list around a caret is the engine's answer.
+    // Every table the scanner reports is one the engine's `tableedit at` finds,
+    // asked over the loopback in `test/rules/editrules.mjs` (#444): `table.ts` is
+    // deleted and the table around a caret is the engine's answer.
+    // Every heading the scanner reports is in the outline. The editing model's
+    // agreement is the engine's `headingedit headings` answer, asked over the
+    // loopback in `test/rules/editrules.mjs` (#444).
     const scanned = s.nodes.filter((n) => n.role === "heading" && startsLine(doc, n.from));
     check(`${label}: outline and scan agree on headings`, markdownOutlineLevels(doc).length, scanned.length);
-    check(`${label}: the model agrees too`, headings.headings(doc).filter((h) => startsLine(doc, h.from)).length, scanned.length);
 
-    // A document the scanner reads as balanced is one the bracket linter calls
-    // balanced. These two disagreeing is what made the heal corrupt valid text.
-    check(`${label}: the bracket linter finds nothing wrong`, brackets.analyze(doc).problems.length, 0);
-    check(`${label}: …so healing is a no-op`, brackets.analyze(doc).healed, doc);
-
-    // No command name survives into the export or into the spell checker.
-    const md = markdown.toPlainText(doc);
+    // No command name survives into the prose the spell checker sees. The words
+    // of a range are the engine's now (#373), with their own tests in
+    // `engine/src/words.rs`.
+    const md = spell.checkableText(doc);
     for (const n of s.nodes) {
-      notOk(`${label}: #${n.name} does not leak into the export`, md.includes("#" + n.name));
+      notOk(`${label}: #${n.name} does not leak into the prose the speller sees`, md.includes("#" + n.name));
       notOk(
         `${label}: #${n.name} is not offered to the spell checker`,
-        spell.checkableText(doc).includes(n.name) && !isProse(doc, s, n.name),
+        md.includes(n.name) && !isProse(doc, s, n.name),
       );
     }
   }

@@ -31,8 +31,8 @@ use typst::diag::Warned;
 use crate::diagnostics::{Diagnostic, Located};
 use crate::services::Reply;
 use crate::{
-    assemble_source, compile_parts, effective_lang, engine_for, include, main_source, notemarks,
-    pagelines, pagetext, prelude_text, DocConfig, Wants, PRELUDE_PATH,
+    assemble_source, compile_parts, effective_lang, engine_for, export_pair_source, include,
+    main_source, notemarks, pagelines, pagetext, prelude_text, DocConfig, Wants, PRELUDE_PATH,
 };
 
 /// JSON-in / JSON-out compile, shared by the HTTP server and the wasm binding.
@@ -85,6 +85,8 @@ pub(crate) struct DocumentRequest {
     /// The body with `#כלול` resolved, and the line map back to each chapter.
     pub(crate) expanded: include::Expanded,
     pub(crate) cfg: DocConfig,
+    /// The other documents the request carries, by name.
+    pub(crate) parts: std::collections::HashMap<String, String>,
 }
 
 /// Read the document out of a request, or say why it could not be read.
@@ -139,7 +141,7 @@ pub(crate) fn read_document(input_json: &str) -> Result<DocumentRequest, Unreada
             })
         }
     };
-    let cfg = DocConfig::from_json(&v);
+    let mut cfg = DocConfig::from_json(&v);
     // A sefer is many files. `#כלול("פרק ג")` is expanded here, before anything is
     // compiled, and the expansion keeps a line map so a diagnostic can still name
     // the chapter it belongs to rather than a line number in a concatenation that
@@ -151,8 +153,24 @@ pub(crate) fn read_document(input_json: &str) -> Result<DocumentRequest, Unreada
         warn: cfg.max_lines_warn.max(1.0) as usize,
         refuse: cfg.max_lines_refuse.max(1.0) as usize,
     };
-    let expanded = include::expand(body, &parts, limits);
-    Ok(DocumentRequest { v, expanded, cfg })
+    let mut expanded = include::expand(body, &parts, limits);
+    // An export's cleaning happens here, once, on a copy: the editor's source
+    // is never edited, and every route that lays the document out — Typst, HTML,
+    // the other engine's source — sees the same print-ready text. The choices
+    // are then cleared on this request's config copy so a layout downstream does
+    // not apply the writer's literal replace table a second time.
+    if cfg.strip_nikud || cfg.strip_taamim || !cfg.shemos.is_off() {
+        expanded.text = crate::print::clean(&expanded.text, &cfg);
+        cfg.strip_nikud = false;
+        cfg.strip_taamim = false;
+        cfg.shemos = crate::print::Shemos::default();
+    }
+    Ok(DocumentRequest {
+        v,
+        expanded,
+        cfg,
+        parts,
+    })
 }
 
 /// The assembled Typst source for a document, with no compile behind it.
@@ -189,12 +207,16 @@ pub fn assemble_request(input_json: &str) -> Reply {
     // so the pair is still whole. The prelude's bytes here are `prelude_text()`,
     // the same string `prelude_source()` compiles, so the file the writer saves
     // and the file a compile reads cannot be different documents.
+    //
+    // Its import line names that *file* and not the package the compiled
+    // arrangement imports from the engine's own resolver (#306): this document is
+    // going to a writer's Typst, where `@ksav/he` is not installed.
     let compact =
         d.v.get("compact")
             .and_then(|x| x.as_bool())
             .unwrap_or(false);
     let (source, prelude) = if compact {
-        (main_source(&d.expanded.text, &d.cfg), prelude_text())
+        (export_pair_source(&d.expanded.text, &d.cfg), prelude_text())
     } else {
         (assemble_source(&d.expanded.text, &d.cfg), String::new())
     };
@@ -230,7 +252,7 @@ pub(crate) fn gap_marks(body: &str, cfg: &DocConfig, assets: &Assets) -> Vec<Dia
                 Support::Approximate(how) => ("warning", "prints differently", how),
                 Support::Native => return None,
             };
-            let at = gap.span.from.min(body.len());
+            let at = crate::diagnostics::floor_boundary(body, gap.span.from);
             let start = body[..at].rfind('\n').map_or(0, |i| i + 1);
             let what = gap.detail.as_ref().map_or_else(
                 || gap.feature.to_string(),
@@ -249,7 +271,9 @@ pub(crate) fn gap_marks(body: &str, cfg: &DocConfig, assets: &Assets) -> Vec<Dia
 
 pub fn compile_request(input_json: &str) -> Reply {
     use base64::Engine as _;
-    let DocumentRequest { v, expanded, cfg } = match read_document(input_json) {
+    let DocumentRequest {
+        v, expanded, cfg, ..
+    } = match read_document(input_json) {
         Ok(d) => d,
         Err(why) => return malformed_request(&why.he, &why.en),
     };
@@ -426,8 +450,9 @@ pub fn compile_html(
     cfg: &DocConfig,
     assets: &Assets,
 ) -> Result<(String, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let source = main_source(body, cfg);
-    let located = Located::of(&source, body);
+    let body = crate::print::clean(body, cfg);
+    let source = main_source(&body, cfg);
+    let located = Located::of(&source, &body);
     // `engine_for`, not a second copy of its body.
     //
     // This *was* a copy, and it had lost exactly one line: the

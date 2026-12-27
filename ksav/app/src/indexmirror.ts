@@ -7,8 +7,8 @@
 // the engine's rows as that version's index (`notes.installIndex`), so every
 // synchronous `notesIn` on it reads the engine's answer.
 //
-// What a reader asks for before the answer lands still gets `notesOf`'s walk;
-// what a miss should cost is the bench's question (spike/drafts/238-part2.md).
+// What a reader asks for before the answer lands gets the empty pending list
+// (`notes.ts::EMPTY`); there is no second walk in the view (#443).
 //
 // This file refuses to answer for: what a note is (`noteindex.rs`, by the rules
 // `noteindex.ts` writes) or how the request travels (`transports.ts`).
@@ -16,9 +16,11 @@
 import type { ChangeSet } from "@codemirror/state";
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Backend } from "./api";
-import type { NoteRowWire, NotesAnswer } from "./noteindex";
+import type { NoteRowWire, NotesAnswer, NotesWhole } from "./noteindex";
 import { carryIndex, installIndex, type NoteSpan } from "./notes";
 import { docTextOf } from "./spans";
+import { docKeyField, editorKey } from "./runtime";
+export { docKeyField, editorKey } from "./runtime";
 
 /** A document as CodeMirror holds it: one object per version. */
 type Doc = { toString(): string; readonly length: number };
@@ -39,9 +41,30 @@ export interface NoteMirror {
   settled(): Promise<void>;
 }
 
-/** The engine's rows as `NoteSpan`s: the same fields, copied so nothing is shared. */
-export function spansOf(rows: readonly NoteRowWire[]): NoteSpan[] {
-  return rows.map((r) => ({ ...r, deferred: r.deferred && { ...r.deferred } }));
+/** A row of the kept tail, moved by the text's length change. */
+function shiftRow(r: NoteRowWire, delta: number): NoteRowWire {
+  const deferred = r.deferred && {
+    ...r.deferred,
+    defFrom: r.deferred.defFrom < 0 ? r.deferred.defFrom : r.deferred.defFrom + delta,
+    defTo: r.deferred.defTo < 0 ? r.deferred.defTo : r.deferred.defTo + delta,
+  };
+  return {
+    ...r,
+    from: r.from + delta,
+    to: r.to + delta,
+    bodyFrom: r.bodyFrom + delta,
+    bodyTo: r.bodyTo + delta,
+    deferred,
+  };
+}
+
+/** The engine's rows over `text` as `NoteSpan`s, copied so nothing is shared. */
+export function spansOf(rows: readonly NoteRowWire[], text: string): NoteSpan[] {
+  return rows.map((r) => ({
+    ...r,
+    text: text.slice(r.bodyFrom, r.bodyTo),
+    deferred: r.deferred && { ...r.deferred },
+  }));
 }
 
 /**
@@ -69,27 +92,15 @@ export function editsOf(changes: {
   return out.reverse();
 }
 
-let opened = 0;
-
-/**
- * This page's identity for the engine's document table (#296).
- *
- * The counter below starts at 0 in every tab, so two tabs on one `ksav serve`
- * both called their first editor `editor:1` and overwrote each other's document
- * in the engine. A random per-page prefix makes the name unique across tabs.
- */
-const PAGE =
-  globalThis.crypto?.randomUUID?.() ??
-  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-
 /**
  * Keep the engine's index of one editor's document.
  *
  * Requests go out strictly in order on one chain, because each edit is in the
  * coordinates its predecessor left. What is typed while a request is out is
- * composed into one change set and sent when the chain reaches it (#325): the
- * engine answers for the whole document each time, and every answer but the
- * newest is thrown away. A failed request, or an answer whose length
+ * composed into one change set and sent when the chain reaches it (#325).
+ * Each edit's answer is changed rows only (#443) — a stretch replaced and the
+ * kept tail moved by the length change — applied to the engine's own rows;
+ * only the answer for the text on screen is installed as the index. A failed request, or an answer whose length
  * disagrees with the text it is meant to describe, makes the mirror start over
  * with the whole text on the next change rather than keep editing a document
  * the engine no longer agrees about.
@@ -97,42 +108,100 @@ const PAGE =
 export function mirrorNotes(
   backend: Pick<Backend, "notes">,
   initial: Doc,
-  key = `editor:${PAGE}:${++opened}`,
+  key = editorKey(),
 ): NoteMirror {
   let chain: Promise<unknown> = Promise.resolve();
   let latest: Doc = initial;
   let lost = false;
   let closed = false;
+  /**
+   * The engine's document: its text and the rows its last answer described.
+   * Kept beside the installed index because an edit's answer is a delta
+   * against exactly these rows, not against whatever `carryIndex` shifted for
+   * a synchronous reader meanwhile.
+   */
+  let engine: { text: string; rows: NoteRowWire[] } | null = null;
   /** Changes not yet on the wire, and the version they arrive at. */
   let waiting: { changes: ChangeSet; doc: Doc; stale: boolean } | null = null;
+
+  const installFor = (doc: Doc, text: string, rows: readonly NoteRowWire[]) => {
+    // Only the newest version: an answer for one the writer has typed past is
+    // right about a text nobody will ask about again, and installing it would
+    // push out an index somebody may already have built for the current one.
+    if (doc !== latest) return;
+    installIndex(text, spansOf(rows, text));
+  };
+
+  /**
+   * An answer that could not be applied — a delta whose length disagrees with
+   * the text, or a range past the rows — left the index not describing the text
+   * on screen until the writer's *next* edit triggered `open`. After a note was
+   * inserted (an edit `carryIndex` refuses) that meant the notes box stayed on
+   * its pending stand-in, showing the whole source, until another key was
+   * pressed. Ask for the whole text as it is now instead, with a small limit so
+   * a permanently disagreeing engine cannot loop.
+   */
+  let retries = 0;
+  function retry(): void {
+    if (closed || retries++ > 3) return;
+    open(latest);
+  }
 
   const send = async (batch: NonNullable<typeof waiting>) => {
     if (waiting === batch) waiting = null;
     // Lost while this waited: the next change starts over, and these edits
     // are in the coordinates of a document the engine does not have.
     if (lost || batch.stale) return;
-    let answer: NotesAnswer | undefined;
-    try {
-      for (const edit of editsOf(batch.changes))
+    for (const edit of editsOf(batch.changes)) {
+      let answer: NotesAnswer | undefined;
+      try {
         answer = await backend.notes({ doc: key, edit });
-    } catch {
-      lost = true;
-      return;
+      } catch {
+        lost = true;
+        return;
+      }
+      if (!answer || !engine) {
+        lost = true;
+        retry();
+        return;
+      }
+      const oldText = engine.text;
+      const text = oldText.slice(0, edit.from) + edit.insert + oldText.slice(edit.to);
+      if (answer.length !== text.length) {
+        lost = true;
+        retry();
+        return;
+      }
+      if ("inserted" in answer) {
+        if (answer.from + answer.removed > engine.rows.length) {
+          lost = true;
+          retry();
+          return;
+        }
+        const shift = text.length - oldText.length;
+        const kept = engine.rows.slice(answer.from + answer.removed);
+        const rows = engine.rows.slice(0, answer.from);
+        for (const row of answer.inserted) rows.push(row);
+        for (const row of kept) rows.push(shift === 0 ? row : shiftRow(row, shift));
+        engine = { text, rows };
+      } else {
+        engine = { text, rows: answer.notes };
+      }
+      if (batch.doc === latest && docTextOf(latest) === text) {
+        installFor(batch.doc, text, engine.rows);
+      }
     }
-    if (answer) install(batch.doc, answer);
   };
 
-  const install = (doc: Doc, answer: NotesAnswer) => {
-    // Only the newest version: an answer for one the writer has typed past is
-    // right about a text nobody will ask about again, and installing it would
-    // push out an index somebody may already have built for the current one.
-    if (doc !== latest) return;
-    const text = docTextOf(doc);
+  const acceptWhole = (doc: Doc, text: string, answer: NotesWhole) => {
     if (answer.length !== text.length) {
       lost = true;
+      retry();
       return;
     }
-    installIndex(text, spansOf(answer.notes));
+    retries = 0;
+    engine = { text, rows: answer.notes };
+    installFor(doc, text, answer.notes);
   };
 
   const open = (doc: Doc) => {
@@ -140,10 +209,17 @@ export function mirrorNotes(
     // The whole text supersedes anything still waiting to be sent as edits.
     if (waiting) waiting.stale = true;
     waiting = null;
+    const text = docTextOf(doc);
     chain = chain
-      .then(() => backend.notes({ doc: key, text: docTextOf(doc) }))
+      .then(() => backend.notes({ doc: key, text }))
       .then(
-        (answer) => install(doc, answer),
+        (answer) => {
+          if ("inserted" in answer) {
+            lost = true;
+            return;
+          }
+          acceptWhole(doc, text, answer);
+        },
         () => {
           lost = true;
         },
@@ -161,7 +237,8 @@ export function mirrorNotes(
       if (lost) return open(doc);
       const edits = u.transactions.flatMap((tr) => editsOf(tr.changes));
       // Until the engine answers, a keystroke in prose carries the index
-      // instead of making the next `notesIn` walk the text (`shiftIndex`).
+      // (`shiftIndex`), so the next `notesIn` still reads rows for the text on
+      // screen; an edit the shift refuses reads empty until the answer lands.
       carryIndex(docTextOf(was), edits, docTextOf(doc));
       const changes = u.transactions
         .map((tr) => tr.changes)
@@ -185,39 +262,66 @@ export function mirrorNotes(
   };
 }
 
+/** Mirrors whose editor was built before there was an engine. */
+const WAITING = new Set<() => void>();
+
+/**
+ * The engine is here: open every waiting mirror's document now. Without this a
+ * document reopened at boot has no note index until the writer types in it, and
+ * its notes box stands empty (#480).
+ */
+export function engineArrived(): void {
+  for (const start of [...WAITING]) start();
+}
+
 /**
  * A mirror that waits for its engine. `backend` is asked, not held, because the
  * engine can arrive after the first editor does: a document opened before it
- * starts mirroring on its first change, with the whole text as it is then.
+ * starts mirroring at `engineArrived` (or on its first change), with the whole
+ * text as it is then.
  */
 export function mirrorWhenReady(
   backend: () => Pick<Backend, "notes"> | undefined,
   initial: Doc,
+  key: () => string = editorKey,
 ): Pick<NoteMirror, "update" | "close"> {
   let mirror: NoteMirror | null = null;
   let closed = false;
+  let latest = initial;
   const start = (doc: Doc) => {
     const b = backend();
-    if (b) mirror = mirrorNotes(b, doc);
+    if (!b) return;
+    mirror = mirrorNotes(b, doc, key());
+    WAITING.delete(arrived);
   };
+  const arrived = () => start(latest);
+  WAITING.add(arrived);
   start(initial);
   return {
     update(u) {
       if (closed) return;
+      latest = u.state.doc;
       if (mirror) mirror.update(u);
       else if (u.docChanged) start(u.state.doc);
     },
     close() {
       closed = true;
+      WAITING.delete(arrived);
       mirror?.close();
     },
   };
 }
 
-/** The mirror as an editor extension: one per view, closed with the view. */
+/**
+ * The mirror as an editor extension: one per view, closed with the view.
+ *
+ * The document key is the one in the state when it carries one — the same key
+ * `edits.ts` sends with a structure question — and a fresh name otherwise.
+ */
 export function noteMirror(backend: () => Pick<Backend, "notes"> | undefined) {
   return ViewPlugin.define((view: EditorView) => {
-    const m = mirrorWhenReady(backend, view.state.doc);
+    const key = () => view.state.field(docKeyField, false) ?? editorKey();
+    const m = mirrorWhenReady(backend, view.state.doc, key);
     return { update: (u: ViewUpdate) => m.update(u), destroy: () => m.close() };
   });
 }

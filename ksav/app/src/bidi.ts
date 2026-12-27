@@ -91,6 +91,12 @@ const LETTER = /\p{L}/u;
 /** The isolate controls, which delimit a run whose direction is its own. */
 const ISOLATE_START = /[⁦⁧⁨]/; // LRI, RLI, FSI
 const PDI = "⁩";
+/** The group delimiters the inheritance stack counts. */
+const GROUP_DELIM = /[()[\]{}]/gu;
+/** The explicit directional marks: strong like a letter, and invisible. */
+const LRM = "\u200e";
+const RLM = "\u200f";
+const ALM = "\u061c";
 
 /**
  * How far into a line to look for the character that decides its direction.
@@ -127,7 +133,14 @@ export function naturalDirection(text: string, limit = SCAN_LIMIT): Dir | null {
       depth = Math.max(0, depth - 1);
       continue;
     }
-    if (depth > 0 || !LETTER.test(ch)) continue;
+    if (depth > 0) continue;
+    // LRM, RLM and ALM are Unicode bidi class L, R and AL: a strong character
+    // that happens to be invisible. A writer places one at the head of a line
+    // precisely to say which way it reads, so it must decide the line rather
+    // than fall through to the inheritance chain.
+    if (ch === LRM) return "ltr";
+    if (ch === RLM || ch === ALM) return "rtl";
+    if (!LETTER.test(ch)) continue;
     return RTL_LETTER.test(ch) ? "rtl" : "ltr";
   }
   return null;
@@ -151,6 +164,9 @@ export function naturalDirection(text: string, limit = SCAN_LIMIT): Dir | null {
  * `spans.test.mjs` names it as the single exemption rather than leaving it to
  * look like one more scanner nobody got round to.
  */
+/** The brackets the group stack counts. */
+const BRACKET = /[()[\]{}]/;
+
 export function resolveLineDirections(lines: string[], fallback: Dir, seed: Dir | null = null): Dir[] {
   const out: Dir[] = [];
   const openers: Dir[] = [];
@@ -163,10 +179,19 @@ export function resolveLineDirections(lines: string[], fallback: Dir, seed: Dir 
     out.push(dir);
     previous = dir;
     // Applied after this line has been given its direction, so the line holding
-    // the closer still sees the group it is closing.
-    for (const ch of line) {
-      if (ch === "[" || ch === "(" || ch === "{") openers.push(dir);
-      else if (ch === "]" || ch === ")" || ch === "}") openers.pop();
+    // the closer still sees the group it is closing. Scanned by a native
+    // delimiter search rather than one JavaScript step per character: a
+    // single-line chapter is 200,000 characters, and a per-character loop there
+    // cost several scans of the document whenever the JIT had not optimised it.
+    // A line with no bracket in it at all is skipped by one native test rather
+    // than searched at all.
+    if (!BRACKET.test(line)) continue;
+    GROUP_DELIM.lastIndex = 0;
+    let delim: RegExpExecArray | null;
+    while ((delim = GROUP_DELIM.exec(line))) {
+      const c = line.charCodeAt(delim.index);
+      if (c === 91 /* [ */ || c === 40 /* ( */ || c === 123 /* { */) openers.push(dir);
+      else openers.pop();
     }
   }
   return out;
@@ -352,10 +377,31 @@ export function lineDecorations(view: Pick<EditorView, "state" | "visibleRanges"
   for (const run of runs) {
     const starts: number[] = [];
     const lines: string[] = [];
+    // A command's head is isolated, so its letters do not decide the direction
+    // of the prose around it (see the top of this file). The line direction
+    // asked the raw text, so `#color(...)[שלום]` read as an English line in a
+    // Hebrew document. Blank the heads before asking, and fall back to the raw
+    // line only when the prose outside them has no letter at all — a bare
+    // `#raw(...)[` still opens its block the way its own name reads.
+    const heads = nodesAcross(s, doc.line(run.seedFrom).from, doc.line(run.last).to)
+      .map((n) => ({ from: n.from, to: n.args ? n.args.to + 1 : n.nameTo }))
+      .sort((a, b) => a.from - b.from);
+    let firstHead = 0;
     for (let n = run.seedFrom; n <= run.last; n++) {
       const line = doc.line(n);
       starts.push(line.from);
-      lines.push(proseBetween(s, line.from, line.to));
+      const prose = proseBetween(s, line.from, line.to);
+      while (firstHead < heads.length && heads[firstHead].to <= line.from) firstHead++;
+      let chars: string[] | null = null;
+      for (let h = firstHead; h < heads.length && heads[h].from < line.to; h++) {
+        const a = Math.max(heads[h].from, line.from) - line.from;
+        const b = Math.min(heads[h].to, line.to) - line.from;
+        if (b <= a) continue;
+        if (!chars) chars = prose.split("");
+        for (let i = a; i < b; i++) if (chars[i] !== "\n") chars[i] = " ";
+      }
+      const masked = chars ? chars.join("") : prose;
+      lines.push(naturalDirection(masked) !== null ? masked : prose);
     }
     const dirs = resolveLineDirections(lines, fallback);
     for (const [first, last] of run.drawn) {
@@ -465,7 +511,24 @@ const ISOLATE_CLOSE = "⁩";
 export function toggleIsolate(text: string, kind: Dir | "auto" = "auto"): string {
   const open = Object.values(ISOLATE_OPEN);
   if (text.length >= 2 && open.includes(text[0]) && text[text.length - 1] === ISOLATE_CLOSE) {
-    return text.slice(1, -1);
+    // The first opener and the last PDI are an outer pair only when the first
+    // opener is still open at the end. `⁦x⁩y⁩` starts with an opener and ends
+    // with a PDI, but that PDI closes the opener at the start, not the string;
+    // unwrapping it would leave a stray PDI behind and delete a real opener.
+    let depth = 0;
+    let closesAtEnd = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (open.includes(ch)) depth++;
+      else if (ch === ISOLATE_CLOSE) {
+        depth -= 1;
+        if (depth === 0) {
+          closesAtEnd = i === text.length - 1;
+          break;
+        }
+      }
+    }
+    if (closesAtEnd) return text.slice(1, -1);
   }
   return ISOLATE_OPEN[kind] + text + ISOLATE_CLOSE;
 }

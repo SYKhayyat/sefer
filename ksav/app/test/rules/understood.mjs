@@ -14,8 +14,12 @@
 //   - commands: the same frames in order, by name and context.
 //
 // Offsets are not compared: the round trip may move text, and that is the
-// importer's business (`roundtrip.mjs`). Incremental edits are compared against
-// a fresh parse by `engine/tests/note_oracle.rs`.
+// importer's business (`roundtrip.mjs`). The prose outside the notes is
+// compared, though: after #442 an uncited `[fn:N]` definition comes back as a
+// note at the end of the document, so the notes alone can still match when the
+// note references have been written into the sentence and the definitions are
+// all that is left. Incremental edits are compared against a fresh parse by
+// `engine/tests/note_oracle.rs`.
 //
 // A rule that fails is listed in `expected.mjs` under its issue, or it is red.
 //
@@ -26,25 +30,22 @@
 //   synth-multiline-note. Verified 2026-12-15 — 1 killed.
 
 import { readFileSync } from "node:fs";
-import path from "node:path";
-import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { judge } from "./expected.mjs";
 import { corpus } from "./corpus.mjs";
-import { engineServer, APP } from "./engine.mjs";
+import { engineServer } from "./engine.mjs";
+import { formatsFor } from "./formats.mjs";
+import { outsideNotes } from "./roundtrip.mjs";
 
 const FILTER = process.argv[2] ?? "";
 const REQUIRED = !!process.env.KSAV_REQUIRE_ENGINE;
-
-const out = path.join(APP, ".tmp-test", "understood-org.mjs");
-await build({ entryPoints: [path.join(APP, "src/org.ts")], outfile: out, bundle: true, format: "esm", platform: "node", logLevel: "error" });
-const { fromOrg, toOrg } = await import(pathToFileURL(out).href);
 
 const engine = await engineServer();
 if (!engine) {
   console.log("✗ understood: no ksav release binary (cargo build --release in ksav/engine)");
   process.exit(REQUIRED ? 1 : 0);
 }
+// The Org reader and writer are the engine's `format` service (#442).
+const formats = await formatsFor(engine);
 
 const ask = async (route, body) => {
   const r = await fetch(`${engine.url}/${route}`, { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
@@ -57,7 +58,8 @@ const words = (s) => s.replace(/\s+/gu, " ").trim();
 const notesOf = async (text, doc) => {
   const a = await ask("notes", { doc, text });
   await ask("notes", { doc, close: true });
-  return (a.notes ?? a.answer?.notes ?? []).map((n) => [n.command, n.depth, n.series, n.hasBody, words(n.text)]);
+  // The answer carries offsets, not prose (#325): the body is our own text between them.
+  return (a.notes ?? a.answer?.notes ?? []).map((n) => [n.command, n.depth, n.series, n.hasBody, words(text.slice(n.bodyFrom, n.bodyTo))]);
 };
 const framesOf = async (text) => ((await ask("scan", { text })).frames ?? []).map((f) => [f.name, f.ctx]);
 
@@ -85,14 +87,20 @@ let measured = 0;
 try {
   for (const doc of docs) {
     if (FILTER && !doc.name.includes(FILTER)) continue;
-    const first = fromOrg(readFileSync(doc.org, "utf8")).body;
-    const second = fromOrg(toOrg(first)).body;
+    const first = (await formats.fromOrg(readFileSync(doc.org, "utf8"))).body;
+    const second = (await formats.fromOrg(await formats.toOrg(first))).body;
     try {
       const [n1, n2] = [await notesOf(first, `${doc.name}-1`), await notesOf(second, `${doc.name}-2`)];
       const [f1, f2] = [await framesOf(first), await framesOf(second)];
       if (n1.length + f1.length > 0) measured++;
       const dn = parting(n1, n2);
-      record(`understood · ${doc.name} · the same notes after a round trip`, !dn, dn);
+      // The note objects can survive while their words are also written into
+      // the sentence: the round trip would then have the same notes at the end
+      // and note prose where the references were. The prose outside the notes
+      // has to be the same before and after.
+      const prose = [outsideNotes(first), outsideNotes(second)];
+      const doutside = prose[0] === prose[1] ? "" : `the prose outside the notes changed at ${prose[0].slice(0, 80)} against ${prose[1].slice(0, 80)}`;
+      record(`understood · ${doc.name} · the same notes after a round trip`, !dn && !doutside, dn || doutside);
       const df = parting(f1, f2);
       record(`understood · ${doc.name} · the same commands after a round trip`, !df, df);
     } catch (e) {

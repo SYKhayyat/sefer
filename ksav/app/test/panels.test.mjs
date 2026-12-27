@@ -39,6 +39,7 @@ import {
   closePanel,
   togglePanel,
   isPanelOpen,
+  modalOpen,
   mountPanel,
   wirePanel,
   resetPanels,
@@ -72,6 +73,11 @@ function selectorParts(sel) {
   // `[data-i18n]` and friends — presence only, which is all `localise` asks.
   const attrs = [...base.matchAll(/\[([\w-]+)\]/g)].map((m) => m[1]);
   return { want, forbid, attrs };
+}
+
+/** A node, then each of its ancestors. */
+function* upward(node) {
+  for (let n = node; n; n = n.parent) yield n;
 }
 
 class FakeText {
@@ -169,7 +175,7 @@ class FakeEl {
     this.replaceChildren(new FakeText(v));
   }
   closest(sel) {
-    for (let n = this; n; n = n.parent) if (n instanceof FakeEl && n.matches(sel)) return n;
+    for (const n of upward(this)) if (n instanceof FakeEl && n.matches(sel)) return n;
     return null;
   }
   /** Every descendant, self included. */
@@ -183,7 +189,7 @@ class FakeEl {
   /** Fire `click`, bubbling, with `target` fixed at the node that was clicked. */
   click() {
     const e = { target: this, stopPropagation() {}, preventDefault() {} };
-    for (let n = this; n; n = n.parent) for (const fn of n.handlers.get("click") ?? []) fn(e);
+    for (const n of upward(this)) for (const fn of n.handlers.get("click") ?? []) fn(e);
   }
   find(pred) {
     return [...this.walk()].find(pred) ?? null;
@@ -500,6 +506,20 @@ withDom((root) => {
   openPanel("palette");
   check("Escape closes the palette", closeOnEscape(), ["palette"]);
   check("and then has nothing left to close", closeOnEscape(), []);
+});
+
+// A modal owns the keyboard. The window's shortcut fallback must not run a
+// document action behind it just because focus is on one of the modal's buttons.
+withDom((root) => {
+  place(root, "palette");
+  place(root, "help-panel");
+  check("no modal is open on a clean page", modalOpen(), null);
+  openPanel("help-panel");
+  check("a drawer leaves the keyboard with the document", modalOpen(), null);
+  openPanel("palette");
+  check("a modal holds the keyboard", modalOpen(), "palette");
+  closePanel("palette");
+  check("and lets it go when it closes", modalOpen(), null);
 });
 
 // ------------------------------------------------- 6. closing runs the side effects

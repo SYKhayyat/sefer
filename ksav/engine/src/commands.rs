@@ -282,6 +282,7 @@ pub static COMMANDS: &[Command] = &[
     cmd!("מעבר_עמוד", "pbreak", "layout", "מעבר עמוד", "Page break", "#מעבר_עמוד"),
     cmd!("הזחה", "indent_", "layout", "בלוק מוזח", "Indented block", "#הזחה[|]"),
     cmd!("טורים_בלוק", "cols", "layout", "טורים מרובים", "Multiple columns", "#טורים_בלוק(2)[|]"),
+    cmd!("מקביל", "parallel", "layout", "טקסטים מקבילים — שני נוסחים זה לצד זה, לפי עוגנים או סדר בלוקים", "Parallel texts — two versions side by side, paired by anchors or block order", "#מקביל(\"|\", פריסה: \"עמודים\", עיגון: \"עוגנים\")"),
     // Written with its parentheses, unlike the four content-valued commands
     // around it: `חסר` is a *function*, so the bare form is a function value
     // rather than a call, and inside an argument list — pressing this while the
@@ -424,6 +425,7 @@ pub static COMMANDS: &[Command] = &[
     // References, which is where a writer arriving from Word goes looking.
     cmd!("תוכן", "toc", "reference", "תוכן העניינים", "Table of contents", "#תוכן()"),
     cmd!("סמן", "anchor", "reference", "סמן יעד להפניה", "Mark a reference target", "#סמן(\"|\")"),
+    cmd!("עוגן", "chunk_anchor", "reference", "עוגן מקטע — מסמן גבול מקטע לטקסטים מקבילים", "Chunk anchor — names a block for parallel texts", "#עוגן(\"|\")"),
     cmd!("הפניה", "xref", "reference", "הפניה ליעד (מספר מתעדכן)", "Reference (auto number)", "#הפניה(\"|\")"),
 ];
 
@@ -451,7 +453,7 @@ pub fn categories() -> Vec<&'static str> {
 ///
 /// # Why the library answers this
 ///
-/// `examples/emit-containers.rs` probes each command by filling the caret slot
+/// `src/containers.rs` probes each command by filling the caret slot
 /// with a page break and asking Typst whether it refuses — a page break inside a
 /// body Typst will not allow one in is what makes a command a *container*, and
 /// the editor reads the answer to decide whether it may offer one at a caret.

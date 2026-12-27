@@ -28,11 +28,19 @@ pub mod commands;
 /// The document's settings: what the writer chose, and what a request may ask
 /// for, with the refusals it records rather than clamping.
 pub mod config;
+/// Which commands Typst treats as containers, measured by probing it.
+pub mod containers;
 pub mod diagnostics;
+/// One dispatch policy — deadline and cost — for every binding of the engine.
+pub mod dispatch;
 /// What is actually inside a `.ksav` file — plain text, or the JSON wrapper the
 /// editor writes for a document carrying images, page setup or its own commands.
 /// Every client that is not the browser used to assume the first.
 pub mod docfile;
+/// `POST /docx`: a Ksav document as a real Word package (#482).
+pub mod docxout;
+/// `POST /epub`: a Ksav document as an EPUB 3 book, written from the model.
+pub mod epub;
 /// Somebody else's text, put into Typst markup. One string-literal escaper and
 /// one content escaper, for the four and two copies there used to be.
 pub mod escape;
@@ -47,6 +55,8 @@ pub mod layout;
 /// The document model: what the writer did, with no renderer in it — the seam a
 /// second output backend attaches to (#184).
 pub mod model;
+/// Smart navigation: free-form references to a place in any sefer (#66).
+pub mod nav;
 /// The writer's preferences over the service wire — `ksav-settings` owns the
 /// schema, defaults and clamps; this is the one door for the browser and server.
 pub mod settings;
@@ -97,6 +107,14 @@ pub(crate) use lang::commands::*;
 pub(crate) use lang::prelude::*;
 /// `POST /build`: the document printed by its own engine.
 pub mod build;
+pub mod docformat;
+/// The document questions the view used to answer (#442, #444).
+pub mod docmodel;
+pub(crate) mod docnodes;
+/// Reading a Word document in: the zip, the XML and the walk over
+/// `word/document.xml` that the view's `docx.ts` used to do (#442).
+pub mod docx;
+pub(crate) mod edits;
 /// The tables the app generates its own copies from, as serialised values
 /// rather than as Rust source text for a regex to pick at.
 pub mod facts;
@@ -110,15 +128,25 @@ pub mod git;
 pub mod include;
 /// Both directions between a place in the source and a place on the page.
 pub mod jump;
+/// The one table of open documents: each one's note index and byte scan, keyed
+/// by the document key the editor's mirrors send (#238).
+pub(crate) mod kindex;
 /// The deployment limits a server operator can move without a rebuild: the git
 /// deadline, the compile slots, the body ceiling and the asset cache cap (#110).
 pub mod knobs;
+/// Linked commentary: a peirush ordered by its base text's references, the note
+/// flow when the two are laid side by side, and the base's headings mirrored
+/// into the sorted commentary (#64, #68).
+pub mod linked;
 /// Every note in an open document, kept edit by edit (#238).
 pub mod noteindex;
 /// What the engine embeds and the notice each embedding owes — one table, tied
 /// to the `include_bytes!` lines below and to `THIRD-PARTY-NOTICES.md`.
 pub mod notemarks;
+pub mod notepages;
 pub mod notices;
+/// `POST /odt`: a Ksav document as an OpenDocument text package, from the model.
+pub mod odt;
 /// Which of the writer's lines printed on each page — the fact a preview
 /// narrowed to one siman is drawn from.
 pub mod pagelines;
@@ -131,6 +159,11 @@ pub mod pagetext;
 /// editor's hand-written scanner is checked against offline, since it cannot
 /// ask for the answer mid-keystroke.
 pub mod parse;
+/// A built PDF's pages as SVG, for the `printed` box (#273).
+pub mod pdfsvg;
+/// Rewriting a PDF's `/ToUnicode` text layer so a split pointed cluster maps
+/// once (#425).
+pub mod pdftext;
 /// The rules more than one build has to obey, read from `ksav/policy/`.
 ///
 /// Native only. Its one runtime caller is `server::csp`, which is
@@ -144,9 +177,14 @@ pub mod policy;
 /// listener and nothing to hand it a source.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod post;
+pub mod print;
 pub mod probe;
 /// The JSON scan used by the bracket-lint seam in Rust and WASM.
 pub mod scan;
+/// The stateful scan: one document, kept edit by edit, rescanned by window
+/// and spliced (#238). Reached through the `scan` service when a request names
+/// a `doc`; the stateless `{text}` form stays in `scan.rs`.
+pub mod scandoc;
 /// The catalogue of sefarim, and the order a source index prints them in.
 pub mod sefarim;
 /// Every engine service, once — what `server.rs`, the wasm binding and the
@@ -171,6 +209,11 @@ pub mod tex;
 /// (`BACKENDS.md` §8). Native-only, for the reason `tex` is.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod texinstall;
+/// The words a range of a document prints, with the markup taken out (#373).
+pub mod words;
+/// Counted work — bytes walked and maps built — behind the edit-service
+/// scaling tests, which must not depend on how busy the machine is.
+pub mod work;
 
 // The HTTP server uses tiny_http (net/threads) and can't target wasm.
 #[cfg(not(target_arch = "wasm32"))]

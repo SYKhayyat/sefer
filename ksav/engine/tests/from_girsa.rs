@@ -18,8 +18,7 @@
 //! And it asserts the page rather than the compile. Every apparatus bug this
 //! project has had compiled cleanly and was wrong on the page.
 
-mod common;
-use common::render;
+use crate::common::render;
 
 use girsa_source::SourcePacket;
 use ksav_engine::probe::{self, Line};
@@ -73,6 +72,7 @@ fn alone() -> std::sync::MutexGuard<'static, ()> {
 
 #[test]
 fn a_source_from_girsa_arrives_as_a_quote_with_its_mekor_on_the_page() {
+    let _env = crate::env_lock();
     let markup = insert(PACKET, CitationPlacement::Mekor).expect("Ksav reads Girsa's packet");
     let lines = probe::lines(&render(&markup), 1.0);
 
@@ -93,6 +93,7 @@ fn a_source_from_girsa_arrives_as_a_quote_with_its_mekor_on_the_page() {
 
 #[test]
 fn the_document_keeps_the_place_and_not_only_the_printed_string() {
+    let _env = crate::env_lock();
     // The whole argument for the pairing (spec.md §10.2): because the ref
     // travels, a sefer can be re-styled or regenerated against a corrected
     // edition without touching the prose.
@@ -105,6 +106,7 @@ fn the_document_keeps_the_place_and_not_only_the_printed_string() {
 
 #[test]
 fn half_a_se_if_says_which_half_and_the_page_does_not_show_it() {
+    let _env = crate::env_lock();
     // The range is stored, not printed — the same bargain the ref makes. A
     // reader sees the citation; the document knows which characters of the
     // place were quoted, so regenerating against a corrected edition hands
@@ -177,6 +179,7 @@ fn a_packet_from_before_the_words_were_recorded_still_reads_and_still_compiles()
 
 #[test]
 fn a_whole_se_if_is_still_written_the_way_it_always_was() {
+    let _env = crate::env_lock();
     // Every document already on disk. If the whole-place case grew an
     // argument, every one of them would be a different string from what this
     // version writes, and `cited_in` would be reading two spellings.
@@ -188,6 +191,7 @@ fn a_whole_se_if_is_still_written_the_way_it_always_was() {
 
 #[test]
 fn what_the_library_says_about_the_edition_is_still_here_when_it_is_printed() {
+    let _env = crate::env_lock();
     // spec.md §13 — provenance costs nothing to carry and is the only thing
     // preserving the option to distribute publicly later.
     let packet = SourcePacket::from_json(PACKET).expect("a packet");
@@ -201,6 +205,7 @@ fn what_the_library_says_about_the_edition_is_still_here_when_it_is_printed() {
 
 #[test]
 fn a_source_sent_over_the_loopback_arrives_and_is_ready_to_insert() {
+    let _env = crate::env_lock();
     // The transport, end to end and through a real socket: Girsa's client, the
     // token, Ksav's desk, and the inbox the editor polls. What it does not
     // cross is a process boundary — but every line of code between the two
@@ -229,6 +234,7 @@ fn a_source_sent_over_the_loopback_arrives_and_is_ready_to_insert() {
 
 #[test]
 fn a_stranger_on_the_machine_cannot_hand_ksav_a_source() {
+    let _env = crate::env_lock();
     // Localhost is not private. Without the token — which lives in a file only
     // this user can read — the desk refuses before it looks at the path.
     let _alone = alone();
@@ -252,6 +258,7 @@ fn a_stranger_on_the_machine_cannot_hand_ksav_a_source() {
 
 #[test]
 fn a_buffer_written_in_girsa_opens_in_real_ksav_with_zero_conversion() {
+    let _env = crate::env_lock();
     // spec.md §10.3's acceptance, from the other side. What Girsa's buffer
     // wrote is a Ksav document: a heading, a quote block, a mekor footnote and
     // a line of the writer's own — compiled here by the real Typst engine and
@@ -283,6 +290,7 @@ fn a_buffer_written_in_girsa_opens_in_real_ksav_with_zero_conversion() {
 
 #[test]
 fn the_ref_is_in_the_document_and_the_mareh_mekomos_is_a_sort_and_a_print() {
+    let _env = crate::env_lock();
     // spec.md §10.2 and §10.4. The document keeps `girsa:…/1:3`, printed
     // nowhere, and `#מראה_מקומות()` collects every citation that carried one
     // into a list at the back — cheap by construction, because the refs were
@@ -314,6 +322,7 @@ fn the_ref_is_in_the_document_and_the_mareh_mekomos_is_a_sort_and_a_print() {
 
 #[test]
 fn both_placements_of_a_real_packet_lay_out() {
+    let _env = crate::env_lock();
     for placement in [CitationPlacement::Mekor, CitationPlacement::Inline] {
         let markup = insert(PACKET, placement).expect("reads");
         let lines = probe::lines(&render(&markup), 1.0);
@@ -360,6 +369,7 @@ fn bound(prelude: &str, name: &str) -> bool {
 /// for a name nobody knows.
 #[test]
 fn every_name_girsa_reads_is_a_name_the_prelude_binds() {
+    let _env = crate::env_lock();
     let prelude = prelude();
     let mut missing = Vec::new();
     for (he, en) in girsa_ksav::ALIASES {
@@ -423,6 +433,7 @@ fn every_name_girsa_reads_is_a_name_the_prelude_binds() {
 /// counting `cmd!(` in Rust source.
 #[test]
 fn every_post_error_code_has_a_sentence_in_the_editor() {
+    let _env = crate::env_lock();
     use girsa_post::PostError;
     let src = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -468,15 +479,33 @@ fn every_post_error_code_has_a_sentence_in_the_editor() {
 /// can be run.
 #[test]
 fn the_two_doors_into_a_citation_escape_the_same_characters() {
+    let _env = crate::env_lock();
     use ksav_engine::escape;
+    // Everything the shared crate escapes, the engine escapes too.
+    for c in girsa_ksav::MARKUP {
+        assert!(
+            escape::MARKUP.contains(c),
+            "the engine does not escape {c:?}, which girsa-ksav does"
+        );
+    }
+    // **The one difference, and it is deliberate (#519).** An unpaired backtick
+    // opens raw text that never closes, so the engine escapes it; the pinned
+    // sefer-crates revision's list does not have it (a later revision adds it).
+    // The markup that crate writes therefore goes through
+    // `escape::backticks` on this side until the pin is bumped.
+    let extra: Vec<char> = escape::MARKUP
+        .iter()
+        .copied()
+        .filter(|c| !girsa_ksav::MARKUP.contains(c))
+        .collect();
     assert_eq!(
-        escape::MARKUP,
-        girsa_ksav::MARKUP,
-        "the engine and girsa-ksav disagree about what Typst reads as markup"
+        extra,
+        vec!['`'],
+        "the engine escapes characters the shared crate does not: {extra:?}"
     );
     // …and the two functions really do use their lists, rather than agreeing
     // about a constant neither of them reads.
-    let nasty: String = escape::MARKUP.iter().collect();
+    let nasty: String = girsa_ksav::MARKUP.iter().collect();
     assert_eq!(
         escape::content(&nasty),
         girsa_ksav::escape(&nasty),
@@ -505,6 +534,7 @@ fn the_two_doors_into_a_citation_escape_the_same_characters() {
 /// built out of. It compiles two files above; here it is read.
 #[test]
 fn the_buffer_girsa_wrote_reads_back_with_its_structure_intact() {
+    let _env = crate::env_lock();
     use girsa_ksav::{Block, NoteKind};
     let blocks = girsa_ksav::read(BUFFER);
     assert!(
@@ -578,6 +608,7 @@ fn a_quote_with_typst_comment_or_raw_syntax_prints_all_its_words() {
 /// it three ways.
 #[test]
 fn the_fixture_is_still_the_packet_this_build_would_be_sent() {
+    let _env = crate::env_lock();
     let fixture: serde_json::Value =
         serde_json::from_str(PACKET).expect("the fixture is valid JSON");
     let keys: std::collections::BTreeSet<&str> = fixture
@@ -660,4 +691,72 @@ fn the_fixture_is_still_the_packet_this_build_would_be_sent() {
         required.len(),
         keys.len(),
     );
+}
+
+// ------------------------------------------------------ the handshake's two holes
+
+/// A packet whose `ref` is not a ref is not a citation.
+///
+/// `girsa-source` refuses such a packet in [`SourcePacket::reference`], with a
+/// message naming the string, because a document that stores a name nobody can
+/// follow is worse than one with no citation at all. Ksav's doors never asked:
+/// `insert` rendered it and `post::take` queued it, and what landed in the
+/// sefer was `מקור: "Berakhot 2a"` — which `girsa_ksav::cited_in` then skipped
+/// in silence, because it is not a `girsa:` name. The writer saw a citation
+/// and the source index did not.
+#[test]
+fn a_packet_whose_ref_is_not_a_girsa_ref_is_refused() {
+    let _env = crate::env_lock();
+    let json = r#"{"schema":1,"ref":"Berakhot 2a","display":"ברכות ב.","text":"תנא קמא"}"#;
+    let err = insert(json, CitationPlacement::Mekor)
+        .expect_err("a ref the shared grammar cannot read must be refused");
+    assert!(err.to_string().contains("Berakhot 2a"), "{err}");
+
+    // And the loopback door, which is the other way in.
+    let _alone = alone();
+    let why = ksav_engine::post::arrived(json).expect_err("arrived must refuse it too");
+    assert!(why.contains("Berakhot 2a"), "{why}");
+}
+
+/// The double-encoding refusal covers the note as well as the words.
+///
+/// A packet from a stale handoff was refused when its `text` or `display` was
+/// Hebrew read through Windows-1252 — and accepted when that corruption was in
+/// `note`, which is written into the document just as literally (as an editor's
+/// comment) as the quote is. `take_document` checks the whole handed text and
+/// the clipboard path checks the rendered markup; the loopback packet path was
+/// the one checking two of three strings.
+#[test]
+fn a_packet_whose_note_is_double_encoded_is_refused() {
+    let _env = crate::env_lock();
+    let _alone = alone();
+    let mut packet = SourcePacket::from_json(PACKET).expect("the fixture parses");
+    packet.note = Some("×¦×¨×™×§ ×¢×™×•×Ÿ".into());
+    let json = packet.to_json().expect("serializes");
+    let why = ksav_engine::post::arrived(&json).expect_err("a mangled note must be refused");
+    assert!(
+        why.contains("wrong character set"),
+        "the refusal names the corruption: {why}"
+    );
+}
+
+/// A multiplication sign in front of a Hebrew word is not mojibake.
+///
+/// The double-encoding check counted any `×`/`Ö` followed by a non-ASCII
+/// character as a corrupt byte pair, so `×א` counted — a sefer explaining a
+/// measurement (`רוחב 3×אורך`) or arithmetic (`א×ב×ג`) had three of them and
+/// was refused as Hebrew read through Windows-1252. A continuation byte read
+/// through that code page lands in Latin-1 or in one of the code page's own
+/// symbols; a Hebrew letter is neither, and is therefore not evidence of it.
+#[test]
+fn a_multiplication_sign_before_a_hebrew_word_is_not_double_encoded() {
+    let _env = crate::env_lock();
+    use ksav_engine::source::looks_double_encoded;
+    assert!(
+        !looks_double_encoded("רוחב 3×אורך ו4×אורך ו5×אורך"),
+        "ordinary arithmetic in a Hebrew sefer was called mojibake"
+    );
+    assert!(!looks_double_encoded("א×ב×ג"));
+    // The real corruption is still caught.
+    assert!(looks_double_encoded("×¨××•×™ ×œ×›×œ ×™×¨× ×©×ž×™×"));
 }

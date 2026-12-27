@@ -44,6 +44,7 @@
 // pick has to show what it builds and four rows of `▤` say more about where a
 // note lands than any sentence does.
 
+import { StateEffect } from "@codemirror/state";
 import {
   deferSnippet,
   fileNewBody,
@@ -55,7 +56,7 @@ import {
   type Errand,
 } from "./deferred";
 import type { NoteMarker } from "./api";
-import type { Edit } from "./structure";
+import type { HeadingInfo } from "./headings";
 import {
   PLACEMENTS,
   channelLine,
@@ -69,16 +70,24 @@ import {
   regionPlacement,
   regionsIn,
   regionsShownIn,
-  seriesOf,
   showRegionLine,
   type NotePick,
   type Placement,
   type Preset,
 } from "./channels";
 import { dumpFor } from "./apparatus";
-import { canonicalName, docLang, insertionAt, translated } from "./mode";
-import { DEFAULT_NOTE_KIND, DEFER_BODY_COMMANDS, DEFER_REF_COMMANDS, TIERS, opensNoteBody, tierCommand } from "./note-commands";
-import { editBetween, ownCopy, resumable, scan as scanSpans, type Node, type Scan } from "./spans";
+import { canonicalName, translated } from "./mode";
+import { docLangAt, snippetAt } from "./insertion";
+import { DEFAULT_NOTE_KIND, opensNoteBody, tieredNoteSnippet } from "./note-commands";
+import {
+  commandAt,
+  inBody,
+  scan as scanSpans,
+  splitArgsRaw,
+  topLevelColon,
+  type Node,
+  type Scan,
+} from "./spans";
 
 export type { NotePick } from "./channels";
 
@@ -118,19 +127,7 @@ export type { NotePick } from "./channels";
  * mechanism the engine grows is reachable the day `note-commands.ts` learns its
  * name, rather than the day somebody writes it a card.
  */
-export function noteFor(snippet: string): { pick: NotePick; marker: string } | null {
-  const s = translated(snippet.trim(), "he");
-  const sc = scanSpans(s);
-  // The call the snippet *is*, not one buried in it: `#רשימה(פריט[|])` holds a
-  // node at offset 0 and one inside it, and only the outer one is what the
-  // writer pressed.
-  const n = sc.nodes.find((x) => x.hash && x.from === 0);
-  if (!n) return null;
-  const name = canonicalName(n.name);
-  if (!opensNoteBody(name)) return null;
-  const args = n.args ? s.slice(n.args.from, n.args.to) : "";
-  return { pick: pickFor(name, args), marker: s };
-}
+export { noteFor } from "./channels";
 
 
 /**
@@ -139,10 +136,28 @@ export function noteFor(snippet: string): { pick: NotePick; marker: string } | n
  * Read off the index rather than off the enclosing command names, because a
  * deferred body is inside a note and does not look like it: the caret sits in
  * `#גוף_הערה("1")[…]` at the end of the file, and the note it belongs to is a
- * marker three pages up. Counting command names answered 0 there — see the
- * index below.
+ * marker three pages up. Counting command names answered 0 there.
+ *
+ * Pending (`EMPTY`) answers 0, which is what prose answers: the tier a key
+ * writes for a text the engine has not answered about yet is tier א.
  */
 export function noteDepthAt(doc: string, pos: number): number {
+  // The index is the answer once it describes this text; before the engine's
+  // answer lands (a note marker typed a moment ago, refused by the shift), the
+  // scan is the same containment question the index asks, and answering 0
+  // there made `Ctrl+Shift+N` insert tier א beside the note instead of tier ב
+  // inside it. It is the depth the caret stands in, not a claim about the list.
+  if (!indexDescribes(doc)) {
+    const sc = scanSpans(doc);
+    let depth = 0;
+    for (const n of sc.nodes) {
+      if (!n.hash) continue;
+      const name = canonicalName(n.name);
+      if (!opensNoteBody(name)) continue;
+      if (inBody(sc, n, pos)) depth++;
+    }
+    return depth;
+  }
   let best = -1;
   for (const n of notesIn(doc)) {
     if (n.hasBody && n.bodyFrom <= pos && pos <= n.bodyTo && n.depth > best) best = n.depth;
@@ -180,8 +195,9 @@ export function canTierNoteAt(doc: string, pos: number): boolean {
 }
 
 export function tieredNoteAt(doc: string, pos: number, lang: "he" | "en" = "he"): string {
-  const tier = Math.min(noteDepthAt(doc, pos) + 1, TIERS.length);
-  return `#${tierCommand(tier, lang)}[|]`;
+  // No ceiling (#484): a note inside seven notes is tier 8 and gets the
+  // explicit-tier command, `#הערה_בדרגה(8)[|]` / `#tier(8)[|]`.
+  return tieredNoteSnippet(noteDepthAt(doc, pos) + 1, lang);
 }
 
 // ---------------------------------------------------------------- the index
@@ -223,9 +239,9 @@ export interface NoteSpan {
   /**
    * The series this note is numbered in — see `channels.seriesOf`.
    *
-   * Carried here rather than worked out by each reader, because it comes off
-   * the same scan that produced the span and a second parse of the same markup
-   * is the defect family this repository is named for.
+   * Carried here rather than worked out by each reader: the engine's row says
+   * which stream the note prints in, and a second parse of the same markup is
+   * the defect family this repository is named for.
    */
   series: string;
   /**
@@ -239,134 +255,124 @@ export interface NoteSpan {
 }
 
 /**
- * Every note in the document, in reading order, nested ones included.
- *
- * # Both spellings, one list
+ * The engine's note index, as this module reads it (#238, #443).
  *
  * A note can be written two ways — the prose inline, or a marker here and the
- * prose at the end of the file — and until this was one function they were
- * mutually exclusive features. `notesIn` walked brackets looking for a command
- * that opens a note body; `#הערה_בשם` opens none, so on a document written the
- * deferred way it returned **nothing**, and the notes pane, its jump list and
- * the whole right-click convert/delete/sub-note menu were empty on a document
- * full of notes. `settings.deferNoteBodies` — the preference §1.5 of the plan
- * exists to honour everywhere — switched the other half of the feature off.
+ * prose at the end of the file — and the engine answers both from one walk of
+ * Typst's own syntax tree (`engine/src/noteindex.rs`). The rows arrive through
+ * the `notes` service and `indexmirror.ts` installs them here by text; this
+ * file no longer builds an index of its own.
  *
- * The two commands are still deliberately absent from `NOTE_BODY_COMMANDS`,
- * and that is still right: that list means *takes note prose as its last
- * positional argument*, which is what lets `deferred.ts` exile a body and what
- * `noteDepthAt` counts. It was never a list of "what is a note". This is.
+ * The properties that used to be this file's — both spellings in one list, the
+ * order a reader meets the notes in, depth counted by enclosing *notes* rather
+ * than by bytes — are the engine's rules now, held by `engine/tests/
+ * note_oracle.rs`: the corpus against the answers the TypeScript walk was
+ * recorded giving, the edit-independence property, and the hostile nesting
+ * shapes (three notes deep, a deferred body inside a nested note).
  *
- * # Order and depth are logical, not textual
+ * # The one slot, and what a miss answers
  *
- * The rows come out in the order a reader meets them: markers in document
- * order, and a note written inside another note's prose directly beneath its
- * parent — which for a deferred parent means a row from the end of the file
- * appearing next to a marker from page one. The pane indents by `depth`, so
- * ordering any other way would draw a tree whose children are forty rows from
- * their parents. `depth` counts enclosing *notes* by the same logic: prose
- * inside a deferred body is inside that note, wherever the bytes are.
+ * `installIndex` writes the engine's rows for one text; `carryIndex` shifts
+ * them across a prose keystroke until the next answer lands. The array is
+ * frozen: the same instance is handed to every reader on the document.
  *
- * # One scanner
- *
- * Both halves come from `spans.ts` (via `deferred.scan` for the pairing). The
- * private bracket walk this replaces was one more scanner of the same markup,
- * and it swept clean past the prohibition that exists to catch them: that
- * sweep looks fourteen lines past a `depth` counter for a bracket literal, and
- * this walk had fifty-five between them. The window is eighty now.
- */
-/**
- * The index, once per version of the document.
- *
- * The audit's #157 measured the cascade: a keystroke in the notes pane paid
- * `noteAt` → `notesIn`, `noteDepthAt` → a second `notesIn`, and the pane's
- * re-render → a third — 8.6 ms of duplicated builds at 1,000 pages for the
- * same answer, on top of the scan every path pays anyway. So the index is
- * memoised the way `docTextOf` memoises the text it is built from: one slot,
- * keyed on the string's identity. Every caller gets its text from
- * `docTextOf(view.state.doc)` or `docTextNow()`, which hand back the *same
- * string object* for the same document version — so the probe is a pointer
- * compare, a keystroke's new text is a miss that builds once, and everyone
- * after that keystroke shares the build.
- *
- * The array is frozen: the same instance is handed to every reader on the
- * document, and one caller pushing to it would poison all of them. (`arrange`
- * writes `depth` onto the spans themselves — that is the index's own work, and
- * idempotent, not a caller's.)
- *
- * # After an edit, from the index before it
- *
- * A keystroke is a miss, in every window: the context strip asks which note
- * the caret is in after every one. An edit reaches one stretch of the text
- * and the incremental scan says which (`spans.ts::editBetween`), so the index
- * of the version before is kept and the next is made from it (`indexAfter`),
- * not from every call in the document.
+ * A text no answer has described yet — the first frame of a document, a
+ * snippet, a string a test wrote down — reads **empty** (`EMPTY`). That is the
+ * pending state, not a claim that the document has no notes: the alternative
+ * was a second walk in this file, which is the copy #443 exists to remove.
  */
 let NOTE_INDEX: Dated | null = null;
-
-/**
- * The index the next edit's is made from: the last one read off a scan the
- * next scan will be made from (`spans.ts::resumable`). Not `NOTE_INDEX`
- * itself, because that is put out by whoever asks about any other text — a
- * title, a snippet, another document — between two keystrokes.
- */
-let BASE: Indexed | null = null;
+/** Bumped whenever the installed index changes, so a cache kept by text alone knows. */
+let INDEX_GENERATION = 0;
 
 /**
  * An index and the text it is of, with nothing said of how it was made.
  *
  * What `notesIn` reads and `installIndex`/`carryIndex` write: an index the
- * engine built, or one shifted across a keystroke, is complete on its own. It
- * is `Indexed` below, what `BASE` holds, that adds the scan and the tally the
- * next edit's index is made from.
+ * engine built, or one shifted across a keystroke, is complete on its own.
  */
 interface Dated {
   text: string;
   index: readonly NoteSpan[];
 }
 
-/** An index, and what the next version's needs of it. */
-interface Indexed extends Dated {
-  /** The scan the index was read off. */
-  scan: Scan;
-  /**
-   * How many of the notes the walk of `arrange` reached, which is all of
-   * them but for deferred notes written in a ring. Those stand first, each
-   * note of depth 0 followed by the notes filed under it, and the notes of
-   * depth 0 are in the order of the file. The rest follow in no such order.
-   */
-  reached: number;
-  /** Where the deferred notes stand in the index, ascending. */
-  deferred: readonly number[];
-}
-
-let WHOLE_INDEXES = 0;
-let NOTES_INDEXED = 0;
-
 /**
- * How many times an index has been made from every call of a document, and
- * how many notes have been read off a scan to make any index. Counters and
- * not timings, as `spans.ts::scanMissCount` is: what the fence asks is that
- * a keystroke adds nothing to the first and a paragraph's worth to the second.
+ * What `notesIn` answers for a text the engine's index has not described yet.
+ *
+ * Frozen and shared, so a caller that reads it pays nothing and a caller that
+ * pushes to it fails loudly rather than poisoning the next reader.
  */
-export function wholeIndexCount(): number {
-  return WHOLE_INDEXES;
-}
-export function notesIndexedCount(): number {
-  return NOTES_INDEXED;
+const EMPTY: readonly NoteSpan[] = Object.freeze([]);
+
+/**
+ * Told when the engine's index installs, with the text it describes (#443).
+ *
+ * The generation answers "is what I hold still the index"; this answers "the
+ * index is here, draw what was drawn from the pending empty list" — the
+ * default window, the notes pane, the context bar. `installIndex` is the only
+ * event: `carryIndex` shifts rows for a keystroke, and a keystroke is already a
+ * transaction everything redraws on.
+ */
+type IndexTold = (text: string) => void;
+const INDEX_TOLD = new Set<IndexTold>();
+
+/** Register a listener for the engine's index landing; the returned function withdraws it. */
+export function onIndexInstall(told: IndexTold): () => void {
+  INDEX_TOLD.add(told);
+  return () => {
+    INDEX_TOLD.delete(told);
+  };
 }
 
 /**
- * Put an index somebody else built into the slot (#238): the engine's, by way
- * of `indexmirror.ts`. Every `notesIn` on the same text then reads it instead of
- * walking the scan — the twelve synchronous callers change nothing to get it.
+ * Put the engine's index into the slot (#238, #443): the rows `indexmirror.ts`
+ * holds for `doc`. Every `notesIn` on the same text then reads them, and every
+ * listener of `onIndexInstall` hears the text the answer is about.
  *
  * The caller vouches that `index` is the index of `doc`; `note_oracle.rs` is
- * what vouches that the engine's is the one `notesOf` would have built.
+ * what vouches that the engine's rows are the ones the retired TypeScript walk
+ * was recorded giving, and `noteindex.rs`'s own tests hold the incremental
+ * answers to a fresh parse.
  */
 export function installIndex(doc: string, index: NoteSpan[]): void {
   NOTE_INDEX = { text: doc, index: Object.freeze(index) };
+  INDEX_GENERATION += 1;
+  for (const told of [...INDEX_TOLD]) told(doc);
 }
+
+/**
+ * Which index is installed, as a number that changes whenever one is.
+ *
+ * A reader that caches a list built from the rows for a text (`narrowing.ts`)
+ * has to know when the engine's answer replaced the pending empty list for the
+ * same text: the text did not change, and the rows did.
+ */
+export function indexGeneration(): number {
+  return INDEX_GENERATION;
+}
+
+/**
+ * Has the engine's index described this text (#443)?
+ *
+ * False while the answer is still out (or after a request failed), when
+ * `notesIn` answers the pending empty list. That is not the same claim as "a
+ * document with no notes": a notes box drawn from it has no bodies yet, and a
+ * reader that treats the two alike says "no notes here" about a sefer full of
+ * them — and, worse, refuses the writer's keystrokes in that box.
+ */
+export function indexDescribes(doc: string): boolean {
+  return NOTE_INDEX?.text === doc;
+}
+
+/**
+ * *The note index landed — draw the notes surfaces again.* (#443)
+ *
+ * The engine's answer arrives a round trip after the document opens and changes
+ * no text, so the surfaces built from the pending empty rows — the notes pane,
+ * every box narrowed to a list of notes, the context bar's Notes tab — are told
+ * to redraw by one transaction carrying this effect. Nothing else uses it.
+ */
+export const noteIndexLanded = StateEffect.define<null>();
 
 /** One change, in the coordinates of the text before it. */
 export interface TextEdit {
@@ -410,11 +416,11 @@ function reaches(a: number, b: number, lo: number, hi: number): boolean {
  * character, reaches into a note's head (`#הערה(…)[`), closing bracket or
  * deferred body's head, touches a word that a `#` precedes or a bracket
  * follows, or types at the end of a note that runs off the end of the text.
- * The caller then asks the engine or walks the text, as it would have anyway.
+ * The caller then reads empty (`EMPTY`) until the engine's answer lands.
  *
  * `edits` apply one after another, each in the coordinates the one before it
  * left (`indexmirror.editsOf` gives them that way). `noteshift.test.mjs` holds
- * this to `notesOf` on edits all over `note_oracle`'s corpus.
+ * this to the engine's recorded rows over `note_oracle`'s corpus.
  */
 export function shiftIndex(
   before: string,
@@ -487,297 +493,36 @@ export function shiftIndex(
 
 /**
  * Carry the installed index across `edits` when `shiftIndex` can (#238): the
- * keystroke's `notesIn` then reads it instead of walking the text, until the
- * engine's answer for the same text replaces it. True when it did.
+ * keystroke's `notesIn` then reads it, until the engine's answer for the same
+ * text replaces it. True when it did.
  */
 export function carryIndex(before: string, edits: readonly TextEdit[], after: string): boolean {
   if (NOTE_INDEX?.text !== before) return false;
   const shifted = shiftIndex(before, NOTE_INDEX.index, edits, after);
   if (!shifted) return false;
   NOTE_INDEX = { text: after, index: Object.freeze(shifted) };
+  // The generation is *not* bumped here: it says "the answer for this very
+  // text is another answer" (#443), which is what `installIndex` does. A shift
+  // describes a new text, and every reader that caches by text already sees
+  // that. Bumping it here made every keystroke look like an index landing, and
+  // `proseMode` and `hiding` both redraw the whole sefer for one of those.
   return true;
 }
 
+/**
+ * The notes of `doc`, in reading order — the engine's index, once it has
+ * described this text (#238, #443).
+ *
+ * A miss answers `EMPTY`: the pending state. There is no second walk here; the
+ * engine is the only implementation, and `indexmirror.ts` is what brings its
+ * answer. A caller that cannot show an empty list for one round trip (the notes
+ * pane, the tier a key writes, a narrowed notes box after an edit the shift
+ * refused) needs a pending state of its own, named in the report rather than
+ * papered over with a guess.
+ */
 export function notesIn(doc: string): readonly NoteSpan[] {
   if (NOTE_INDEX?.text === doc) return NOTE_INDEX.index;
-  return notesOf(doc, scanSpans(doc));
-}
-
-/**
- * The same index, from a scan somebody else already made.
- *
- * The pane refresh is the caller that matters (#219): its scan comes from
- * `scanForBackend`, which is a worker round trip in the browser build, so the
- * whole-document walk happens there and the typing path pays only for the index
- * over it. A scan taken again here would put the walk back where it was.
- */
-export function notesOf(doc: string, scanned: Scan): readonly NoteSpan[] {
-  if (NOTE_INDEX?.text === doc) return NOTE_INDEX.index;
-  const made = (BASE && indexAfter(BASE, doc, scanned)) ?? wholeIndex(doc, scanned);
-  NOTE_INDEX = made;
-  if (resumable(scanned)) BASE = made;
-  return made.index;
-}
-
-/**
- * The index made from the document and from nothing else.
- *
- * What `notesOf` is held against: it answers from the index before wherever
- * it can, and this never does. It keeps nothing either.
- */
-export function notesFromNothing(doc: string, scanned: Scan = scanSpans(doc)): readonly NoteSpan[] {
-  return wholeIndex(doc, scanned).index;
-}
-
-/** The span of a note written with its prose, or null where it has none yet to show. */
-function inlineSpan(doc: string, s: Scan, n: Node): NoteSpan | null {
-  const closed = n.bodies.length > 0;
-  const body = closed ? n.bodies[n.bodies.length - 1] : unclosedBody(s, n);
-  if (!body) return null;
-  NOTES_INDEXED += 1;
-  return {
-    from: n.from,
-    // An unclosed note ran off the end of the document. Report it as far as it
-    // got rather than dropping it: half-typed is the common case.
-    to: closed ? n.to : doc.length,
-    bodyFrom: body.from,
-    bodyTo: body.to,
-    hasBody: true,
-    command: n.name,
-    text: doc.slice(body.from, body.to),
-    depth: 0,
-    series: seriesOf(n.name, n.args ? doc.slice(n.args.from, n.args.to) : ""),
-    deferred: null,
-  };
-}
-
-function wholeIndex(doc: string, scanned: Scan): Indexed {
-  WHOLE_INDEXES += 1;
-  const s = scanned;
-  const { refs, defs } = scanDeferred(doc, scanned);
-
-  /** First definition wins, which is the rule the prelude's `_nb_find` uses. */
-  const bodyFor = new Map<string, (typeof defs)[number]>();
-  for (const d of defs) if (!bodyFor.has(d.name)) bodyFor.set(d.name, d);
-  /** A definition by the offset it starts at, to recognise one as an ancestor. */
-  const defAt = new Map<number, (typeof defs)[number]>();
-  for (const d of defs) defAt.set(d.from, d);
-
-  const spans: NoteSpan[] = [];
-  /** By marker offset, which is how an ancestor node is turned back into a note. */
-  const byMarker = new Map<number, NoteSpan>();
-  /** The first marker for a name — the one whose place on the page the prose takes. */
-  const markerFor = new Map<string, NoteSpan>();
-
-  for (const n of s.nodes) {
-    if (!opensNoteBody(n.name)) continue;
-    const span = inlineSpan(doc, s, n);
-    if (!span) continue;
-    spans.push(span);
-    byMarker.set(span.from, span);
-  }
-
-  for (const r of refs) {
-    const d = bodyFor.get(r.name);
-    NOTES_INDEXED += 1;
-    const span: NoteSpan = {
-      from: r.from,
-      to: r.to,
-      bodyFrom: d ? d.bodyFrom : r.to,
-      bodyTo: d ? d.bodyTo : r.to,
-      hasBody: !!d,
-      command: r.kind ?? DEFAULT_NOTE_KIND[r.lang],
-      text: d ? doc.slice(d.bodyFrom, d.bodyTo) : "",
-      depth: 0,
-      // A deferred note is a marker in the prose and a body at the end of the
-      // file, and it is the **marker** that says which series it prints in.
-      series: seriesOf(r.kind ?? DEFAULT_NOTE_KIND[r.lang], r.rest),
-      // `defFrom`/`defTo` are -1 until the body is written; `hasBody` says so.
-      deferred: { name: r.name, defFrom: d ? d.from : -1, defTo: d ? d.to : -1 },
-    };
-    spans.push(span);
-    byMarker.set(span.from, span);
-    if (!markerFor.has(r.name)) markerFor.set(r.name, span);
-  }
-
-  /**
-   * The note this one is written inside, if any.
-   *
-   * Walked up `spans.ts`'s containment tree rather than compared against every
-   * other note, because a sefer has thousands of notes and the pane re-renders
-   * on every keystroke — an all-pairs test would be the quadratic the ribbon
-   * was just cured of, in a new place. Two kinds of ancestor count: a note
-   * whose own body we are in, and a deferred body, which puts us inside
-   * whichever note's marker names it — however far away that marker is.
-   */
-  const parentOf = (n: NoteSpan): NoteSpan | null => {
-    for (let p = s.byStart.get(n.from)?.parent ?? null; p; p = p.parent) {
-      const own = byMarker.get(p.from);
-      if (own && own !== n) return own;
-      const d = defAt.get(p.from);
-      if (d) {
-        const marker = markerFor.get(d.name);
-        return marker && marker !== n ? marker : null;
-      }
-    }
-    return null;
-  };
-
-  const { order: index, reached } = arrange(spans, parentOf);
-  const deferred: number[] = [];
-  for (let i = 0; i < index.length; i++) if (index[i].deferred) deferred.push(i);
-  return { text: doc, index: Object.freeze(index), scan: scanned, reached, deferred };
-}
-
-const DEFERRED = new Set([...DEFER_REF_COMMANDS, ...DEFER_BODY_COMMANDS]);
-const startOf = (n: { from: number }) => n.from;
-
-/** The first index whose `from` is at least `at`, in a list in the order of the file. */
-function firstFrom(list: readonly { from: number }[], at: number): number {
-  let lo = 0;
-  let hi = list.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (startOf(list[mid]) < at) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/**
- * Where the first note of depth 0 that begins at or after `at` stands among
- * the `reached` notes of an index, or `reached` where none does.
- *
- * Only the notes of depth 0 are in the order of the file: what is filed
- * under one may be written anywhere, a note in a far body under its marker.
- * So a probe is answered by the note of depth 0 it is filed under.
- */
-function firstTop(index: readonly NoteSpan[], reached: number, at: number): number {
-  let lo = 0;
-  let hi = reached;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    let top = mid;
-    while (index[top].depth > 0) top--;
-    if (index[top].from < at) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
-
-/**
- * A note after an edit that did not reach it: each of its ends that stands at
- * or after `from` moved by `delta`. The marker and the prose of a deferred
- * note are apart, so each end is asked by itself; the note itself comes back
- * where nothing of it moved.
- */
-function moved(n: NoteSpan, from: number, delta: number): NoteSpan {
-  const marker = n.from >= from ? delta : 0;
-  const body = n.bodyFrom >= from ? delta : 0;
-  const def = n.deferred !== null && n.deferred.defFrom >= from ? delta : 0;
-  if (marker === 0 && body === 0 && def === 0) return n;
-  return {
-    from: n.from + marker,
-    to: n.to + marker,
-    bodyFrom: n.bodyFrom + body,
-    bodyTo: n.bodyTo + body,
-    hasBody: n.hasBody,
-    command: n.command,
-    text: n.text,
-    depth: n.depth,
-    series: n.series,
-    deferred:
-      n.deferred !== null && def !== 0
-        ? { name: n.deferred.name, defFrom: n.deferred.defFrom + def, defTo: n.deferred.defTo + def }
-        : n.deferred,
-  };
-}
-
-/**
- * The index after an edit, made from the index before it: the notes in the
- * stretch the edit reached are read off the scan again and the rest are kept,
- * the ones after it moved.
- *
- * Outside the stretch the calls are the same calls (`spans.ts::editBetween`)
- * and no call crosses either end of it, so a note outside it is the same
- * note, filed under the note it was filed under, and a note inside it has
- * every note around it inside it too. Notes may come and go in the stretch:
- * nothing here is numbered.
- *
- * The stretch's notes stand in the index where the old stretch's stood, and
- * that is not found by where a note begins. A note in a far body is filed
- * under its marker, so the index is in the order of the file only from one
- * note of depth 0 to the next (`firstTop`). With no deferred call in it the
- * stretch holds whole notes of depth 0 and nothing filed under them from
- * anywhere else, so its notes are the run between two such notes. What
- * stands before that run may still be written after the stretch, and what
- * stands after it before: a far body, and the notes in it.
- *
- * Null whenever the old index cannot be trusted to say what the new one is
- * outside the stretch, and the caller indexes the document:
- *
- *  - the scan was not made from the scan this index was read off;
- *  - a deferred note, marker or body, begins in the stretch, before or
- *    after: its other half is somewhere else, and has or loses a body there,
- *    and the notes in a body are filed wherever its marker is.
- *
- * What is kept is kept as it is, its words with it. A note made here takes
- * its words as a copy (`ownCopy`), so the versions of the document held
- * through an index are one — the last to be indexed whole — and not one for
- * every paragraph edited since.
- */
-function indexAfter(was: Indexed, doc: string, now: Scan): Indexed | null {
-  const edit = editBetween(was.scan, now);
-  if (!edit) return null;
-  const { head, delta } = edit;
-  const oldTail = edit.tail;
-  const tail = oldTail + delta;
-  const gone = was.scan.nodes;
-  for (let i = firstFrom(gone, head); i < gone.length && gone[i].from < oldTail; i++) if (DEFERRED.has(gone[i].name)) return null;
-
-  const old = was.index;
-  const lo = firstTop(old, was.reached, head);
-  const hi = firstTop(old, was.reached, oldTail);
-  const index = old.slice(0, lo);
-  const deferred: number[] = [];
-  // Before the stretch only a deferred note can have moved, and what is
-  // filed under it: its prose, where that is written after the stretch, and
-  // the notes in that prose.
-  for (const at of was.deferred) {
-    if (at >= lo) break;
-    deferred.push(at);
-    if (delta === 0) continue;
-    index[at] = moved(old[at], oldTail, delta);
-    for (let i = at + 1; i < lo && old[i].depth > old[at].depth; i++) index[i] = moved(old[i], oldTail, delta);
-  }
-
-  // The stretch. A call comes after every call around it, so the note a note
-  // is written in has been made by the time it is asked for.
-  const made = new Map<Node, NoteSpan>();
-  const nodes = now.nodes;
-  for (let i = firstFrom(nodes, head); i < nodes.length && nodes[i].from < tail; i++) {
-    const n = nodes[i];
-    if (DEFERRED.has(n.name)) return null;
-    if (!opensNoteBody(n.name)) continue;
-    const span = inlineSpan(doc, now, n);
-    if (!span) continue;
-    span.text = ownCopy(span.text);
-    for (let p = n.parent; p; p = p.parent) {
-      const around = made.get(p);
-      if (around) {
-        span.depth = around.depth + 1;
-        break;
-      }
-    }
-    made.set(n, span);
-    index.push(span);
-  }
-
-  for (let i = hi; i < old.length; i++) {
-    if (old[i].deferred) deferred.push(index.length);
-    index.push(delta !== 0 ? moved(old[i], oldTail, delta) : old[i]);
-  }
-  return { text: doc, index: Object.freeze(index), scan: now, reached: was.reached + index.length - old.length, deferred };
+  return EMPTY;
 }
 
 /**
@@ -818,21 +563,74 @@ export function markersFor(
   items: readonly NoteSpan[],
   marks: readonly NoteMarker[],
 ): (string | null)[] {
-  const best = new Map<NoteSpan, NoteMarker>();
-  for (const mark of marks) {
-    let innermost: NoteSpan | null = null;
-    for (const n of items) {
-      if (!n.hasBody || mark.at < n.bodyFrom || mark.at >= n.bodyTo) continue;
-      // Deeper means written inside, and `depth` is already the answer — worked
-      // out by `arrange` over the containment tree rather than by comparing
-      // offsets, which is what makes a deferred body's depth right at all.
-      if (!innermost || n.depth > innermost.depth) innermost = n;
-    }
-    if (!innermost) continue;
-    const held = best.get(innermost);
-    if (!held || mark.at < held.at) best.set(innermost, mark);
+  const out = new Array<string | null>(items.length).fill(null);
+  if (!marks.length || !items.length) return out;
+
+  // A sweep over the notes' body ranges and the marks, rather than asking every
+  // note about every mark: the notes box redraws on a keystroke in a sefer with
+  // thousands of notes, and the cross-product of the two lists was tens of
+  // millions of comparisons on every redraw. Bodies nest or stand apart, so
+  // the innermost note at a point is the deepest active range; the heap holds
+  // the active ones by depth (then by position in `items`, which keeps the
+  // first answer when two somehow tie). Expired notes are dropped lazily as
+  // they reach the top. The result is the same answer as the pairwise scan:
+  // the deepest note containing the mark, and its earliest mark.
+  const depth = new Float64Array(items.length);
+  const bodyFrom = new Float64Array(items.length);
+  const bodyTo = new Float64Array(items.length);
+  const starts: number[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const n = items[i];
+    depth[i] = n.depth;
+    bodyFrom[i] = n.bodyFrom;
+    bodyTo[i] = n.bodyTo;
+    if (n.hasBody) starts.push(i);
   }
-  return items.map((n) => best.get(n)?.marker ?? null);
+  starts.sort((a, b) => bodyFrom[a] - bodyFrom[b] || a - b);
+  const queries = marks.map((mark, j) => ({ at: mark.at, j })).sort((a, b) => a.at - b.at || a.j - b.j);
+
+  /** Max-heap of note indices: deeper first, then the earlier note. */
+  const heap: number[] = [];
+  const before = (a: number, b: number): boolean =>
+    depth[a] > depth[b] || (depth[a] === depth[b] && a < b);
+  const push = (i: number) => {
+    let k = heap.length;
+    heap.push(i);
+    while (k > 0) {
+      const up = (k - 1) >> 1;
+      if (!before(heap[k], heap[up])) break;
+      [heap[k], heap[up]] = [heap[up], heap[k]];
+      k = up;
+    }
+  };
+  const pop = () => {
+    const last = heap.pop()!;
+    if (!heap.length) return;
+    heap[0] = last;
+    let k = 0;
+    for (;;) {
+      const l = k * 2 + 1;
+      const r = l + 1;
+      let top = k;
+      if (l < heap.length && before(heap[l], heap[top])) top = l;
+      if (r < heap.length && before(heap[r], heap[top])) top = r;
+      if (top === k) break;
+      [heap[k], heap[top]] = [heap[top], heap[k]];
+      k = top;
+    }
+  };
+
+  let next = 0;
+  for (const { at, j } of queries) {
+    while (next < starts.length && bodyFrom[starts[next]] <= at) push(starts[next++]);
+    while (heap.length && bodyTo[heap[0]] <= at) pop();
+    if (!heap.length) continue;
+    const i = heap[0];
+    // Marks are visited by position, so the first one a note receives is its
+    // earliest; a later mark at the same offset does not displace it.
+    if (out[i] === null) out[i] = marks[j].marker;
+  }
+  return out;
 }
 
 /**
@@ -845,7 +643,7 @@ export function markersFor(
  * bracket closed is still `spans.ts`'s answer — `closes` — and not a second
  * opinion about it.
  */
-function unclosedBody(s: Scan, n: Node): { from: number; to: number } | null {
+export function unclosedBody(s: Scan, n: Node): { from: number; to: number } | null {
   let at = n.to;
   while (s.text[at] === " " || s.text[at] === "\t") at++;
   if (s.text[at] !== "[" || s.closes.has(at)) return null;
@@ -853,61 +651,10 @@ function unclosedBody(s: Scan, n: Node): { from: number; to: number } | null {
 }
 
 /**
- * Depth and reading order, over notes whose prose may sit anywhere.
- *
- * A tree walk rather than a sort, because sorting by offset alone would put a
- * note written inside a deferred body at the bottom of the pane, forty rows
- * from the parent it is indented under.
- */
-function arrange(
-  spans: NoteSpan[],
-  parentOf: (n: NoteSpan) => NoteSpan | null,
-): { order: NoteSpan[]; reached: number } {
-  const byStart = [...spans].sort((a, b) => a.from - b.from);
-  const children = new Map<NoteSpan | null, NoteSpan[]>();
-  for (const n of byStart) {
-    const p = parentOf(n);
-    const list = children.get(p);
-    if (list) list.push(n);
-    else children.set(p, [n]);
-  }
-
-  // A body that contains a marker for itself (`#גוף_הערה("1")[…#הערה_בשם("1")…]`)
-  // makes a note its own ancestor — a cycle Typst declines to expand and this
-  // must not walk forever. Anything the walk never reaches keeps its place at
-  // the end of the list rather than disappearing from it.
-  const out: NoteSpan[] = [];
-  const seen = new Set<NoteSpan>();
-  const walk = (p: NoteSpan | null, depth: number) => {
-    for (const n of children.get(p) ?? []) {
-      if (seen.has(n)) continue;
-      seen.add(n);
-      n.depth = depth;
-      out.push(n);
-      walk(n, depth + 1);
-    }
-  };
-  walk(null, 0);
-  const reached = out.length;
-  for (const n of byStart) if (!seen.has(n)) out.push(n);
-  return { order: out, reached };
-}
-
-/**
- * Whether the caret is inside a note's body (inline or deferred).
- */
-export function canParaInNote(note: NoteSpan | null, pos: number): note is NoteSpan {
-  return note !== null && note.hasBody && note.bodyFrom <= pos && pos <= note.bodyTo;
-}
-
-/**
- * Insert a paragraph break (blank line) inside a note body at `pos`.
- */
-export function paraInNote(doc: string, note: NoteSpan, pos: number): Edit | null {
-  if (!canParaInNote(note, pos)) return null;
-  const snippet = "\n\n";
-  return { text: doc.slice(0, pos) + snippet + doc.slice(pos), caret: pos + snippet.length };
-}
+// `canParaInNote` and `paraInNote` were here. Whether a paragraph break may go
+// in at a caret — a blank line inside a note's body, and only there — is the
+// engine's `noteflow` operation `para-in-note` now (#444); the structure
+// registry asks it through `edits.ts`.
 
 /**
  * The innermost note at `pos`, if any.
@@ -960,10 +707,17 @@ export function deleteNote(doc: string, note: NoteSpan): { text: string; caret: 
 export function hasLine(doc: string, line: string): boolean {
   const head = line.split("(")[0].trim();
   if (!head) return false;
+  // A command name ends where the identifier ends: `#הערות_בסוף_צד` is a
+  // different call from `#הערות_בסוף`, and `#endnotes_side` from `#endnotes`.
+  const hasCommand = (name: string) =>
+    new RegExp(
+      `(?:^|[^\\p{L}\\p{N}_-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}_-])`,
+      "u",
+    ).test(doc);
   return (
-    doc.includes(head) ||
-    doc.includes(translated(head, "he")) ||
-    doc.includes(translated(head, "en"))
+    hasCommand(head) ||
+    hasCommand(translated(head, "he")) ||
+    hasCommand(translated(head, "en"))
   );
 }
 
@@ -1043,7 +797,7 @@ export function scaffold(
   caret: number,
   pick: NotePick,
   /** What the page direction says, for a document that has said nothing yet. */
-  whenSilent: "he" | "en" = "he",
+  _whenSilent: "he" | "en" = "he",
   /** The preset this pick came from, when it came from one. */
   preset: Preset | null = null,
   /**
@@ -1069,7 +823,7 @@ export function scaffold(
   // gives about the same decision: the callers forgot the mode three separate
   // times in one day, and there is no version of "each surface remembers" that
   // survives a fourth surface.
-  const lang = docLang(doc, caret, whenSilent);
+  const lang = docLangAt(doc, caret);
   const made = preset ? presetLines(preset, lang) : { head: [], tail: [] };
   // A preset declares its region in this same act, so its placement is the one
   // to ask about — the document does not carry it yet.
@@ -1087,7 +841,7 @@ export function scaffold(
     caret += line.length + 2;
   }
 
-  const named = marker ? /^#([A-Za-z0-9֐-׿_]+)/u.exec(marker)?.[1] : null;
+  const named = marker ? (commandAt(marker)?.name ?? null) : null;
   const legacy = named ? dumpFor(canonicalName(named), lang) : null;
   for (const line of [...made.tail, ...needed.tail, ...(legacy ? [legacy] : [])]) {
     if (scaffoldPresent(text, line)) continue;
@@ -1127,8 +881,11 @@ export function regionShown(doc: string, name: string): boolean {
  * Both spellings, because the document may be written in either.
  */
 function scaffoldPresent(doc: string, line: string): boolean {
-  const command = /^#([A-Za-z0-9֐-׿_]+)/u.exec(line)?.[1];
-  const name = /"([^"]*)"/u.exec(line)?.[1];
+  const command = commandAt(line)?.name;
+  // The argument's string literal, read off the scan rather than a regex over
+  // quotes: inside a `[…]` body a `"` is a gershayim, not a delimiter (#304).
+  const str = scanSpans(line).strings[0];
+  const name = str ? line.slice(str.from, str.to) : undefined;
   if (!command) return false;
   // A call with no name is a whole-document line — the legacy dump calls — and
   // one of those per document is the answer `hasLine` was written for.
@@ -1190,9 +947,9 @@ export function retargetNote(
   doc: string,
   note: NoteSpan,
   pick: NotePick,
-  whenSilent: "he" | "en" = "he",
+  _whenSilent: "he" | "en" = "he",
 ): { text: string; caret: number } {
-  const lang = docLang(doc, note.from, whenSilent);
+  const lang = docLangAt(doc, note.from);
   if (note.deferred) {
     const ref = scanDeferred(doc).refs.find((r) => r.from === note.from);
     if (!ref) return { text: doc, caret: note.from };
@@ -1200,11 +957,34 @@ export function retargetNote(
     // deferred note is a rewrite of one argument in `rest` and nothing else —
     // the prose at the end of the file is not touched, and the note keeps its
     // layout, its name and every other argument it was carrying.
-    return retargetRef(doc, ref, ref.kind ?? DEFAULT_NOTE_KIND[ref.lang], destRest(ref.rest, pick, lang));
+    const kind = ref.kind ?? DEFAULT_NOTE_KIND[ref.lang];
+    // A legacy kind names its destination by itself (`סוג: הערתסיום`), and the
+    // foot has no channel argument to say otherwise. Moving such a note to the
+    // foot therefore has to drop the kind, or the edit changes nothing.
+    const command =
+      pick.dest === "foot" && pickFor(kind, "").dest !== "foot"
+        ? DEFAULT_NOTE_KIND[ref.lang]
+        : kind;
+    return retargetRef(doc, ref, command, destRest(ref.rest, pick, lang));
   }
+  // An inline note keeps its command (a tier command included), every other
+  // argument and its body: only the destination arguments change, through the
+  // same `destRest` the deferred path uses (#485). `pickLine` would have
+  // rewritten the marker as a plain `#הערה` and dropped both.
+  const n = scanSpans(doc).byStart.get(note.from);
   const body = doc.slice(note.bodyFrom, note.bodyTo);
-  const marker = pickLine(pick, lang).replace("|", "");
-  const replacement = marker.replace(/\[\]$/, "[" + body + "]");
+  const lead = n ? doc.slice(n.from, n.nameFrom) : "#";
+  const written = n ? doc.slice(n.nameFrom, n.nameTo) : note.command;
+  const args = n?.args ? doc.slice(n.args.from, n.args.to) : "";
+  // As in the deferred branch: a command whose own name says it prints at the
+  // back or the side has to give way when sent to the foot, because the foot is
+  // the absence of a channel argument.
+  const command =
+    pick.dest === "foot" && pickFor(written, "").dest !== "foot"
+      ? DEFAULT_NOTE_KIND[lang]
+      : written;
+  const rest = destRest(args, pick, lang);
+  const replacement = `${lead}${command}${rest ? `(${rest})` : ""}[${body}]`;
   return {
     text: doc.slice(0, note.from) + replacement + doc.slice(note.to),
     caret: note.from + replacement.length - 1,
@@ -1219,13 +999,69 @@ export function retargetNote(
  * back `rest` verbatim and this puts the one argument back, through
  * `channels.destinationArg`, which is the only thing that spells it.
  */
+/** The arguments that say where a note prints, either spelling. */
+const DEST_ARGS = ["ערוץ", "channel", "אזור", "region"];
+
 function destRest(rest: string, pick: NotePick, lang: "he" | "en"): string {
-  const kept = rest
-    .replace(/(?:^|,)\s*(?:ערוץ|channel|אזור|region)\s*:\s*"[^"]*"/gu, "")
-    .replace(/^\s*,/, "")
-    .trim()
-    .replace(/,\s*$/, "");
-  return [kept, destinationArg(pick, lang)].filter(Boolean).join(", ");
+  // Split into arguments with `spans`, not with a regex over commas and quotes:
+  // a channel named in a content body or a string is not an argument (#304).
+  //
+  // The destination the note already carries gives the spelling back: its own
+  // argument name (`channel:` or `ערוץ:`) is the language this note is written
+  // in, one fact rather than a guess from the document. An English note sent
+  // somewhere else stays English even when the language answer has not landed.
+  let wrote = lang;
+  const kept: string[] = [];
+  for (const g of splitArgsRaw(rest, 0, rest.length)) {
+    const colon = topLevelColon(rest, g.from, g.to);
+    const key = colon < 0 ? null : rest.slice(g.from, colon).trim();
+    if (key !== null && DEST_ARGS.includes(key)) {
+      wrote = key === "channel" || key === "region" ? "en" : "he";
+      continue;
+    }
+    const raw = rest.slice(g.from, g.to).trim();
+    if (raw) kept.push(raw);
+  }
+  return [...kept, destinationArg(pick, wrote)].filter(Boolean).join(", ");
+}
+
+/**
+ * The note's marker as this pick spells it, before the engine's `insertedit plan`
+ * has had it.
+ *
+ * A pick is built in the target language rather than translated into it, and
+ * that is not a shortcut: a **region's name is the writer's own word**, and
+ * `translated` localises whole string values on purpose — so a note sent to
+ * `#הערה(אזור: "מקורות")` would have come out `#fnote(region: "Sources")`,
+ * naming a region that does not exist. A marker handed in from a toolbar is a
+ * snippet of ours and still goes through the table.
+ *
+ * One function, because `applyPick` writes this marker and `applyNotePick` asks
+ * the engine about the very same string before it does (`snippetAtNow`): two
+ * spellings would warm the shelf under a key whose answer is about other text.
+ */
+function noteChosen(doc: string, selectionFrom: number, pick: NotePick, sel: { marker?: string } = {}): string {
+  const lang = docLangAt(doc, selectionFrom);
+  return sel.marker ? translated(sel.marker, lang) : pickLine(pick, lang);
+}
+
+/**
+ * The marker `applyPick` splices, after the deferred rewrite when the body is
+ * filed elsewhere.
+ *
+ * The deferred name comes from the document (`nextName`), so this is a pure
+ * function of the same arguments `applyPick` takes — which is what lets a
+ * caller that can await ask the engine about it first.
+ */
+export function noteMarker(
+  doc: string,
+  selectionFrom: number,
+  pick: NotePick,
+  sel: { marker?: string } = {},
+  deferred = false,
+): string {
+  const chosen = noteChosen(doc, selectionFrom, pick, sel);
+  return deferred ? (deferSnippet(chosen, nextName(doc))?.marker ?? chosen) : chosen;
 }
 
 /**
@@ -1255,7 +1091,7 @@ export function applyPick(
    */
   sel: { to?: number; text?: string; marker?: string } = {},
   /** What the page direction says, for a document that has said nothing yet. */
-  whenSilent: "he" | "en" = "he",
+  _whenSilent: "he" | "en" = "he",
   /**
    * Whether the deferred bodies at the foot of the file are kept in one block
    * per apparatus.
@@ -1271,19 +1107,54 @@ export function applyPick(
   preset: Preset | null = null,
   /** Where the prose goes in the file. See `deferred.BODY_HOMES`. */
   home: BodyHome = "file",
+  /** The engine's `headingedit headings` answer for the text with the marker in it, when the caller awaited it. */
+  heads: HeadingInfo[] | null = null,
 ): { text: string; caret: number; errand?: Errand } {
-  const lang = docLang(doc, selectionFrom, whenSilent);
+  const prepared = preparePick(doc, selectionFrom, pick, deferred, sel, _whenSilent, preset);
+  let { text, caret } = prepared;
+  // The body last, so it is filed *after* the destination's own scaffolding
+  // rather than being pushed below it — and the caret follows the writer to it,
+  // since the prose is what they are about to type.
+  if (deferred) {
+    const body = prepared.body;
+    // The name, which is the whole reason `fileNewBody` takes one. Without it
+    // `neighbours` has nothing to place this body relative to and falls through
+    // to "after the last one", so bodies come out in the order they were created
+    // rather than the order their markers are read in.
+    const filed = fileNewBody(text, body.replace("|", ""), prepared.name, grouped, home, caret, undefined, heads);
+    text = filed.text;
+    // A body filed in a companion document is not in this text, so there is
+    // nothing here for the caret to land on: it stays where the marker was
+    // written, and `fileNewBody` says so by handing `near` straight back.
+    caret = filed.errand ? filed.at : filed.at + body.indexOf("|");
+    if (filed.errand) return { text, caret, errand: filed.errand };
+  }
+
+  return { text, caret };
+}
+
+/**
+ * The text a pick writes before its body is filed, and the deferred body it
+ * would file.
+ *
+ * Split out of `applyPick` because filing at the end of the section is the
+ * engine's `headingedit headings` answer (#444), and the caller that can await
+ * it (`applyNotePick`) has to ask about the text with the marker already in it,
+ * then hand the answer back to the synchronous one-string-in producer.
+ */
+export function preparePick(
+  doc: string,
+  selectionFrom: number,
+  pick: NotePick,
+  deferred = false,
+  sel: { to?: number; text?: string; marker?: string } = {},
+  _whenSilent: "he" | "en" = "he",
+  preset: Preset | null = null,
+): { text: string; caret: number; name: string; body: string } {
   // Spelt in the document's language before anything else happens to it, so the
   // deferred pair, the caret arithmetic and `scaffold`'s own reading of the
-  // document all see the string that is actually going in.
-  //
-  // A pick is built in the target language rather than translated into it, and
-  // that is not a shortcut: a **region's name is the writer's own word**, and
-  // `translated` localises whole string values on purpose — so a note sent to
-  // `#הערה(אזור: "מקורות")` would have come out `#fnote(region: "Sources")`,
-  // naming a region that does not exist. A marker handed in from a toolbar is a
-  // snippet of ours and still goes through the table.
-  const chosen = sel.marker ? translated(sel.marker, lang) : pickLine(pick, lang);
+  // document all see the string that is actually going in (`noteChosen`).
+  const chosen = noteChosen(doc, selectionFrom, pick, sel);
   // Where the prose is written is orthogonal to where the note prints, so it is a
   // rewrite of the snippet rather than a seventh destination: the same six picks,
   // each available with the prose anywhere the writer keeps it.
@@ -1308,7 +1179,7 @@ export function applyPick(
   // is unchanged. The *body* is a different question: it is filed at top level,
   // which is never code mode, so putting it through here would add a comma to a
   // line that has no argument list.
-  const snippet = insertionAt(doc, selectionFrom, bare, sel.to ?? selectionFrom, whenSilent);
+  const snippet = snippetAt(doc, selectionFrom, sel.to ?? selectionFrom, bare);
   const filled = pair ? snippet : snippet.replace("|", taken + "|");
   const caretInSnippet = filled.indexOf("|");
   const clean = filled.replace("|", "");
@@ -1317,25 +1188,6 @@ export function applyPick(
   let text = doc.slice(0, selectionFrom) + clean + doc.slice(to);
   let caret = selectionFrom + (caretInSnippet < 0 ? clean.length : caretInSnippet);
 
-  ({ text, caret } = scaffold(text, caret, pick, whenSilent, preset, sel.marker ?? null));
-
-  // The body last, so it is filed *after* the destination's own scaffolding
-  // rather than being pushed below it — and the caret follows the writer to it,
-  // since the prose is what they are about to type.
-  if (pair) {
-    const body = pair.body.replace("|", taken + "|");
-    // The name, which is the whole reason `fileNewBody` takes one. Without it
-    // `neighbours` has nothing to place this body relative to and falls through
-    // to "after the last one", so bodies come out in the order they were created
-    // rather than the order their markers are read in.
-    const filed = fileNewBody(text, body.replace("|", ""), name, grouped, home, caret);
-    text = filed.text;
-    // A body filed in a companion document is not in this text, so there is
-    // nothing here for the caret to land on: it stays where the marker was
-    // written, and `fileNewBody` says so by handing `near` straight back.
-    caret = filed.errand ? filed.at : filed.at + body.indexOf("|");
-    if (filed.errand) return { text, caret, errand: filed.errand };
-  }
-
-  return { text, caret };
+  ({ text, caret } = scaffold(text, caret, pick, _whenSilent, preset, sel.marker ?? null));
+  return { text, caret, name, body: pair ? pair.body.replace("|", taken + "|") : "" };
 }

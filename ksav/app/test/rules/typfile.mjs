@@ -1,5 +1,5 @@
 // The .typ a writer keeps is their document plus one header, not the whole
-// prelude (TEST-STAGES 6 B; UAT 22 "the exported typst file is outrageously
+// prelude (TEST-STAGES 6 B; UAT 21 "the exported typst file is outrageously
 // large", #130).
 //
 //   node test/rules/typfile.mjs
@@ -7,7 +7,7 @@
 //
 // # Why
 //
-// A .typ export is a file a writer sends to a printer, and UAT 22's complaint is
+// A .typ export is a file a writer sends to a printer, and UAT 21's complaint is
 // that it is enormous. Measured today, both halves of that are true and neither
 // is what it sounds like:
 //
@@ -44,12 +44,12 @@
 //     and every document's row goes red.
 //   Executable: `node test/mutants.mjs typfile` (rebuilds the release binary).
 
-import { build } from "esbuild";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { readFileSync } from "node:fs";
 import { corpus } from "./corpus.mjs";
 import { engineServer } from "./engine.mjs";
+import { formatsFor } from "./formats.mjs";
 import { judge } from "./expected.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -60,16 +60,34 @@ const FILTER = process.argv[2] ?? "";
 const HEADER = 1024;
 
 /**
- * The prelude's size in bytes, as measured on 21 December 2026 (532,421).
+ * The prelude's size in characters, as measured on 22 December 2026 (541,069).
  *
- * Raised once, from 530,000: every attribute of a heading can now be set for
- * each level (#468), and those settings are part of what a sefer prints.
+ * Raised, from 541,200, which the prelude had already crossed: #65's refusal of
+ * structured content in `ברך` (a table has no word boundary to cut at) adds the
+ * check and its diagnostic — code a writer can reach — and measures 575
+ * characters. The heading-level guard (#373) arrived in between.
+ *
+ * Raised before, from 539,700: #65 gave `ברך` a central block — `מיקום: "מרכז"`, the
+ * neighbour in the middle with the text fitted down both sides of it — which is
+ * one more measured cut and the English names of that value. That is code a
+ * writer types, not prose.
+ *
+ * The rise before it, from 534,000: #69 gave headings and lists a per-level
+ * template and its own counter (`קידומת`, `סיומת`, `התחלה`, `כיוון`, `צעדים`,
+ * `בתוכן_תבנית`), #277 added the parallel-text anchors (`עוגן`, `מקביל`), and
+ * #66's address schemes added spellings to the sefer index the prelude carries
+ * — features a writer sets or types, not prose. What was wasteful in what
+ * #69/#277 added (a dead binding in `מקביל`, comments saying again what the
+ * code says) is cut; the rest is code, so the guard moves by what it weighs.
  *
  * It may fall and it may not grow: this number is the weight a writer's exported
  * file carries for every sefer they send somewhere. A prelude that grows is a
  * decision about every export — taken deliberately, with this line in the diff.
+ *
+ * Raised from 541_900 for #500: a heading suffix with no number is now
+ * printed after the title in the contents, which means rebuilding that entry.
  */
-const PRELUDE = 534_000;
+const PRELUDE = 542_900;
 
 const results = [];
 const record = (id, ok, detail) => {
@@ -78,26 +96,14 @@ const record = (id, ok, detail) => {
   if (ok) console.log(`  ✓ ${id}`);
 };
 
-async function loadOrg() {
-  const out = path.join(APP, ".tmp-test", "typfile-org.mjs");
-  await build({
-    entryPoints: [path.join(APP, "src/org.ts")],
-    outfile: out,
-    bundle: true,
-    format: "esm",
-    platform: "node",
-    logLevel: "error",
-  });
-  return import(pathToFileURL(out).href);
-}
-
 const engine = await engineServer();
 if (!engine) {
   console.log("✗ typfile: no ksav release binary (cargo build --release in ksav/engine)");
   process.exit(1);
 }
 
-const org = await loadOrg();
+// The Org reader is the engine's `format` service (#442), not `src/org.ts`.
+const formats = await formatsFor(engine);
 const ask = async (body, dir, compact) => {
   const r = await fetch(`${engine.url}/assemble`, {
     method: "POST",
@@ -111,7 +117,7 @@ const ask = async (body, dir, compact) => {
 const preludes = [];
 try {
   for (const doc of corpus()) {
-    const { body, dir } = org.fromOrg(readFileSync(doc.org, "utf8"));
+    const { body, dir } = await formats.fromOrg(readFileSync(doc.org, "utf8"));
     let whole;
     let small;
     try {
