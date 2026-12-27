@@ -137,7 +137,7 @@ export function pkgEl() {
 (define-package "ksav" "${packageVersion()}"
   "Write a sefer in Emacs, typeset by Ksav"
   '((emacs "${requiredEmacs()}"))
-  :url "https://github.com/SYKhayyat/ksav"
+  :url "https://github.com/SYKhayyat/sefer"
   :keywords '("languages" "wp" "hebrew"))
 `;
 }
