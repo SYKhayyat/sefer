@@ -959,7 +959,7 @@ pub fn call(server: &mut Server, params: &Value) -> Response {
         return Response::ok(content(
             &json!({
                 "refused": format!(
-                    "{name} writes into your own layer, and this server was started without --writable"
+                    "{name} writes into your own layer, and this server is read-only — pass --writable or set GIRSA_MCP_WRITABLE=1 to allow writes"
                 ),
             }),
             true,

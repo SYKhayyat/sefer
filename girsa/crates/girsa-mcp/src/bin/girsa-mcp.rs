@@ -37,10 +37,28 @@ usage: girsa-mcp <corpus> <personal> <index> [--writable]
   library nobody asked about.
 
   --writable   let a program write into <personal>: a note, a link you drew,
-               a correction. Off by default, and the three tools are absent
+               a correction. Off by default, and the write tools are absent
                from the tool list rather than listed and refused when it is —
                a program plans against that list. Nothing here can write into
-               <corpus> with the flag on or off.";
+               <corpus> with the flag on or off.
+
+               The same opt-in can be given as the environment variable
+               GIRSA_MCP_WRITABLE=1 (true, yes or on), for a client whose
+               server configuration makes args awkward.";
+
+/// Whether the environment asks for writes, the same opt-in as `--writable`.
+///
+/// Only a value that says yes turns it on. An unset, empty or unreadable
+/// setting leaves the server read-only, because the safe state is the one a
+/// user who has not thought about whether an agent should write there gets.
+fn env_writable() -> bool {
+    std::env::var("GIRSA_MCP_WRITABLE").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
 
 fn main() -> std::process::ExitCode {
     let typed: Vec<String> = std::env::args().skip(1).collect();
@@ -58,12 +76,13 @@ fn main() -> std::process::ExitCode {
         return argv::refuse(USAGE);
     };
 
+    let writable = args.switch("--writable") || env_writable();
     let mut server = match girsa_mcp::Server::open(
         &PathBuf::from(root),
         &PathBuf::from(personal),
         &PathBuf::from(index),
     ) {
-        Ok(server) if args.switch("--writable") => server.writable(),
+        Ok(server) if writable => server.writable(),
         Ok(server) => server,
         Err(e) => {
             eprintln!("{e}");
