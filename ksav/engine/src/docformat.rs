@@ -860,7 +860,14 @@ pub struct Warning {
 /// How deep a command may nest before the walker switches to its iterative
 /// text collector. Deep enough for any real sefer, shallow enough that the
 /// process stack cannot be exhausted.
-const MAX_WALK_DEPTH: usize = 128;
+///
+/// One level of the recursive walk costs about ten kilobytes of stack in an
+/// unoptimised build (its match arms keep their temporaries in the same
+/// frame), so 128 levels needed over a megabyte and overflowed a small thread
+/// stack on Windows (#96). Thirty-two levels stay well under a megabyte even
+/// with debug info and still allow a realistic document's nesting; a deeper
+/// tower is flattened to its text rather than risked on the stack.
+const MAX_WALK_DEPTH: usize = 32;
 
 struct Walk<'a> {
     text: &'a str,
@@ -3499,6 +3506,29 @@ mod tests {
                 "{to}: {out}"
             );
         }
+    }
+
+    /// The cap has to fit a small thread stack, not only the multi-megabyte
+    /// one the test harness gives: `MAX_WALK_DEPTH` levels of the walker cost
+    /// roughly ten kilobytes per level unoptimised, and this thread is given
+    /// half a megabyte (#96).
+    #[test]
+    fn deeply_nested_emphasis_exports_on_a_small_thread_stack() {
+        let worker = std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let depth = 5000usize;
+                let text = format!("{}טקסט{}", "#הדגשה[".repeat(depth), "]".repeat(depth));
+                for to in ["markdown", "org", "plaintext"] {
+                    let out = convert("ksav", to, &text);
+                    assert!(
+                        out["text"].as_str().unwrap_or("").contains("טקסט"),
+                        "{to}: {out}"
+                    );
+                }
+            })
+            .expect("spawn the small-stack thread");
+        worker.join().expect("the export must fit a small stack");
     }
 
     /// Ksav prose that happens to look like Org syntax has to come back as
