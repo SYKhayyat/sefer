@@ -8,7 +8,7 @@
 
 import { check } from "./harness.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
-import { wordsCached, wordsOf } from "../.tmp-test/words.mjs";
+import { wordCountOf, wordsCached, wordsOf } from "../.tmp-test/words.mjs";
 import { tallyOf } from "../.tmp-test/wordcount.mjs";
 
 export async function run() {
@@ -61,6 +61,15 @@ export async function run() {
     // word in the sefer.
     check("an empty text has neither words nor characters", tallyOf(""), { words: 0, chars: 0 });
     check("words are spaces plus one and characters the length", tallyOf("א ב ג"), { words: 3, chars: 5 });
+
+    // The count without the text: the engine answers both numbers for a `count`
+    // request, and a backend that cannot is a null for the caller to fall back on.
+    runtime.setBackend({ wordCount: async (text) => ({ words: 3, chars: text.length }) });
+    check("the count is asked without the text", await wordCountOf("א ב"), { words: 3, chars: 3 });
+    runtime.setBackend({ wordCount: async () => { throw new Error("no count"); } });
+    check("a refused count is null so the words can be asked for instead", await wordCountOf("א ב"), null);
+    runtime.setBackend({ words: async () => "א ב" });
+    check("a backend with no count method is null too", await wordCountOf("א ב"), null);
   } finally {
     runtime.setBackend(was);
   }

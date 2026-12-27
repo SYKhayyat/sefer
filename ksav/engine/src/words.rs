@@ -47,7 +47,21 @@ pub fn words_request(input_json: &str) -> crate::services::Reply {
         .get("to")
         .and_then(Value::as_u64)
         .map_or(length, |v| v as usize);
+    // The count asks for the tally without the text. The word count in the
+    // status bar is the only caller that wants just the numbers, and shipping
+    // the whole plain text back to add up its spaces was the cost the pause
+    // paid for a count (O6, item 10 of the performance plan).
+    let count_only = value.get("count").and_then(Value::as_bool).unwrap_or(false);
     match words(text, from, to) {
+        Ok(plain) if count_only => {
+            let chars = plain.encode_utf16().count();
+            let words = if plain.is_empty() {
+                0
+            } else {
+                1 + plain.bytes().filter(|b| *b == b' ').count()
+            };
+            crate::services::Reply::ok(json!({ "count": { "words": words, "chars": chars } }))
+        }
         Ok(words) => crate::services::Reply::ok(json!({ "words": words })),
         Err(why) => crate::services::Reply::fail(format!("words: {why}")),
     }
@@ -560,5 +574,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bad["ok"], false);
+    }
+
+    #[test]
+    fn a_count_is_the_tally_of_the_words_without_the_text() {
+        for text in [
+            "#הדגשה[חזק] ועוד",
+            "// הערה\nטקסט",
+            "= כותרת\nגוף\n\n#טבלה(תא[א], תא[ב])",
+            "#הדגשה[א]#הדגשה[ב]",
+            "",
+            "   #הערה[רק הערה]   ",
+        ] {
+            let plain = words(text, 0, text.encode_utf16().count()).unwrap();
+            let chars = plain.encode_utf16().count();
+            let count = if plain.is_empty() {
+                0
+            } else {
+                1 + plain.matches(' ').count()
+            };
+            let answer: Value = serde_json::from_str(
+                &words_request(&json!({ "text": text, "count": true }).to_string()).json(),
+            )
+            .unwrap();
+            assert_eq!(answer["ok"], true, "{answer}");
+            assert!(
+                answer.get("words").is_none(),
+                "the text is not sent for a count"
+            );
+            assert_eq!(
+                answer["count"],
+                json!({ "words": count, "chars": chars }),
+                "for {text:?}"
+            );
+        }
     }
 }

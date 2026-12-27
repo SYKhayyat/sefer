@@ -387,6 +387,32 @@ abstract class ServiceClient {
   }
 
   /**
+   * The count of the words of a document, without the text on the answer.
+   *
+   * The word count in the status bar is the one caller that wants only the
+   * numbers; shipping the whole plain text back for it was the cost of a pause
+   * (O6, item 10 of the performance plan). A backend that does not answer the
+   * count mode falls back to asking for the words.
+   */
+  async wordCount(
+    text: string,
+    opts: { signal?: AbortSignal } = {},
+  ): Promise<{ words: number; chars: number }> {
+    const answer = await this.ask<{ count?: { words?: unknown; chars?: unknown }; words?: string }>(
+      "words",
+      { text, count: true },
+      opts,
+    );
+    if (answer.count) {
+      return { words: Number(answer.count.words) || 0, chars: Number(answer.count.chars) || 0 };
+    }
+    const plain = answer.words ?? "";
+    let words = plain ? 1 : 0;
+    for (let i = 0; i < plain.length; i++) if (plain.charCodeAt(i) === 0x20) words++;
+    return { words, chars: plain.length };
+  }
+
+  /**
    * Many ranges of one text, in one request: the engine scans once and answers
    * an array. A range it could not read answers as `""`, so a row says nothing
    * rather than a guess.
