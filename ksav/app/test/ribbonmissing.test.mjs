@@ -67,6 +67,8 @@ function anonymous(nodes) {
 
 export async function run() {
   installChrome();
+  // The full ribbon is what these fences measure; the default is the clean writer view.
+  localStorage.setItem("ksav.writerView", "0");
   // A well-formed editor state, because `buildRibbon` asks the document what
   // language it is written in. In a filtered run `runtime.view` is undefined and
   // the code takes its no-view branch; in the full suite a previous test may

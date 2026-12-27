@@ -213,7 +213,7 @@ const LANGS = [
 async function measure(lang, prefix) {
   const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
   await context.addInitScript((lang) => {
-    localStorage.setItem("ksav.onboarded", "1");
+    localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0");
     if (!localStorage.getItem("ksav.settings")) localStorage.setItem("ksav.settings", JSON.stringify({ lang }));
   }, lang);
   const page = await context.newPage();
@@ -289,7 +289,7 @@ for (const [lang, prefix] of LANGS) await measure(lang, prefix);
 const DOCS = ["gittin-perek-1", "shas-2-tables", "photography2"];
 async function onDocuments() {
   const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-  await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+  await context.addInitScript(() => { localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"); });
   // Without this the import opens a real file dialog that nothing answers: the
   // status never says "יובא", `importFile` waits its full 30 s and returns the
   // status text, and the check below passed on the *starter* document's length.

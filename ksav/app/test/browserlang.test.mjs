@@ -247,7 +247,11 @@ export async function run() {
   // the thing under test and it is pressed in a window a writer has been working
   // in — the dialog is a first thirty seconds, not the chrome. Seeding before the
   // first byte also keeps the measurement below honest about what it counted.
-  await page.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+  // The full ribbon is what this file drives; the default is the clean writer view.
+  await page.addInitScript(() => {
+    localStorage.setItem("ksav.onboarded", "1");
+    localStorage.setItem("ksav.writerView", "0");
+  });
   // The wire bundle has no shell and no wasm; the snapshot the real boot gets
   // from one of them is the fixture here.
   const boot = await settingsBootFixture();

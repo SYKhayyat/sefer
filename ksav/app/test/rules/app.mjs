@@ -76,7 +76,7 @@ export async function launch() {
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e.message ?? e).split("\n")[0]));
-    await page.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+    await page.addInitScript(() => { localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"); });
     await page.goto(app.origin, { waitUntil: "networkidle" });
     await ready(page);
     return { page, context, errors, close: () => context.close().catch(() => {}) };

@@ -69,7 +69,7 @@ const TREE = {
 
 const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
 await context.addInitScript((tree) => {
-  localStorage.setItem("ksav.onboarded", "1");
+  localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0");
   const s = JSON.parse(localStorage.getItem("ksav.settings") || "{}");
   delete s.tabs;
   s.panes = tree;

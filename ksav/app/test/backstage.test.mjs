@@ -81,7 +81,9 @@ export async function run() {
     ok("pressing File opens the backstage", s);
     check("which is a dialog", s.role, "dialog");
     ok("over the whole window", s.covers);
-    check("above the shell, under what it opens", s.on, "48");
+    // 56: the backstage sits over the drawers (50) and the folded menu row,
+    // under the palette and modals (60). It used to be 48, under the drawers.
+    check("above the shell and drawers, under what it opens", s.on, "56");
     ok("the section column is on the start side", s.navAtStart);
     check("it lands on Open", s.page, "open");
     check("with Open's tab chosen", s.selected, "open");

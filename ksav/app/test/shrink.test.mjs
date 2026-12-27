@@ -70,6 +70,8 @@ export async function run() {
   ok("Clipboard has a large face to give up", shrinkInfo(home.groups[0]).large);
 
   installChrome();
+  // The full ribbon is what these fences measure; the default is the clean writer view.
+  localStorage.setItem("ksav.writerView", "0");
   setView(fakeView("שלום"));
   setRegistries(reg, []);
   const clip = home.groups[0];

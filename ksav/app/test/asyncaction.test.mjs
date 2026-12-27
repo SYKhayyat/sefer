@@ -90,6 +90,7 @@ const INVENTORY = {
   "src/main.ts:action": "the wrapper; `then` on it redraws the chrome and cannot see a rejection",
 
   // --- handle their own failures, deliberately --------------------------------
+  "src/exportpanel.ts:start": "one try around the whole run; it says why on the panel and the status line",
   "src/compile.ts:runCompile": "guarded; a superseded compile cancels rather than rejects",
   "src/compile.ts:compileUnfocused": "guarded; the same walk, reached the same way",
   "src/actionsurface.ts:refreshSources": "guarded; reports through troubleSaid and setStatus",
