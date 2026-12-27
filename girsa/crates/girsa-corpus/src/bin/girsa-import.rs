@@ -469,7 +469,20 @@ fn import_all(root: &Path, works: &[Work], threads: usize) -> Imported {
 /// shelf does not.
 fn rewrite_metadata(root: &Path, sefaria: &Path, catalogue: &Catalogue) -> (usize, usize) {
     let mut merged = Vec::new();
+    let mut rewritten = 0usize;
     let mut missing = 0usize;
+    // A work whose own `work.json` will not parse is left out of the rewrite,
+    // but its row from the shelf's existing index is kept so the pass does not
+    // take it off the shelf as a side effect.
+    let previous_index: std::collections::HashMap<String, Work> =
+        std::fs::read_to_string(root.join("works/index.jsonl"))
+            .map(|body| {
+                body.lines()
+                    .filter_map(|line| serde_json::from_str::<Work>(line).ok())
+                    .map(|work| (work.slug.clone(), work))
+                    .collect()
+            })
+            .unwrap_or_default();
     for work in catalogue.works() {
         let work_dir = import::work_dir(root, &work.slug);
         let path = work_dir.join("work.json");
@@ -496,6 +509,9 @@ fn rewrite_metadata(root: &Path, sefaria: &Path, catalogue: &Catalogue) -> (usiz
                     path.display(),
                     work.slug
                 );
+                if let Some(previous) = previous_index.get(&work.slug) {
+                    merged.push(previous.clone());
+                }
                 continue;
             }
         };
@@ -530,6 +546,7 @@ fn rewrite_metadata(root: &Path, sefaria: &Path, catalogue: &Catalogue) -> (usiz
                     eprintln!("could not rewrite {}: {e}", work.slug);
                     continue;
                 }
+                rewritten += 1;
                 merged.push(work);
             }
             Err(e) => eprintln!("could not encode {}: {e}", work.slug),
@@ -538,7 +555,7 @@ fn rewrite_metadata(root: &Path, sefaria: &Path, catalogue: &Catalogue) -> (usiz
     if let Err(e) = write_index(root, sefaria, &merged, catalogue) {
         eprintln!("could not write the work index: {e}");
     }
-    (merged.len(), missing)
+    (rewritten, missing)
 }
 
 /// One line per work, so the shelf and the link importer do not each have to
@@ -856,6 +873,17 @@ mod tests {
         let at = import::work_dir(&corpus, &slug).join("work.json");
         std::fs::create_dir_all(at.parent().unwrap()).unwrap();
         std::fs::write(&at, "{ not json").unwrap();
+        // The work was on the shelf's index before its work.json was damaged.
+        let index = corpus.join("works/index.jsonl");
+        std::fs::create_dir_all(index.parent().unwrap()).unwrap();
+        std::fs::write(
+            &index,
+            format!(
+                "{}\n",
+                serde_json::to_string(&catalogue.works()[0]).unwrap()
+            ),
+        )
+        .unwrap();
 
         let (rewritten, missing) = rewrite_metadata(&corpus, &sefaria, &catalogue);
         assert_eq!(
@@ -867,6 +895,10 @@ mod tests {
             std::fs::read_to_string(&at).unwrap(),
             "{ not json",
             "the damaged file is left for its reader"
+        );
+        assert!(
+            std::fs::read_to_string(&index).unwrap().contains(&slug),
+            "the metadata pass dropped a damaged work from the index"
         );
     }
 
