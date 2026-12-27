@@ -59,13 +59,41 @@ fn load(path: &Path) -> (ReaderSession, Option<String>) {
             (ReaderSession::fresh(), Some(said))
         }
         Ok(body) => match ReaderSession::from_session_json(&body) {
-            Ok(session) => (session, None),
+            Ok(session) => {
+                let notice = if session.discarded().is_empty() {
+                    None
+                } else {
+                    Some(keep_copy_aside(path, session.discarded()))
+                };
+                (session, notice)
+            }
             Err(e) => {
                 let said = keep_aside(path, &e);
                 (ReaderSession::fresh(), Some(said))
             }
         },
     }
+}
+
+/// Keep a copy of a session file that loaded only in part, and say where it
+/// went. The original stays where it is so Girsa's workspace keeps being
+/// saved to it.
+fn keep_copy_aside(path: &Path, discarded: &[String]) -> String {
+    let mut aside = path.with_extension("json.unreadable");
+    let mut n = 1;
+    while aside.exists() {
+        n += 1;
+        aside = path.with_extension(format!("json.unreadable.{n}"));
+    }
+    let where_it_went = match std::fs::copy(path, &aside) {
+        Ok(_) => format!("a copy of the original is at {}", aside.display()),
+        Err(e) => format!("the original could not be copied aside either ({e})"),
+    };
+    format!(
+        "some Ksav settings in your session file would not read ({}) — the rest of the \
+         session was kept, and {where_it_went}",
+        discarded.join(", ")
+    )
 }
 
 /// Move a file that would not read out of the way, and say where it went.
