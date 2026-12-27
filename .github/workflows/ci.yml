@@ -580,9 +580,14 @@ jobs:
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}
+      # `--touch`: the archive keeps the mtimes the bundle was built with, and
+      # this job's checkout wrote `app/src` after that. A `dist/` that restores
+      # older than the sources beside it is refused by `assertFreshBuild` in
+      # every browser rule, which is what turned all eight shards red; the
+      # bytes are this commit's build, so give them this job's clock.
       - name: Unpack the browser bundle
         run: |
-          tar -xzf "$RUNNER_TEMP/wasm-bundle.tar.gz" -C ksav
+          tar -xzf "$RUNNER_TEMP/wasm-bundle.tar.gz" --touch -C ksav
           chmod +x ksav/engine/target/release/ksav
       # The whole suite against the bundle that carries the engine, sliced by
       # `KSAV_GATE_SHARD` to this job's shard. The checks are independent node
@@ -626,9 +631,12 @@ jobs:
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}
+      # `--touch` for the same reason as the browser job above: the shard's
+      # checkout is newer than the mtimes the bundle was packed with, and a
+      # `dist/` older than `app/src` is refused as stale.
       - name: Unpack the browser bundle
         run: |
-          tar -xzf "$RUNNER_TEMP/wasm-bundle.tar.gz" -C ksav
+          tar -xzf "$RUNNER_TEMP/wasm-bundle.tar.gz" --touch -C ksav
           chmod +x ksav/engine/target/release/ksav
       - name: Drive the offline bundle in a browser, the longest rules
         working-directory: ./ksav
