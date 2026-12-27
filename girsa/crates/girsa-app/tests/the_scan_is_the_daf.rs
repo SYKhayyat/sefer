@@ -31,7 +31,7 @@ use lopdf::dictionary;
 const PAGES: usize = 120;
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-scan-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-scan-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

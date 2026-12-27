@@ -61,7 +61,8 @@ const MISHNAH: &str = "mishnah-berakhot";
 const SHARED: usize = 4;
 
 fn shelf(name: &str) -> Shelf {
-    let personal: PathBuf = std::env::temp_dir().join(format!("girsa-parallels-{name}"));
+    let personal: PathBuf =
+        std::env::temp_dir().join(format!("girsa-parallels-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&personal);
     Shelf::open(girsa_fixture::linked().root(), &personal).expect("the shelf opens")
 }
@@ -562,7 +563,7 @@ const LAW: &str = "these four words open a law about the evening";
 const OTHER_LAW: &str = "these four words open a law about the morning";
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-parallels-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-parallels-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

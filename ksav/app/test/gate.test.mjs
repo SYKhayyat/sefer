@@ -437,8 +437,24 @@ export async function run() {
   {
     const missed = [];
     for (const c of CHECKS) {
+      // A nightly check is reached by its group and never borrowed by its tree:
+      // `gate.mjs editor` is the editor job, and the nightly checks are not in it.
+      if (c.nightly) continue;
       if (!select([c.tree]).includes(c)) missed.push(`${c.id} is about ${c.tree} and \`gate.mjs ${c.tree}\` does not run it`);
     }
+    // The other direction: a check marked nightly must not be dragged back into
+    // a push job by the tree axis, which is exactly what kept the editor job at
+    // 14 minutes after `editor-mutants` had moved to the nightly group.
+    check(
+      "a nightly check is selected by its group, not by the tree it is about",
+      CHECKS.filter((c) => c.nightly && select([c.tree]).includes(c)).map((c) => c.id),
+      [],
+    );
+    check(
+      "a nightly check names its own group explicitly",
+      CHECKS.filter((c) => c.nightly && !select([c.group]).includes(c)).map((c) => c.id),
+      [],
+    );
     ok(
       "naming a tree runs every check about that tree" +
         (missed.length

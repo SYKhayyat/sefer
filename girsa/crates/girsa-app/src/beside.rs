@@ -737,7 +737,8 @@ mod tests {
         // What relates them to anything is the edges W8 imported, and an
         // address correspondence between them and anything else would be
         // invented.
-        let dir = std::env::temp_dir().join("girsa-app-beside-edges");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-beside-edges-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
 
         let gemara = gemara();
@@ -811,7 +812,8 @@ mod tests {
         // the reader is in Lech Lecha, with the header saying it is following.
         //
         // Before the fix this asserts `At([rashi-on-genesis/35:18:2])`.
-        let dir = std::env::temp_dir().join("girsa-app-beside-far-edge");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-beside-far-edge-{}", std::process::id()));
         shard_with(
             &dir,
             &[("girsa:rashi-on-genesis/35:18:2#2", "girsa:genesis/12:12#2")],
@@ -841,7 +843,10 @@ mod tests {
         // than taken or dropped whole — one real placement arriving beside two
         // that are not should survive the company it came in — and here none of
         // the three is a placement, so the honest answer is `אין כאן`.
-        let dir = std::env::temp_dir().join("girsa-app-beside-mixed-edges");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-beside-mixed-edges-{}",
+            std::process::id()
+        ));
         let base = open("genesis", &[&["12", "5"], &["12", "12"], &["35", "18"]]);
         let mut ramban = open(
             "ramban-on-genesis",
@@ -877,7 +882,10 @@ mod tests {
         // about and the edge is the only fact there is. Declared here — a
         // commentary shelf with enough edges settles as `Stands::On` — so it
         // takes the same path as Rashi and must not be cut by it.
-        let dir = std::env::temp_dir().join("girsa-app-beside-flat-mefaresh");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-beside-flat-mefaresh-{}",
+            std::process::id()
+        ));
         shard_with(
             &dir,
             &[("girsa:korban-netanel/7#2", "girsa:bavli/berakhot/2a:3#3")],

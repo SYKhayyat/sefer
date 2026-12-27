@@ -55,7 +55,7 @@ use girsa_corpus::work::{Source, Version, Work};
 const SLUG: &str = "shulchan-arukh/orach-chayim";
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-provenance-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-provenance-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

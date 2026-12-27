@@ -441,10 +441,16 @@ export const CHECKS = [
   // the gate and the reason `browser-slow` was 62 minutes — so it moved to the
   // nightly job (`browser-nightly`). No shard of it fits in the 20-minute
   // budget a push has; it runs on the schedule and on workflow_dispatch.
+  //
+  // `nightly` keeps it out of `gate.mjs editor`. The name selects on both axes,
+  // so the editor *tree* would otherwise pull it straight back into the editor
+  // job — which is what happened to `editor-mutants` for a whole run: the
+  // group moved, the tree still matched, and the job stayed at 14 minutes.
   {
     id: "browser-doors",
     group: "browser-nightly",
     tree: "editor",
+    nightly: true,
     name: "a command's menu row, palette row and button do what its key does",
     cwd: "app",
     needs: WASM_BUNDLE,
@@ -535,10 +541,15 @@ export const CHECKS = [
   // rebuilding the engine once per mutant that breaks Rust or the prelude. It
   // is its own group now and the nightly job (`mutants`) runs it: the editor
   // job on a push stays around five minutes.
+  //
+  // `nightly` is what makes that true. Without it `gate.mjs editor` still
+  // selected this check through the tree axis, so the editor job of run
+  // 52050212122 ran the mutants for ten minutes after the group had moved.
   {
     id: "editor-mutants",
     group: "mutants",
     tree: "editor",
+    nightly: true,
     name: "every declared mutation still turns its fence red",
     cwd: "app",
     command: ["node", "test/mutants.mjs"],
@@ -1191,10 +1202,17 @@ export const NAMES = [...new Set([...GROUPS, ...TREES])];
  * A name matches on either axis, so `engine` is the engine group *and* the
  * engine tree. The union, never the intersection — the failure this replaces
  * was a selection that quietly returned less than the name promised.
+ *
+ * The one exception is a `nightly` check: it is selected by the name of its
+ * own group and never borrowed by the tree it is about. The two nightly checks
+ * are about the editor tree, so without that `gate.mjs editor` went on running
+ * them — and the editor job kept its 14 minutes after the group had moved to
+ * the nightly job. They still run: the nightly job names `browser-nightly` and
+ * `mutants`, which are their groups and not a tree.
  */
 export function select(names) {
   if (!names.length) return CHECKS;
-  return CHECKS.filter((c) => names.includes(c.group) || names.includes(c.tree));
+  return CHECKS.filter((c) => names.includes(c.group) || (names.includes(c.tree) && !c.nightly));
 }
 
 /**

@@ -170,7 +170,7 @@ fn the_link_lands_on_the_words_after_the_nikud_comes_off() {
 /// from the spellings Sefaria's index records list for them, read the way
 /// linkify's callers read it.
 fn imported(name: &str) -> girsa_ref::Lexicon {
-    let root = std::env::temp_dir().join(name);
+    let root = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let schemas = root.join("schemas");
     std::fs::create_dir_all(&schemas).expect("a schema directory");

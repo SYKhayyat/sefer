@@ -61,7 +61,8 @@ impl Panel {
     /// Named per test: these run in parallel, and two of them removing and
     /// creating one directory is a race that fails whichever loses.
     fn open(name: &str) -> Self {
-        let personal = std::env::temp_dir().join(format!("girsa-chain-{name}"));
+        let personal =
+            std::env::temp_dir().join(format!("girsa-chain-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&personal);
         std::fs::create_dir_all(&personal).expect("a personal layer");
         let shelf = Shelf::open(corpus(), &personal).expect("the shelf opens");

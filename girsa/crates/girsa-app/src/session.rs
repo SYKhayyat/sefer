@@ -1035,7 +1035,8 @@ mod tests {
 
     #[test]
     fn hebrew_is_the_default_and_a_session_from_before_the_setting_still_loads() {
-        let dir = std::env::temp_dir().join("girsa-app-session-language");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-session-language-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1109,7 +1110,8 @@ mod tests {
 
     #[test]
     fn the_ticked_mefarshim_survive_closing_the_sefer() {
-        let dir = std::env::temp_dir().join("girsa-app-session-chosen");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-session-chosen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("session.json");
 
@@ -1129,7 +1131,8 @@ mod tests {
         // The field is `serde(default)`, and this is the test that says why: a
         // reader upgrading has a session file with no `chosen` in it, and a
         // parse failure there costs them every tab they had open.
-        let dir = std::env::temp_dir().join("girsa-app-session-old");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-session-old-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1151,7 +1154,8 @@ mod tests {
 
     #[test]
     fn the_whole_session_survives_a_restart() {
-        let dir = std::env::temp_dir().join("girsa-app-session-test");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-session-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("session.json");
 
@@ -1171,7 +1175,8 @@ mod tests {
 
     #[test]
     fn a_session_file_that_will_not_parse_costs_a_layout_and_not_the_app() {
-        let dir = std::env::temp_dir().join("girsa-app-session-broken");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-session-broken-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1219,7 +1224,10 @@ mod tests {
         // The whole of #54 in one test: a damaged file, a load, an ordinary save
         // — the save that used to destroy it. The damaged bytes are still on
         // disk afterwards, and the fresh session went to a new file.
-        let dir = std::env::temp_dir().join("girsa-app-session-not-overwritten");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-not-overwritten-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1240,7 +1248,10 @@ mod tests {
 
     #[test]
     fn a_second_damaged_session_is_kept_beside_the_first_and_not_over_it() {
-        let dir = std::env::temp_dir().join("girsa-app-session-two-unreadable");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-two-unreadable-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1274,7 +1285,10 @@ mod tests {
     fn no_session_file_yet_is_not_a_complaint() {
         // The first run. A sentence here would be a lie told to every reader
         // once, which is how a real notice stops being read.
-        let dir = std::env::temp_dir().join("girsa-app-session-never-written");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-never-written-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         let (session, noted) = Session::load(&dir.join("session.json"));
         assert_eq!(session, Session::default());
@@ -1472,7 +1486,10 @@ mod tests {
 
     #[test]
     fn a_girsa_session_from_before_the_writer_wrote_anything_still_loads_the_same() {
-        let dir = std::env::temp_dir().join("girsa-app-session-before-writer");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-before-writer-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1498,7 +1515,8 @@ mod tests {
 
     #[test]
     fn a_bad_number_in_a_session_file_is_clamped_on_load() {
-        let dir = std::env::temp_dir().join("girsa-app-session-clamped");
+        let dir =
+            std::env::temp_dir().join(format!("girsa-app-session-clamped-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
@@ -1573,7 +1591,10 @@ mod tests {
 
     #[test]
     fn a_ksav_blob_survives_the_merged_session_file_round_trip() {
-        let dir = std::env::temp_dir().join("girsa-app-session-ksav-round-trip");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-ksav-round-trip-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("session.json");
 
@@ -1611,7 +1632,10 @@ mod tests {
         // The writer block is part of the one schema now, so a file whose writer
         // will not parse follows the same rule as a file that will not parse:
         // moved aside, reported, and a fresh session shown.
-        let dir = std::env::temp_dir().join("girsa-app-session-unreadable-writer");
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-unreadable-writer-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");

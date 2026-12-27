@@ -52,7 +52,7 @@ fn corpus() -> &'static Path {
 }
 
 fn no_personal() -> PathBuf {
-    std::env::temp_dir().join("girsa-no-personal-layer")
+    std::env::temp_dir().join(format!("girsa-no-personal-layer-{}", std::process::id()))
 }
 
 #[test]

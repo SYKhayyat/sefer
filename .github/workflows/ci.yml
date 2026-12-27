@@ -1210,6 +1210,18 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The container starts with an empty store and an empty cargo home every
+      # time, so `cargo build --workspace` inside it was 12.5 minutes of the
+      # 15-minute job (run 52050212122), compiling every dependency from cold.
+      # The target directory is in the bind-mounted checkout, so the ordinary
+      # Rust cache can carry it between runs; a run whose flake resolves the
+      # same nixpkgs reuses the compiled crates, and one that does not is only
+      # where it was before. `cache-on-failure` for the same reason the other
+      # cargo jobs set it: a red test does not make the object files wrong.
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "./girsa -> target"
+          cache-on-failure: true
       - name: The flake, entered, inside a machine with no FHS
         env:
           NIX_CONFIG: |
@@ -1220,8 +1232,14 @@ jobs:
           # sefer-crates at ../sefer-crates, which only resolves inside the
           # container when the merged tree is mounted and Girsa is the working
           # directory beside it.
+          #
+          # $HOME/.cargo is mounted so the crates cargo downloads live in the
+          # directory the Rust cache above saves, not in the container's own
+          # ephemeral home.
+          mkdir -p "$HOME/.cargo"
           docker run --rm \
             -v "$PWD:/w" -w /w/girsa \
+            -v "$HOME/.cargo:/root/.cargo" \
             -e NIX_CONFIG \
             -e GIRSA_WINDOW_SHOT=/w/girsa/target/girsa-window.png \
             nixos/nix:latest \

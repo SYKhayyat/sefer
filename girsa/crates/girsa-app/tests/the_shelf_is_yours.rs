@@ -23,7 +23,7 @@ use girsa_app::Shelf;
 
 /// A corpus and a personal layer, both empty.
 fn scratch(name: &str) -> (PathBuf, PathBuf) {
-    let dir = std::env::temp_dir().join(name);
+    let dir = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let corpus = dir.join("corpus");
     std::fs::create_dir_all(corpus.join("works")).expect("a corpus");

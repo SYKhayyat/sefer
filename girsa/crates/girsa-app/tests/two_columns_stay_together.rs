@@ -36,7 +36,7 @@ fn corpus() -> &'static Path {
 /// given is one that does not exist: an empty arrangement, and none of the
 /// reader's own seforim in the way of an assertion about the corpus.
 fn no_personal() -> PathBuf {
-    std::env::temp_dir().join("girsa-no-personal-layer")
+    std::env::temp_dir().join(format!("girsa-no-personal-layer-{}", std::process::id()))
 }
 
 /// Where the follower pane goes, as text, when the leader is at `at`.

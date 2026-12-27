@@ -36,7 +36,7 @@ const SEFER: &str = "shulchan-arukh/orach-chayim";
 const MEFARESH: &str = "mishnah-berurah";
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-resegment-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-resegment-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }

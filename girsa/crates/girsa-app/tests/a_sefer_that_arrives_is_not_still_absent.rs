@@ -22,7 +22,7 @@ use girsa_app::shelf::Shelf;
 const MISHNAH: &str = "mishnah-berakhot";
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("girsa-sections-{name}"));
+    let dir = std::env::temp_dir().join(format!("girsa-sections-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
