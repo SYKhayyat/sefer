@@ -84,12 +84,40 @@ fn folded(c: char) -> Option<char> {
     }
 }
 
+/// A character that is one letter written as several, or as a compatibility
+/// ligature: the Yiddish ligatures `װ ױ ײ`, the Yiddish yod-yod ligature, and
+/// the alef-lamed ligature.
+///
+/// [`is_hebrew_letter`](crate::marks::is_hebrew_letter) excludes them because
+/// they are not single letters, and they used to fall through every arm of
+/// [`folded`] into `None` — which is a word break. A Yiddish word that carried
+/// one was not merely split: the ligature itself vanished. They are the same
+/// letters as their components, so they normalize to their components.
+fn folded_ligature(c: char) -> Option<&'static str> {
+    match c {
+        '\u{05F0}' => Some("וו"),
+        '\u{05F1}' => Some("וי"),
+        '\u{05F2}' | '\u{FB1F}' => Some("יי"),
+        '\u{FB4F}' => Some("אל"),
+        _ => None,
+    }
+}
+
 pub fn normalize_into(input: &str, out: &mut String) {
     out.clear();
     let mut pending_space = false;
 
     for c in input.chars() {
         if is_mark(c) || is_bidi_control(c) {
+            continue;
+        }
+
+        if let Some(expansion) = folded_ligature(c) {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.extend(expansion.chars().map(fold_final));
             continue;
         }
 
@@ -125,6 +153,14 @@ pub fn for_each_token(input: &str, mut f: impl FnMut(&str, usize, usize)) {
 
     for (offset, c) in input.char_indices() {
         if is_mark(c) || is_bidi_control(c) {
+            continue;
+        }
+
+        if let Some(expansion) = folded_ligature(c) {
+            if current.is_empty() {
+                start = offset;
+            }
+            current.extend(expansion.chars().map(fold_final));
             continue;
         }
 
@@ -166,6 +202,24 @@ pub fn tokenize(input: &str) -> Vec<Token> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yiddish_ligatures_and_alef_lamed_are_their_letters_not_word_breaks() {
+        // These are compatibility ligatures, not marks. They used to fall
+        // through the classifier into `None`, which is a word break — so the
+        // character itself vanished and the word was split in two.
+        assert_eq!(normalize("װאָס"), "וואס");
+        assert_eq!(normalize("ױם"), "וימ");
+        assert_eq!(normalize("ײד"), "ייד");
+        assert_eq!(normalize("\u{FB1F}טוב"), "ייטוב");
+        assert_eq!(normalize("\u{FB4F}יעקב"), "אליעקב");
+        // And they stay inside their word, with the same span in the input.
+        let input = "װאָס";
+        let tokens = tokenize(input);
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].text, "וואס");
+        assert_eq!(&input[tokens[0].start..tokens[0].end], input);
+    }
 
     #[test]
     fn tokens_point_back_at_the_text_as_printed() {

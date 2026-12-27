@@ -479,10 +479,21 @@ fn is_numbered(token: &str) -> bool {
 
 /// Whether one token is a level word, in the form a token is compared in.
 fn is_label_word(token: &str) -> bool {
+    // A token that reads as a daf is a daf, not a level word. `רמז.` is daf
+    // 247a printed the way a sefer prints it, and the letters also spell the
+    // section word `רמז`; treating it as a label dropped the daf entirely.
+    if crate::daf::parse(token).is_some() {
+        return false;
+    }
     let normalized = normalize(token);
     let had_geresh = normalized.ends_with('\'') || normalized.ends_with('"');
     let bare = normalized.trim_end_matches(['\'', '"']);
-    SECTION_WORD_SET.contains(bare) || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare))
+    SECTION_WORD_SET.contains(bare)
+        || (had_geresh
+            && SECTION_ABBREVIATIONS.contains(&bare)
+            // `פ'` is also the canonical spelling of 80. A numeral is not a
+            // label: the formatter prints siman 80 as `פ'`.
+            && numerals::parse(token).is_none())
 }
 
 /// Join a run of tokens that spells one of the work's section titles into one
@@ -590,8 +601,14 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
         // name. Every citation in `the_words_the_corpus_uses_for_a_level_are_read_as_labels`
         // is the first shape, which is what makes this safe: a label with a
         // number after it is still a label.
-        let is_label = SECTION_WORD_SET.contains(bare)
-            || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare));
+        // A token the daf reader accepts is a daf and nothing else: `רמז.`
+        // (daf 247a) normalizes to `רמז`, which is also a section word, and
+        // the label branch used to eat it before the daf branch ever saw it.
+        let is_label = crate::daf::parse(token).is_none()
+            && (SECTION_WORD_SET.contains(bare)
+                || (had_geresh
+                    && SECTION_ABBREVIATIONS.contains(&bare)
+                    && numerals::parse(token).is_none()));
         if is_label {
             // Under `Reading::Named` a level word is never a label — that is
             // the whole of the second reading, and it is one line because the
@@ -631,13 +648,22 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
             .find(|(marker, _)| *marker == normalized)
             .map(|(_, amud)| *amud)
         {
-            let last = levels.pop()?;
-            let daf = last.as_number()?;
-            if daf < 2 {
-                return None;
+            // `ע"א` is both the written-out amud and the numeral 71, and
+            // `ע"ב` is both amud beis and 72. It is an amud only when there
+            // is a daf before it to attach to: `ברכות ב ע"א` is daf 2a, while
+            // `סימן ע"א` (and a bare `ברכות ע"א`) is siman 71. With no
+            // level before it there is nothing to pop, and this used to fail
+            // the whole citation; with an ordinary number before it, the
+            // number was turned into a daf nobody asked for.
+            if let Some(daf) = levels
+                .last()
+                .and_then(Level::as_number)
+                .filter(|daf| *daf >= 2)
+            {
+                levels.pop();
+                levels.push(Level::canonical(format!("{daf}{amud}")));
+                continue;
             }
-            levels.push(Level::canonical(format!("{daf}{amud}")));
-            continue;
         }
 
         // A daf keeps its amud, and `ב.` must be seen before the full stop is
@@ -1446,6 +1472,71 @@ mod tests {
             resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
             "girsa:mishneh-torah/tefilah/4:1"
         );
+    }
+
+    #[test]
+    fn a_single_letter_numeral_is_a_number_and_not_an_abbreviated_label() {
+        // 80 is פ' — the only single-letter numeral that is also on the
+        // abbreviation list (`פ'` for perek). `girsa-cite` prints siman 80 as
+        // `פ'`, and the label branch dropped it, leaving `א'` as se'if 1.
+        assert_eq!(
+            resolved("שו\"ע או\"ח פ'"),
+            "girsa:shulchan-arukh/orach-chayim/80"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח פ', א'"),
+            "girsa:shulchan-arukh/orach-chayim/80:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן פ' סעיף א'"),
+            "girsa:shulchan-arukh/orach-chayim/80:1"
+        );
+        // An abbreviation that is not a numeral still labels.
+        assert_eq!(
+            resolved("שו\"ע או\"ח סי' פ'"),
+            "girsa:shulchan-arukh/orach-chayim/80"
+        );
+    }
+
+    #[test]
+    fn a_daf_whose_letters_spell_a_section_word_is_a_daf() {
+        // 247 is רמ"ז, and a daf prints it bare with its amud mark: `רמז.`.
+        // The letters also happen to be the section word `רמז` (remez), and
+        // the label branch dropped it as a label, leaving only the se'if.
+        assert_eq!(resolved("ברכות רמז."), "girsa:bavli/berakhot/247a");
+        assert_eq!(resolved("ברכות רמז. א'"), "girsa:bavli/berakhot/247a:1");
+        assert_eq!(
+            resolved("ברכות דף רמז. שורה א'"),
+            "girsa:bavli/berakhot/247a:1"
+        );
+        assert_eq!(resolved("ברכות רמז:"), "girsa:bavli/berakhot/247b");
+    }
+
+    #[test]
+    fn a_numeral_spelled_like_an_amud_word_is_still_a_number() {
+        // 71 is ע"א and 72 is ע"ב — the same letters as the written-out amud.
+        // With no daf before it the token is the number, not a side of a daf.
+        assert_eq!(
+            resolved("שו\"ע או\"ח ע\"א"),
+            "girsa:shulchan-arukh/orach-chayim/71"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח ע\"ב"),
+            "girsa:shulchan-arukh/orach-chayim/72"
+        );
+        // And a longer siman whose spelling ends in those letters is a siman,
+        // not daf 100a: 171 is קע"א.
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן קע\"א סעיף א'"),
+            "girsa:shulchan-arukh/orach-chayim/171:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן רע\"ב"),
+            "girsa:shulchan-arukh/orach-chayim/272"
+        );
+        // While the amud after a daf is still the amud.
+        assert_eq!(resolved("ברכות ב ע\"א"), "girsa:bavli/berakhot/2a");
+        assert_eq!(resolved("ברכות ב ע\"ב"), "girsa:bavli/berakhot/2b");
     }
 
     #[test]

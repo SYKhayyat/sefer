@@ -66,7 +66,12 @@ fn parse_english(raw: &str) -> Option<String> {
 /// the canonical amud letter.
 fn split_amud(normalized: &str, raw: &str) -> Option<(String, char)> {
     // ב ע"א  /  ב ע"ב  — amud written out.
-    for (marker, amud) in [("ע\"א", 'a'), ("ע\"ב", 'b')] {
+    //
+    // The marker is a word of its own, separated from the daf by a space.
+    // Without it, `קע"א` — 171, the canonical spelling of a siman number —
+    // ends in the letters of `ע"א`, and stripping them handed back the daf
+    // `100a`: a real place, and the wrong one.
+    for (marker, amud) in [(" ע\"א", 'a'), (" ע\"ב", 'b')] {
         if let Some(head) = normalized.strip_suffix(marker) {
             return Some((head.trim().to_string(), amud));
         }
@@ -163,6 +168,19 @@ mod tests {
         // comes from the schema, not from here.
         assert_eq!(parse("2"), None);
         assert_eq!(parse("ב"), None);
+    }
+
+    #[test]
+    fn a_numeral_ending_in_the_amud_words_is_not_a_daf() {
+        // 171 is קע"א and 272 is רע"ב: the canonical numerals end in the
+        // letters of the written-out amud, with no space before them. Only a
+        // separate word is the amud — `קע"א` on its own is a number.
+        assert_eq!(parse("קע\"א"), None);
+        assert_eq!(parse("רע\"ב"), None);
+        // The written-out form, with its space, is still the daf it always was.
+        assert_eq!(parse("ב ע\"א").as_deref(), Some("2a"));
+        assert_eq!(parse("ב ע\"ב").as_deref(), Some("2b"));
+        assert_eq!(parse("ק ע\"א").as_deref(), Some("100a"));
     }
 
     #[test]
