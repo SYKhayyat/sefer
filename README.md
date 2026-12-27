@@ -26,7 +26,7 @@ Your documents stay on your machine. Ksav has no account, no server, and uploads
 
 ## Download
 
-Installers for Windows, macOS (Apple Silicon and Intel) and Linux are attached to the [latest release](https://github.com/SYKhayyat/ksav/releases). You do not need Rust, Node, or a terminal to use Ksav — those are only for building it yourself.
+Installers for Windows, macOS (Apple Silicon and Intel) and Linux are attached to the [latest release](https://github.com/SYKhayyat/sefer/releases). You do not need Rust, Node, or a terminal to use Ksav — those are only for building it yourself.
 
 **The installers are not code-signed, so the first launch is blocked on every system.** The download is not broken; a certificate is a cost Ksav has not paid yet. Getting past it:
 
@@ -68,7 +68,7 @@ Start with a user-visible issue: record the operating system, installation metho
 
 ## Girsa, the other half
 
-Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/girsa) is the library; Ksav is the pen.** They exchange versioned Source Packets through the shared crates in this repository. Ksav remains useful without Girsa installed.
+Ksav has a sibling. **[Girsa](https://github.com/SYKhayyat/sefer/tree/main/girsa) is the library; Ksav is the pen.** They exchange versioned Source Packets through the shared crates in this repository. Ksav remains useful without Girsa installed.
 
 ## Repository layout
 

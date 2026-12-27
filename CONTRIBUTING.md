@@ -85,8 +85,8 @@ would make "green on my machine" mean less than it says.
 ### Clone and build
 
 ```sh
-git clone https://github.com/SYKhayyat/ksav
-cd ksav/ksav/app
+git clone https://github.com/SYKhayyat/sefer
+cd sefer/ksav/app
 npm install
 npm run build
 cd ../engine

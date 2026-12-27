@@ -152,4 +152,4 @@ where it is implemented.
 
 **Ctrl+Shift+C in Girsa**, not here: that is what puts a mekor into whatever you
 are writing, and it is the one shortcut that spans both applications. See
-[Girsa's own start-here](https://github.com/SYKhayyat/girsa/blob/main/docs/start-here.md).
+[Girsa's own start-here](https://github.com/SYKhayyat/sefer/blob/main/girsa/docs/start-here.md).

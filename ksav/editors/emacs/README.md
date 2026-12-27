@@ -7,7 +7,7 @@ Write a sefer in Emacs; Ksav's own engine typesets it.
 Two steps, and neither needs a checkout of this repository or a Rust toolchain.
 
 **1 · The package.** Download `ksav-<version>.tar` from the
-[latest release](https://github.com/SYKhayyat/ksav/releases/latest) and:
+[latest release](https://github.com/SYKhayyat/sefer/releases) and:
 
 ```
 M-x package-install-file RET ksav-0.1.1.tar RET
@@ -17,7 +17,7 @@ On Emacs 29 or newer you can install it from git instead, without downloading
 anything:
 
 ```elisp
-(package-vc-install '(ksav :url "https://github.com/SYKhayyat/ksav"
+(package-vc-install '(ksav :url "https://github.com/SYKhayyat/sefer"
                            :lisp-dir "ksav/editors/emacs"))
 ```
 
@@ -27,15 +27,15 @@ anything:
 ```elisp
 ;; straight.el
 (straight-use-package
- '(ksav :host github :repo "SYKhayyat/ksav"
+ '(ksav :host github :repo "SYKhayyat/sefer"
         :files ("ksav/editors/emacs/ksav*.el")))
 
 ;; elpaca
-(elpaca (ksav :host github :repo "SYKhayyat/ksav"
+(elpaca (ksav :host github :repo "SYKhayyat/sefer"
               :files ("ksav/editors/emacs/ksav*.el")))
 
 ;; from a checkout
-(add-to-list 'load-path "/path/to/ksav/ksav/editors/emacs")
+(add-to-list 'load-path "/path/to/sefer/ksav/editors/emacs")
 (require 'ksav)
 ```
 

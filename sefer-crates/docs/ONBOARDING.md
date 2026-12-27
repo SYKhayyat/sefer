@@ -18,8 +18,8 @@ this page explains what you just built and how not to break it.
 
 ## 1. What this repository is, in one paragraph
 
-Two applications — [Girsa](https://github.com/SYKhayyat/girsa), the Torah
-library, and [Ksav](https://github.com/SYKhayyat/ksav), the Hebrew writing
+Two applications — [Girsa](https://github.com/SYKhayyat/sefer/tree/main/girsa), the Torah
+library, and [Ksav](https://github.com/SYKhayyat/sefer/tree/main/ksav), the Hebrew writing
 app — ship separately and build separately. This repository holds the parts
 where they are not allowed to disagree: the packet they pass to each other,
 what a citation is, how Hebrew text is normalized, and the loopback link
