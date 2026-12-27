@@ -87,15 +87,18 @@ export async function run() {
   const at = (id, word) =>
     page.evaluate(
       ([id, word]) => {
-        const w = document.createTreeWalker(document.querySelector(`[data-pane="${id}"] .cm-content`), NodeFilter.SHOW_TEXT);
-        for (let n; (n = w.nextNode()); ) {
-          const i = n.data.indexOf(word);
-          if (i < 0) continue;
-          const r = document.createRange();
-          r.setStart(n, i + 1);
-          r.setEnd(n, i + 2);
-          const b = r.getBoundingClientRect();
-          return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+        const contents = [...document.querySelectorAll(`[data-pane="${id}"] .cm-content`)].filter((c) => !c.closest(".nl-head"));
+        for (const c of contents) {
+          const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+          for (let n; (n = w.nextNode()); ) {
+            const i = n.data.indexOf(word);
+            if (i < 0) continue;
+            const r = document.createRange();
+            r.setStart(n, i + 1);
+            r.setEnd(n, i + 2);
+            const b = r.getBoundingClientRect();
+            return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+          }
         }
         return null;
       },

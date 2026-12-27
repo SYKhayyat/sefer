@@ -174,7 +174,8 @@ try {
     try {
       await page.evaluate(() => {
         const p = [...document.querySelectorAll("[data-pane]")].find((x) => !!x.querySelector(".notes-box-head"));
-        const v = p.querySelector(".cm-content").cmView.rootView.view;
+        const cm = [...p.querySelectorAll(".cm-content")].find((c) => !c.closest(".nl-head"));
+        const v = cm.cmView.rootView.view;
         v.focus();
         const at = v.state.doc.toString().indexOf("אבג");
         v.dispatch({ selection: { anchor: at, head: at + 3 } });

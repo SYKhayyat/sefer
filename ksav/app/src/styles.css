@@ -2362,12 +2362,24 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
    A notes-list box draws its notes as a virtualized list of single-range
    editors. The pane's own editor is the box's state and is not shown; the list
    scrolls in its place. */
-.nl-head { display: none; }
+/* The head view is the box's state, not its drawing. Keep it out of layout
+   and out of sight, but focusable: before the first note's rows exist there is
+   nothing else for a programmatic focus to land in, and a display:none element
+   cannot take focus. */
+.cm-editor.nl-head {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
+}
 .pane-host:has(> .nl-scroller) { overflow: hidden; }
 .nl-scroller { height: 100%; overflow-y: auto; box-sizing: border-box; }
 .nl-rows { display: block; }
 .nl-spacer { width: 1px; pointer-events: none; }
 .nl-row { display: block; }
 .nl-editor { display: block; }
-.nl-row-editor .cm-editor { height: auto; }
+.cm-editor.nl-row-editor { height: auto; }
 .nl-row-editor .cm-scroller { overflow: visible; }

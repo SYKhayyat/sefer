@@ -265,10 +265,14 @@ export class NoteList {
         this.live.delete(row.id);
         continue;
       }
-      const moved: NoteRow = { ...row, range: f.range, text: f.text ?? after.sliceString(f.range.from, f.range.to) };
-      next.push(moved);
+      // Mutate the row in place: a renderer holds the same row object in its
+      // per-row handle, and replacing it here would leave that handle pointing
+      // at a stale range after the first edit.
+      row.range = f.range;
+      row.text = f.text ?? after.sliceString(f.range.from, f.range.to);
+      next.push(row);
       nextHeights.push(this.heights[i]);
-      changed.push(moved);
+      changed.push(row);
       if (f.text !== undefined) this.live.get(row.id)?.setText(f.text);
     }
     this.rows = next;

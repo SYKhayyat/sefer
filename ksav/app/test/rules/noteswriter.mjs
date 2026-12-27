@@ -1094,7 +1094,8 @@ try {
         const box = [...document.querySelectorAll("[data-pane]")].find(
           (p) => !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
         );
-        const w = document.createTreeWalker(box.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
+        const visible = [...box.querySelectorAll(".cm-content")].find((c) => !c.closest(".nl-head"));
+        const w = document.createTreeWalker(visible, NodeFilter.SHOW_TEXT);
         for (let n; (n = w.nextNode()); ) {
           const i = n.data.indexOf("שורה ראשונה");
           if (i < 0) continue;

@@ -865,7 +865,21 @@ export const narrowing: Extension = [
   // A list of notes is read one note at a time: the editor-wide "active line"
   // band and the dimming of text outside the caret's tag both act on *source*
   // lines, which here hold several notes at once (styles.css, `.cm-notes-list`).
-  EditorView.editorAttributes.of((view) => (isNotesList(view.state) ? { class: "cm-notes-list" } : null)),
+  EditorView.editorAttributes.of((view) => {
+    // The head view of a notes-list box is its state, not its drawing: the list
+    // of row editors is what draws it (noteslistview.ts). Derive that class
+    // from the state too, rather than adding it to `view.dom` by hand:
+    // CodeMirror rewrites the editor's class attribute from this facet on
+    // every update and would drop a hand-added `nl-head` the first time the
+    // head view gained focus.
+    const cls = [
+      isNotesList(view.state) ? "cm-notes-list" : "",
+      view.state.field(quiet, false) ? "nl-head" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return cls ? { class: cls } : null;
+  }),
   // Its own set, and not part of `hidden`: those ranges are atomic, and a
   // highlighted note must stay editable. `hiding` is read as well as the doc,
   // because the note index landing replaces the list the highlight is in

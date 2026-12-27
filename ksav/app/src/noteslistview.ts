@@ -53,6 +53,11 @@ const rowHighlight = StateField.define<{ from: number; to: number } | null>({
     ),
 });
 
+/** Do two note ranges describe the same (or a growing) note? */
+function overlaps(a: { from: number; to: number }, b: { from: number; to: number }): boolean {
+  return a.from <= b.to && b.from <= a.to;
+}
+
 /** One visible row: its header, its element and its single-range editor. */
 interface RowHandle {
   row: NoteRow;
@@ -90,7 +95,7 @@ export class NotesListView {
     this.topSpacer.className = "nl-spacer";
     this.bottomSpacer = document.createElement("div");
     this.bottomSpacer.className = "nl-spacer";
-    this.rowsEl.append(this.topSpacer);
+    this.rowsEl.append(this.topSpacer, this.bottomSpacer);
     this.scrollDOM.append(this.rowsEl);
     host.append(this.scrollDOM);
 
@@ -106,7 +111,40 @@ export class NotesListView {
     }
     // The first window is laid out once the box has a height.
     requestAnimationFrame(() => this.follow());
+    // `view.focus()` on the box (the notes chooser does it after writing the
+    // first note, for one) must land in a visible row, not on the hidden head
+    // editor: a display:none element cannot take focus, and the writer's next
+    // keystroke would go nowhere.
+    const headFocus = head.focus.bind(head);
+    (head as unknown as { focus: () => void }).focus = () => {
+      if (!this.focusPosition(head.state.selection.main.head)) headFocus();
+    };
   }
+
+  /**
+   * Focus the live row holding primary position `pos`, at the same place in it.
+   * Answers false when there is no row to take the focus yet.
+   */
+  private focusPosition(pos: number): boolean {
+    const rows = this.list.rows;
+    if (!rows.length) return false;
+    let index = rows.findIndex((r) => pos >= r.range.from && pos <= r.range.to);
+    if (index < 0) index = this.pieceIndexOf(pos);
+    const row = rows[index];
+    if (!row) return false;
+    const local = Math.max(0, Math.min(row.range.to, pos)) - row.range.from;
+    let handle = this.handles.get(row.id);
+    if (!handle) {
+      this.scrollDOM.scrollTop = this.pieceTop(index);
+      this.follow();
+      handle = this.handles.get(row.id);
+    }
+    if (!handle) return false;
+    handle.view.focus();
+    handle.view.dispatch({ selection: { anchor: local, head: local } });
+    return true;
+  }
+
 
   /** The rows a `Span` (the engine's or a provisional one) describes. */
   static rowsOfSpan(doc: string, span: Span | null): NoteRow[] {
@@ -150,7 +188,7 @@ export class NotesListView {
     const next = [...this.rowsEl.children].find(
       (c) => c !== this.topSpacer && Number((c as HTMLElement).dataset.index) > index,
     );
-    this.rowsEl.insertBefore(wrap, next ?? null);
+    this.rowsEl.insertBefore(wrap, next ?? this.bottomSpacer);
 
     const state = EditorState.create({
       doc: row.text,
@@ -176,7 +214,7 @@ export class NotesListView {
     });
 
     const applying = { now: false };
-    const held: { view?: EditorView } = {};
+    const held: { view?: EditorView; dead?: boolean } = {};
     const dispatchRow = (tr: Tr) => {
       const view = held.view;
       if (!view) return;
@@ -203,12 +241,17 @@ export class NotesListView {
       } finally {
         panestate.setForwarding(false);
       }
-      view.update([tr]);
-      if (tr.selection) this.reportSelection(row, tr);
+      // The primary's change came back through the list and may have replaced
+      // this row's text (or dropped the row altogether). Only apply the row's
+      // own transaction when its state is still the one it was made against.
+      if (held.dead) return;
+      if (view.state === tr.startState) view.update([tr]);
+      if (tr.selection && !held.dead) this.reportSelection(row, tr);
     };
     const view: EditorView = new EditorView({ state, parent: editorHost, dispatch: dispatchRow });
     held.view = view;
     rowViews.add(view);
+    rowPanes.set(view, this.opts.paneId);
     const handle: RowHandle = {
       row,
       wrap,
@@ -224,6 +267,7 @@ export class NotesListView {
           view.dispatch({ selection: { anchor: edge === "start" ? 0 : view.state.doc.length } });
         },
         destroy: () => {
+          held.dead = true;
           view.destroy();
           wrap.remove();
         },
@@ -292,22 +336,94 @@ export class NotesListView {
     const sig = NotesListView.sigOf(span);
     if (sig !== this.spanSig) {
       this.spanSig = sig;
-      this.rebuild(span);
+      // Pending with no pieces is the conservative answer while the engine's
+      // note index catches up with this keystroke. Keep the rows we have: the
+      // primary change has already carried them, and clearing the list here
+      // would take the caret out of the row being typed in.
+      if (!(span?.pending && !span.pieces?.length)) this.rebuild(span);
     }
     this.refreshHighlight();
   }
 
-  /** The list of pieces changed (a scope move, the engine's answer landing). */
+  /** Whether the focus is in one of the list's row editors. */
+  private rowFocused(): boolean {
+    const active = document.activeElement;
+    if (!active) return false;
+    for (const h of this.handles.values()) if (h.view.dom.contains(active)) return true;
+    return false;
+  }
+
+  /**
+   * The list of pieces changed (a scope move, the engine's answer landing, a
+   * note added or removed).
+   *
+   * Rows that still describe the same note keep their row object, their live
+   * editor and their height: every keystroke moves a body's end, so the engine's
+   * new answer differs on almost every transaction. Destroying and rebuilding
+   * all rows here would drop the caret out of the row being typed in.
+   */
   private rebuild(span: Span | null): void {
     const doc = docTextOf(this.opts.head.state.doc);
-    const rows = NotesListView.rowsOfSpan(doc, span);
-    for (const h of this.handles.values()) h.editor.destroy();
-    this.handles.clear();
-    this.list.destroy();
+    const next = NotesListView.rowsOfSpan(doc, span);
+    const old = this.list.rows;
+    const oldHeights = this.list.heights;
+    const hadRowFocus = this.rowFocused();
+    const used = new Set<number>();
+    const rows: NoteRow[] = next.map((nr, j) => {
+      // Prefer the same index; otherwise the first unused old row whose range
+      // still overlaps (or touches) the new one.
+      let match = -1;
+      if (j < old.length && !used.has(j) && overlaps(old[j].range, nr.range)) match = j;
+      if (match < 0) {
+        match = old.findIndex((r, i) => !used.has(i) && overlaps(r.range, nr.range));
+      }
+      if (match < 0 && old.length === next.length && j < old.length && !used.has(j)) match = j;
+      if (match >= 0) {
+        used.add(match);
+        const keep = old[match];
+        keep.range = nr.range;
+        keep.marker = nr.marker;
+        keep.label = nr.label;
+        keep.series = nr.series;
+        keep.depth = nr.depth;
+        keep.text = nr.text;
+        return keep;
+      }
+      return nr;
+    });
+    const heights: number[] = rows.map((r) => {
+      const match = old.indexOf(r);
+      return match >= 0 ? oldHeights[match] ?? 48 : 48;
+    });
+    // Drop the handles and live editors of notes that left the list.
+    const keepIds = new Set(rows.map((r) => r.id));
+    for (const [id, h] of [...this.handles]) {
+      if (keepIds.has(id)) continue;
+      this.handles.delete(id);
+      this.list.live.delete(id);
+      h.editor.destroy();
+    }
     this.list.rows = rows;
-    this.list.heights = rows.map(() => 48);
+    this.list.heights = heights;
+    // Matched rows keep their editor; bring the header and the index up to date.
+    for (const h of this.handles.values()) {
+      const index = rows.indexOf(h.row);
+      if (index < 0) continue;
+      h.index = index;
+      h.wrap.dataset.index = String(index);
+      if (h.headEl.textContent !== h.row.label) h.headEl.textContent = h.row.label;
+      if (h.view.state.doc.toString() !== h.row.text) h.editor.setText(h.row.text);
+    }
+    this.applyPads(this.pads);
     this.applySpacers();
     this.follow();
+    // Keep the keyboard where it was: in a row that survived, or move it from
+    // the hidden head into a row once one exists (the fallback that let the
+    // writer keep typing while the first note's list was still on its way).
+    const head = this.opts.head;
+    if (hadRowFocus || head.dom.contains(document.activeElement)) {
+      this.focusPosition(head.state.selection.main.head);
+    }
   }
 
   private refreshHighlight(): void {
@@ -336,6 +452,10 @@ export class NotesListView {
       userEvent: "select",
       annotations: Transaction.addToHistory.of(false),
     });
+    // A caret put inside a row (a programmatic selection, or a row scrolled
+    // into view) makes the list follow it, just as a caret in the body scrolls
+    // the list to the note under it.
+    this.revealRow(this.list.rows.findIndex((r) => r.id === row.id));
   }
 
   // ------------------------------------------------------ the virtual window
@@ -437,9 +557,15 @@ const views = new Map<string, NotesListView>();
  * this so that Ctrl+Z in a row undoes on the shared primary history.
  */
 const rowViews = new WeakSet<EditorView>();
+const rowPanes = new WeakMap<EditorView, string>();
 
 export function isNotesRowView(v: EditorView): boolean {
   return rowViews.has(v);
+}
+
+/** The pane whose notes-list holds this row editor, if it is one. */
+export function notesRowPaneId(v: EditorView): string | undefined {
+  return rowPanes.get(v);
 }
 
 /** The visible list of a notes-list pane, when it has one. */
