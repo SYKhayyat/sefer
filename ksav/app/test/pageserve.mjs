@@ -308,7 +308,7 @@ export async function settingsBootFixture() {
   return JSON.parse(await readFile(join(HERE, "settings-boot.json"), "utf8"));
 }
 
-export async function openApp({ wait = 2500, ribbon = false, engine = false, panes = null, settings = null, init = [] } = {}) {
+export async function openApp({ wait = 2500, ribbon = false, engine = false, panes = null, settings = null, init = [], writerView = false } = {}) {
   if (!existsSync(join(DIST, "index.html"))) return skipped("no dist/ — run `npm run build` first");
   // One browser run at a time on this machine (`rules/budget.mjs`, the heavy
   // lock): five corpus documents went red inside a run that overlapped an engine
@@ -341,7 +341,14 @@ export async function openApp({ wait = 2500, ribbon = false, engine = false, pan
   const { base, offenders } = baseOf(await readFile(join(DIST, "index.html"), "utf8"));
   const { server, origin } = await serve(base);
   const page = await b.newPage();
-  await page.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+  // Existing browser tests describe the full ribbon; the clean writer view is
+  // the product default and the file about it (`writerview.test.mjs`) clears
+  // this seed. New tests that are about the default should pass
+  // `writerView: true` to opt out.
+  await page.addInitScript((keepWriter) => {
+    localStorage.setItem("ksav.onboarded", "1");
+    if (!keepWriter) localStorage.setItem("ksav.writerView", "0");
+  }, writerView);
   // The wire bundle has no shell and no wasm to hand it a boot snapshot; this
   // is the same fixture the unit suite reads from `ksav-settings`'s defaults.
   const boot = await settingsBootFixture();
