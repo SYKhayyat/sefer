@@ -954,6 +954,8 @@ pub(crate) fn carry_quoted_sources(
     pointing: girsa_app::session::Pointing,
     shemos: girsa_app::shemos::Shemos,
 ) {
+    // The kept mefarshim ride with every packet this window produces (#44).
+    carry_kept_companions(state, packet);
     let Ok(reference) = packet.reference.parse::<girsa_ref::Ref>() else {
         return;
     };
@@ -980,4 +982,25 @@ pub(crate) fn carry_quoted_sources(
     };
     packet.quoted =
         girsa_app::sending::quoted_sources(&shelf, sefer, from, to, pointing, shemos, lexicon);
+}
+
+/// Put the commentators the reader keeps for this citation's shelf on its
+/// packet (#44).
+///
+/// The reader said which mefarshim they read a sefer with; a document that
+/// receives a citation from that sefer can open the same companions without
+/// asking again. Only the shelf's own kept set is carried — the same set
+/// [`girsa_app::gedolah::seating`] opens a sefer with — and a shelf that keeps
+/// none leaves the field empty.
+pub(crate) fn carry_kept_companions(state: &State, packet: &mut girsa_source::SourcePacket) {
+    let Ok(reference) = packet.reference.parse::<girsa_ref::Ref>() else {
+        return;
+    };
+    let Ok(shelf) = state.shelf() else {
+        return;
+    };
+    let above = girsa_app::gedolah::shelves_above(&shelf, &reference.work_slug());
+    if let Some((_, kept)) = state.kept.nearest(&above) {
+        packet.companions = kept.iter().map(|class| class.class.clone()).collect();
+    }
 }
