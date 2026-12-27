@@ -1,0 +1,6 @@
+# A fixture for the places builder's tests only. These are not real people and
+# nothing here is a fact about anyone; both places are invented so a test can
+# check what the builder does with them.
+name	place	latitude	longitude	source
+Example Person	Exampleville	12.5	-34.25
+Another Example	Nowhere			another registry
