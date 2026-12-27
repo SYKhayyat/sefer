@@ -268,7 +268,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: TeX Live
         run: |
           nix build .#texlive --out-link "$RUNNER_TEMP/texlive"
@@ -536,7 +536,7 @@ jobs:
 
       - name: Pack the bundle for the shards
         run: tar -czf "$RUNNER_TEMP/wasm-bundle.tar.gz" -C ksav app/dist engine/target/release/ksav
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}/wasm-bundle.tar.gz
@@ -576,7 +576,7 @@ jobs:
       - name: Install
         working-directory: ./ksav/app
         run: npm ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}
@@ -627,7 +627,7 @@ jobs:
       - name: Install
         working-directory: ./ksav/app
         run: npm ci
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: wasm-bundle
           path: ${{ runner.temp }}
@@ -1227,7 +1227,7 @@ jobs:
             nixos/nix:latest \
             sh -eu /w/girsa/tools/nixos-ci.sh
       - if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nixos-window
           path: girsa/target/girsa-window.png
@@ -1350,7 +1350,7 @@ jobs:
             --target "${{ matrix.slug }}" \
             --out update-out
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: girsa-${{ matrix.slug }}
           path: |
