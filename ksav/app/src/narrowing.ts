@@ -55,6 +55,15 @@ import { forget, remembered, shelfState } from "./edits";
 import { indexGeneration } from "./notes";
 import { sameScope, type Scope } from "./views";
 import { t } from "./i18n";
+import { DEFAULT_CHANNEL } from "./channels";
+
+/** The engine labels the default note series with its Hebrew command name; the
+ * interface's own word for a note is what an English writer should read. */
+function localSeriesLabel(label: string): string {
+  if (!label.startsWith(DEFAULT_CHANNEL)) return label;
+  const word = t("kindNoteOne");
+  return word.charAt(0).toUpperCase() + word.slice(1) + label.slice(DEFAULT_CHANNEL.length);
+}
 
 /** The stretch of source a narrowed pane can see, and what to call it. */
 export interface Span {
@@ -480,7 +489,7 @@ function hiddenBy(state: EditorState, span: Span | null, pads: readonly number[]
     const out: Range<Decoration>[] = [];
     let at = 0;
     span.pieces.forEach((p, i) => {
-      gap(state, at, p.from, new HeaderWidget(p.label, pads[i] ?? 0), out);
+      gap(state, at, p.from, new HeaderWidget(localSeriesLabel(p.label), pads[i] ?? 0), out);
       at = p.to;
     });
     // While the list is pending the note is still being typed: do not hide the
