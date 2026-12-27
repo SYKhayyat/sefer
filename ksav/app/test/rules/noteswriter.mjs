@@ -105,15 +105,18 @@ async function openDerived(app, name, text, sentinel) {
 /** Both boxes as plain data. Run in the page. */
 const PANES = () =>
   [...document.querySelectorAll("[data-pane]")].map((p) => {
-    const cm = p.querySelector(".cm-content");
+    // The visible editors only: a notes-list box keeps its state view hidden
+    // behind the virtualized rows (noteslistview.ts).
+    const visible = [...p.querySelectorAll(".cm-content")].filter((c) => !c.closest(".nl-head"));
+    const cm = visible[0];
     const v = cm?.cmView?.rootView?.view;
-    const inner = cm?.innerText ?? "";
-    const html = cm?.innerHTML ?? "";
+    const inner = visible.map((c) => c.innerText ?? "").join("\n");
+    const html = visible.map((c) => c.innerHTML ?? "").join("\n");
     const heading = p.querySelector(".pm-in-note");
     return {
       id: p.dataset.pane,
       notes: !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
-      text: cm?.textContent ?? "",
+      text: visible.map((c) => c.textContent ?? "").join("\n"),
       inner,
       html,
       doc: v?.state.doc.toString() ?? "",
@@ -125,21 +128,40 @@ const PANES = () =>
     };
   });
 
+/** Bring the row holding `phrase` into a notes list's live window (it is virtualized). */
+async function reachRow(page, phrase) {
+  await page.evaluate((phrase) => {
+    const p = [...document.querySelectorAll("[data-pane]")].find((x) => x.querySelector(".nl-scroller"));
+    const head = p?.querySelector(".nl-head .cm-content")?.cmView?.rootView?.view;
+    const doc = head?.state.doc.toString() ?? "";
+    const at = doc.indexOf(phrase);
+    if (at < 0) return;
+    const sc = p.querySelector(".nl-scroller");
+    sc.scrollTop = (at / Math.max(1, doc.length)) * sc.scrollHeight;
+  }, phrase);
+  await page.waitForTimeout(250);
+}
+
 /** Move the caret to the line that holds `phrase` in pane `which` (0 body, 1 notes). */
 async function scrollTo(page, which, phrase) {
+  if (which === "notes") await reachRow(page, phrase);
   await page.evaluate(
     ([which, phrase]) => {
       const panes = [...document.querySelectorAll("[data-pane]")].map((p) => ({
         notes: !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
-        v: p.querySelector(".cm-content")?.cmView?.rootView?.view,
+        vs: [...p.querySelectorAll(".cm-content")]
+          .filter((c) => !c.closest(".nl-head"))
+          .map((c) => c.cmView?.rootView?.view)
+          .filter(Boolean),
       }));
-      const p = panes.filter((x) => !!x.v).find((x) => x.notes === (which === "notes"));
+      const p = panes.find((x) => x.vs.length && x.notes === (which === "notes"));
       if (!p) return;
-      const doc = p.v.state.doc.toString();
-      const at = doc.indexOf(phrase);
-      if (at < 0) return;
-      const start = doc.lastIndexOf("#", at) >= 0 ? doc.lastIndexOf("#", at) : at;
-      p.v.dispatch({ selection: { anchor: start }, scrollIntoView: true });
+      // A list's row editors each hold one note: pick the row that has it.
+      const hit = p.vs.map((v) => ({ v, at: v.state.doc.toString().indexOf(phrase) })).find((x) => x.at >= 0);
+      if (!hit) return;
+      const doc = hit.v.state.doc.toString();
+      const start = doc.lastIndexOf("#", hit.at) >= 0 ? doc.lastIndexOf("#", hit.at) : hit.at;
+      hit.v.dispatch({ selection: { anchor: start }, scrollIntoView: true });
     },
     [which, phrase],
   );
@@ -150,7 +172,11 @@ async function scrollTo(page, which, phrase) {
 const VIEWS = () =>
   [...document.querySelectorAll("[data-pane]")].map((p) => ({
     notes: !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
-    view: p.querySelector(".cm-content")?.cmView?.rootView?.view ?? null,
+    view:
+      [...p.querySelectorAll(".cm-content")]
+        .filter((c) => !c.closest(".nl-head"))
+        .map((c) => c.cmView?.rootView?.view)
+        .find(Boolean) ?? null,
   }));
 
 /**
@@ -167,15 +193,18 @@ async function pasteInto(page, which, word, text, want) {
       const box = [...document.querySelectorAll("[data-pane]")]
         .map((p) => ({
           notes: !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
-          v: p.querySelector(".cm-content")?.cmView?.rootView?.view,
+          vs: [...p.querySelectorAll(".cm-content")]
+            .filter((c) => !c.closest(".nl-head"))
+            .map((c) => c.cmView?.rootView?.view)
+            .filter(Boolean),
         }))
-        .filter((x) => x.v)
-        .find((x) => x.notes === (which === "notes"));
+        .find((x) => x.vs.length && x.notes === (which === "notes"));
       if (!box) return;
-      const at = box.v.state.doc.toString().indexOf(word);
+      const v = box.vs.find((v) => v.state.doc.toString().includes(word)) ?? box.vs[0];
+      const at = v.state.doc.toString().indexOf(word);
       if (at < 0) return;
-      box.v.focus();
-      box.v.dispatch({
+      v.focus();
+      v.dispatch({
         changes: { from: at, insert: text },
         selection: { anchor: at + text.length },
         userEvent: "input.paste",
@@ -208,15 +237,18 @@ async function caretAt(page, which, word) {
       const box = [...document.querySelectorAll("[data-pane]")]
         .map((p) => ({
           notes: !!p.querySelector(".notes-box-head") || !!p.querySelector(".cm-notes-list"),
-          v: p.querySelector(".cm-content")?.cmView?.rootView?.view,
+          vs: [...p.querySelectorAll(".cm-content")]
+            .filter((c) => !c.closest(".nl-head"))
+            .map((c) => c.cmView?.rootView?.view)
+            .filter(Boolean),
         }))
-        .filter((x) => x.v)
-        .find((x) => x.notes === (which === "notes"));
+        .find((x) => x.vs.length && x.notes === (which === "notes"));
       if (!box) return;
-      const at = box.v.state.doc.toString().indexOf(word);
+      const v = box.vs.find((v) => v.state.doc.toString().includes(word)) ?? box.vs[0];
+      const at = v.state.doc.toString().indexOf(word);
       if (at < 0) return;
-      box.v.focus();
-      box.v.dispatch({ selection: { anchor: at } });
+      v.focus();
+      v.dispatch({ selection: { anchor: at } });
     },
     [which, word],
   );
@@ -229,7 +261,10 @@ async function caretInNotes(page, word) {
     const p = [...document.querySelectorAll("[data-pane]")].find(
       (x) => !!x.querySelector(".notes-box-head") || !!x.querySelector(".cm-notes-list"),
     );
-    const v = p.querySelector(".cm-content").cmView.rootView.view;
+    const vs = [...p.querySelectorAll(".cm-content")]
+      .filter((c) => !c.closest(".nl-head"))
+      .map((c) => c.cmView.rootView.view);
+    const v = vs.find((v) => v.state.doc.toString().includes(word)) ?? vs[0];
     const at = v.state.doc.toString().indexOf(word);
     v.focus();
     v.dispatch({ selection: { anchor: at } });
@@ -752,11 +787,19 @@ try {
       const caretIn = (only, not, phrase) =>
         page.evaluate(
           ([only, not, phrase]) => {
+            const visible = (p) =>
+              [...p.querySelectorAll(".cm-content")]
+                .filter((c) => !c.closest(".nl-head"))
+                .map((c) => c.cmView?.rootView?.view)
+                .filter(Boolean);
             const boxes = [...document.querySelectorAll("[data-pane]")].filter((p) => {
-              const t = p.querySelector(".cm-content")?.innerText ?? "";
+              const t = visible(p)
+                .map((v) => v.contentDOM?.innerText ?? "")
+                .join("\n");
               return t.includes(only) && !t.includes(not);
             });
-            const v = boxes[0]?.querySelector(".cm-content")?.cmView?.rootView?.view;
+            const vs = boxes.length ? visible(boxes[0]) : [];
+            const v = vs.find((v) => v.state.doc.toString().includes(phrase)) ?? vs[0];
             const doc = v?.state.doc.toString() ?? "";
             const at = doc.indexOf(phrase);
             if (!v || at < 0) return false;

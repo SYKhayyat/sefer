@@ -1633,6 +1633,20 @@ function shownIn(narrowed: Span | null): readonly Extent[] {
 }
 const NOTHING_SHOWN: readonly Extent[] = [];
 
+/**
+ * A row of the notes-list renderer: the whole state is one note's body.
+ *
+ * A row editor is handed the note's body as its own document, so the scan sees
+ * no enclosing `#...[...]` note call. Without this the box would treat the
+ * body as ordinary text: nested notes would be collapsed to chips and a heading
+ * written in the note would lose its `pm-in-note` mark. It is initialised to
+ * true on a row's state (`NoteRowField.init(() => true)`).
+ */
+export const noteRowField = StateField.define<boolean>({
+  create: () => false,
+  update: (value) => value,
+});
+
 /** Whether a position is in a note body that a box narrowed to `narrowed` shows. */
 function inOpenNoteOf(narrowed: Span | null): (at: number) => boolean {
   if (narrowed?.kind !== "note" && narrowed?.kind !== "notes") return () => false;
@@ -1679,10 +1693,13 @@ function proseDecorations(state: EditorState): ProseValue {
   // A box that shows notes shows their *bodies*: collapsing one to its chip
   // there would leave a header over a "2" and nothing to read or type into.
   const narrowed = narrowedTo(state);
+  const row = state.field(noteRowField, false) === true;
   const opened = (from: number, to: number) => showsWithin(narrowed, from, to);
   const doc = scan(docTextOf(state.doc));
   const whole = { from: 0, to: doc.text.length, nodes: doc.nodes, comments: doc.comments };
-  const inOpenNote = inOpenNoteOf(narrowed);
+  // A row's whole document is a note's body, with no enclosing call for
+  // `inOpenNoteOf` to find: every note written in it is a note on a note.
+  const inOpenNote = row ? () => true : inOpenNoteOf(narrowed);
   const drawn = drawStretch(state, doc, whole, { whole: true, before: {}, opened, inOpenNote, typing: noteBeingTyped(state, touch), touch })!;
   const deco = Decoration.set(
     inSight(drawn.ranges, narrowed).map((r) => r.deco.range(r.from, r.to)),
@@ -1746,11 +1763,12 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
     nodes: doc.nodes.slice(firstAtLeast(doc.nodes, head, fromOf), firstAtLeast(doc.nodes, tail, fromOf)),
     comments: doc.comments.slice(firstAtLeast(doc.comments, head, fromOf), firstAtLeast(doc.comments, tail, fromOf)),
   };
+  const row = state.field(noteRowField, false) === true;
   const drawn = drawStretch(state, doc, stretch, {
     whole: false,
     before,
     opened: (from, to) => showsWithin(narrowed, from, to),
-    inOpenNote: inOpenNoteOf(narrowed),
+    inOpenNote: row ? () => true : inOpenNoteOf(narrowed),
     typing: noteBeingTyped(state, touch),
     touch,
   });

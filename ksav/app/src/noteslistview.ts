@@ -21,7 +21,7 @@ import { buildExtensions } from "./editorstate";
 import { structureKeymap } from "./editoracts";
 import { NoteList, forwardRow, type NoteRow, type RowEditor } from "./notelist";
 import { alignPads, narrowedTo, currentNote, type Span } from "./narrowing";
-import { forwardedEdit } from "./ksav-lang";
+import { forwardedEdit, noteRowField } from "./ksav-lang";
 import { docTextOf } from "./spans";
 import * as panestate from "./panestate";
 
@@ -162,6 +162,10 @@ export class NotesListView {
           ]),
         ),
         ...buildExtensions(writer, { structureKeymap }),
+        // The row's whole document is one note's body (ksav-lang.noteRowField):
+        // nested notes draw as prose and a heading in the note gets its
+        // `pm-in-note` mark, as they did in the single-editor box.
+        noteRowField.init(() => true),
         rowHighlight,
         // The row carries no history of its own: every edit is the primary's
         // (decisions/2026-11-23-frontends-are-views-in-boxes.md section 2, one

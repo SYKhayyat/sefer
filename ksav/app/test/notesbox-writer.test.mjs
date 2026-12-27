@@ -53,18 +53,23 @@ export async function run() {
     page.evaluate((viewSrc) => {
       const view = new Function("id", `return (${viewSrc})(id)`);
       const box = document.querySelector('[data-pane="p2"]');
+      // The visible editors: the list's row editors, not the hidden state view
+      // behind them (noteslistview.ts).
+      const visible = [...box.querySelectorAll(".cm-content")].filter((c) => !c.closest(".nl-head"));
       const styleOf = (text) => {
-        const w = document.createTreeWalker(box.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
-        for (let n; (n = w.nextNode()); ) {
-          if (n.data.includes(text) && n.parentElement) {
-            const st = getComputedStyle(n.parentElement);
-            return { size: st.fontSize, weight: st.fontWeight };
+        for (const c of visible) {
+          const w = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+          for (let n; (n = w.nextNode()); ) {
+            if (n.data.includes(text) && n.parentElement) {
+              const st = getComputedStyle(n.parentElement);
+              return { size: st.fontSize, weight: st.fontWeight };
+            }
           }
         }
         return null;
       };
       return {
-        shown: box.querySelector(".cm-content").textContent,
+        shown: visible.map((c) => c.textContent).join("\n"),
         lit: [...box.querySelectorAll(".notes-box-caret")].map((h) => h.textContent).join(""),
         band: [...box.querySelectorAll(".cm-activeLine")].map((l) => getComputedStyle(l).backgroundColor),
         dim: [...box.querySelectorAll(".cm-line")].map((l) => getComputedStyle(l).opacity).filter((o) => o !== "1"),
