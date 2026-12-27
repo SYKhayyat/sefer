@@ -32,15 +32,12 @@
 //!   name cut off mid-word, control characters, a runaway paste. None has to
 //!   compile; all must be a verdict, and none may take longer than `BUDGET`.
 //!
-//! Each document is bounded in **CPU time** (`BUDGET`): a compile that never
-//! finishes is a stalled window rather than a crash, and a test suite that hangs
-//! is one nobody runs. CPU time rather than the wall clock, because a machine
-//! busy with other work deschedules this test without the compile costing
-//! anything — the wall-clock budget failed once under load (#99). The budget is
-//! generous, because #213 is the issue about cost and this file is about
-//! verdicts.
+//! Each document is bounded in time (`BUDGET`): a compile that never finishes is
+//! a stalled window rather than a crash, and a test suite that hangs is one
+//! nobody runs. The budget is generous, because #213 is the issue about cost and
+//! this file is about verdicts.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ksav_engine::{probe, services, DocConfig};
 
@@ -246,132 +243,10 @@ fn random_opener(rng: &mut Rng, pairs: &[(String, String)]) -> String {
     }
 }
 
-/// How much CPU time one generated document may take. Generous:
-/// `tests/nesting.rs` measures a 20,000-bracket document at about a second in a
-/// debug build, and the generated ones are shorter than that.
+/// How long one generated document may take. Generous: `tests/nesting.rs`
+/// measures a 20,000-bracket document at about a second in a debug build, and
+/// the generated ones are shorter than that.
 const BUDGET: Duration = Duration::from_secs(20);
-
-/// The CPU time this process has used so far.
-///
-/// Wall-clock time cannot tell a compile that spins from one that was merely
-/// waiting its turn on a loaded machine (#99). Both Windows and Unix expose the
-/// process's own user and system time without a dependency; other targets fall
-/// back to elapsed wall time.
-#[cfg(windows)]
-fn cpu_time() -> Duration {
-    #[repr(C)]
-    struct FileTime {
-        low: u32,
-        high: u32,
-    }
-    impl FileTime {
-        fn ticks(&self) -> u64 {
-            (u64::from(self.high) << 32) | u64::from(self.low)
-        }
-    }
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut core::ffi::c_void;
-        fn GetProcessTimes(
-            process: *mut core::ffi::c_void,
-            creation: *mut FileTime,
-            exit: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
-        ) -> i32;
-    }
-    let mut creation = FileTime { low: 0, high: 0 };
-    let mut exit = FileTime { low: 0, high: 0 };
-    let mut kernel = FileTime { low: 0, high: 0 };
-    let mut user = FileTime { low: 0, high: 0 };
-    // SAFETY: the process pseudo-handle needs no closing, and all four pointers
-    // point at live FILETIME values for the duration of the call.
-    let ok = unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        )
-    };
-    if ok == 0 {
-        return Duration::ZERO;
-    }
-    Duration::from_nanos(
-        kernel
-            .ticks()
-            .saturating_add(user.ticks())
-            .saturating_mul(100),
-    )
-}
-
-/// The CPU time this process has used so far.
-#[cfg(unix)]
-fn cpu_time() -> Duration {
-    #[repr(C)]
-    struct Timeval {
-        seconds: core::ffi::c_long,
-        microseconds: core::ffi::c_long,
-    }
-    // Larger than any platform's `struct rusage`: `getrusage` fills its own
-    // layout and we read only the shared leading two `timeval`s.
-    #[repr(C)]
-    struct Rusage {
-        user: Timeval,
-        system: Timeval,
-        rest: [core::ffi::c_long; 64],
-    }
-    unsafe extern "C" {
-        fn getrusage(who: i32, usage: *mut Rusage) -> i32;
-    }
-    let mut usage = Rusage {
-        user: Timeval {
-            seconds: 0,
-            microseconds: 0,
-        },
-        system: Timeval {
-            seconds: 0,
-            microseconds: 0,
-        },
-        rest: [0; 64],
-    };
-    // SAFETY: `RUSAGE_SELF` is 0 on every Unix, and `usage` is a zeroed buffer
-    // with room for the structure.
-    let ok = unsafe { getrusage(0, &mut usage) };
-    if ok != 0 {
-        return Duration::ZERO;
-    }
-    let seconds = usage.user.seconds.saturating_add(usage.system.seconds) as u64;
-    let micros = usage
-        .user
-        .microseconds
-        .saturating_add(usage.system.microseconds) as u64;
-    Duration::from_secs(seconds) + Duration::from_micros(micros)
-}
-
-/// Wall time for targets with neither API.
-#[cfg(not(any(windows, unix)))]
-fn cpu_time() -> Duration {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed()
-}
-
-/// The budget clock advances while the process runs, so a lap is a real
-/// measurement rather than a constant zero that would quietly disable it.
-#[test]
-fn the_budget_clock_measures_process_cpu_time() {
-    let before = cpu_time();
-    let mut sum = 0u64;
-    for i in 0..2_000_000u64 {
-        sum = sum.wrapping_add(i);
-    }
-    std::hint::black_box(sum);
-    let after = cpu_time();
-    assert!(
-        after > before,
-        "the CPU clock did not advance while the process worked: {before:?} -> {after:?}"
-    );
-}
 
 /// How many documents of each family.
 const SEEDS: u64 = 400;
@@ -388,10 +263,10 @@ fn a_generated_corpus_of_documents_all_come_back_with_a_verdict() {
         .chain((1..=SEEDS).map(|s| (s, Family::Fragment)))
     {
         let body = document(seed, family);
-        let started = cpu_time();
+        let started = Instant::now();
         let outcome =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| probe::layout(&body, &cfg)));
-        let elapsed = cpu_time().saturating_sub(started);
+        let elapsed = started.elapsed();
         match outcome {
             Ok(Ok(_)) => {
                 ok_count += 1;
@@ -454,9 +329,9 @@ fn a_generated_corpus_of_documents_all_come_back_with_a_verdict() {
         }
         assert!(
             elapsed < BUDGET,
-            "seed {seed} {family:?} took {elapsed:?} of CPU time, past the {BUDGET:?} \
-             budget — a compile that never finishes is a stalled window rather than a crash, \
-             and it still stops a writer. Document:\n{body:?}"
+            "seed {seed} {family:?} took {elapsed:?}, past the {BUDGET:?} budget — a compile \
+             that never finishes is a stalled window rather than a crash, and it still stops \
+             a writer. Document:\n{body:?}"
         );
         if elapsed > slowest {
             slowest = elapsed;
