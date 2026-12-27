@@ -110,6 +110,15 @@ export function openExportManyPanel(): void {
     setBusy(true);
     summary.className = "export-many-summary";
     summary.textContent = t("exportManyRunning");
+    // A previous run's lines are not this run's progress: clear them all before
+    // drawing the new set, so an old failure cannot sit beside a new result.
+    for (const format of MULTI_FORMATS) {
+      const line = lines.get(format);
+      if (!line) continue;
+      line.className = "export-many-line";
+      line.textContent = "";
+      line.removeAttribute("title");
+    }
     for (const format of formats) {
       const line = lines.get(format);
       if (line) {
