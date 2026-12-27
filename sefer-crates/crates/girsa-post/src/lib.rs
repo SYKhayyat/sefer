@@ -611,6 +611,12 @@ fn restrict_dir_to_owner(_dir: &std::path::Path) -> std::io::Result<()> {
 /// right design for the product and means every test that touches one is
 /// touching the same one. So they take a lock and share a scratch directory,
 /// and the suite never writes where a running Girsa would look.
+///
+/// The directory is per process: `cargo nextest run` gives every test its own
+/// process (`cargo test` threads them inside one), and a single shared
+/// directory had one test's setup delete the endpoint file another process was
+/// about to read. The lock still serialises the threads of one process; the
+/// pid in the directory name keeps processes out of each other's way.
 #[cfg(test)]
 pub(crate) mod testing {
     use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -621,7 +627,7 @@ pub(crate) mod testing {
     pub(crate) fn alone() -> MutexGuard<'static, ()> {
         static SCRATCH: OnceLock<()> = OnceLock::new();
         SCRATCH.get_or_init(|| {
-            let dir = std::env::temp_dir().join("girsa-post-tests");
+            let dir = std::env::temp_dir().join(format!("girsa-post-tests-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let _ = std::fs::create_dir_all(&dir);
             std::env::set_var("GIRSA_POST_HOME", &dir);
