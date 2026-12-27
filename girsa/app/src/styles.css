@@ -42,6 +42,14 @@
   --plain-chosen: ;
   --hebrew: var(--hebrew-chosen), "Frank Ruehl CLM", "David CLM",
     "Taamey Frank CLM", "SBL Hebrew", "Times New Roman", "Segoe UI", serif;
+  /* J5: the Rashi fallback chain. Rashi and Tosafos are printed in Rashi
+   * script, and the Hebrew reading stack above names no Rashi face at all. The
+   * chain still begins with the reader's chosen family, so a choice in Settings
+   * always wins; it merely adds an open Rashi face to ask for before the
+   * ordinary Hebrew families, and still ends in the system's generic serif so a
+   * machine without any of them sets the commentary in what it has. */
+  --rashi: var(--hebrew-chosen), "Noto Rashi Hebrew", "Taamey Frank CLM",
+    "Frank Ruehl CLM", "David CLM", "SBL Hebrew", "Times New Roman", "Segoe UI", serif;
   --plain: var(--plain-chosen), "Segoe UI", system-ui, sans-serif;
   /* Line height and column width, both settable (B13). Hebrew with nikud is two
    * storeys tall, so the default is generous — and a pane maximised on a 27-inch
@@ -1610,7 +1618,9 @@ body {
 
 .said-line {
   margin: 0 0 0.35em;
-  font-family: var(--hebrew);
+  /* The commentary stack, with its Rashi fallback (J5). The reader's own
+   * chosen family is still first, so Settings is not overruled. */
+  font-family: var(--rashi);
   /* A shade smaller than the sefer: it is the commentary, and the daf is what
    * the reader is reading. That ratio is this application's opinion, and
    * `--mefarshim-size` is where a reader argues with it — one control for the
@@ -2988,6 +2998,9 @@ body {
 .empty-title {
   margin: 0;
   font-family: var(--hebrew);
+  /* It is an `h1` for the reading order (K6) and a wordmark to the eye, so it
+   * carries the same weight the paragraph used to. */
+  font-weight: 400;
   font-size: 54px;
   color: var(--mark);
 }

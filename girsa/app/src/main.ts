@@ -2983,7 +2983,13 @@ async function resize(by: number): Promise<void> {
 function nothingOpen(): HTMLElement {
   const empty = document.createElement("div");
   empty.className = "empty";
-  const title = document.createElement("p");
+  // K6: the first screen is the main landmark while it is on screen, and its
+  // name is the one heading a reader can jump to. It used to be a plain box
+  // with a paragraph, so a screen reader had no main region and no heading at
+  // all on the screen the reader meets first.
+  empty.setAttribute("role", "main");
+  empty.setAttribute("aria-label", say("theReading"));
+  const title = document.createElement("h1");
   title.className = "empty-title";
   // The application, as it spells its own name — `names.ts`, which is where
   // both applications' names live so a seventh site cannot spell one a third
@@ -3010,6 +3016,8 @@ function nothingOpen(): HTMLElement {
 
   const form = document.createElement("form");
   form.className = "home-search";
+  form.setAttribute("role", "search");
+  form.setAttribute("aria-label", say("homeSearch"));
   const box = field(say("homeSearch"), {
     className: "home-search-box",
     type: "search",
@@ -3037,12 +3045,17 @@ function nothingOpen(): HTMLElement {
   browse.classList.add("empty-button");
   actions.append(open, browse);
 
+  let partNumber = 0;
   const section = (title: string): [HTMLElement, HTMLElement] => {
     const part = document.createElement("section");
     part.className = "home-part";
     const head = document.createElement("h2");
     head.className = "home-part-title";
     head.textContent = title;
+    // K6: each part is named by its own heading, so a section is a region a
+    // screen reader can announce rather than an unnamed box.
+    head.id = `home-part-${(partNumber += 1)}`;
+    part.setAttribute("aria-labelledby", head.id);
     const body = document.createElement("div");
     body.className = "home-part-body";
     part.append(head, body);

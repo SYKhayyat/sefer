@@ -31,6 +31,7 @@ for pages that are not:
 | [`from-bar-ilan.md`](from-bar-ilan.md) | you use Bar Ilan — including where Girsa is genuinely behind |
 | [`troubleshooting.md`](troubleshooting.md) | when it will not do what these pages say it does — by symptom, with the command that fixes it |
 | [`shortcuts.md`](shortcuts.md) | every keyboard shortcut, both languages. Generated from the source |
+| [`accessibility.md`](accessibility.md) | the settings and limits a reader who needs them should know, stated plainly — a description, not a certification |
 | [`tools.md`](tools.md) | every command this repository can be told to run, and what each is for |
 | [`images/`](images/) | screenshots — four of them, and what they are and are not evidence for |
 
