@@ -198,10 +198,14 @@ So it is adopted where it is clearly faster, and nowhere else:
 - **Doctests are kept.** Nextest never runs them, so every place that calls it
   follows it with `cargo test --doc` (as its own step in the gate and in CI, as
   its own line in `quick.mjs`). A doctest that went red still goes red.
-- `sefer-crates` stays on `cargo test`. `girsa-post`'s desk tests serialise on
-  an in-process lock (`alone`) and a shared scratch directory; under nextest
-  each test is its own process, `a_desk_answers_its_sibling_and_says_who_it_is`
-  failed, and the crate is small enough that nextest was no faster anyway.
+- `sefer-crates` runs under nextest too: the `sefer-crates` CI job and
+  `sefer-crates/tools/check-dependents.sh` install it the same way and run
+  `cargo test --doc` afterwards, and the script falls back to `cargo test` when
+  nextest is not installed. Its desk tests used to share one scratch directory
+  across processes, so under nextest's process-per-test
+  `a_desk_answers_its_sibling_and_says_who_it_is` failed; the directory name
+  now carries the process id, and the in-process lock still serialises
+  `cargo test`'s threads.
 - `ksav`'s engine gate stays on `cargo test`: it was not measured here (the
   Typst workspace was not built on this desk), so nothing was adopted on a
   guess.

@@ -37,6 +37,13 @@
 
 set -uo pipefail
 
+# Nextest when it is on the PATH, as girsa's gate uses it; a desk without it
+# falls back to `cargo test` rather than failing over a missing convenience.
+nextest=0
+if cargo nextest --version >/dev/null 2>&1; then
+  nextest=1
+fi
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 siblings="$(cd "$here/.." && pwd)"
 
@@ -306,10 +313,22 @@ for entry in "${dependents[@]}"; do
 
   # One command, not `cargo build --all-targets` then `cargo test`: the test
   # run compiles every target it needs, and the build before it was a second
-  # cold compile of the same tree.
-  echo "== $name: cargo test"
-  if ! in_root "${roots[$name]}" cargo test --manifest-path "$manifest"; then
-    failed+=("$name (test)")
+  # cold compile of the same tree. Nextest when it is installed, the way girsa
+  # runs its tests; doctests stay on cargo test because nextest never runs them.
+  if [[ "$nextest" == 1 ]]; then
+    echo "== $name: cargo nextest run"
+    if ! in_root "${roots[$name]}" cargo nextest run --manifest-path "$manifest"; then
+      failed+=("$name (test)")
+    fi
+    echo "== $name: cargo test --doc"
+    if ! in_root "${roots[$name]}" cargo test --doc --manifest-path "$manifest"; then
+      failed+=("$name (doc tests)")
+    fi
+  else
+    echo "== $name: cargo test"
+    if ! in_root "${roots[$name]}" cargo test --manifest-path "$manifest"; then
+      failed+=("$name (test)")
+    fi
   fi
 done
 
