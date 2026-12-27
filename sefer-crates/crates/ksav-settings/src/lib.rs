@@ -317,6 +317,22 @@ spelled!(Unprintable {
     Omit => "omit",
 });
 
+/// How a sorted commentary's own notes are numbered beside its base text (#64).
+///
+/// `Reserve` gives them a channel of their own at the page foot and leaves the
+/// base text's numbers alone; `Append` collects them at the end. The next sort
+/// is asked with this answer, so a writer who wants one answer gives it once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LinkedInterweave {
+    #[default]
+    Reserve,
+    Append,
+}
+spelled!(LinkedInterweave {
+    Reserve => "reserve",
+    Append => "append",
+});
+
 // -------------------------------------------------------------- the page setup
 
 /// The page setup a **new** document starts with (Ksav's `newDocument`).
@@ -657,6 +673,19 @@ pub struct Writer {
     pub renumber_report: bool,
     /// Keep the deferred bodies in one block per apparatus.
     pub defer_grouped: bool,
+    /// How a sorted commentary's own notes are numbered beside its base text
+    /// (#64). The document's own `#ערוץ` line is what a sort reads; this is the
+    /// answer the next sort is asked with.
+    pub linked_interweave: LinkedInterweave,
+    /// Whether a sort also copies the base text's headings into the commentary
+    /// (#68).
+    pub linked_headings: bool,
+    /// Which base heading levels a transfer copies: `1, 2`. Empty copies every
+    /// level.
+    pub linked_heading_levels: String,
+    /// How far a copied heading is moved down (positive) or up (negative) in
+    /// levels (#68).
+    pub linked_heading_shift: i32,
     /// How many restore points one document keeps.
     pub max_snapshots: i32,
     /// How much room they may take, in MB. The name is Ksav's, capitals and all.
@@ -762,6 +791,10 @@ impl Default for Writer {
             renumber_auto: true,
             renumber_report: true,
             defer_grouped: false,
+            linked_interweave: LinkedInterweave::Reserve,
+            linked_headings: false,
+            linked_heading_levels: String::new(),
+            linked_heading_shift: 0,
             max_snapshots: DEFAULT_SNAPSHOTS,
             max_history_mb: DEFAULT_HISTORY_MB,
             autosave_file: true,
@@ -825,6 +858,7 @@ impl Writer {
         self.indent_percent = self.indent_percent.clamp(10, 90);
         self.sync_dead_zone = self.sync_dead_zone.clamp(0, 60);
         self.sync_settle_ms = self.sync_settle_ms.clamp(0, 2_000);
+        self.linked_heading_shift = self.linked_heading_shift.clamp(-3, 3);
         self.auto_snapshot_minutes = self
             .auto_snapshot_minutes
             .clamp(SMALLEST_SNAPSHOT_MINUTES, LARGEST_SNAPSHOT_MINUTES);
@@ -1333,6 +1367,15 @@ impl Writer {
             renumber_auto: boolean(raw, "renumberAuto").unwrap_or(d.renumber_auto),
             renumber_report: boolean(raw, "renumberReport").unwrap_or(d.renumber_report),
             defer_grouped: boolean(raw, "deferGrouped").unwrap_or(d.defer_grouped),
+            linked_interweave: text(raw, "linkedInterweave")
+                .and_then(LinkedInterweave::named)
+                .unwrap_or(d.linked_interweave),
+            linked_headings: boolean(raw, "linkedHeadings").unwrap_or(d.linked_headings),
+            linked_heading_levels: text(raw, "linkedHeadingLevels")
+                .map(str::to_string)
+                .unwrap_or_default(),
+            linked_heading_shift: integral(raw, "linkedHeadingShift")
+                .unwrap_or(d.linked_heading_shift),
             max_snapshots: integral(raw, "maxSnapshots").unwrap_or(d.max_snapshots),
             max_history_mb: numeric(raw, "maxHistoryMB").unwrap_or(d.max_history_mb),
             autosave_file: boolean(raw, "autosaveFile").unwrap_or(d.autosave_file),
@@ -2348,6 +2391,42 @@ mod boot_tests {
         assert!(ReaderSession::from_session_json(r#"{"writer": {"zoom": "big"}}"#).is_err());
         assert!(ReaderSession::from_session_json("[1,2,3]").is_err());
         assert!(ReaderSession::from_session_json("not json").is_err());
+    }
+
+    /// Sefer's linked-sort rows (#64, #68) are settings like any other: they
+    /// have to come back after a reload and be clamped like the panel's row.
+    #[test]
+    fn the_linked_sort_preferences_survive_a_round_trip() {
+        let blob = r#"{
+            "linkedInterweave": "append",
+            "linkedHeadings": true,
+            "linkedHeadingLevels": "1, 2",
+            "linkedHeadingShift": 2
+        }"#;
+        let snapshot = read_ksav_blob(blob).expect("a readable blob");
+        assert_eq!(snapshot.writer.linked_interweave, LinkedInterweave::Append);
+        assert!(snapshot.writer.linked_headings);
+        assert_eq!(snapshot.writer.linked_heading_levels, "1, 2");
+        assert_eq!(snapshot.writer.linked_heading_shift, 2);
+        // The panel's row stops at three levels either way, and the clamp is
+        // the one place that says so.
+        let far = read_ksav_blob(r#"{"linkedHeadingShift": 40}"#).expect("a readable blob");
+        assert_eq!(far.writer.linked_heading_shift, 3);
+        // A stored blob from before the rows existed keeps the shipped answers.
+        let shipped = read_ksav_blob("{}").expect("a readable blob");
+        assert_eq!(shipped.writer.linked_interweave, LinkedInterweave::Reserve);
+        assert!(!shipped.writer.linked_headings);
+        assert_eq!(shipped.writer.linked_heading_levels, "");
+        assert_eq!(shipped.writer.linked_heading_shift, 0);
+        // And the session writes them back rather than dropping them.
+        let mut session = ReaderSession::fresh();
+        session.apply(snapshot.clone()).expect("applies");
+        let body = session.to_json().expect("serializes");
+        let value: serde_json::Value = serde_json::from_str(&body).expect("is JSON");
+        assert_eq!(value["writer"]["linkedInterweave"], "append");
+        assert_eq!(value["writer"]["linkedHeadings"], true);
+        assert_eq!(value["writer"]["linkedHeadingLevels"], "1, 2");
+        assert_eq!(value["writer"]["linkedHeadingShift"], 2);
     }
 
     #[test]
