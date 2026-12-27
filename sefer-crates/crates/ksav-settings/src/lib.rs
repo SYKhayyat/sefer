@@ -942,16 +942,15 @@ fn point(raw: &Raw, key: &str) -> Option<Point> {
     })
 }
 
-/// The compile budget: a number, or a string holding one, positive and finite.
+/// The compile budget: a stored number, positive and finite.
 ///
-/// Ksav's `compiletime.ts` (`usable`) coerced a string to a number here and
-/// refused everything that was not positive; the refusal part is [`Writer::sane`].
+/// `loadSettings` type-checked `compileBudgetS` against its number shape and
+/// dropped anything else, so a string — even one holding a number — never
+/// reached `compiletime.ts`. `usable`'s own string coercion was for the meta
+/// tag and the desktop shell, not for the stored preference. The positivity
+/// check is [`Writer::sane`].
 fn budget(raw: &Raw) -> Option<f64> {
-    match raw.get("compileBudgetS") {
-        Some(serde_json::Value::Number(n)) => n.as_f64(),
-        Some(serde_json::Value::String(s)) => s.trim().parse::<f64>().ok(),
-        _ => None,
-    }
+    numeric(raw, "compileBudgetS")
 }
 
 /// The per-destination note body map.
@@ -1932,14 +1931,15 @@ mod tests {
     }
 
     #[test]
-    fn a_compile_budget_is_a_positive_number_or_a_string_holding_one() {
+    fn a_compile_budget_is_a_positive_number_or_nothing() {
         assert_eq!(
             read(r#"{"compileBudgetS": 45}"#).compile_budget_s,
             Some(45.0)
         );
         assert_eq!(
             read(r#"{"compileBudgetS": "45"}"#).compile_budget_s,
-            Some(45.0)
+            None,
+            "a stored string is the wrong type and is dropped as loadSettings did"
         );
         assert_eq!(read(r#"{"compileBudgetS": ""}"#).compile_budget_s, None);
         assert_eq!(read(r#"{"compileBudgetS": -2}"#).compile_budget_s, None);
