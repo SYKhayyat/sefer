@@ -61,6 +61,14 @@ pub enum Feature {
         part: &'static str,
         kept: bool,
     },
+    /// A channel asking for a balanced series at the page foot (`מאוזן`): its
+    /// notes run on and split across the page break rather than standing in
+    /// fixed slots (`BACKENDS.md` §5). `own` is true when the channel is the
+    /// default one with no region of its own — the series every engine sets
+    /// through its own footnotes, which balances by itself.
+    BalancedSeries {
+        own: bool,
+    },
     ShowRegion,
     Anchor,
     Reference,
@@ -220,6 +228,23 @@ pub fn support(engine: Engine, feature: Feature) -> Support {
              where that chunk ends (a note in a chunk that crosses a page waits for that \
              chunk's last page), a heading inside a chunk is set as plain bold text, and \
              there is no chunk synchronisation across pages",
+        ),
+
+        // A balanced foot series. reledmac's series balance across the page
+        // break by themselves, which is the whole of what the word asks for.
+        // Typst has one such series — the default channel's own footnotes; a
+        // channel of its own at the page foot is fixed geometry instead, and
+        // says so rather than looking balanced when it is not.
+        (Latex, F::BalancedSeries { .. }) => Native,
+        (Typst, F::BalancedSeries { own: true }) => Native,
+        (Typst, F::BalancedSeries { own: false }) => Approximate(
+            "Typst has one balanced foot series, the default channel's notes: this \
+             channel is set in fixed slots at the page foot, which do not run on \
+             across a page break",
+        ),
+        (Context, F::BalancedSeries { .. }) => Approximate(
+            "ConTeXt sets the channel as a note class of its own at the page foot: \
+             balancing across the page break is not asked of it yet",
         ),
 
         (Typst, _) => Native,
@@ -727,6 +752,18 @@ impl Walk<'_> {
                         }
                         continue;
                     }
+                    // A balanced series names the channel it is asked of: the
+                    // default channel's own footnotes balance everywhere, a
+                    // channel of its own only where the engine has such a
+                    // series (`Feature::BalancedSeries`).
+                    if opt.name == "מאוזן" {
+                        let own = d.name == "הערה"
+                            && d.region.is_none()
+                            && d.height.is_none()
+                            && d.placement.is_none_or(|p| matches!(p, Placement::Foot));
+                        self.add(Feature::BalancedSeries { own }, Some(d.name.clone()));
+                        continue;
+                    }
                     if let Some(f) = channel_setting(opt) {
                         self.add(f, Some(d.name.clone()));
                     }
@@ -1038,6 +1075,7 @@ impl std::fmt::Display for Feature {
             Feature::EntryHead { part, kept: true } => {
                 write!(f, "entry head {part} in collected notes")
             }
+            Feature::BalancedSeries { .. } => write!(f, "balanced foot series"),
             Feature::Region(None) => write!(f, "region"),
             Feature::Region(Some(p)) => write!(f, "region placed {}", p.hebrew()),
             Feature::ShowRegion => write!(f, "region shown"),
