@@ -6,7 +6,7 @@ empty window to a PDF you can send. Everything else is in
 
 ## 1. Open it
 
-The desktop app from the [latest release](https://github.com/SYKhayyat/ksav/releases),
+The desktop app from the [latest release](https://github.com/SYKhayyat/sefer/releases),
 or the browser build. Either way Ksav opens with a document already in it —
 a short one that shows what the commands look like. Type into it.
 

@@ -16,7 +16,7 @@ MELPA's checklist has a line this package could not honestly tick before
 
 > The package has been maintained in a public repository for 1 month or more
 
-`github.com/SYKhayyat/ksav` became public on **23 July 2026**. Nothing else on
+`github.com/SYKhayyat/sefer` (then `SYKhayyat/ksav`) became public on **23 July 2026**. Nothing else on
 the checklist is outstanding — see §3, where each box is answered with what was
 actually run rather than with an intention.
 
@@ -29,7 +29,7 @@ comment header — the comments are for readers here, not for MELPA:
 
 ```elisp
 (ksav :fetcher github
-      :repo "SYKhayyat/ksav"
+      :repo "SYKhayyat/sefer"
       :files ("ksav/editors/emacs/ksav-services.el"
               "ksav/editors/emacs/ksav-release.el"
               "ksav/editors/emacs/ksav-engine.el"
@@ -72,8 +72,8 @@ door in Emacs, and that table is generated from the engine's own registry.
 
 ### Direct link to the package repository
 
-https://github.com/SYKhayyat/ksav — the package is in
-[`ksav/editors/emacs`](https://github.com/SYKhayyat/ksav/tree/main/ksav/editors/emacs).
+https://github.com/SYKhayyat/sefer — the package is in
+[`ksav/editors/emacs`](https://github.com/SYKhayyat/sefer/tree/main/ksav/editors/emacs).
 
 ### Your association with the package
 

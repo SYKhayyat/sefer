@@ -1,7 +1,7 @@
 # sefer-crates
 
-The shared Rust crates behind **[Girsa](https://github.com/SYKhayyat/girsa)**
-(the Torah library app) and **[Ksav](https://github.com/SYKhayyat/ksav)** (the
+The shared Rust crates behind **[Girsa](https://github.com/SYKhayyat/sefer/tree/main/girsa)**
+(the Torah library app) and **[Ksav](https://github.com/SYKhayyat/sefer/tree/main/ksav)** (the
 Hebrew writing app). Both applications and these crates live in one repository
 now: `girsa/` and `ksav/` are the applications and this directory is the shared
 workspace they both depend on by path. The pieces where they have to *agree* —
