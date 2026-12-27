@@ -1137,11 +1137,24 @@ fn find(index_dir: &Path, args: &Argv) -> std::process::ExitCode {
     // The scope chip, set the way a facet click sets it — through the same
     // functions, so the command line cannot narrow by a rule the window does
     // not have.
+    //
+    // A narrowing that names nothing is refused, not dropped. `Scope::add`
+    // ignores a step whose seforim set is empty — right for a facet row nobody
+    // could click, wrong for `--shelf nosuch`, which vanished and left the
+    // search running over the whole shelf with nothing said.
     for (dimension, key) in narrow {
+        if let Err(why) = names_something(bar.catalogue(), dimension, &key) {
+            eprintln!("{why}");
+            return std::process::ExitCode::from(2);
+        }
         chips.scope =
             girsa_search::facets::narrow(&chips.scope, bar.catalogue(), dimension, &row(&key));
     }
     for (dimension, key) in exclude {
+        if let Err(why) = names_something(bar.catalogue(), dimension, &key) {
+            eprintln!("{why}");
+            return std::process::ExitCode::from(2);
+        }
         chips.scope =
             girsa_search::facets::exclude(&chips.scope, bar.catalogue(), dimension, &row(&key));
     }
@@ -1391,6 +1404,26 @@ fn ladder(offers: &Offers) {
     }
 }
 
+/// Whether a narrowing named on the command line names anything at all.
+///
+/// A slug, shelf, era, author, tag or link type the catalogue does not carry is
+/// refused by name: narrowing by it used to add no step, so the search ran over
+/// the whole shelf and answered with the whole shelf's hits.
+fn names_something(catalogue: &Catalogue, dimension: Dimension, key: &str) -> Result<(), String> {
+    let found = match dimension {
+        Dimension::Link => girsa_link::touching::type_named(key).is_some(),
+        _ => !catalogue.seforim_under(dimension, key).is_empty(),
+    };
+    if found {
+        return Ok(());
+    }
+    Err(format!(
+        "{} `{key}` names no sefer on this shelf — a narrowing that names nothing is refused, \
+         not searched over the whole shelf",
+        dimension.label()
+    ))
+}
+
 /// A facet row named on the command line rather than clicked.
 fn row(key: &str) -> girsa_search::facets::Row {
     girsa_search::facets::Row {
@@ -1637,6 +1670,42 @@ mod tests {
         assert_eq!(root, "corpus");
         assert_eq!(query, ["מאימתי", "קורין"]);
         assert!(args.switch("--phrase"));
+    }
+
+    #[test]
+    fn a_narrowing_that_names_nothing_is_refused_and_not_dropped() {
+        let work = girsa_corpus::work::Work {
+            slug: "test/one".to_string(),
+            he_title: "אחד".to_string(),
+            en_title: "One".to_string(),
+            categories: vec!["Halakhah".into()],
+            order: Vec::new(),
+            source: girsa_corpus::work::Source::Sefaria,
+            origin: std::path::PathBuf::from("/corpus/x.json"),
+            schema: None,
+            author: None,
+            era: None,
+            comp_date: None,
+            version: None,
+            he_sections: Vec::new(),
+            commentary_on: Vec::new(),
+            representations: Vec::new(),
+        };
+        let catalogue = Catalogue::of(std::slice::from_ref(&work));
+        assert!(names_something(&catalogue, Dimension::Sefer, "test/one").is_ok());
+        assert!(names_something(&catalogue, Dimension::Link, "quotes").is_ok());
+        assert!(
+            names_something(&catalogue, Dimension::Shelf, "nosuchshelf").is_err(),
+            "a shelf nobody is on is refused"
+        );
+        assert!(
+            names_something(&catalogue, Dimension::Author, "nobody").is_err(),
+            "an author nobody wrote under is refused"
+        );
+        assert!(
+            names_something(&catalogue, Dimension::Link, "nosuchtype").is_err(),
+            "a link type that does not exist is refused"
+        );
     }
 
     #[test]
