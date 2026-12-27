@@ -188,19 +188,31 @@ impl Arrangement {
     /// happened.
     #[must_use]
     pub fn load(path: &Path) -> (Self, Option<String>) {
-        let Ok(body) = std::fs::read(path) else {
-            return (Self::default(), None);
+        let body = match std::fs::read(path) {
+            Ok(body) => body,
+            // No file yet is a first run, and saying so would be noise.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
+            // A file that exists and will not be read is the same class as
+            // one that will not parse: reporting nothing would let the next
+            // save overwrite it with the shipped arrangement.
+            Err(e) => {
+                let where_it_went = girsa_personal::beside::keep_aside(path);
+                return (
+                    Self::default(),
+                    Some(refuse(
+                        Code::Unreadable,
+                        format!(
+                            "your shelf arrangement would not read ({e}) — {where_it_went}, \
+                             and the shipped shelf is being shown"
+                        ),
+                    )),
+                );
+            }
         };
         match serde_json::from_slice(&body) {
             Ok(arrangement) => (arrangement, None),
             Err(e) => {
-                let aside = path.with_extension("json.unreadable");
-                let moved = std::fs::rename(path, &aside).is_ok();
-                let where_it_went = if moved {
-                    format!("it is at {}", aside.display())
-                } else {
-                    "it could not be moved aside either".to_string()
-                };
+                let where_it_went = girsa_personal::beside::keep_aside(path);
                 (
                     Self::default(),
                     Some(refuse(
@@ -234,6 +246,10 @@ impl Arrangement {
     }
 }
 
+/// Move a damaged arrangement file out of the next save's way, without ever
+/// overwriting an earlier damaged copy. Rename onto an existing name fails on
+/// Windows and replaces it on Unix, so a second unreadable file gets its own
+/// suffix.
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -323,6 +339,48 @@ mod tests {
         assert!(trouble.is_some(), "the reader is told");
         assert!(aside.is_file(), "the reader's bytes are still here");
         assert!(!path.exists(), "and out of the next save's way");
+    }
+
+    #[test]
+    fn a_second_damaged_arrangement_keeps_both_damaged_files_aside() {
+        let dir = std::env::temp_dir().join("girsa-arrangement-broken-twice");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shelf.json");
+
+        std::fs::write(&path, "first damage").unwrap();
+        let (_, first) = Arrangement::load(&path);
+        assert!(first.is_some());
+        assert!(!path.exists());
+
+        std::fs::write(&path, "second damage").unwrap();
+        let (_, second) = Arrangement::load(&path);
+        assert!(second.is_some());
+        assert!(
+            !path.exists(),
+            "the second damaged file is out of the next save's way"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.unreadable")).unwrap(),
+            "first damage",
+            "the earliest damaged file is not overwritten"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("json.unreadable.2")).unwrap(),
+            "second damage"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_arrangement_path_is_reported_not_treated_as_first_run() {
+        let dir = std::env::temp_dir().join("girsa-arrangement-dir");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shelf.json");
+        std::fs::create_dir(&path).unwrap();
+        let (arrangement, trouble) = Arrangement::load(&path);
+        assert_eq!(arrangement, Arrangement::default());
+        assert!(trouble.is_some(), "an unreadable path is not a first run");
     }
 
     #[test]

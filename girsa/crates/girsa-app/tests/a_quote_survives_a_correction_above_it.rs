@@ -222,3 +222,56 @@ fn a_range_that_caught_a_space_still_holds_the_word_it_named() {
     assert_eq!(again.packet.text, "כארי");
     assert!(again.trouble.is_none(), "{:?}", again.trouble);
 }
+
+#[test]
+fn a_span_quote_whose_middle_line_changed_regenerates_whole_and_says_so() {
+    let original = pretend::sefer(
+        SLUG,
+        "שולחן ערוך, אורח חיים",
+        &["סימן", "סעיף"],
+        &["אבג", "מילה", "כארי"],
+    );
+    let first = original.segments[0].id.clone();
+    let last = original.segments[2].id.clone();
+    let sent = send(
+        &original,
+        &Selection {
+            from: first.clone(),
+            to: last.clone(),
+            from_char: 1,
+            to_char: Some(4),
+        },
+        CiteStyle::HebrewFull,
+        Pointing::Plain,
+        Shemos::AsWritten,
+        None,
+    )
+    .expect("sends");
+    assert_eq!(sent.packet.text, "בג\nמילה\nכארי");
+    let reference: Ref = sent.packet.reference.parse().expect("a ref");
+    let was = sent.packet.was.clone();
+    assert_eq!(was.as_deref(), Some("בג\nמילה\nכארי"));
+
+    // The first and last quoted segments keep their words; the middle one is
+    // corrected to something else. Anchoring only the two ends would hand
+    // back a plausible slice with somebody else's middle and no complaint.
+    let mut changed = original.clone();
+    if let Some(middle) = changed
+        .segments
+        .iter_mut()
+        .find(|segment| segment.id.work() == SLUG && segment.text == "מילה")
+    {
+        middle.text = "שונה".to_string();
+    } else {
+        // Fallback in case ids are rebuilt per segment: identify by position.
+        changed.segments[1].text = "שונה".to_string();
+    }
+    let again = read_again(&changed, &reference, sent.packet.range, was.as_deref());
+    assert!(
+        again.packet.text.contains("שונה"),
+        "the whole place is regenerated: {:?}",
+        again.packet.text
+    );
+    let why = again.trouble.expect("the row says the words were lost");
+    assert!(why.contains("whole place"), "{why}");
+}
