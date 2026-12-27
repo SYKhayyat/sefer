@@ -135,7 +135,9 @@ function namedIn(notices, pkg) {
 // ---------------------------------------------------------------------------
 
 function ruleBundled(deps, notices, declared) {
-  const covered = new Map(declared.map((row) => [row.package, row]));
+  const covered = new Map(
+    declared.filter((row) => !row.notAPackage).map((row) => [row.package, row]),
+  );
   for (const pkg of deps) {
     if (namedIn(notices, pkg)) continue;
     if (covered.has(pkg)) continue;
@@ -149,6 +151,10 @@ function ruleBundled(deps, notices, declared) {
     return;
   }
   for (const row of declared) {
+    // A row marked notAPackage declares a section about something that does
+    // not ship (the fonts policy: no font file is bundled), not a dependency.
+    // It is checked in ruleSections, where its section is demanded to exist.
+    if (row.notAPackage) continue;
     if (!deps.includes(row.package)) {
       say(
         "N1",
@@ -215,6 +221,22 @@ function ruleLicences(notices) {
 
 function ruleSections(notices, declared, deps) {
   const known = new Set([...deps, ...declared.map((row) => row.package)]);
+  for (const row of declared) {
+    if (!row.notAPackage) continue;
+    if (
+      !sections(notices).some(
+        (heading) => row.section && heading.includes(row.section),
+      )
+    ) {
+      say(
+        "N3",
+        false,
+        `tools/notices-manifest.json declares “${row.section}” as a section about something that\n` +
+          `   does not ship, and THIRD-PARTY-NOTICES.md has no such section — the row has rotted`,
+      );
+      return;
+    }
+  }
   for (const heading of sections(notices)) {
     const covered = [...known].some(
       (pkg) =>
@@ -413,6 +435,10 @@ function selfTest(notices, deps, declared) {
   ]);
   capture(ruleLicences, `${notices}\nsee \`licenses/MIT-missing.txt\``);
   capture(ruleSections, `${notices}\n## Somebody's library\n`, declared, deps);
+  capture(ruleSections, notices, [
+    ...declared,
+    { package: "Fonts", section: "A section nobody wrote", notAPackage: true },
+  ], deps);
   capture(ruleCorpus, ["corpus/sefaria/merged.json", "README.md"]);
   capture(ruleRust, {
     packages: [

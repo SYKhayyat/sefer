@@ -1,5 +1,5 @@
 {
-  "what": "The ships-in-the-installer entries that THIRD-PARTY-NOTICES.md covers by a section rather than by naming a package exactly. tools/notices.mjs measures app/package.json's dependencies and the notices page, and demands this table agree with both in the two directions: a bundled package with no name and no row here is red, and a row whose package no longer ships is red.",
+  "what": "The ships-in-the-installer entries that THIRD-PARTY-NOTICES.md covers by a section rather than by naming a package exactly. tools/notices.mjs measures app/package.json's dependencies and the notices page, and demands this table agree with both in the two directions: a bundled package with no name and no row here is red, and a row whose package no longer ships is red. A row marked \"notAPackage\" declares a section about something that does not ship at all (the fonts policy); its package is not demanded in app/package.json and its section must still exist.",
   "sections": [
     {
       "package": "@tauri-apps/api",
@@ -15,6 +15,12 @@
       "package": "pdfjs-dist",
       "section": "pdf.js (pdfjs-dist)",
       "why": "Listed here as well as named in the page, because this row is what records that the section that covers it is that one: the check demands the heading exists, so a section renamed without the notices following it is red."
+    },
+    {
+      "package": "Fonts",
+      "section": "Fonts",
+      "notAPackage": true,
+      "why": "Not a dependency: the section records the deliberate absence of bundled font files. No .woff, .ttf or .otf ships inside the installer and no @font-face rule asks for one; the window asks for families the reader's machine already has, and the open-licensed Noto Rashi Hebrew is only named in a system fallback chain. Nothing is redistributed, so no font licence notice is owed and no licence text is added for it. The row exists so the section is declared as something that does not ship."
     }
   ]
 }
