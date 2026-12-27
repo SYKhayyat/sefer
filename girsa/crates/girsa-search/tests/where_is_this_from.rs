@@ -481,7 +481,13 @@ fn whole_words_are_not_found_inside_a_longer_word() {
     );
 
     // The whole word itself is still found, marks around it or not.
-    for written in ["כארי", "יתגבר כארי", "\"יתגבר כארי\"", "*כארי*"] {
+    for written in [
+        "כארי",
+        "יתגבר כארי",
+        "\"יתגבר כארי\"",
+        "\"יתגבר כארי",
+        "*כארי*",
+    ] {
         let found = where_from(&bar, written, whole()).expect("looks it up");
         assert_eq!(found.total, 2, "{written}");
         assert_eq!(found.how, How::Exactly, "{written}");
