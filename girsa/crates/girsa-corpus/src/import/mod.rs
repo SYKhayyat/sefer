@@ -1070,6 +1070,10 @@ pub const REDIRECTS: &str = "redirects.jsonl";
 /// catalogue, the same rule `Log::live` follows.
 pub fn catalogue(personal: &Path, work: &Work) -> Result<(), ImportError> {
     let path = personal.join("works/index.jsonl");
+    // The whole read-modify-write is one transaction. Two callers saving at
+    // once used to read the same old catalogue and the later write dropped the
+    // earlier one's work.
+    let _held = crate::beside::hold(&path);
     let existing = match fs::read_to_string(&path) {
         Ok(body) => body,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -1097,6 +1101,8 @@ pub fn catalogue(personal: &Path, work: &Work) -> Result<(), ImportError> {
 /// If the personal layer cannot be written.
 pub fn uncatalogue(personal: &Path, slug: &str) -> Result<bool, ImportError> {
     let path = personal.join("works/index.jsonl");
+    // Held across the read and the rewrite, like [`catalogue`].
+    let _held = crate::beside::hold(&path);
     let existing = match fs::read_to_string(&path) {
         Ok(body) => body,
         // A missing file has nothing to take out. Anything else is a catalogue
@@ -1215,6 +1221,10 @@ pub fn redirects_of(root: &Path, slug: &str) -> Result<Vec<Redirect>, ImportErro
 /// one segment short is the failure this whole design is arranged against.
 pub fn read_back(root: &Path, slug: &str) -> Result<ImportedWork, ImportError> {
     let dir = work_dir(root, slug);
+    // The writer holds this lock across the whole three-file set; a reader
+    // that does not take it can see one file from before the write and the
+    // next from after it — a work whose metadata and text disagree.
+    let _held = crate::beside::hold(&dir.join("segments.jsonl"));
     let meta_path = dir.join("work.json");
     let meta = fs::read_to_string(&meta_path).map_err(ImportError::io(&meta_path))?;
     let work: Work = serde_json::from_str(&meta)
@@ -1410,6 +1420,37 @@ mod tests {
         assert!(
             !lock.exists(),
             "the lock is released when the write finishes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_to_the_catalogue_waits_for_its_lock() {
+        // A catalogue save is a read-modify-write; without the lock two saves
+        // that overlap both rewrite from the same old body and the later one
+        // drops the earlier one's work.
+        let dir = std::env::temp_dir().join("girsa-import-test-catalogue-lock");
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("works/index.jsonl");
+        fs::create_dir_all(path.parent().expect("a parent")).expect("the catalogue directory");
+        let lock = crate::beside::lock_path(&path);
+        fs::write(&lock, "").expect("another writer holds the catalogue lock");
+        let released = lock.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = fs::remove_file(&released);
+        });
+        let started = std::time::Instant::now();
+        catalogue(&dir, &work()).expect("writes after the lock is free");
+        let waited = started.elapsed();
+        releaser.join().expect("the releaser finishes");
+        assert!(
+            waited >= std::time::Duration::from_millis(100),
+            "the catalogue save did not wait for the lock: {waited:?}"
+        );
+        assert!(
+            !lock.exists(),
+            "the lock is released when the save finishes"
         );
         let _ = fs::remove_dir_all(&dir);
     }
