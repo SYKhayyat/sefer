@@ -131,6 +131,7 @@
   // `source` is already here, one section down, and it is the same Hebrew word:
   // what a citation points at and what a channel hangs off are both מקור.
   channel: "ערוץ", placement: "מיקום", region: "אזור", height: "גובה",
+  balanced: "מאוזן",
   // The one switch every `#הגדרות_*` command shares: make the global win over
   // every per-element override. See `_cfg_with`.
   force: "כפה",
@@ -5934,6 +5935,13 @@
   "מקור", "מיקום", "אזור", "גובה", "גלישה",
   "רוחב",
   "מספור", "גודל", "סגנון", "צבע", "טורים", "כותרת", "הקטנה_מזערית",
+  // A series at the page foot that runs on and balances across the page break —
+  // what a typesetter's own footnotes do and what a fixed slot cannot
+  // (`BACKENDS.md` §5, the balanced foot series). Typst has exactly one
+  // balanced series, the default channel's own notes; a second channel is set
+  // in fixed slots, so the word is accepted here and degrades to that. The
+  // LaTeX writer sets it as a reledmac series, which does balance.
+  "מאוזן",
   // What stands at the head of an entry — the number, the dibbur hamaschil and
   // the four addresses — plus how an address is set and what words it prints.
   // See `_eh_addr` and `_xa_part`.

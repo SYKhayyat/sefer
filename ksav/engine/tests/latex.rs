@@ -970,6 +970,32 @@ fn a_captioned_picture_builds_with_lualatex() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
+/// A channel that asks for a balanced series (`מאוזן`) is a reledmac series at
+/// the page foot, which runs on across the page break by itself. The height it
+/// may also declare is Typst's fixed slot and is not passed to LaTeX
+/// (`BACKENDS.md` §5); the series balances whatever it says.
+#[test]
+fn a_balanced_channel_is_a_reledmac_series_at_the_page_foot() {
+    let source = "#ערוץ(\"ביאור\", מיקום: \"רגל\", טורים: 2, מאוזן: true)\n\n\
+        מלים#הערה(ערוץ: \"ביאור\")[פירוש] ועוד#הערה[רגילה].\n";
+    let tex = written(source);
+    assert!(
+        tex.contains("\\ksavchannel{B}{ביאור}{foot}{twocol}{familiar}"),
+        "{tex}"
+    );
+    let body = body_of(&tex);
+    assert!(
+        body.contains("\\footnoteB{פירוש}"),
+        "a series at the foot, not a kept note: {body}"
+    );
+    assert!(!tex.contains("\\ksavrefused"), "{tex}");
+    builds(
+        "a_balanced_channel_is_a_reledmac_series_at_the_page_foot",
+        source,
+        &DocConfig::default(),
+    );
+}
+
 #[test]
 fn numbered_lines_are_reledmacs_numbered_text() {
     let source = "#כותרת1[כותרת]\n\nפסקה ראשונה#הערה[הערה].\n\n#רשימה(פריט[פריט], פריט[עוד])\n\nפסקה שנייה.\n";
