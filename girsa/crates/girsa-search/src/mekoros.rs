@@ -251,11 +251,12 @@ impl Found {
 pub fn where_from(bar: &Bar, phrase: &str, asking: Asking<'_>) -> Result<Found, String> {
     let phrase = phrase.trim();
     // Quotation marks around the whole phrase are the document's punctuation.
-    // Inside a word the same mark is a gershayim, and the index keeps it.
-    let phrase = phrase
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .map_or(phrase, str::trim);
+    // Inside a word the same mark is a gershayim, and the index keeps it. An
+    // opening quote with no partner runs to the end of the phrase (#62).
+    let phrase = match phrase.strip_prefix('"') {
+        Some(rest) => rest.strip_suffix('"').unwrap_or(rest).trim(),
+        None => phrase,
+    };
     if phrase.is_empty() {
         return Err("nothing to look for".to_string());
     }
