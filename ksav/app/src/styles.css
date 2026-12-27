@@ -2447,11 +2447,10 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .writer-tools .ribbon-btn { height: 28px; min-width: 28px; padding: 0 6px; }
 .writer-tools .ribbon-btn[data-size="small"] { height: 28px; }
 .writer-expand { height: 28px; min-width: 28px; padding: 0 6px; }
-/* The hidden context strip used to keep a permanent 39px band under the
-   ribbon "so the page does not jump". A blank band above every document was
-   the worse jump; it now takes part in the layout only while it is shown. */
-.context-bar { display: none; min-height: 0; }
-.context-bar.open { display: flex; }
+/* The context strip keeps its band in the layout even while it is hidden:
+   firstlook's #345 measures that the text does not move as the caret walks
+   into a heading, a list or a table and the strip opens. Hiding the closed
+   band made the text drop 39px each time it appeared. */
 /* One pane in the clean view needs no strip saying "BODY · WRITER · FOLLOWS NONE". */
 #app:has(.writer-ribbon) main > .pane:only-child > .pane-head { display: none; }
 #app:has(.writer-ribbon) .pane-head > :not(.pane-picker):not(.pane-btn) { display: none; }

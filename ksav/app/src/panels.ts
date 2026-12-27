@@ -787,11 +787,12 @@ export function closeOnEscape(): string[] {
   // keyboard stayed open, on the one key every other surface in the
   // application answers to. They are not named in the return value because
   // they have no ids to name.
+  // Then the bar ☰ itself, but only once its dropdowns are not what Escape
+  // just closed: a menu down inside the bar takes the first Escape (#459), and
+  // the unfolded row takes the next one.
+  const menuWasOpen = document.querySelectorAll(".menu-list.open").length > 0;
   closeMenus();
-  // The bar ☰ unfolded is a menu surface too: Escape closes it like every
-  // dropdown it holds, so a writer is never left with a menu row that only a
-  // mouse click on ☰ can put away.
-  foldShellMenubar();
+  if (!menuWasOpen) foldShellMenubar();
   return closed;
 }
 

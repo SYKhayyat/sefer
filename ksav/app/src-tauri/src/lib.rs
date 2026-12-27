@@ -1264,7 +1264,7 @@ mod render_probe {
     }
     return found;
   }
-  var groups = rects("header .tb-group");
+  var groups = rects("header .tb-group, header .writer-tools > *");
   var preview = document.querySelector(".preview-host");
   var headerBox = header ? header.getBoundingClientRect() : null;
   // Content drawn outside the header's own box: a row that overflows the bar
