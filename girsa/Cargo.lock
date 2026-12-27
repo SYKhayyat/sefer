@@ -2219,6 +2219,7 @@ version = "0.1.0"
 dependencies = [
  "girsa-cite",
  "girsa-corpus",
+ "girsa-personal",
  "girsa-ref",
  "serde",
  "serde_json",
