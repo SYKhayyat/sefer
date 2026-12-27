@@ -2091,7 +2091,13 @@ mod tests {
             dperms.set_mode(0o755);
         }
         #[cfg(not(unix))]
-        dperms.set_readonly(false);
+        {
+            // Restoring the directory's own permissions after the read-only
+            // case: on Windows that is clearing the read-only attribute, which
+            // is not the world-writable hazard this lint is about.
+            #[allow(clippy::permissions_set_readonly_false)]
+            dperms.set_readonly(false);
+        }
         std::fs::set_permissions(&rod, dperms).unwrap();
         let _ = std::fs::remove_dir_all(&rod);
 
