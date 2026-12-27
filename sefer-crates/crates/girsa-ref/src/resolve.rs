@@ -488,7 +488,12 @@ fn is_label_word(token: &str) -> bool {
     let normalized = normalize(token);
     let had_geresh = normalized.ends_with('\'') || normalized.ends_with('"');
     let bare = normalized.trim_end_matches(['\'', '"']);
-    SECTION_WORD_SET.contains(bare) || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare))
+    SECTION_WORD_SET.contains(bare)
+        || (had_geresh
+            && SECTION_ABBREVIATIONS.contains(&bare)
+            // `פ'` is also the canonical spelling of 80. A numeral is not a
+            // label: the formatter prints siman 80 as `פ'`.
+            && numerals::parse(token).is_none())
 }
 
 /// Join a run of tokens that spells one of the work's section titles into one
@@ -601,7 +606,9 @@ fn parse_address(rest: &str, reading: Reading, known: &[String]) -> Option<Addre
         // the label branch used to eat it before the daf branch ever saw it.
         let is_label = crate::daf::parse(token).is_none()
             && (SECTION_WORD_SET.contains(bare)
-                || (had_geresh && SECTION_ABBREVIATIONS.contains(&bare)));
+                || (had_geresh
+                    && SECTION_ABBREVIATIONS.contains(&bare)
+                    && numerals::parse(token).is_none()));
         if is_label {
             // Under `Reading::Named` a level word is never a label — that is
             // the whole of the second reading, and it is one line because the
@@ -1464,6 +1471,30 @@ mod tests {
         assert_eq!(
             resolved("רמב\"ם הל' תפילה פ\"ד ה\"א"),
             "girsa:mishneh-torah/tefilah/4:1"
+        );
+    }
+
+    #[test]
+    fn a_single_letter_numeral_is_a_number_and_not_an_abbreviated_label() {
+        // 80 is פ' — the only single-letter numeral that is also on the
+        // abbreviation list (`פ'` for perek). `girsa-cite` prints siman 80 as
+        // `פ'`, and the label branch dropped it, leaving `א'` as se'if 1.
+        assert_eq!(
+            resolved("שו\"ע או\"ח פ'"),
+            "girsa:shulchan-arukh/orach-chayim/80"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח פ', א'"),
+            "girsa:shulchan-arukh/orach-chayim/80:1"
+        );
+        assert_eq!(
+            resolved("שו\"ע או\"ח סימן פ' סעיף א'"),
+            "girsa:shulchan-arukh/orach-chayim/80:1"
+        );
+        // An abbreviation that is not a numeral still labels.
+        assert_eq!(
+            resolved("שו\"ע או\"ח סי' פ'"),
+            "girsa:shulchan-arukh/orach-chayim/80"
         );
     }
 
