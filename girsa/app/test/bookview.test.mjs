@@ -3,7 +3,9 @@
 // `girsa-app` and the shell adapter tests; this checks the labels are said in
 // the window's language and a source made into a name.
 
-import { check } from "./harness.mjs";
+import { readFileSync } from "node:fs";
+
+import { check, ok } from "./harness.mjs";
 import { SaveQueue, creditLabel, creditValue } from "../.tmp-test/bookview.mjs";
 import { say, speakInterface } from "../.tmp-test/say.mjs";
 
@@ -49,6 +51,16 @@ export async function run() {
   check("the source name switches too", creditValue({ of: "source", value: "sefaria" }), "Sefaria");
   check("an edition does not get translated", creditValue({ of: "edition", value: "Vilna" }), "Vilna");
   speakInterface("hebrew");
+
+  // --- the pages-read pair keeps its left-to-right order in Hebrew ----------
+  //
+  // A bare `0 / 90` has no strong character to settle its direction; in the
+  // right-to-left book drawer it was laid out `90 / 0`. The field value is
+  // isolated as ltr for the numeric pair only, not for the Hebrew facts beside
+  // it.
+  const source = readFileSync(new URL("../src/bookview.ts", import.meta.url), "utf8");
+  ok("the pages-read row asks for a left-to-right value", /row\(\s*say\("bookPagesRead"\),[\s\S]*?,\s*true,?\s*\)/.test(source));
+  ok("and the row helper sets dir only when asked", /if \(ltr\) said\.setAttribute\("dir", "ltr"\);/.test(source));
 
   // --- a second edit while a save is in flight is queued, not dropped --------
   //
