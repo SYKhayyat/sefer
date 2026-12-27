@@ -116,7 +116,7 @@ export class NotesListView {
     // editor: a display:none element cannot take focus, and the writer's next
     // keystroke would go nowhere.
     const headFocus = head.focus.bind(head);
-    (head as unknown as { focus: () => void }).focus = () => {
+    head.focus = () => {
       if (!this.focusPosition(head.state.selection.main.head)) headFocus();
     };
   }
