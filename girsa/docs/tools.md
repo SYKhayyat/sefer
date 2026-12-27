@@ -165,6 +165,32 @@ by `girsa_corpus::biography` and joined to the commentator register by that same
 normalized key; an absent entry, a silent file and an unreadable file are three
 different answers.
 
+The places lookup (#46) takes the same shape of file for where a commentator
+was: `places.json` at the corpus root, beside `lexicon.tsv`. Its table has five
+columns, and the two middle ones are the only optional pair:
+
+```sh
+node tools/build-places.mjs <people.tsv> corpus/places.json \
+    --version <edition> --source <registry>
+```
+
+Columns: `name<TAB>place<TAB>latitude<TAB>longitude<TAB>source`. Latitude and
+longitude may both be empty — the timeline is always the available surface and
+a map can plot only what a file states as coordinates — but one coordinate
+without the other is refused rather than half-plotted, and a coordinate outside
+the earth is refused rather than clamped. As with the biographies, the edition
+and a source (per row, else `--source`) are required, and two lines that name
+one person under the register's normalizer are refused rather than one chosen.
+
+The directory `open-data/` holds the open-licensed extracts this repository is
+allowed to ship, with the licence each one was checked against: today that is
+`places.json`, read from Wikidata's CC0 structured data for the default Mikraot
+Gedolot commentators. Copy it to the corpus root to use it:
+
+```sh
+cp open-data/places.json corpus/places.json
+```
+
 **More than one is allowed**, and the order matters: a title an earlier library
 supplied is not read again from a later one, the same precedence Sefaria has
 over all of them. Name Otzaria's first, and give the same list in the same
