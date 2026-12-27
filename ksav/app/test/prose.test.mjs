@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { dirOf } from "../tools/paths.mjs";
 import { check, ok } from "./harness.mjs";
-import { proseMode } from "../.tmp-test/ksav-lang.mjs";
+import { FootnoteWidget, proseMode } from "../.tmp-test/ksav-lang.mjs";
 import { EditorState } from "@codemirror/state";
 
 const SRC = path.resolve(dirOf(import.meta.url), "..", "src");
@@ -125,6 +125,35 @@ export async function run() {
     }
     ok("prose: the definition is drawn as the marker's chip, not as its prose", body?.label === "1");
     check("prose: …and the body's text is only the chip's hover title", body?.source, "הביאור");
+  }
+
+  // Chips number by series, as the page does: two streams of one command are
+  // two sequences, and a note channeled to the endnotes numbers with them.
+  {
+    const labels = (doc) => {
+      const st = EditorState.create({ doc, selection: { anchor: 0 }, extensions: [proseMode] });
+      const out = [];
+      const it = st.field(proseMode).deco.iter();
+      while (it.value) {
+        if (it.value.spec.widget instanceof FootnoteWidget) out.push(it.value.spec.widget.label);
+        it.next();
+      }
+      return out;
+    };
+    check(
+      "prose: two named streams number apart",
+      labels(
+        'א#הערה_זרם("ביאור")[ביאור־א] ב#הערה_זרם("מקורות")[מקור־א] ג#הערה_זרם("מקורות")[מקור־ב] ד#הערה_זרם("ביאור")[ביאור־ב]',
+      ),
+      ["1", "1", "2", "2"],
+    );
+    check(
+      "prose: a channeled note numbers in its channel's sequence",
+      labels(
+        'א#הערה[רגל] ב#הערה(ערוץ: "סוף")[סוף] ג#הערתסיום[סוף2] ד#הערתסיום[סוף3]',
+      ),
+      ["1", "1", "2", "3"],
+    );
   }
 
   // A command with two bodies. This hid the opening through the end of the first
