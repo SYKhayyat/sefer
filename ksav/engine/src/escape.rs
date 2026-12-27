@@ -142,6 +142,18 @@ mod tests {
         assert_eq!(backticks("a\\\\`b"), "a\\\\\\`b");
     }
 
+    /// A slash opens a comment only in `//` or `/*`, and nowhere else.
+    ///
+    /// Escaping every slash put a backslash into dates and f-numbers the Org
+    /// export did not remove, so each round trip added another.
+    #[test]
+    fn a_comment_opener_is_escaped_and_a_bare_slash_is_not() {
+        assert_eq!(content("2026/12/27"), "2026/12/27");
+        assert_eq!(content("f/3.5"), "f/3.5");
+        assert_eq!(content("ראה // כאן"), "ראה \\/\\/ כאן");
+        assert_eq!(content("/* גם כאן */"), "\\/\\* גם כאן \\*\\/");
+    }
+
     #[test]
     fn every_markup_character_is_escaped_and_ordinary_text_is_not() {
         for c in MARKUP {

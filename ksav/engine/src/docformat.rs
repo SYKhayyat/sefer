@@ -4170,7 +4170,9 @@ mod tests {
 
         let bare = convert("org", "ksav", "[[https://example.com]]\n");
         let body = bare["body"].as_str().unwrap();
-        assert_eq!(body, "https://example.com\n");
+        // The two slashes are a Typst comment opener in a content body, so they
+        // are escaped like any other comment opener (`escape::content`).
+        assert_eq!(body, "https:\\/\\/example.com\n");
     }
 
     /// A truncated Org link is text, not a reason to panic or to eat the

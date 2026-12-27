@@ -57,8 +57,7 @@ pub mod layout;
 pub mod model;
 /// Smart navigation: free-form references to a place in any sefer (#66).
 pub mod nav;
-/// The writer's preferences over the service wire — `ksav-settings` owns the
-/// schema, defaults and clamps; this is the one door for the browser and server.
+/// The writer's preferences on the service wire: `ksav-settings` owns the schema, defaults and clamps.
 pub mod settings;
 /// A body's shape, judged before it is laid out — the bracket ceilings `#213`
 /// measured, and the sentences a document past them is refused with.
