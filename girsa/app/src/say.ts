@@ -856,6 +856,11 @@ const WORDS = {
   saveFolderName: ["שם התיקייה", "Folder name"] as Both,
   saveResultsGo: ["שמור", "Save"] as Both,
   saveResultsCancel: ["בטל", "Cancel"] as Both,
+  searchThisFolder: ["חפש בתיקייה הזו", "Search this folder"] as Both,
+  searchThisFolderWhy: [
+    "פתח את החיפוש וצמצם אותו לספרים שבתיקייה הזאת",
+    "open the search narrowed to the seforim in this folder",
+  ] as Both,
   savedFolder: ["נשמרו {count} ספרים בתיקייה {name}", "saved {count} seforim in {name}"] as Both,
   doingSaveFolder: ["שמירת התוצאות בתיקייה", "saving the results as a folder"] as Both,
   results: ["תוצאות", "Results"] as Both,

@@ -49,6 +49,8 @@ export class YoursView {
   private panel: Panel = "notes";
   private goTo: ((work: string, at: string) => Promise<void>) | null = null;
   private ask: ((typed: string) => Promise<void>) | null = null;
+  /** Search scoped to one of the reader's folders (F4, B5). */
+  private searchFolder: ((name: string) => Promise<void>) | null = null;
   private changed: (() => Promise<void>) | null = null;
   /** Which note is open for editing, if any. */
   private editing: string | null = null;
@@ -132,6 +134,11 @@ export class YoursView {
   /** …and how to ask a question again. */
   onAsk(ask: (typed: string) => Promise<void>): void {
     this.ask = ask;
+  }
+
+  /** …and how to open the search narrowed to one of the reader's folders. */
+  onSearchFolder(search: (name: string) => Promise<void>): void {
+    this.searchFolder = search;
   }
 
   /** …and what to do when your layer changed under the panes. */
@@ -499,6 +506,19 @@ export class YoursView {
     count.className = "yours-about";
     count.textContent = `${folder.members.length}`;
 
+    // B5's quick button: the other half of saving a result set as a folder is
+    // being able to search that folder in one click. The scope itself lives in
+    // `find_scope_folder`, not in a second store here.
+    const search = document.createElement("button");
+    search.className = "tool";
+    search.textContent = say("searchThisFolder");
+    search.title = say("searchThisFolderWhy");
+    search.addEventListener("click", () => {
+      tap((async () => {
+        await this.searchFolder?.(folder.name);
+      })());
+    });
+
     const forget = document.createElement("button");
     forget.className = "tool";
     forget.textContent = say("yoursDelete");
@@ -509,7 +529,7 @@ export class YoursView {
         await this.draw();
       })());
     });
-    row.append(title, count, forget);
+    row.append(title, count, search, forget);
 
     // In the order they were put in. A chaburah is a sequence, so this list is
     // never sorted.
