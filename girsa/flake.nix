@@ -104,29 +104,28 @@
         ];
 
         tools = with pkgs; [
-          # Rust and Node from nixpkgs, and **not** the versions the tree pins.
+          # Node from nixpkgs, at the version the tree pins; Rust from nixpkgs
+          # because `rust-toolchain.toml` cannot reach in here.
           #
-          # That sentence used to read "the workspace states no channel", which
-          # stopped being true the day `rust-toolchain.toml` arrived: the tree
-          # pins 1.97.1, and `.nvmrc` pins Node 26.4.0. Neither reaches in here,
-          # and for Rust it cannot — `nix develop` puts real `cargo` and `rustc`
-          # binaries on the path rather than rustup's proxies, and a toolchain
-          # file is a thing only rustup reads.
+          # `girsa/.nvmrc` pins Node 26.4.0 and `CONTRIBUTING.md` makes it the
+          # required runtime, so `nodejs_26` is the Node that builds this shell's
+          # tests — not the `nodejs_22` it shipped with, which was a second
+          # toolchain contradicting the pin (#78). Node is what `nixos-ci.sh`
+          # runs `npm test` under, so it has to be the version the gate claims.
           #
-          # Which makes this a **second toolchain on purpose**, and it is the
-          # one thing the `nixos` job is uniquely good for: `tools/nixos-ci.sh`
-          # runs `npm test` and two `cargo build`s in here, so a green run says
-          # the tree compiles and its window opens on something that is not the
-          # pin. Pinning both here would need an overlay and a flake input, and
-          # would buy a third copy of a number that is already written down
-          # twice. A reader who wants the exact pin has rustup and `nvm`.
+          # Rust is different: the tree pins 1.97.1 in `rust-toolchain.toml`,
+          # and it cannot reach in here — `nix develop` puts real `cargo` and
+          # `rustc` binaries on the path rather than rustup's proxies, and a
+          # toolchain file is a thing only rustup reads. So Rust is still the
+          # nixpkgs one, and the `nixos` job's two `cargo build`s are the check
+          # that the tree compiles on a compiler that is not the pin.
           cargo
           rustc
           rustfmt
           clippy
           rust-analyzer
 
-          nodejs_22
+          nodejs_26
 
           pkg-config
           patchelf
