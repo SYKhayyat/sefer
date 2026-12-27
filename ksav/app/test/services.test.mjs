@@ -279,13 +279,24 @@ export async function run() {
       }
       ok("and the next question fails too", askedAgain);
       check("without being posted again inside the wait", posts, 1);
+      // A probe that has not answered yet blocks the next one: a server that
+      // hangs would otherwise be asked again on every keystroke before the
+      // first request failed.
       clock += 2000;
-      try {
-        await b.structure("text", 0);
-      } catch {
-        /* the 404 again */
-      }
+      let release = () => {};
+      globalThis.fetch = () => {
+        posts += 1;
+        return new Promise((done) => {
+          release = () => done(new Response("not found", { status: 404 }));
+        });
+      };
+      const first = b.structure("text", 0).catch(() => "refused");
+      const second = b.structure("text", 0).catch(() => "refused");
       check("after the wait it asks once more", posts, 2);
+      check("and a second question while the probe is out is refused", await second, "refused");
+      check("without a second request", posts, 2);
+      release();
+      await first;
     } finally {
       globalThis.fetch = realFetch;
       Date.now = realNow;
