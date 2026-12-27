@@ -233,7 +233,10 @@ function instanceRows(kind: styles.InstanceCommand, inst: styles.InstanceCall): 
  */
 function rampFor(key: string): string[] {
   const base = styles.HEADING_DEFAULTS[key] ?? ["none"];
-  return Array.from({ length: heads.MAX_LEVEL }, (_, i) => base[Math.min(i, base.length - 1)]);
+  // Wide enough for the level being written: nine, or deeper when the document
+  // itself goes deeper (#42).
+  const width = Math.max(heads.MAX_LEVEL, headingLevel);
+  return Array.from({ length: width }, (_, i) => base[Math.min(i, base.length - 1)]);
 }
 
 /** The value the Headings section is showing for one knob, at the chosen level. */
@@ -275,7 +278,7 @@ function setHeadingArg(key: string, value: string | null) {
   // when one level is changed; and absent means the engine's own ramp.
   const fill =
     now !== undefined && styles.readTuple(now) === null
-      ? Array<string>(heads.MAX_LEVEL).fill(now)
+      ? Array<string>(Math.max(heads.MAX_LEVEL, headingLevel)).fill(now)
       : rampFor(key);
   const v = value ?? fill[headingLevel - 1] ?? "none";
   setStyleArgs("headings", { [key]: styles.withTier(now, headingLevel, v, fill) });
@@ -288,16 +291,17 @@ function headingLevelRow(): Node {
     selectControl(
       [
         ["0", t("everyLevel")],
-        // Every level the editor can write, which is nine. Six was the count of
-        // *named* heading commands and it had leaked into the styling: levels 7
-        // to 9 were real in the outline, in the numbering, in `#תוכן` and in the
-        // indent ramp on the page, and this dropdown was the surface saying they
-        // did not exist. The engine's `_hd_levels` moved with it, so each of the
-        // three now has a door of its own rather than inheriting level 6's.
-        ...Array.from({ length: heads.MAX_LEVEL }, (_, i): [string, string] => [
-          String(i + 1),
-          tf("oneLevel", String(i + 1)),
-        ]),
+        // Every level the editor can write, which is nine — or as deep as this
+        // document goes (#42). Six was the count of *named* heading commands and
+        // it had leaked into the styling: levels 7 to 9 were real in the
+        // outline, in the numbering, in `#תוכן` and in the indent ramp on the
+        // page, and this dropdown was the surface saying they did not exist. The
+        // engine's `_hd_levels` moved with it, so each of the three now has a
+        // door of its own rather than inheriting level 6's.
+        //
+        // The list is the document's own levels for the same reason: one that
+        // writes `#כותרת(רמה: 12)` had no row here for its twelfth level.
+        ...heads.levelsFor(docTextNow()).map((n): [string, string] => [String(n), tf("oneLevel", String(n))]),
       ],
       String(headingLevel),
       (v) => {

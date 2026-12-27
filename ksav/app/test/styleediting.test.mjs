@@ -216,9 +216,12 @@ export async function run() {
       /#let _hd_levels = (\d+)/u.exec(PRELUDE)?.[1],
       String(MAX_LEVEL),
     );
+    // Counted off the document's own levels (`headings.levelCount`, nine or
+    // deeper, #42) rather than off a list written here: it was six, then nine,
+    // and either way the list was the count of something else.
     ok(
       "the panel offers every level rather than the six that had names",
-      /Array\.from\(\{ length: heads\.MAX_LEVEL \}, \(_, i\)[^)]*=> \[[\s\S]{0,80}String\(i \+ 1\)/.test(
+      /heads\.levelsFor\(docTextNow\(\)\)\.map\(\(n\): \[string, string\][\s\S]{0,80}String\(n\)/.test(
         STYLES_PANEL,
       ),
     );

@@ -538,10 +538,13 @@ export const STRUCTURAL_NAMES: string[] = [
 ];
 
 /**
- * How many levels the menus and command lists enumerate — nine.
+ * How many levels the editor offers in a document that has nothing deeper — nine.
  *
  * This is not a ceiling on the model: headings parse, nest, number and fold at
- * any depth, and the number box beside the dropdown reaches deeper levels.
+ * any depth, and the number box beside the dropdown reaches deeper levels. Nor
+ * is it what the per-document menus list: `headings.levelCount` answers nine,
+ * or as deep as the document itself goes (#42), and the paragraph-style box
+ * and the styles panel take their list from it.
  */
 export const MAX_LEVEL = 9;
 

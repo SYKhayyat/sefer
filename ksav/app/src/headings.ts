@@ -64,6 +64,29 @@ export async function headingsNow(doc: string): Promise<HeadingRow[]> {
   return answer?.headings ?? NONE;
 }
 
+/**
+ * How many heading levels the menus list for this document (#42).
+ *
+ * Nine — the count of levels the editor offers in a document that has nothing
+ * deeper — or as deep as this document's own headings go. A sefer that writes
+ * `#כותרת(רמה: 12)` has a level 12 in the outline, in the numbering, in the
+ * table of contents and in the fold service, and the level box and the styles
+ * panel were still listing nine: the same *"a count leaked into a list of what
+ * exists"* mistake as the six that had names. The model has no ceiling, so
+ * neither does this: a document that uses nine or fewer is answered nine, which
+ * is what keeps every surface drawn for it exactly as it was.
+ */
+export function levelCount(doc: string, all: HeadingRow[] = headings(doc)): number {
+  let deepest = 0;
+  for (const h of all) if (h.level > deepest) deepest = h.level;
+  return Math.max(MAX_LEVEL, deepest);
+}
+
+/** The levels a menu should offer for this document: 1 to `levelCount`. */
+export function levelsFor(doc: string, all: HeadingRow[] = headings(doc)): number[] {
+  return Array.from({ length: levelCount(doc, all) }, (_, i) => i + 1);
+}
+
 export function headingAt(doc: string, pos: number, all: HeadingRow[] = headings(doc)): HeadingRow | null {
   return all.find((h) => pos >= h.from && pos <= h.to) ?? null;
 }
