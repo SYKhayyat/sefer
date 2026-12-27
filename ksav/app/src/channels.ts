@@ -27,7 +27,7 @@
 import { COMMAND_EN, VOCABULARY, bothSpellings } from "./engine.gen";
 import { nodesNamed, scan, splitArgs } from "./spans";
 import { canonicalName, translated } from "./mode";
-import { opensNoteBody } from "./note-commands";
+import { DEFER_BODY_COMMANDS, DEFER_REF_COMMANDS, NOTE_BODY_COMMANDS, opensNoteBody } from "./note-commands";
 import type { Group, Node, Scan } from "./spans";
 
 /** The command that declares a channel. */
@@ -519,7 +519,12 @@ export function channelNotesIn(doc: string): readonly ChannelNote[] {
   const kept = CHANNEL_NOTES.get(s);
   if (kept) return kept;
   const out: ChannelNote[] = [];
-  for (const n of s.nodes) {
+  // Only a note can name a channel, and the calls of the note commands are
+  // asked of the scan's by-name index rather than found by walking every call
+  // in the sefer (item 9 of the performance plan). Deferred notes are included:
+  // a marker or body carries the same channel argument as a note does.
+  const noteNames = [...NOTE_BODY_COMMANDS, ...DEFER_REF_COMMANDS, ...DEFER_BODY_COMMANDS];
+  for (const n of nodesNamed(s, noteNames)) {
     if (!n.hash || !n.args) continue;
     // Most calls with an argument list do not name a channel, and taking the
     // list apart to learn that was most of what this cost.

@@ -2974,6 +2974,71 @@ function nodeIndex(s: Scan): NodeIndex {
 }
 
 const BY_NAME = new WeakMap<Scan, Map<string, Node[]>>();
+/** The same index, by the mark an edit carries from the scan it was made of. */
+const NAME_INDEX_OF_MARK = new WeakMap<object, Map<string, Node[]>>();
+/** Nodes put into a name index, for the fence that counts what a rule reads. */
+let NAME_INDEX_READS = 0;
+
+/** Reset the node-read counter without evicting any index. */
+export function resetNameIndexInstrumentation(): void {
+  NAME_INDEX_READS = 0;
+}
+
+/** How many nodes the name index has read since the last reset. */
+export function nameIndexReads(): number {
+  return NAME_INDEX_READS;
+}
+
+function markOfScan(s: Scan): object {
+  let mark = MARK_OF.get(s);
+  if (!mark) MARK_OF.set(s, (mark = {}));
+  return mark;
+}
+
+function pushNamed(byName: Map<string, Node[]>, n: Node): void {
+  NAME_INDEX_READS++;
+  const held = byName.get(n.name);
+  if (held) held.push(n);
+  else byName.set(n.name, [n]);
+}
+
+/**
+ * The by-name index of a scan, kept through an edit (item 9 of the plan).
+ *
+ * Built whole for a fresh scan the first time a lint asks; after an edit, the
+ * calls before the stretch the edit reached are kept from the index before it
+ * (they are the same nodes, unmoved), and only the stretch and what follows are
+ * read from the new scan. That is the same carrying-forward the writer's
+ * drawing does with `editBetween`, applied to the calls by name.
+ */
+function nameIndex(s: Scan): Map<string, Node[]> {
+  const kept = BY_NAME.get(s);
+  if (kept) return kept;
+  const edit = EDIT_OF.get(s);
+  const old = edit ? NAME_INDEX_OF_MARK.get(edit.was) : undefined;
+  const byName = new Map<string, Node[]>();
+  if (old && edit) {
+    for (const [name, arr] of old) {
+      // `arr` is in scan order, so the calls before the stretch are a prefix.
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (arr[mid].from < edit.head) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0) byName.set(name, arr.slice(0, lo));
+    }
+    for (let i = lowerBound(s.nodes, edit.head, (n) => n.from); i < s.nodes.length; i++) {
+      pushNamed(byName, s.nodes[i]);
+    }
+  } else {
+    for (const n of s.nodes) pushNamed(byName, n);
+  }
+  BY_NAME.set(s, byName);
+  NAME_INDEX_OF_MARK.set(markOfScan(s), byName);
+  return byName;
+}
 
 /**
  * Every call spelt with one of these names, in document order.
@@ -2989,16 +3054,7 @@ const BY_NAME = new WeakMap<Scan, Map<string, Node[]>>();
  * indexed, and a bare name inside an argument list is a call too.
  */
 export function nodesNamed(s: Scan, names: readonly string[]): readonly Node[] {
-  let byName = BY_NAME.get(s);
-  if (!byName) {
-    byName = new Map();
-    for (const n of s.nodes) {
-      const held = byName.get(n.name);
-      if (held) held.push(n);
-      else byName.set(n.name, [n]);
-    }
-    BY_NAME.set(s, byName);
-  }
+  const byName = nameIndex(s);
   let only: Node[] | null = null;
   let several: Node[] | null = null;
   const asked = new Set<string>();
