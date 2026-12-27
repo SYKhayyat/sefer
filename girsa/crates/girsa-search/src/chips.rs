@@ -354,9 +354,23 @@ impl Chips {
             chips.sounding = Sounding::Gematria;
             return (chips, rest.trim().to_string());
         }
-        if let Some(inner) = wrapped(&text, '"') {
+        // A quotation mark at the edge of a phrase opens or closes it; a
+        // gershayim *between* the letters of a word (`רש"י`, `שו"ע`) is part
+        // of that word and must not turn the whole query into a phrase.
+        let chars: Vec<char> = text.chars().collect();
+        let mut without_quotes = String::with_capacity(text.len());
+        let mut opened = false;
+        for (at, &c) in chars.iter().enumerate() {
+            if girsa_hebrew::is_gershayim(c) && !is_inside_a_word(&chars, at) {
+                opened = true;
+                continue;
+            }
+            without_quotes.push(c);
+        }
+        if opened {
+            // A quote with no partner runs to the end of the query (#62).
             chips.together = Together::Phrase;
-            text = inner;
+            text = without_quotes.trim().to_string();
         }
 
         let mut words: Vec<String> = Vec::new();
@@ -381,6 +395,24 @@ impl Chips {
         }
         (chips, words.join(" "))
     }
+}
+
+/// Whether the gershayim at `at` sits between two letters of a word.
+///
+/// Nikud and bidi controls do not stop a letter being a letter: a word copied
+/// with its pointing still has the gershayim inside it.
+fn is_inside_a_word(chars: &[char], at: usize) -> bool {
+    let before = chars[..at]
+        .iter()
+        .rev()
+        .find(|c| !girsa_hebrew::is_mark(**c) && !girsa_hebrew::is_bidi_control(**c));
+    let after = chars[at + 1..]
+        .iter()
+        .find(|c| !girsa_hebrew::is_mark(**c) && !girsa_hebrew::is_bidi_control(**c));
+    matches!(
+        (before, after),
+        (Some(a), Some(b)) if a.is_alphabetic() && b.is_alphabetic()
+    )
 }
 
 /// What is inside a pair of these, if the whole string is wrapped in them.
@@ -651,6 +683,31 @@ mod tests {
         let (chips, text) = Chips::default().read("\"יתגבר כארי\"");
         assert_eq!(chips.together, Together::Phrase);
         assert_eq!(text, "יתגבר כארי");
+    }
+
+    #[test]
+    fn an_unclosed_quote_is_a_phrase_running_to_the_end() {
+        // #62: one unmatched quote used to be searched for as a character.
+        let (chips, text) = Chips::default().read("\"יתגבר כארי");
+        assert_eq!(chips.together, Together::Phrase);
+        assert_eq!(text, "יתגבר כארי");
+    }
+
+    #[test]
+    fn a_gershayim_inside_a_word_is_not_a_quote_sigil() {
+        // #62's ruling: `רש"י` is a name, not the opening of a phrase.
+        for typed in ["רש\"י", "שו\"ע", "רמב\"ם", "חת\"ם סופר"] {
+            let (chips, text) = Chips::default().read(typed);
+            assert_eq!(chips.together, Together::Anywhere, "{typed}");
+            assert_eq!(text, typed, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_quoted_acronym_keeps_its_inner_gershayim() {
+        let (chips, text) = Chips::default().read("\"שו\"ע\"");
+        assert_eq!(chips.together, Together::Phrase);
+        assert_eq!(text, "שו\"ע");
     }
 
     #[test]
