@@ -371,6 +371,7 @@ export const PARAM_EN: Readonly<Record<string, string>> = {
   "מיקום": "placement",
   "אזור": "region",
   "גובה": "height",
+  "מאוזן": "balanced",
   "כפה": "force",
   "ריווח": "spacing",
   "מרווח": "inset",

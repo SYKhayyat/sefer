@@ -310,6 +310,21 @@ fn a_channel_that_declared_a_height_gets_a_region_of_its_own() {
     );
 }
 
+/// `מאוזן` asks for a balanced series at the page foot, which only the LaTeX
+/// writer has more than one of. Typst accepts the word and degrades it: the
+/// channel prints where it printed before — a region of its own at the foot —
+/// and the capability report is what says so.
+#[test]
+fn a_balanced_channel_is_accepted_and_degrades_to_the_regions_there_is() {
+    let plain = "#ערוץ(\"ביאור\", מיקום: \"רגל\")\n\
+                 טקסט#הערה(ערוץ: \"ביאור\")[הביאור] סוף.";
+    let balanced = "#ערוץ(\"ביאור\", מיקום: \"רגל\", מאוזן: true)\n\
+                    טקסט#הערה(ערוץ: \"ביאור\")[הביאור] סוף.";
+    let s = out(balanced);
+    assert!(s.contains("הביאור"), "{s}");
+    assert_eq!(out(plain), s, "the word changed the page");
+}
+
 #[test]
 fn channels_in_one_region_can_be_set_side_by_side() {
     let stacked = "#אזור(\"פירושים\", מיקום: \"סוף\")\n\

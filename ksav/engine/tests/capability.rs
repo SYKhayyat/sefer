@@ -226,11 +226,45 @@ fn a_setting_only_typst_reads_is_reported() {
     assert!(settings(source, Engine::Typst).is_empty());
 }
 
+/// A balanced foot series (`מאוזן`) is what reledmac gives a series by itself.
+/// Typst has one such series — the default channel's own footnotes — and a
+/// channel of its own is fixed slots instead, which the report says.
+#[test]
+fn a_balanced_series_is_reported_where_the_engine_has_only_one() {
+    let second = model::lower(
+        "#ערוץ(\"ביאור\", מיקום: \"רגל\", מאוזן: true)\n\nמלים#הערה(ערוץ: \"ביאור\")[פירוש].\n",
+    );
+    assert!(capability::uses(&second)
+        .iter()
+        .any(|(f, _, _)| *f == Feature::BalancedSeries { own: false }));
+    let latex = Report::of(&second, Engine::Latex);
+    assert!(
+        !latex
+            .gaps
+            .iter()
+            .any(|g| matches!(g.feature, Feature::BalancedSeries { .. })),
+        "{:?}",
+        latex.gaps
+    );
+    let typst = Report::of(&second, Engine::Typst);
+    let gap = typst
+        .gaps
+        .iter()
+        .find(|g| matches!(g.feature, Feature::BalancedSeries { .. }))
+        .unwrap_or_else(|| panic!("{:?}", typst.gaps));
+    assert!(matches!(gap.support, Support::Approximate(_)), "{gap:?}");
+
+    // The default channel's own notes are the one balanced series Typst has.
+    let own = model::lower("#ערוץ(\"הערה\", מאוזן: true)\n\nמלים#הערה[פירוש].\n");
+    assert!(Report::of(&own, Engine::Typst).is_clean());
+    assert!(Report::of(&own, Engine::Latex).is_clean());
+}
+
 /// The names a channel takes are the prelude's own list.
 #[test]
 fn the_channel_settings_are_read_off_the_prelude() {
     let own = capability::channel_options();
-    for name in ["טורים", "גלישה", "כותרת", "גודל", "מספור"] {
+    for name in ["טורים", "גלישה", "כותרת", "גודל", "מספור", "מאוזן"] {
         assert!(own.iter().any(|o| o == name), "{name} in {own:?}");
     }
 }
