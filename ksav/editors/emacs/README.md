@@ -126,17 +126,20 @@ it at one you are already running — a desktop Ksav, or another Emacs — with
 
 ### Every service, and where it is
 
-The engine answers forty-seven services and this package reaches all forty-seven. That
-is a claim `ksav/app/test/emacs.test.mjs` holds, with an exemption list that is
-**empty** — because the version before this one reached three of them, and a
-client that quietly cannot do thirteen of the things the product does cannot
-tell its reader *Ksav cannot do that* from *something went wrong*. It reported
-the first as the second, every time.
+The engine answers every service in its registry (`engine/src/services.rs`, whose
+table is generated into `ksav-services.el`) and this package reaches every one of
+them. That is a claim `ksav/app/test/emacs.test.mjs` holds — the table below is
+checked against that registry, with an exemption list that is **empty**, because
+the version before this one reached three services, and a client that quietly
+cannot do thirteen of the things the product does cannot tell its reader *Ksav
+cannot do that* from *something went wrong*. It reported the first as the
+second, every time.
 
 | service | where |
 |---|---|
 | `compile` | `C-c C-c`, and `C-c C-e` |
 | `assemble` | `C-c C-t` |
+| `settings` | `C-c C-,` — the writer's preferences as the engine has them |
 | `build` | `C-c C-b` (Typst, and the source of any engine) |
 | `build-tex` | `C-c C-b` for a LuaLaTeX or ConTeXt PDF |
 | `report` | the compatibility report: what each engine prints of the document as written (a library call, no key yet) |

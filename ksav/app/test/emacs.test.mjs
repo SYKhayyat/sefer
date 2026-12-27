@@ -280,6 +280,19 @@ export async function run() {
       SERVICES.filter((s) => !readme.includes(`\`${s.name}\``)).map((s) => s.name),
       UNDOCUMENTED,
     );
+    // The service table itself is the list a reader uses; it must be the
+    // registry's own names, each once, with nothing invented (#18/#35). A
+    // count in prose drifted to forty-seven while the registry answered 49.
+    const tableSection = readme.slice(
+      readme.indexOf("### Every service, and where it is"),
+      readme.indexOf("### Why there are two steps"),
+    );
+    const listed = [...tableSection.matchAll(/^\| `([^`]+)` \|/gmu)].map((m) => m[1]);
+    check(
+      "the README's service table is exactly the engine's registry",
+      { missing: SERVICES.map((s) => s.name).filter((n) => !listed.includes(n)), extra: listed.filter((n) => !SERVICES.some((s) => s.name === n)), twice: listed.filter((n, i) => listed.indexOf(n) !== i) },
+      { missing: [], extra: [], twice: [] },
+    );
     // Every key the mode binds is in the table. A binding nobody is told about
     // is a feature that does not exist for anybody who did not write it.
     const bound = [...code(el).matchAll(/\(define-key map \(kbd "([^"]+)"\)/gu)].map((m) => m[1]);
