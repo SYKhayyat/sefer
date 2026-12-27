@@ -92,11 +92,24 @@ export async function run() {
     // no control reaches, and its list is empty. So is this one. A service that
     // genuinely should have no Emacs door goes in it *with the reason*, and
     // adding a name here should feel like what it is.
-    const NO_DOOR_IN_EMACS = [];
+    // A service that genuinely should have no Emacs door opts out here, with
+    // the reason written beside it (#35): an exemption without a reason is the
+    // kind of list that quietly grows until the compile stops covering the
+    // services it was meant to cover. Every entry is checked in both
+    // directions — the name has to be a real service, and the reason has to be
+    // a sentence somebody wrote rather than a blank string.
+    const NO_DOOR_IN_EMACS = new Map();
     check(
-      "every service the engine answers has a door in Emacs",
+      "every service the engine answers has a door in Emacs, or an opt-out with a reason",
       SERVICES.filter((s) => !names.includes(s.name)).map((s) => s.name),
-      NO_DOOR_IN_EMACS,
+      [...NO_DOOR_IN_EMACS.keys()],
+    );
+    check(
+      "every Emacs door opt-out names a real service and says why",
+      [...NO_DOOR_IN_EMACS].filter(
+        ([name, reason]) => !SERVICES.some((s) => s.name === name) || typeof reason !== "string" || !reason.trim(),
+      ).map(([name]) => name),
+      [],
     );
 
     // The registry's fourth column, read by something other than its own unit
