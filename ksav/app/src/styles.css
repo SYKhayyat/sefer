@@ -2357,3 +2357,17 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .smartnav-trouble, .smartnav-question { margin: 4px 0; }
 .smartnav-amount { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 .smartnav-option { display: inline-flex; gap: 4px; align-items: center; }
+
+/* ---- the multi-note list (noteslistview.ts) --------------------------------
+   A notes-list box draws its notes as a virtualized list of single-range
+   editors. The pane's own editor is the box's state and is not shown; the list
+   scrolls in its place. */
+.nl-head { display: none; }
+.pane-host:has(> .nl-scroller) { overflow: hidden; }
+.nl-scroller { height: 100%; overflow-y: auto; box-sizing: border-box; }
+.nl-rows { display: block; }
+.nl-spacer { width: 1px; pointer-events: none; }
+.nl-row { display: block; }
+.nl-editor { display: block; }
+.nl-row-editor .cm-editor { height: auto; }
+.nl-row-editor .cm-scroller { overflow: visible; }

@@ -539,9 +539,28 @@ interface Hiding {
 const NO_PADS: readonly number[] = [];
 
 /** What a pane hides, worked out from its state and nothing before it. */
+/**
+ * Whether this view draws the box at all.
+ *
+ * A notes-list box keeps its pane view as the box's state (the narrowing, the
+ * history, `runtime.view`) but draws its notes as a list of per-row editors
+ * (noteslistview.ts). Setting this on that view leaves its decorations empty, so
+ * the hidden view contributes no duplicate headers or highlights to the DOM.
+ */
+export const quietDrawing = StateEffect.define<boolean>();
+
+export const quiet = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(quietDrawing)) return e.value;
+    return value;
+  },
+});
+
 function hidden(state: EditorState): Hiding {
   const span = narrowedTo(state);
   const pads = state.field(alignPads, false) ?? NO_PADS;
+  if (state.field(quiet, false)) return { span, pads, deco: Decoration.none, index: indexGeneration() };
   return { span, pads, deco: hiddenBy(state, span, pads), index: indexGeneration() };
 }
 
@@ -797,6 +816,7 @@ export function currentNote(state: EditorState): Piece | null {
 }
 
 function highlighted(state: EditorState): DecorationSet {
+  if (state.field(quiet, false)) return Decoration.none;
   const p = currentNote(state);
   return p && p.to > p.from ? Decoration.set([Decoration.mark({ class: "notes-box-caret" }).range(p.from, p.to)]) : Decoration.none;
 }
@@ -841,6 +861,7 @@ export const narrowing: Extension = [
   ownPick,
   litNote,
   alignPads,
+  quiet,
   // A list of notes is read one note at a time: the editor-wide "active line"
   // band and the dimming of text outside the caret's tag both act on *source*
   // lines, which here hold several notes at once (styles.css, `.cm-notes-list`).

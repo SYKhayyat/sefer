@@ -87,7 +87,18 @@ export const undoHere = (v: EditorView): boolean => inHistory(undo, v);
 export const redoHere = (v: EditorView): boolean => inHistory(redo, v);
 
 /** One source pane's editor. */
-export function makePaneView(host: HTMLElement, state: EditorState): EditorView {
+/**
+ * `onTr`, when given, is told of every transaction this view has just applied.
+ * It exists for the notes-list renderer: the pane's view stays the box's state
+ * (hidden behind the virtualized rows), and this is how the list learns what
+ * happened to it — a mirrored change, a caret reported from a row, a scope's
+ * answer landing.
+ */
+export function makePaneView(
+  host: HTMLElement,
+  state: EditorState,
+  onTr?: (view: EditorView, tr: Transaction) => void,
+): EditorView {
   const view: EditorView = new EditorView({
     state,
     parent: host,
@@ -207,9 +218,11 @@ export function makePaneView(host: HTMLElement, state: EditorState): EditorView 
             ...(was ? { userEvent: was } : {}),
           });
         }
+        onTr?.(view, tr);
         return;
       }
       view.update([tr]);
+      onTr?.(view, tr);
       mirrorChange(view, tr);
       // A find that lands inside a note the box hides shows the note: the same
       // door the note's own key opens, so the writer reads the match instead of

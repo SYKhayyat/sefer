@@ -1,0 +1,427 @@
+// The visible half of a multi-note view.
+//
+// `notelist.ts` is the model: the rows a notes scope takes, the virtual window
+// and the follow of the primary's changes. This module draws it. Each row in the
+// viewport is a real single-range editor of its own: a CodeMirror `EditorView`
+// whose document is that note's body text, under the row header the note's
+// number prints in. Edits are forwarded to the primary by `subrange.forward`;
+// the primary's changes reach the rows through `NoteList.primaryChanged`, so a
+// row's editor is never fed a change of the wrong length.
+//
+// The pane's own `EditorView` stays where it was (the pane state, the undo
+// history, `runtime.view`): it is the box's state, hidden behind the list
+// (`head`), and every existing reader of a source pane's view keeps working. It
+// is no longer what draws the notes: the list is. The adapters that used to
+// measure the head's geometry (panescroll's highlight, click-to-go and aligned
+// pads) are rewritten for this module's rows in panescroll.
+
+import { Decoration, EditorView, keymap } from "@codemirror/view";
+import { EditorState, Prec, StateEffect, StateField, Transaction, type Transaction as Tr } from "@codemirror/state";
+import { buildExtensions } from "./editorstate";
+import { structureKeymap } from "./editoracts";
+import { NoteList, forwardRow, type NoteRow, type RowEditor } from "./notelist";
+import { alignPads, narrowedTo, currentNote, type Span } from "./narrowing";
+import { forwardedEdit } from "./ksav-lang";
+import { docTextOf } from "./spans";
+import * as panestate from "./panestate";
+
+/** What the list needs of the box it draws for. */
+export interface NotesListOptions {
+  paneId: string;
+  host: HTMLElement;
+  /** The pane's own editor (the state of the box; hidden behind the list). */
+  head: EditorView;
+  writer: boolean;
+}
+
+/** The row highlight, in the row's own coordinates. */
+const setRowHighlight = StateEffect.define<{ from: number; to: number } | null>();
+
+const rowHighlight = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(setRowHighlight)) return e.value;
+    if (value === null) return null;
+    if (!tr.docChanged) return value;
+    const from = tr.changes.mapPos(value.from, -1);
+    const to = tr.changes.mapPos(value.to, 1);
+    return to > from ? { from, to } : null;
+  },
+  provide: (f) =>
+    EditorView.decorations.from(f, (v) =>
+      v ? Decoration.set([Decoration.mark({ class: "notes-box-caret" }).range(v.from, v.to)]) : Decoration.none,
+    ),
+});
+
+/** One visible row: its header, its element and its single-range editor. */
+interface RowHandle {
+  row: NoteRow;
+  wrap: HTMLElement;
+  headEl: HTMLElement;
+  editorHost: HTMLElement;
+  view: EditorView;
+  editor: RowEditor;
+  /** The row's place in `list.rows`, so the DOM keeps document order. */
+  index: number;
+  /** Set while a primary-originated text replacement is being applied. */
+  applying: boolean;
+}
+
+/** The visible list of a notes-list pane. */
+export class NotesListView {
+  readonly scrollDOM: HTMLElement;
+  readonly list: NoteList;
+  private readonly rowsEl: HTMLElement;
+  private readonly topSpacer: HTMLElement;
+  private readonly bottomSpacer: HTMLElement;
+  private handles = new Map<string, RowHandle>();
+  private pads: readonly number[] = [];
+  private spanSig = "";
+  private readonly ro: ResizeObserver | undefined;
+  private destroyed = false;
+
+  constructor(private readonly opts: NotesListOptions) {
+    const { host, head, writer } = opts;
+    this.scrollDOM = document.createElement("div");
+    this.scrollDOM.className = "cm-notes-list nl-scroller";
+    this.rowsEl = document.createElement("div");
+    this.rowsEl.className = "nl-rows";
+    this.topSpacer = document.createElement("div");
+    this.topSpacer.className = "nl-spacer";
+    this.bottomSpacer = document.createElement("div");
+    this.bottomSpacer.className = "nl-spacer";
+    this.rowsEl.append(this.topSpacer);
+    this.scrollDOM.append(this.rowsEl);
+    host.append(this.scrollDOM);
+
+    const span = narrowedTo(head.state);
+    const rows = NotesListView.rowsOfSpan(docTextOf(head.state.doc), span);
+    this.spanSig = NotesListView.sigOf(span);
+    this.list = new NoteList(rows, (row) => this.makeRow(row, writer), () => 48, 1);
+    this.scrollDOM.addEventListener("scroll", () => this.follow(), { passive: true });
+    window.addEventListener("resize", this.onResize);
+    if (typeof ResizeObserver !== "undefined") {
+      this.ro = new ResizeObserver(() => this.follow());
+      this.ro.observe(this.scrollDOM);
+    }
+    // The first window is laid out once the box has a height.
+    requestAnimationFrame(() => this.follow());
+  }
+
+  /** The rows a `Span` (the engine's or a provisional one) describes. */
+  static rowsOfSpan(doc: string, span: Span | null): NoteRow[] {
+    if (!span || span.gone || span.empty || span.away) return [];
+    const pieces = span.pieces ?? [];
+    return pieces.map((p, i): NoteRow => ({
+      id: `note:${p.marker}:${p.from}`,
+      range: { from: p.from, to: p.to },
+      marker: p.marker,
+      label: p.label || String(i + 1),
+      series: "",
+      depth: 0,
+      text: doc.slice(p.from, p.to),
+    }));
+  }
+
+  private static sigOf(span: Span | null): string {
+    if (!span) return "";
+    if (span.gone) return "gone";
+    if (span.away) return "away";
+    if (span.empty) return "empty";
+    return (span.pieces ?? []).map((p) => `${p.from}:${p.to}:${p.label}`).join(",") + (span.pending ? "|p" : "");
+  }
+
+  // ------------------------------------------------------------- row factory
+
+  private makeRow(row: NoteRow, writer: boolean): RowEditor {
+    const { head } = this.opts;
+    const index = this.list.rows.findIndex((r) => r.id === row.id);
+    const wrap = document.createElement("div");
+    wrap.className = "nl-row";
+    wrap.dataset.row = row.id;
+    wrap.dataset.index = String(index);
+    const headEl = document.createElement("div");
+    headEl.className = "notes-box-head";
+    headEl.textContent = row.label;
+    const editorHost = document.createElement("div");
+    editorHost.className = "nl-editor";
+    wrap.append(headEl, editorHost);
+    // Keep document order among the rows already in the DOM.
+    const next = [...this.rowsEl.children].find(
+      (c) => c !== this.topSpacer && Number((c as HTMLElement).dataset.index) > index,
+    );
+    this.rowsEl.insertBefore(wrap, next ?? null);
+
+    const state = EditorState.create({
+      doc: row.text,
+      extensions: [
+        Prec.high(
+          keymap.of([
+            { key: "ArrowDown", run: (v) => this.arrowAt(row.id, 1, v) },
+            { key: "ArrowUp", run: (v) => this.arrowAt(row.id, -1, v) },
+          ]),
+        ),
+        ...buildExtensions(writer, { structureKeymap }),
+        rowHighlight,
+        // The row carries no history of its own: every edit is the primary's
+        // (decisions/2026-11-23-frontends-are-views-in-boxes.md section 2, one
+        // history), and a row-local stack would diverge from it.
+        EditorState.transactionExtender.of(() => ({ annotations: Transaction.addToHistory.of(false) })),
+        EditorView.editorAttributes.of({ class: "nl-row-editor" }),
+      ],
+    });
+
+    let applying = false;
+    let view: EditorView;
+    const dispatch = (tr: Tr) => {
+      if (applying || !tr.docChanged) {
+        view.update([tr]);
+        if (tr.selection && !tr.docChanged) this.reportSelection(row, tr);
+        return;
+      }
+      // A row's own edit goes to the primary, in primary coordinates.
+      const primary = panestate.primaryView();
+      const target = primary ?? head;
+      const specs = forwardRow(row, tr.changes);
+      const main = tr.state.selection.main;
+      panestate.setForwarding(true);
+      try {
+        if (specs.length) {
+          target.dispatch({
+            changes: specs,
+            selection: { anchor: row.range.from + main.anchor, head: row.range.from + main.head },
+            annotations: forwardedEdit.of(true),
+            userEvent: tr.annotation(Transaction.userEvent),
+          });
+        }
+      } finally {
+        panestate.setForwarding(false);
+      }
+      view.update([tr]);
+      if (tr.selection) this.reportSelection(row, tr);
+    };
+    view = new EditorView({ state, parent: editorHost, dispatch });
+    const handle: RowHandle = {
+      row,
+      wrap,
+      headEl,
+      editorHost,
+      view,
+      index,
+      applying: false,
+      editor: {
+        setText: (text: string) => this.setRowText(handle, text),
+        focus: (edge) => {
+          view.focus();
+          view.dispatch({ selection: { anchor: edge === "start" ? 0 : view.state.doc.length } });
+        },
+        destroy: () => {
+          view.destroy();
+          wrap.remove();
+        },
+      },
+    };
+    this.handles.set(row.id, handle);
+    if (this.pads[index]) headEl.style.paddingTop = `${this.pads[index]}px`;
+    queueMicrotask(() => {
+      if (this.destroyed || !wrap.isConnected) return;
+      this.list.measure(row.id, wrap.offsetHeight);
+      this.applySpacers();
+    });
+    return handle.editor;
+  }
+
+  private setRowText(handle: RowHandle, text: string): void {
+    const view = handle.view;
+    if (view.state.doc.toString() === text) return;
+    handle.applying = true;
+    try {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    } finally {
+      handle.applying = false;
+    }
+  }
+
+  // ---------------------------------------------------------- arrow edges
+
+  private arrowAt(rowId: string, dir: 1 | -1, v: EditorView): boolean {
+    const sel = v.state.selection.main;
+    if (!sel.empty) return false;
+    if (dir > 0 && sel.head < v.state.doc.length) return false;
+    if (dir < 0 && sel.head > 0) return false;
+    return this.list.cross(rowId, dir);
+  }
+
+  // ----------------------------------------------------- primary <-> rows
+
+  /** Called for every transaction of the head view (the box's own state). */
+  onHeadTransaction(tr: Tr): void {
+    if (this.destroyed) return;
+    if (tr.docChanged) {
+      this.list.primaryChanged(tr.changes, tr.newDoc);
+      this.applySpacers();
+    }
+    // The aligned pads are the box's own state; the list is what draws them.
+    const pads = this.opts.head.state.field(alignPads, false) ?? [];
+    if (pads.length !== this.pads.length || pads.some((v, i) => v !== this.pads[i])) this.applyPads(pads);
+    const span = narrowedTo(this.opts.head.state);
+    const sig = NotesListView.sigOf(span);
+    if (sig !== this.spanSig) {
+      this.spanSig = sig;
+      this.rebuild(span);
+    }
+    this.refreshHighlight();
+  }
+
+  /** The list of pieces changed (a scope move, the engine's answer landing). */
+  private rebuild(span: Span | null): void {
+    const doc = docTextOf(this.opts.head.state.doc);
+    const rows = NotesListView.rowsOfSpan(doc, span);
+    for (const h of this.handles.values()) h.editor.destroy();
+    this.handles.clear();
+    this.list.destroy();
+    this.list.rows = rows;
+    this.list.heights = rows.map(() => 48);
+    this.applySpacers();
+    this.follow();
+  }
+
+  private refreshHighlight(): void {
+    const head = this.opts.head;
+    const piece = currentNote(head.state);
+    for (const h of this.handles.values()) {
+      let local: { from: number; to: number } | null = null;
+      if (piece && piece.to > piece.from) {
+        const from = Math.max(piece.from, h.row.range.from);
+        const to = Math.min(piece.to, h.row.range.to);
+        if (to > from) local = { from: from - h.row.range.from, to: to - h.row.range.from };
+      }
+      const now = h.view.state.field(rowHighlight, false) ?? null;
+      if (local?.from === now?.from && local?.to === now?.to) continue;
+      h.view.dispatch({ effects: setRowHighlight.of(local) });
+    }
+  }
+
+  /** A caret or selection in a row: put the box's own caret at the same place. */
+  private reportSelection(row: NoteRow, tr: Tr): void {
+    const head = this.opts.head;
+    const main = tr.state.selection.main;
+    const from = row.range.from;
+    head.dispatch({
+      selection: { anchor: from + main.anchor, head: from + main.head },
+      userEvent: "select",
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }
+
+  // ------------------------------------------------------ the virtual window
+
+  private follow(): void {
+    if (this.destroyed) return;
+    const w = this.list.setViewport(this.scrollDOM.scrollTop, Math.max(0, this.scrollDOM.clientHeight));
+    this.applySpacers(w.top, w.bottom);
+  }
+
+  private onResize = () => this.follow();
+
+  private applySpacers(top?: number, bottom?: number): void {
+    const w = this.list.window;
+    const t = top ?? w.top;
+    const b = bottom ?? w.bottom;
+    this.topSpacer.style.height = `${Math.max(0, Math.round(t))}px`;
+    this.bottomSpacer.style.height = `${Math.max(0, Math.round(b))}px`;
+  }
+
+  // ------------------------------------------------------------ panescroll
+
+  /** The piece whose body holds this primary position, or the row after it. */
+  pieceIndexOf(pos: number): number {
+    for (let i = 0; i < this.list.rows.length; i++) {
+      if (pos <= this.list.rows[i].range.to) return i;
+    }
+    return this.list.rows.length - 1;
+  }
+
+  /** The row standing at content height `y`. */
+  pieceIndexOfHeight(y: number): number {
+    let acc = 0;
+    for (let i = 0; i < this.list.heights.length; i++) {
+      acc += this.list.heights[i];
+      if (y < acc) return i;
+    }
+    return Math.max(0, this.list.rows.length - 1);
+  }
+
+  /** The primary position a leader scrolled to content height `y` is looking at. */
+  positionAtHeight(y: number): number {
+    const i = this.pieceIndexOfHeight(y);
+    return this.list.rows[i]?.range.from ?? 0;
+  }
+
+  /** Recompute the live window now (a scroll was written programmatically). */
+  followNow(): void {
+    this.follow();
+  }
+
+  /** Content top of row `i` (its header's top, without an aligned pad). */
+  pieceTop(i: number): number {
+    let y = 0;
+    for (let k = 0; k < i && k < this.list.heights.length; k++) y += this.list.heights[k];
+    return y;
+  }
+
+  /** Pad each row's header level with its marker in the box the list follows. */
+  applyPads(pads: readonly number[]): void {
+    this.pads = pads;
+    for (const h of this.handles.values()) {
+      const pad = pads[h.index] ?? 0;
+      h.headEl.style.paddingTop = pad ? `${pad}px` : "";
+    }
+  }
+
+  /** Scroll the list so that a note's row sits at `frac` of the viewport. */
+  scrollToPiece(i: number, frac: number): boolean {
+    if (i < 0 || i >= this.list.rows.length) return false;
+    this.scrollDOM.scrollTop = Math.max(0, this.pieceTop(i) - frac * this.scrollDOM.clientHeight);
+    return true;
+  }
+
+  /** Height of the whole list's content, spacers and estimates included. */
+  contentHeight(): number {
+    return this.list.heights.reduce((a, b) => a + b, 0);
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    window.removeEventListener("resize", this.onResize);
+    this.ro?.disconnect();
+    for (const h of this.handles.values()) h.editor.destroy();
+    this.handles.clear();
+    this.list.destroy();
+    this.scrollDOM.remove();
+  }
+}
+
+// ---------------------------------------------------------------- registry
+
+const views = new Map<string, NotesListView>();
+
+/** The visible list of a notes-list pane, when it has one. */
+export function notesListViewOf(paneId: string): NotesListView | undefined {
+  return views.get(paneId);
+}
+
+/** Build the visible list for `paneId`, over the box's hidden head view. */
+export function mountNotesListView(opts: NotesListOptions): NotesListView {
+  const old = views.get(opts.paneId);
+  if (old) old.destroy();
+  const v = new NotesListView(opts);
+  views.set(opts.paneId, v);
+  return v;
+}
+
+export function forgetNotesListView(paneId: string): void {
+  views.get(paneId)?.destroy();
+  views.delete(paneId);
+}
