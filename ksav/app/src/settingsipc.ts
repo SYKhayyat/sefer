@@ -57,6 +57,17 @@ function isWasmBuild(): boolean {
   return typeof __WASM__ !== "undefined" && __WASM__;
 }
 
+/** Whether the stored text is a JSON object, which is what the reader accepts. */
+function parsesAsObject(text: string): boolean {
+  try {
+    const value: unknown = JSON.parse(text);
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    /* silent: a blob that does not parse is not an object */
+    return false;
+  }
+}
+
 function readStored(): string | null {
   try {
     return localStorage.getItem(SETTINGS_KEY);
@@ -167,6 +178,13 @@ function adoptLegacy(boot: SettingsBoot, legacy: string | null): void {
     return;
   }
   if (boot.failure) {
+    // Quarantine only a blob that will not read. A boot can also report a
+    // failure after reading the blob perfectly well — the shell read the old
+    // preferences and could not write the session file (a full disk, a locked
+    // file). Moving the readable copy to the unreadable key there did not save
+    // anything: the preferences were then under a key nothing ever reads, and
+    // the next boot showed the defaults. Leave the old copy where it is.
+    if (parsesAsObject(legacy)) return;
     quarantine(legacy);
     return;
   }
