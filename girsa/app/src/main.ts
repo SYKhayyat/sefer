@@ -336,6 +336,10 @@ async function main(): Promise<void> {
   // is focused is the window's business.
   yoursview.onOpen(openFound);
   yoursview.onAsk((typed) => find.askAgain(openFound, typed));
+  yoursview.onSearchFolder((name) => {
+    yoursview.close();
+    return find.showFolder(openFound, name);
+  });
   yoursview.onChanged(repaintMarks);
   find.onKeep(keepQuery);
   findhere.onTabPanes(() => {
