@@ -362,7 +362,7 @@ pub fn export(layer: &Layer<'_>, into: &Path) -> Result<Exported, ExportError> {
     let mut written = Exported::default();
     for note in layer.notes.all() {
         let path = notes_dir.join(note::file_name(&note.slug));
-        std::fs::write(&path, note.to_text()).map_err(io(&path))?;
+        girsa_personal::beside::write(&path, note.to_text()).map_err(io(&path))?;
         written.written[Taggable::Note.at()] += 1;
     }
 
@@ -382,7 +382,7 @@ pub fn export(layer: &Layer<'_>, into: &Path) -> Result<Exported, ExportError> {
         ),
     ] {
         let path = into.join(where_it_goes(kind));
-        std::fs::write(&path, text).map_err(io(&path))?;
+        girsa_personal::beside::write(&path, text).map_err(io(&path))?;
         written.written[kind.at()] = layer.count(kind);
     }
 
