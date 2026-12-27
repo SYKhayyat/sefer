@@ -1258,9 +1258,9 @@ impl Writer {
         let d = Self::default();
         Self {
             new_document: new_document(raw),
-            panes: raw.get("panes").cloned(),
-            tabs: raw.get("tabs").cloned(),
-            named_layouts: raw.get("namedLayouts").cloned(),
+            panes: raw.get("panes").filter(|v| v.is_object()).cloned(),
+            tabs: raw.get("tabs").filter(|v| v.is_object()).cloned(),
+            named_layouts: raw.get("namedLayouts").filter(|v| v.is_array()).cloned(),
             panel_placement: text(raw, "panelPlacement")
                 .and_then(PanelPlacement::named)
                 .unwrap_or(d.panel_placement),
@@ -1352,7 +1352,7 @@ impl Writer {
             defer_note_bodies: boolean(raw, "deferNoteBodies").unwrap_or(d.defer_note_bodies),
             note_body_placement: placement_map(raw.get("noteBodyPlacement")),
             hydra_keys: key_map(raw.get("hydraKeys")),
-            macros: raw.get("macros").cloned(),
+            macros: raw.get("macros").filter(|v| v.is_array()).cloned(),
             editing_mode: text(raw, "editingMode")
                 .and_then(EditingMode::named)
                 .unwrap_or(d.editing_mode),
@@ -2389,5 +2389,17 @@ mod boot_tests {
             "no kind"
         );
         assert!(read_ribbon_file("{").is_none());
+    }
+
+    #[test]
+    fn a_wrong_typed_value_falls_back_to_the_default() {
+        let blob = r#"{
+            "customCommands": 9, "snippets": 7, "reviewer": 12, "keybindings": "abc",
+            "hydraKeys": 5, "macros": 4, "namedLayouts": "x", "maxSnapshots": "many",
+            "maxHistoryMB": {}, "compileBudgetS": "soon", "panes": 5, "tabs": 7,
+            "outline": "yes", "noteBodyHome": 3, "noteBodyPlacement": "inline"
+        }"#;
+        let read = read_ksav_blob(blob).expect("wrong types are not an unreadable blob");
+        assert_eq!(read, Snapshot::default());
     }
 }

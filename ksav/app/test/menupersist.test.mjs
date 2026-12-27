@@ -15,7 +15,7 @@ import { check, ok } from "./harness.mjs";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DIST, assertFreshBuild, baseOf, browser, serve } from "./pageserve.mjs";
+import { DIST, assertFreshBuild, baseOf, browser, serve, settingsBootFixture } from "./pageserve.mjs";
 
 export async function run() {
   if (!existsSync(join(DIST, "index.html"))) {
@@ -35,6 +35,11 @@ export async function run() {
   try {
     const context = await b.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
     await context.addInitScript(() => localStorage.setItem("ksav.onboarded", "1"));
+    // A static bundle has no engine to hand it a boot snapshot.
+    const boot = await settingsBootFixture();
+    await context.addInitScript((snapshot) => {
+      if (!window.__ksavSettings) window.__ksavSettings = snapshot;
+    }, boot);
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e.message ?? e).split("\n")[0]));
