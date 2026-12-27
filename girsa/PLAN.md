@@ -214,10 +214,18 @@ not as work to pick up.
   source and the file's edition — asked by the register's key. Held by
   `a_replaced_places_file_is_read_again_on_the_next_question` and
   `the_timeline_row_carries_what_is_written_of_him_and_where_he_was_with_their_source`.
-  **Still open**: the map surface in the window, which needs a `places.json`
-  the corpus does not carry and none ships. **Not verified**: the size of an
-  answer on a real catalogue, there being none on the machine it was written
-  on; the Tauri window was not opened.
+  **A places file ships, and a builder for it** (27 December):
+  `open-data/places.json` holds twenty of the standard Mikraot Gedolot
+  commentators' places of birth with coordinates, read from Wikidata's CC0
+  structured data (`open-data/README.md` quotes the licence and records what
+  has no acceptable source: biographies, the Daf Yomi Yerushalmi calendar and
+  the external catalogs), and `tools/build-places.mjs` writes that shape from
+  a sourced table, refusing what the loader refuses. Copy it to the corpus
+  root to use it. **Still open**: the map surface in the window — on a shelf
+  with no places file the timeline still answers and the map says it has
+  nothing to place. **Not verified**: the size of an answer on a real
+  catalogue, there being none on the machine it was written on; the Tauri
+  window was not opened.
 
 - [~] #52 what is written of an author, and who wrote it. **The lookup
   landed** (`girsa_corpus::biography`, and a `biography` field on MCP
