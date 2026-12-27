@@ -60,10 +60,11 @@ commentators — join the register by `girsa_hebrew::normalize`, so `רש"י` an
 | משה אלשיך (Q786391) | Wikidata lists **two** places of birth (Adrianople and the Ottoman Empire era) — two places under one name is refused by the loader, and nothing here chooses between them |
 
 A place is as Wikidata states it, in Hebrew; no name was normalized,
-transliterated or corrected on the way in. Registries of geographical
-coordinates (`GeoNames`, CC BY 4.0; `OpenStreetMap`, ODbL — not compatible)
-were not used: Wikidata gives the person's own birthplace coordinates and its
-licence is the plainest of the lot.
+transliterated or corrected on the way in. A separate gazetteer was not used:
+GeoNames' own export page states a Creative Commons attribution licence
+(<https://www.geonames.org/export/>) and OpenStreetMap's data is ODbL, but
+Wikidata already carries the person's own birthplace coordinates, so no second
+source and no second licence is needed.
 
 ---
 
