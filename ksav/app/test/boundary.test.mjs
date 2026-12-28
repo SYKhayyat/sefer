@@ -87,18 +87,10 @@ const importsGrammar = (body) =>
  * sentence in a plan.
  */
 const MODEL = [
-  {
-    file: "spans",
-    service: "scan",
-    issue: 238,
-    why: "the lexer and the whole-document scan, on the typing path; the engine's `scan` answers it",
-  },
-  // `notes` and `deferred` left the debt list when their two readings moved to
-  // `ksav-note` (the engine's note crate, reached synchronously through the
-  // in-editor wasm): a note's own arguments -> its destination, and where a
-  // newly deferred body is filed. Both modules still import the grammar for
-  // the view's remaining edits, counted in READERS, but neither answers those
-  // document questions in the view any more. DEBT is 1 now.
+  // Empty. `spans` left when the lexer and the classification of calls moved to
+  // `ksav-lex`; `notes` and `deferred` left when a note's arguments and where a
+  // new deferred body is filed moved to `ksav-note`. Both of those modules still
+  // import the grammar for view edits, which READERS counts.
 ];
 
 /**
