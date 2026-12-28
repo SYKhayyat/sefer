@@ -112,4 +112,19 @@ export async function run() {
     "and burns a search still in flight for the cleared words",
     /this\.searches\.take\(\);/.test(lookUp),
   );
+
+  // --- ticking a box with the keyboard keeps the keyboard on that box --------
+  //
+  // Every edit redraws the whole scope tree and folder list. That replaced the
+  // checkbox the reader had just pressed Space on, so focus dropped to the page
+  // and the space bar could not untick it again. Each box remembers its key and
+  // the redraw hands focus back to it.
+  const editAt = source.indexOf("private async edit(");
+  const editBody = editAt >= 0 ? source.slice(editAt, source.indexOf("\n  }", editAt) + 4) : "";
+  ok("the scope edit is where this guard looks", editBody.length > 0);
+  ok("the ticked box carries a stable key", /box\.dataset\.scopeTick = /.test(source));
+  ok(
+    "and the redraw returns focus to the ticked box",
+    editBody.includes("data-scope-tick") && editBody.includes(".focus({ preventScroll: true })"),
+  );
 }

@@ -45,6 +45,7 @@ import { api, type Branch, type Card, type Dimension, type FolderRow, type Scope
 import { button, field, glyph } from "./controls.ts";
 import { Latest } from "./latest.ts";
 import { sefer } from "./names.ts";
+import { cssEscape } from "./pane.ts";
 import { fill, say } from "./say.ts";
 import { trouble } from "./trouble.ts";
 
@@ -292,6 +293,9 @@ export class ScopePanel {
     box.checked = state === "in";
     box.indeterminate = state === "out";
     box.title = `${title} — ${label}`;
+    // Remember which box this was, so a redraw after the tick can put the
+    // keyboard back on it rather than dropping focus to the page.
+    box.dataset.scopeTick = `folder:${folder.name}`;
     box.addEventListener("change", () => {
       const on = box.checked;
       void this.edit(() => api.findScopeFolder(folder.name, on));
@@ -415,6 +419,7 @@ export class ScopePanel {
     box.checked = state === "in";
     box.indeterminate = state === "out";
     box.title = `${title} — ${label}`;
+    box.dataset.scopeTick = `${dimension}:${key}`;
     box.addEventListener("change", () => {
       const on = box.checked;
       void this.edit(() => api.findScopeSet(dimension, key, label, on));
@@ -476,9 +481,21 @@ export class ScopePanel {
 
   /** Run an edit, redraw from what Rust actually holds, and say so upward. */
   private async edit(change: () => Promise<ScopeView>): Promise<void> {
+    // The redraw rebuilds every tree and folder row. A reader who ticked a box
+    // with the keyboard should land on that box again, not back at the top of
+    // the panel — the tick has to be repeatable with the space bar.
+    const focused = document.activeElement;
+    const tick =
+      focused instanceof HTMLElement && this.element.contains(focused)
+        ? focused.dataset.scopeTick ?? null
+        : null;
     await this.draws.run(change, (scope) => {
       this.draw(scope);
       this.changed();
     });
+    if (!tick) return;
+    this.element
+      .querySelector<HTMLElement>(`[data-scope-tick="${cssEscape(tick)}"]`)
+      ?.focus({ preventScroll: true });
   }
 }
