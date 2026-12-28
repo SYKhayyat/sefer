@@ -19,7 +19,13 @@
 //! assertion either fails on a loaded machine or is set so loose it would pass
 //! through a real regression. Every number below is therefore compared **against
 //! another number measured in the same process, on the same machine, in the same
-//! run** — so a slow box is slow in both terms and the ratio holds:
+//! run** — so a slow box is slow in both terms and the ratio holds. A ratio
+//! only cancels a machine that is *uniformly* slow, though: measured one size
+//! after another, a slow minute lands on whichever side of the ratio was being
+//! measured during it (#257 read 1.67x on a macOS runner with no engine
+//! change). The sizes are therefore measured **interleaved**, round by round,
+//! with the order alternating, and the assertion is on the median of the
+//! per-round ratios — a slowdown catches both sides of its own round.
 //!
 //! - `layout per page` at 260 pages against 60: the curve. A layout that became
 //!   superlinear shows here whatever the machine's speed, which is exactly the
@@ -95,7 +101,8 @@ fn least_ms(mut f: impl FnMut(), runs: usize) -> f64 {
 /// whole compile is ~700 ms at that size and its per-page ratio holds at 0.6–1.0
 /// across nine runs, so a fence set here fails on shape and not on weather.
 ///
-/// Measured: 0.56–1.06. The ceiling is a metre above the worst reading.
+/// Measured: 0.56–1.06. The ceiling is a metre above the worst reading. The
+/// interleaved median ratio is held to the same number, not a looser one.
 const RATIO: f64 = 1.6;
 
 /// The tripwire, not the budget. A page whose compile costs this much is a
@@ -106,6 +113,59 @@ const RATIO: f64 = 1.6;
 /// example prints for a human; this file holds the shape.
 const CEILING_MS_PER_PAGE: f64 = 40.0;
 
+/// One timed call, in milliseconds.
+fn timed_ms(mut f: impl FnMut()) -> f64 {
+    let t0 = Instant::now();
+    f();
+    t0.elapsed().as_secs_f64() * 1000.0
+}
+
+/// The median of `xs`: half the readings above it, half below.
+fn median(mut xs: Vec<f64>) -> f64 {
+    assert!(!xs.is_empty(), "a median needs at least one reading");
+    xs.sort_by(|a, b| a.partial_cmp(b).expect("a timing is finite"));
+    xs[xs.len() / 2]
+}
+
+/// Times `measure` once per size in every round, **interleaving the sizes**: a
+/// round touches every size back to back, ascending on even rounds and
+/// descending on odd ones so no size always pays the cold cache or a
+/// neighbour's burst. Returns the readings indexed `[size][round]`.
+///
+/// This is what makes the curve robust to a machine that drifts. Measured one
+/// size after another across the whole test, a slow minute lands entirely on
+/// one side of the ratio (#257); interleaved, a slow round is slow in every
+/// reading of that round, and the ratio taken inside the round cancels it.
+fn interleaved<T>(sizes: usize, rounds: usize, mut measure: impl FnMut(usize) -> T) -> Vec<Vec<T>> {
+    let mut readings: Vec<Vec<T>> = (0..sizes).map(|_| Vec::with_capacity(rounds)).collect();
+    for round in 0..rounds {
+        let ascending = round % 2 == 0;
+        for step in 0..sizes {
+            let i = if ascending { step } else { sizes - 1 - step };
+            readings[i].push(measure(i));
+        }
+    }
+    readings
+}
+
+/// The median over rounds of the per-page cost at `last` divided by the
+/// per-page cost at `first`.
+///
+/// `first` and `last` are the interleaved per-round readings in milliseconds;
+/// each round's ratio comes from the two readings measured back to back in that
+/// round, so a slowdown in that round hits both sides, and the median ignores a
+/// round in which one side alone caught a burst the other missed.
+fn per_page_ratio(first: &[f64], first_pages: usize, last: &[f64], last_pages: usize) -> f64 {
+    assert_eq!(first.len(), last.len(), "one reading a round on each side");
+    median(
+        first
+            .iter()
+            .zip(last)
+            .map(|(f, l)| (l / last_pages as f64) / (f / first_pages as f64))
+            .collect(),
+    )
+}
+
 #[test]
 fn the_cost_of_a_page_does_not_grow_with_the_sefer() {
     let _quiet = crate::timing_lock();
@@ -113,56 +173,80 @@ fn the_cost_of_a_page_does_not_grow_with_the_sefer() {
     let assets = Assets::default();
     let none: HashSet<String> = HashSet::new();
 
-    // pages, per-page layout, per-page whole compile
-    let mut rows: Vec<(usize, f64, f64)> = Vec::new();
-    for pages in [60usize, 160, 260] {
-        let b = body(pages);
-        let laid = probe::page_sizes(&compile_doc(&b, &cfg).expect("compiled")).len();
+    let sizes = [60usize, 160, 260];
+    // pages, body, laid-out pages
+    let docs: Vec<(usize, String, usize)> = sizes
+        .iter()
+        .map(|&pages| {
+            let b = body(pages);
+            let laid = probe::page_sizes(&compile_doc(&b, &cfg).expect("compiled")).len();
+            (pages, b, laid)
+        })
+        .collect();
 
-        let layout = least_ms(
-            || {
-                compile_doc(&b, &cfg).expect("compiled");
-            },
-            3,
-        );
-        // Every page written: the worst case a caller can ask for, and the shape
-        // an export takes.
-        // Five runs at the largest size: with two, one macOS CI runner read
-        // 1.77x on this ratio and the same tree passed on the rerun (#257).
-        let whole = least_ms(
-            || {
-                compile_parts(&b, &cfg, &assets, Wants::default(), &none);
-            },
-            if pages >= 260 { 5 } else { 2 },
-        );
-        rows.push((laid, layout / laid as f64, whole / laid as f64));
+    // Every size once before the clock starts: the first pass pays for the
+    // prelude, the fonts and the memoisation.
+    for (_, b, _) in &docs {
+        compile_doc(b, &cfg).expect("compiled");
+        compile_parts(b, &cfg, &assets, Wants::default(), &none);
+    }
+
+    // The sizes are measured round by round, back to back inside each round
+    // (see `interleaved`), so machine drift lands on both sides of a ratio
+    // rather than on one side of it. Five rounds is the same depth the old
+    // fixed-count loop had at the largest size, applied to every size.
+    let rounds = 5;
+    let readings = interleaved(docs.len(), rounds, |i| {
+        let (_, b, _) = &docs[i];
+        let layout = timed_ms(|| {
+            compile_doc(b, &cfg).expect("compiled");
+        });
+        // Every page written: the worst case a caller can ask for, and the
+        // shape an export takes.
+        let whole = timed_ms(|| {
+            compile_parts(b, &cfg, &assets, Wants::default(), &none);
+        });
+        (layout, whole)
+    });
+
+    // Median reading per size, printed so a human sees the real milliseconds
+    // beside the ratios.
+    let mut layout_per_page = Vec::new();
+    let mut whole_per_page = Vec::new();
+    for ((_, b, laid), rs) in docs.iter().zip(&readings) {
+        let layout = median(rs.iter().map(|(l, _)| l / *laid as f64).collect());
+        let whole = median(rs.iter().map(|(_, w)| w / *laid as f64).collect());
         println!(
             "{:4} pages, {:7} bytes: layout {:.3} ms/page, whole compile {:.3} ms/page",
             laid,
             b.len(),
-            layout / laid as f64,
-            whole / laid as f64
+            layout,
+            whole
         );
+        layout_per_page.push(layout);
+        whole_per_page.push(whole);
     }
 
-    let first = rows[0].2;
-    let last = rows[2].2;
+    let whole_first: Vec<f64> = readings[0].iter().map(|(_, w)| *w).collect();
+    let whole_last: Vec<f64> = readings[2].iter().map(|(_, w)| *w).collect();
+    let curve = per_page_ratio(&whole_first, docs[0].2, &whole_last, docs[2].2);
+    let first = whole_per_page[0];
+    let last = whole_per_page[2];
     println!(
-        "whole compile per page: {first:.3} ms at {} pages, {last:.3} ms at {} — ratio {:.2}",
-        rows[0].0,
-        rows[2].0,
-        last / first
+        "whole compile per page: {first:.3} ms at {} pages, {last:.3} ms at {} — \
+         median per-round ratio {curve:.2}",
+        docs[0].2, docs[2].2
     );
 
     // **The curve.** Work that grows with the document shows here whatever the
     // machine's speed, which is the thing #218 was filed about.
     assert!(
-        last < first * RATIO,
+        curve < RATIO,
         "a page cost {:.2}x more to compile at {} pages than at {} — \
          the curve is no longer flat ({:.3} ms/page then, {:.3} now)",
-        last / first,
-        rows[2].0,
-        rows[0].0,
+        curve,
+        docs[2].2,
+        docs[0].2,
         first,
         last
     );
@@ -170,24 +254,95 @@ fn the_cost_of_a_page_does_not_grow_with_the_sefer() {
     // **The share.** Writing the pages is what a compile at this size spends its
     // time on. If layout ever came to dominate, the numbers in `ksav/README.md`
     // would be describing something else.
-    let share = rows[2].2 / rows[2].1;
+    let share = whole_per_page[2] / layout_per_page[2];
     assert!(
         share > 1.5,
         "the whole compile is only {share:.1}x the layout at {} pages — either \
          writing got much faster or layout got much slower, and both are worth a \
          look before this fence goes on believing its own numbers",
-        rows[2].0
+        docs[2].2
     );
 
     // **And the tripwire**, on the whole compile, which is what a writer waits
     // for: never in any reading on this tree, and impossible to miss when it is.
     assert!(
-        rows[2].2 < CEILING_MS_PER_PAGE,
+        whole_per_page[2] < CEILING_MS_PER_PAGE,
         "a page costs {:.1} ms to compile at {} pages, past the {} ms tripwire — \
          this is a compile nobody can type into",
-        rows[2].2,
-        rows[2].0,
+        whole_per_page[2],
+        docs[2].2,
         CEILING_MS_PER_PAGE
+    );
+}
+
+/// A single round of machine drift must not decide the ratio.
+///
+/// The same readings the old test took one size at a time: four steady rounds,
+/// and one round in which only the 260-page side caught a burst (three times
+/// its steady cost). The median per-round ratio stays at the steady figure;
+/// the old separate minima or an average would have moved.
+#[test]
+fn the_median_ignores_a_round_of_drift() {
+    let first = [100.0, 100.0, 100.0, 100.0, 100.0];
+    let last = [430.0, 430.0, 1290.0, 430.0, 430.0];
+    let steady = (430.0 / 260.0) / (100.0 / 60.0);
+    let ratio = per_page_ratio(&first, 60, &last, 260);
+    assert!(
+        (ratio - steady).abs() < 1e-9,
+        "the one drifted round set the ratio to {ratio:.3} instead of {steady:.3}"
+    );
+}
+
+/// A deliberately quadratic workload must still fail the fence.
+///
+/// The fence was made robust by changing *how* the ratio is measured, not how
+/// high it is set: `RATIO` is unchanged. Work whose cost per page grows with the
+/// sefer — every page doing work over the whole document, so the whole compile
+/// is O(pages²) — reads over 4x per page at 260 pages against 60 under the same
+/// interleaved median, far over the 1.6 ceiling. The fence still fails on shape,
+/// not on weather.
+#[test]
+fn a_quadratic_workload_still_fails_the_curve_fence() {
+    let sizes = [60usize, 260];
+    let rounds = 5;
+
+    // O(pages²): every page does work over the whole sefer — the shape a layout
+    // that became superlinear has. The serial dependency keeps the work from
+    // being folded away.
+    #[inline(never)]
+    fn quadratic(pages: usize) -> u64 {
+        let mut acc = 0u64;
+        for i in 0..pages {
+            for j in 0..pages {
+                for k in 0..256u64 {
+                    acc = acc
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add((i as u64) ^ (j as u64) ^ k);
+                }
+            }
+        }
+        std::hint::black_box(acc)
+    }
+
+    let readings = interleaved(sizes.len(), rounds, |i| {
+        let pages = sizes[i];
+        timed_ms(|| {
+            quadratic(pages);
+        })
+    });
+
+    let ratio = per_page_ratio(&readings[0], sizes[0], &readings[1], sizes[1]);
+    println!(
+        "a quadratic workload reads {ratio:.2}x per page at {} pages than at {} — \
+         the fence is {RATIO}",
+        sizes[1], sizes[0]
+    );
+    assert!(
+        ratio > RATIO,
+        "a deliberately quadratic workload read only {ratio:.2}x per page at {} pages \
+         over {} — the fence would let superlinear work through",
+        sizes[1],
+        sizes[0]
     );
 }
 
