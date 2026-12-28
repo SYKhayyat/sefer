@@ -24,7 +24,7 @@ export const HOME_LOOP = ["homeStepSearch", "homeStepRashi", "homeStepKsav"] as 
 
 /** Three searches a first-time reader can run with one click (B1). They are
  * words from the text, not titles, which is the loop's first step. */
-export const HOME_EXAMPLES = ["מאימתי קורין את שמע", "ספק ספיקא", "ברכת בורא פרי האדמה"] as const;
+export const HOME_EXAMPLES = ["homeExampleShema", "homeExampleSafek", "homeExampleBracha"] as const;
 
 /** Today's tracks from the luach, without inventing any when it has none. */
 export function homeLearning(luach: Luach | null): Limud[] {

@@ -11,6 +11,7 @@
 // panes (`tabstrip.ts`, `panestate.ts`), which the switch directs rather than
 // performs.
 
+import { docTextOf } from "./spans";
 import * as docs from "./docs";
 import { makeWiring } from "./wiring";
 import * as opendocs from "./opendocs";
@@ -71,7 +72,7 @@ export const docswitchWiring = W.get;
 async function adoptStoredText(doc: docs.KsavDoc): Promise<void> {
   const kept = opendocs.opened(doc.id)?.state;
   if (!kept || doc.fileBacked) return;
-  const before = kept.doc.toString();
+  const before = docTextOf(kept.doc);
   const after = doc.body.replace(/\r\n?/g, "\n");
   if (before === after) return;
   try {

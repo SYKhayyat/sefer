@@ -1012,7 +1012,8 @@ async function goToCitation(reference: string): Promise<void> {
     if (navbox.isOpen) {
       const open = tab();
       const slug = open?.panes.find((pane) => pane.id === open.focused)?.slug;
-      const inside = withinSefer(intent, reference, slug ? (named.get(slug)?.he_title ?? null) : null);
+      const leading = slug ? named.get(slug) : undefined;
+      const inside = withinSefer(intent, reference, leading ? sefer(leading) : null);
       if (inside) {
         navbox.offer(say("navInThisSefer"), [inside]);
         return;
@@ -3300,7 +3301,8 @@ function nothingOpen(): HTMLElement {
   tryThese.className = "home-examples-label";
   tryThese.textContent = say("homeTry");
   examples.append(tryThese);
-  for (const phrase of HOME_EXAMPLES) {
+  for (const example of HOME_EXAMPLES) {
+    const phrase = say(example);
     const chip = button(phrase, say("searchWhy"), () => find.showPhrase(openFound, phrase));
     chip.classList.add("home-card");
     chip.dir = "rtl";

@@ -4,6 +4,7 @@
 // editors, so selecting every note is a state of the list. This is where the
 // code that acts on a selection (the insertion path) finds it, without
 // importing the renderer.
+import { matchGroup } from "./spans";
 
 export interface AllNotes {
   /**
@@ -35,11 +36,5 @@ export function isWrapped(body: string, open: string, close: string): boolean {
   if (body.length < open.length + close.length || !body.startsWith(open) || !body.endsWith(close)) return false;
   // The bracket that `open` ends with must be the one `close` closes:
   // `#b[x] y #b[z]` starts and ends right and is two calls.
-  let depth = 1;
-  for (let i = open.length; i < body.length; i++) {
-    if (body[i] === "\\") i++;
-    else if (body[i] === "[") depth++;
-    else if (body[i] === "]" && --depth === 0) return i === body.length - close.length;
-  }
-  return false;
+  return matchGroup(body, open.length - 1) === body.length - close.length;
 }

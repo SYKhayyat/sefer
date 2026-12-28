@@ -169,7 +169,9 @@ const codeLines = (body) =>
 // answers a document question the engine already answers.
 // `styleapply.ts` decides what the font and size boxes wrap at the caret, a
 // question about the writer's gesture that no engine service answers.
-const READERS = 82;
+// 82 → 84: `allnotes.ts` asks the grammar which bracket closes a wrapper instead
+// of counting them itself, and `docswitch.ts` flattens through `docTextOf`.
+const READERS = 84;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;

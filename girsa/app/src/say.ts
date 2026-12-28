@@ -1977,6 +1977,10 @@ const WORDS = {
   homeSearchHint: ["חפש סוגיה, מילה או ציטוט…", "search a sugya, a word or a citation…"] as Both,
   navInThisSefer: ["בספר הפתוח?", "In the sefer you have open?"] as Both,
   homeTry: ["נסו:", "Try:"] as Both,
+  // Search words from the text, so the same in both languages.
+  homeExampleShema: ["מאימתי קורין את שמע", "מאימתי קורין את שמע"] as Both,
+  homeExampleSafek: ["ספק ספיקא", "ספק ספיקא"] as Both,
+  homeExampleBracha: ["ברכת בורא פרי האדמה", "ברכת בורא פרי האדמה"] as Both,
   homeRecent: ["להמשיך מאיפה שהפסקת", "Continue reading"] as Both,
   homeRecentNone: ["אין עדיין ספרים אחרונים", "No recent seforim yet"] as Both,
   homeToday: ["לימוד של היום", "Today's learning"] as Both,

@@ -176,7 +176,9 @@ function silentCatches() {
 // writer view's two storage reads and the multiple-export panel's three — the
 // storage probe, the preference read and the preference write — each now carry
 // its `silent:` marker.
-const TOTAL = 75;
+// 78: the held crash-recovery offer's two storage writes and the history
+// snapshot taken when a tab adopts newer stored text.
+const TOTAL = 78;
 
 export async function run() {
   const silent = silentCatches();

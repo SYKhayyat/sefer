@@ -40,7 +40,7 @@ export function run() {
   check("the home surface offers three one-click searches", HOME_EXAMPLES.length, 3);
   check(
     "each example is wired to the search panel",
-    main.includes("for (const phrase of HOME_EXAMPLES)") && main.includes("find.showPhrase(openFound, phrase)"),
+    main.includes("for (const example of HOME_EXAMPLES)") && main.includes("find.showPhrase(openFound, phrase)"),
     true,
   );
 
