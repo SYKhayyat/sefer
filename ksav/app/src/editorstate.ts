@@ -62,6 +62,7 @@ import { focusCompartment, focusExtension } from "./focus";
 import { t, tf } from "./i18n";
 import { DEFAULT_INDENT, indentView } from "./indent";
 import { isPlainClick } from "./jump";
+import { trackCaret } from "./keepcaret";
 import { hintFor } from "./keyhint";
 import { FOLD_OPEN } from "./hiding";
 import { ksavFold, ksavFolding, ksavHighlighter } from "./ksav-lang";
@@ -232,6 +233,7 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
         settings.typewriterAnchor ?? "center",
       ),
     ),
+    trackCaret,
     shortcutCompartment.of(Prec.highest(keymap.of(buildShortcutKeymap()))),
     autoCompartment.of(autoExtension()),
     // Structural keys, above the defaults: inside a list, Enter makes the next

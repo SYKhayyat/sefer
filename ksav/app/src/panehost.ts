@@ -24,6 +24,7 @@ import * as panemenu from "./panemenu";
 import * as modeline from "./modeline";
 import * as tabstrip from "./tabstrip";
 import * as runtime from "./runtime";
+import { caretInView } from "./keepcaret";
 import * as docs from "./docs";
 import * as panes from "./panes";
 import { settings, docConfig } from "./settings";
@@ -93,7 +94,13 @@ export function renderPanes() {
   liveTextAtRender = runtime.view ? docTextOf(runtime.view.state.doc) : null;
   // What each pane was holding, so rebuilding does not reset it.
   const held = new Map<string, EditorState>();
-  for (const [id, v] of panestate.paneViewEntries()) held.set(id, v.state);
+  // Whether each pane's caret was in view before the reflow — the scroll offset
+  // alone cannot say where it lands after the width changes.
+  const wasCaretInView = new Map<string, boolean>();
+  for (const [id, v] of panestate.paneViewEntries()) {
+    held.set(id, v.state);
+    wasCaretInView.set(id, caretInView(v));
+  }
   // The history lives only in the primary pane, so a rebuild that changes
   // which pane is primary has to carry that state across too.
   primaryBeforeRender = panestate.takePrimaryStateBeforeRebuild();
@@ -148,7 +155,16 @@ export function renderPanes() {
     const view = panestate.paneViewOf(pane.id);
     const scroller = notesListViewOf(pane.id)?.scrollDOM ?? view?.scrollDOM;
     if (scroller) scroller.scrollTop = at;
-    if (view) view.scrollDOM.scrollTop = at;
+    if (view) {
+      view.scrollDOM.scrollTop = at;
+      // The pixels restored from the old box are not the line the caret sat on:
+      // a pane opening beside the body reflows every line. If the caret was in
+      // view before the arrangement changed and the same offset now leaves it
+      // off screen, bring it back.
+      if (wasCaretInView.get(pane.id) && !caretInView(view)) {
+        view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) });
+      }
+    }
   }
 
   // A caret is not a view. A pane born with its caret at the place you were

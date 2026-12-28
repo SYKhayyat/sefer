@@ -17,6 +17,7 @@ import * as sefarim from "./sefarim";
 import * as spell from "./spell";
 import { clearSpellCheck, forceFullSpellCheck, markSpellDirty, scheduleSpellCheck } from "./spellcheck";
 import { keybindings } from "./keyhint";
+import { installKeepCaretOnResize } from "./keepcaret";
 // The modules `main.ts` was split into, wave by wave, and what each one took —
 // the map the refactor's end-state acceptance promised would live here:
 //
@@ -824,6 +825,8 @@ function runShortcutOutsideEditor(e: KeyboardEvent): boolean {
   return true;
 }
 function wireKeys() {
+  // A window resize reflows the text under the caret; keep it in sight.
+  installKeepCaretOnResize(() => runtime.view);
   // Capture, before CodeMirror's content handler sees the press.
   window.addEventListener(
     "keydown",
