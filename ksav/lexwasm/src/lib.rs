@@ -445,10 +445,7 @@ pub unsafe extern "C" fn ksav_scan(len: usize) -> i32 {
     };
     let out = result();
     encode(text, out);
-    match i32::try_from(out.len().saturating_mul(4)) {
-        Ok(length) => length,
-        Err(_) => -1,
-    }
+    i32::try_from(out.len().saturating_mul(4)).unwrap_or(-1)
 }
 
 /// Whether a UTF-16 code unit may begin, or continue, a command name.
@@ -466,9 +463,7 @@ pub extern "C" fn ksav_is_name_start(c: u32) -> u32 {
 
 #[no_mangle]
 pub extern "C" fn ksav_is_name_ch(c: u32) -> u32 {
-    let ok = ksav_is_name_start(c) == 1
-        || (0x30..=0x39).contains(&c)
-        || c == 0x2d;
+    let ok = ksav_is_name_start(c) == 1 || (0x30..=0x39).contains(&c) || c == 0x2d;
     u32::from(ok)
 }
 
@@ -589,10 +584,7 @@ pub unsafe extern "C" fn ksav_args(len: usize, from: usize, to: usize, mode: u32
             }
         }
     }
-    match i32::try_from(out.len().saturating_mul(4)) {
-        Ok(length) => length,
-        Err(_) => -1,
-    }
+    i32::try_from(out.len().saturating_mul(4)).unwrap_or(-1)
 }
 
 /// Classify the calls of a packed request: text and the lexer facts a caller
@@ -806,10 +798,7 @@ pub unsafe extern "C" fn ksav_classify(len: usize) -> i32 {
         out.push(u32::from_le_bytes(word));
         at += 4;
     }
-    match i32::try_from(out.len().saturating_mul(4)) {
-        Ok(length) => length,
-        Err(_) => -1,
-    }
+    i32::try_from(out.len().saturating_mul(4)).unwrap_or(-1)
 }
 
 /// Where the last answer's words start. Valid until the next `ksav_scan`.
