@@ -2,7 +2,7 @@ import "./styles.css";
 import { EditorView } from "@codemirror/view";
 import { buildExtensions } from "./editorstate";
 import { applyTheme, applyContextStrip, applySourceZoom, rerenderChrome } from "./layout";
-import { updateCounts } from "./wordcount";
+import { relabelCounts, updateCounts } from "./wordcount";
 import { returnFrom } from "./notenav";
 import { wireHeader } from "./appheader";
 import { EditorState } from "@codemirror/state";
@@ -658,6 +658,7 @@ function applySettingChange(key: import("./settings").Field, value: unknown): vo
       v.dispatch({ effects: phraseCompartment.reconfigure(EditorState.phrases.of(searchPhrases())) });
     }
     rerenderChrome();
+    relabelCounts();
     for (const [v, at] of wasAt) v.scrollDOM.scrollTop = at;
   } else if (key === "shell") {
     // A different shell over the same document (#233, §7): the header is

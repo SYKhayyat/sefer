@@ -37,7 +37,20 @@ async function countNow() {
   // A slower answer for a document nobody is still looking at must not land on
   // top of the one on screen.
   if (!runtime.view || docTextOf(runtime.view.state.doc) !== text) return;
-  el.textContent = `${words} ${t("words")} · ${chars} ${t("chars")}`;
+  last = { words, chars };
+  drawCounts(el);
+}
+
+let last: { words: number; chars: number } | null = null;
+
+function drawCounts(el: HTMLElement) {
+  if (last) el.textContent = `${last.words} ${t("words")} · ${last.chars} ${t("chars")}`;
+}
+
+/** The count's words in the language now on; the numbers are unchanged. */
+export function relabelCounts() {
+  const el = document.getElementById("wordcount");
+  if (el) drawCounts(el);
 }
 
 let countTimer: number | undefined;
