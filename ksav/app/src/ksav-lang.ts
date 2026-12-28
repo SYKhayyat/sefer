@@ -29,8 +29,9 @@ import { indexGeneration, unclosedBody } from "./notes";
 import {
   cachedScan,
   carryScan,
+  changedTextOf,
+  scanChangesOf,
   scan,
-  type ScanChange,
   splitArgs,
   topLevelColon,
   type Group,
@@ -2473,19 +2474,19 @@ export const proseMode = StateField.define<ProseValue>({
     // still has to be made again.
     if (prev.basis.index !== indexGeneration()) return proseDecorations(tr.state);
     if (tr.docChanged) {
-      // The edit is in the transaction: carry the scan from it rather than
-      // finding it again by comparing the old and new 634 KB text in
-      // `spans.ts::scanBy` (`editOf`, 1.2 ms a keystroke at the budget's size).
-      const after = docTextOf(tr.state.doc);
+      // The edit is in the transaction: carry the scan and the text from it
+      // rather than finding the edit by comparing the old and new 634 KB text
+      // in `spans.ts::scanBy` (`editOf`, 1.2 ms a keystroke) or flattening
+      // CodeMirror's Text tree (`doc.toString()`, 0.98 ms at the budget's
+      // size). Slicing the text the previous version already holds costs no
+      // copy until a reader first flattens it, and that is paid once.
+      const after = changedTextOf(tr);
       if (!cachedScan(after)) {
-        const edits: ScanChange[] = [];
-        tr.changes.iterChanges((from, to, _fromB, _toB, inserted) =>
-          edits.push({ from, to, insert: inserted.toString() }),
-        );
+        const before = docTextOf(tr.startState.doc);
+        const edits = scanChangesOf(tr.changes);
         // Front to back in the old text's coordinates: applying the later edit
         // first leaves every earlier offset valid.
-        edits.reverse();
-        carryScan(docTextOf(tr.startState.doc), edits, after);
+        carryScan(before, edits.reverse(), after);
       }
       return redrawn(prev, tr.state) ?? proseDecorations(tr.state);
     }
