@@ -154,6 +154,55 @@ fn an_edit_replaces_the_note_rather_than_adding_to_it() {
 }
 
 #[test]
+fn a_work_re_imported_with_no_segments_stops_being_findable() {
+    // A work can stay on the shelf and come back empty: a source that was
+    // re-imported with its text gone. `absorb` reads that empty work back and
+    // calls `one_work`, but with no segments there is no first `add` to fire
+    // the delete-then-add rule — so the old copy stayed in the index, and a hit
+    // opened words the work no longer has.
+    let root = scratch("girsa-absorb-emptied");
+    let index = started(&root);
+
+    let slug = note(&root, "חבורה", "דבר שכתבתי היום");
+    absorb(&index, &root, &slug, &Corrections::none()).expect("written");
+    assert_eq!(finds(&index, "שכתבתי"), 1);
+
+    let emptied = girsa_corpus::import::ImportedWork {
+        work: girsa_corpus::work::Work {
+            slug: slug.clone(),
+            he_title: "חבורה".into(),
+            en_title: "חבורה".into(),
+            categories: vec!["שלי".into()],
+            order: Vec::new(),
+            source: girsa_corpus::work::Source::Mine,
+            origin: PathBuf::from("merged.json"),
+            schema: None,
+            author: None,
+            era: None,
+            comp_date: None,
+            version: None,
+            he_sections: Vec::new(),
+            commentary_on: Vec::new(),
+            representations: Vec::new(),
+        },
+        segments: Vec::new(),
+        oversized: girsa_corpus::oversized::Tally::default(),
+        redirects: Vec::new(),
+        continuity: girsa_corpus::import::continuity::Continuity::default(),
+    };
+    girsa_corpus::import::write(&root, &emptied).expect("the emptied work is on disk");
+    let done = absorb(&index, &root, &slug, &Corrections::none()).expect("absorbed");
+
+    assert_eq!(done.segments, 0);
+    assert_eq!(finds(&index, "שכתבתי"), 0, "the removed words are gone");
+    assert_eq!(
+        finds(&index, "מאימתי"),
+        1,
+        "and the sefer beside it is untouched"
+    );
+}
+
+#[test]
 fn a_note_you_threw_away_stops_being_findable() {
     // The asymmetry `absorb` cannot cover: a deleted work has no
     // `segments.jsonl` to read back, so nothing is ever added under its name

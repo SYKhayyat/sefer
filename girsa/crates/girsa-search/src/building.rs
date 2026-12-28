@@ -112,6 +112,15 @@ pub fn one_work(
     let slug = imported.work.slug.as_str();
     let mut done = Done::default();
 
+    // A work that is still on the shelf but now has no segments has no first
+    // `add` to trigger the delete-then-add rule. Without this explicit forget,
+    // absorbing its empty rewrite leaves every old row of that work in the
+    // index: a search hit that opens words the work no longer has. The same
+    // hole `forget` closes for a work thrown away entirely.
+    if imported.segments.is_empty() {
+        writer.forget(slug);
+    }
+
     let ids: Vec<SegmentId> = imported.segments.iter().map(|s| s.id.clone()).collect();
     let by_segment = match girsa_link::touching::read(root, slug, &ids) {
         girsa_link::touching::Touching::Known(masks) => {
