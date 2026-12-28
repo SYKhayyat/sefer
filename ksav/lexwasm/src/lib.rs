@@ -65,6 +65,16 @@
 //! - **closes**: stride 2 — `open`, `close`.
 //! - **heads**: stride 4 — `from`, `nameFrom`, `nameTo`, `flags` (bit 0: hash,
 //!   bit 1: code context).
+//! - **nodes**: stride 25 — `from`, `to`, `nameFrom`, `nameTo`, `meta` (bit 0
+//!   hash, bit 1 code ctx, bits 4..7 role), `argsFrom+1`, `argsTo`,
+//!   `bodiesStart`, `bodiesCount`, `titlesStart`, `titlesCount`, `cellsStart`,
+//!   `cellsCount`, `optionsStart`, `optionsCount`, `widthsStart`, `widthsCount`,
+//!   `cols+1`, `colsArgFrom+1`, `colsArgTo`, `level+1`, `flags2` (bit 0
+//!   levelFixed, bits 1..2 list kind, bit 3 header), `span+1`, `depth`,
+//!   `parent+1`.
+//! - **groups**: stride 2 — `from`, `to`.
+//! - **cell refs**: stride 1 — node indices.
+//! - **values**: stride 1 — name-table indices for table options and widths.
 //! - **name offsets**: `name_count + 1` words, UTF-8 byte offsets into the
 //!   blob, the last equal to the blob length.
 //! - **name blob**: the unique names, UTF-8, padded with zero bytes to a whole
@@ -81,7 +91,7 @@ use std::ptr::addr_of_mut;
 const UNTERMINATED: u32 = 0x8000_0000;
 
 /// The fixed header's length in words; the layout is documented above.
-const HEADER_WORDS: usize = 24;
+const HEADER_WORDS: usize = 32;
 
 const TEXT_LENGTH: usize = 0;
 const FRAME_COUNT: usize = 1;
@@ -107,6 +117,17 @@ const NAME_OFFSET_OFFSET: usize = 20;
 const NAME_BLOB_LENGTH: usize = 21;
 const NAME_BLOB_OFFSET: usize = 22;
 const PASSES: usize = 23;
+const NODE_COUNT: usize = 24;
+const NODE_OFFSET: usize = 25;
+const NODE_GROUP_COUNT: usize = 26;
+const NODE_GROUP_OFFSET: usize = 27;
+const CELL_REF_COUNT: usize = 28;
+const CELL_REF_OFFSET: usize = 29;
+const VALUE_COUNT: usize = 30;
+const VALUE_OFFSET: usize = 31;
+
+/// Words per classified node record.
+const NODE_STRIDE: usize = 25;
 
 /// The last answer, owned here between calls. WebAssembly is single-threaded
 /// (no shared memory, no threads), so a plain static is safe; it is touched
@@ -137,14 +158,14 @@ fn word_offset(words: &[u32]) -> u32 {
 
 /// Unique names, interned so a frame's name costs one table word and one
 /// `TextDecoder` call per distinct command instead of one per frame.
-struct Names<'a> {
-    small: Vec<(&'a str, u32)>,
-    large: Option<HashMap<&'a str, u32>>,
+struct Names {
+    small: Vec<(String, u32)>,
+    large: Option<HashMap<String, u32>>,
     offsets: Vec<u32>,
     blob: Vec<u8>,
 }
 
-impl<'a> Names<'a> {
+impl Names {
     fn new() -> Self {
         Names {
             small: Vec::new(),
@@ -154,15 +175,15 @@ impl<'a> Names<'a> {
         }
     }
 
-    fn index(&mut self, name: &'a str) -> u32 {
+    fn index(&mut self, name: &str) -> u32 {
         if let Some(map) = &self.large {
             if let Some(&index) = map.get(name) {
                 return index;
             }
         } else {
-            for &(held, index) in &self.small {
+            for (held, index) in &self.small {
                 if held == name {
-                    return index;
+                    return *index;
                 }
             }
         }
@@ -171,10 +192,10 @@ impl<'a> Names<'a> {
         self.blob.extend_from_slice(name.as_bytes());
         match &mut self.large {
             Some(map) => {
-                map.insert(name, index);
+                map.insert(name.to_string(), index);
             }
             None => {
-                self.small.push((name, index));
+                self.small.push((name.to_string(), index));
                 if self.small.len() > 32 {
                     let mut map = HashMap::with_capacity(64);
                     for (held, at) in self.small.drain(..) {
@@ -281,6 +302,93 @@ fn encode(text: &str, words: &mut Vec<u32>) {
         words.push(flags);
     }
 
+    let nodes = ksav_lex::classify_nodes(text, strict);
+    let mut node_words: Vec<u32> = Vec::with_capacity(nodes.len() * NODE_STRIDE);
+    let mut group_words: Vec<u32> = Vec::new();
+    let mut cell_words: Vec<u32> = Vec::new();
+    let mut value_words: Vec<u32> = Vec::new();
+    for node in &nodes {
+        let bodies_start = group_words.len() / 2;
+        for g in &node.bodies {
+            group_words.push(g.from as u32);
+            group_words.push(g.to as u32);
+        }
+        let titles_start = group_words.len() / 2;
+        if let Some(titles) = &node.title_groups {
+            for g in titles {
+                group_words.push(g.from as u32);
+                group_words.push(g.to as u32);
+            }
+        }
+        let cells_start = cell_words.len();
+        if let Some(cells) = &node.cells {
+            for &cell in cells {
+                cell_words.push(cell as u32);
+            }
+        }
+        let options_start = value_words.len();
+        if let Some(options) = &node.options {
+            for option in options {
+                value_words.push(names.index(option));
+            }
+        }
+        let widths_start = value_words.len();
+        if let Some(widths) = &node.widths {
+            for width in widths {
+                value_words.push(names.index(width));
+            }
+        }
+        let mut meta = u32::from(node.hash);
+        if matches!(node.ctx, ksav_lex::Context::Code) {
+            meta |= 2;
+        }
+        meta |= u32::from(node.role.code()) << 4;
+        node_words.push(node.from as u32);
+        node_words.push(node.to as u32);
+        node_words.push(node.name_from as u32);
+        node_words.push(node.name_to as u32);
+        node_words.push(meta);
+        node_words.push(node.args.map_or(0, |g| g.from as u32 + 1));
+        node_words.push(node.args.map_or(0, |g| g.to as u32));
+        node_words.push(bodies_start as u32);
+        node_words.push(node.bodies.len() as u32);
+        node_words.push(titles_start as u32);
+        node_words.push(node.title_groups.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(cells_start as u32);
+        node_words.push(node.cells.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(options_start as u32);
+        node_words.push(node.options.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(widths_start as u32);
+        node_words.push(node.widths.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(node.cols.map_or(0, |v| v + 1));
+        node_words.push(node.cols_arg.map_or(0, |g| g.from as u32 + 1));
+        node_words.push(node.cols_arg.map_or(0, |g| g.to as u32));
+        node_words.push(node.level.map_or(0, |v| v + 1));
+        let mut flags2 = u32::from(node.level_fixed == Some(true));
+        if let Some(kind) = node.list_kind {
+            flags2 |= u32::from(kind.code()) << 1;
+        }
+        if node.header == Some(true) {
+            flags2 |= 1 << 3;
+        }
+        node_words.push(flags2);
+        node_words.push(node.span.map_or(0, |v| v + 1));
+        node_words.push(node.depth as u32);
+        node_words.push(node.parent.map_or(0, |v| v as u32 + 1));
+    }
+    words[NODE_COUNT] = nodes.len() as u32;
+    words[NODE_OFFSET] = word_offset(words);
+    words.extend_from_slice(&node_words);
+    words[NODE_GROUP_COUNT] = (group_words.len() / 2) as u32;
+    words[NODE_GROUP_OFFSET] = word_offset(words);
+    words.extend_from_slice(&group_words);
+    words[CELL_REF_COUNT] = cell_words.len() as u32;
+    words[CELL_REF_OFFSET] = word_offset(words);
+    words.extend_from_slice(&cell_words);
+    words[VALUE_COUNT] = value_words.len() as u32;
+    words[VALUE_OFFSET] = word_offset(words);
+    words.extend_from_slice(&value_words);
+
     let (name_count, name_offsets, blob) = names.finish();
     words[NAME_COUNT] = name_count;
     words[NAME_OFFSET_OFFSET] = word_offset(words);
@@ -343,6 +451,223 @@ pub unsafe extern "C" fn ksav_scan(len: usize) -> i32 {
     }
 }
 
+/// Classify the calls of a packed request: text and the lexer facts a caller
+/// already holds. The layout of the request is documented in `lexwasm.ts`
+/// (`classifyWithWasm`); the answer is the same ABI-4 result header with only
+/// the classified-node, group, cell-reference, value and name sections filled.
+///
+/// # Safety
+///
+/// The first `len` bytes of the reserved input buffer must contain the packed
+/// request.
+#[no_mangle]
+pub unsafe extern "C" fn ksav_classify(len: usize) -> i32 {
+    let buffer = input();
+    if len > buffer.capacity() || len < 24 {
+        return -1;
+    }
+    let bytes = std::slice::from_raw_parts(buffer.as_ptr(), len);
+    let word = |at: usize| -> u32 {
+        u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+    };
+    let text_len = word(0) as usize;
+    let head_count = word(4) as usize;
+    let close_count = word(8) as usize;
+    let comment_count = word(12) as usize;
+    let raw_count = word(16) as usize;
+    let string_count = word(20) as usize;
+    let mut cursor = 24usize;
+    if cursor + text_len > bytes.len() {
+        return -1;
+    }
+    let Ok(text) = std::str::from_utf8(&bytes[cursor..cursor + text_len]) else {
+        return -1;
+    };
+    cursor += (text_len + 3) & !3;
+    let needed = cursor
+        + head_count * 16
+        + close_count * 8
+        + comment_count * 8
+        + raw_count * 8
+        + string_count * 8;
+    if needed > bytes.len() {
+        return -1;
+    }
+    let mut facts = ksav_lex::Facts {
+        text_length: text.encode_utf16().count(),
+        comments: Vec::with_capacity(comment_count),
+        raws: Vec::with_capacity(raw_count),
+        strings: Vec::with_capacity(string_count),
+        content_groups: Vec::new(),
+        closes: Vec::with_capacity(close_count),
+        heads: Vec::with_capacity(head_count),
+        frames: Vec::new(),
+        delims: Vec::new(),
+        needs_recovery: false,
+    };
+    for _ in 0..head_count {
+        let from = word(cursor) as usize;
+        let name_from = word(cursor + 4) as usize;
+        let name_to = word(cursor + 8) as usize;
+        let flags = word(cursor + 12);
+        facts.heads.push(ksav_lex::Head {
+            from,
+            name_from,
+            name_to,
+            hash: flags & 1 == 1,
+            ctx: if flags & 2 == 2 {
+                ksav_lex::Context::Code
+            } else {
+                ksav_lex::Context::Content
+            },
+        });
+        cursor += 16;
+    }
+    for _ in 0..close_count {
+        facts
+            .closes
+            .push((word(cursor) as usize, word(cursor + 4) as usize));
+        cursor += 8;
+    }
+    for _ in 0..comment_count {
+        let from = word(cursor) as usize;
+        let raw = word(cursor + 4);
+        facts.comments.push(ksav_lex::Range {
+            from,
+            to: (raw & 0x7fff_ffff) as usize,
+            unterminated: raw & 0x8000_0000 != 0,
+        });
+        cursor += 8;
+    }
+    for _ in 0..raw_count {
+        let from = word(cursor) as usize;
+        let raw = word(cursor + 4);
+        facts.raws.push(ksav_lex::Range {
+            from,
+            to: (raw & 0x7fff_ffff) as usize,
+            unterminated: raw & 0x8000_0000 != 0,
+        });
+        cursor += 8;
+    }
+    for _ in 0..string_count {
+        facts.strings.push(ksav_lex::Range {
+            from: word(cursor) as usize,
+            to: word(cursor + 4) as usize,
+            unterminated: false,
+        });
+        cursor += 8;
+    }
+    let nodes = ksav_lex::classify_nodes(text, &facts);
+    let out = result();
+    out.clear();
+    out.resize(HEADER_WORDS, 0);
+    out[TEXT_LENGTH] = facts.text_length as u32;
+    let mut names = Names::new();
+    let mut node_words: Vec<u32> = Vec::with_capacity(nodes.len() * NODE_STRIDE);
+    let mut group_words: Vec<u32> = Vec::new();
+    let mut cell_words: Vec<u32> = Vec::new();
+    let mut value_words: Vec<u32> = Vec::new();
+    for node in &nodes {
+        let bodies_start = group_words.len() / 2;
+        for g in &node.bodies {
+            group_words.push(g.from as u32);
+            group_words.push(g.to as u32);
+        }
+        let titles_start = group_words.len() / 2;
+        if let Some(titles) = &node.title_groups {
+            for g in titles {
+                group_words.push(g.from as u32);
+                group_words.push(g.to as u32);
+            }
+        }
+        let cells_start = cell_words.len();
+        if let Some(cells) = &node.cells {
+            for &cell in cells {
+                cell_words.push(cell as u32);
+            }
+        }
+        let options_start = value_words.len();
+        if let Some(options) = &node.options {
+            for option in options {
+                value_words.push(names.index(option));
+            }
+        }
+        let widths_start = value_words.len();
+        if let Some(widths) = &node.widths {
+            for width in widths {
+                value_words.push(names.index(width));
+            }
+        }
+        let mut meta = u32::from(node.hash);
+        if matches!(node.ctx, ksav_lex::Context::Code) {
+            meta |= 2;
+        }
+        meta |= u32::from(node.role.code()) << 4;
+        node_words.push(node.from as u32);
+        node_words.push(node.to as u32);
+        node_words.push(node.name_from as u32);
+        node_words.push(node.name_to as u32);
+        node_words.push(meta);
+        node_words.push(node.args.map_or(0, |g| g.from as u32 + 1));
+        node_words.push(node.args.map_or(0, |g| g.to as u32));
+        node_words.push(bodies_start as u32);
+        node_words.push(node.bodies.len() as u32);
+        node_words.push(titles_start as u32);
+        node_words.push(node.title_groups.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(cells_start as u32);
+        node_words.push(node.cells.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(options_start as u32);
+        node_words.push(node.options.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(widths_start as u32);
+        node_words.push(node.widths.as_ref().map_or(0, Vec::len) as u32);
+        node_words.push(node.cols.map_or(0, |v| v + 1));
+        node_words.push(node.cols_arg.map_or(0, |g| g.from as u32 + 1));
+        node_words.push(node.cols_arg.map_or(0, |g| g.to as u32));
+        node_words.push(node.level.map_or(0, |v| v + 1));
+        let mut flags2 = u32::from(node.level_fixed == Some(true));
+        if let Some(kind) = node.list_kind {
+            flags2 |= u32::from(kind.code()) << 1;
+        }
+        if node.header == Some(true) {
+            flags2 |= 1 << 3;
+        }
+        node_words.push(flags2);
+        node_words.push(node.span.map_or(0, |v| v + 1));
+        node_words.push(node.depth as u32);
+        node_words.push(node.parent.map_or(0, |v| v as u32 + 1));
+    }
+    out[NODE_COUNT] = nodes.len() as u32;
+    out[NODE_OFFSET] = word_offset(out);
+    out.extend_from_slice(&node_words);
+    out[NODE_GROUP_COUNT] = (group_words.len() / 2) as u32;
+    out[NODE_GROUP_OFFSET] = word_offset(out);
+    out.extend_from_slice(&group_words);
+    out[CELL_REF_COUNT] = cell_words.len() as u32;
+    out[CELL_REF_OFFSET] = word_offset(out);
+    out.extend_from_slice(&cell_words);
+    out[VALUE_COUNT] = value_words.len() as u32;
+    out[VALUE_OFFSET] = word_offset(out);
+    out.extend_from_slice(&value_words);
+    let (name_count, name_offsets, blob) = names.finish();
+    out[NAME_COUNT] = name_count;
+    out[NAME_OFFSET_OFFSET] = word_offset(out);
+    out.extend_from_slice(&name_offsets);
+    out[NAME_BLOB_LENGTH] = blob.len() as u32;
+    out[NAME_BLOB_OFFSET] = word_offset(out);
+    let mut at = 0;
+    while at < blob.len() {
+        let mut word = [0u8; 4];
+        let take = (blob.len() - at).min(4);
+        word[..take].copy_from_slice(&blob[at..at + take]);
+        out.push(u32::from_le_bytes(word));
+        at += 4;
+    }
+    match i32::try_from(out.len().saturating_mul(4)) {
+        Ok(length) => length,
+        Err(_) => -1,
+    }
+}
+
 /// Where the last answer's words start. Valid until the next `ksav_scan`.
 #[no_mangle]
 pub extern "C" fn ksav_result_ptr() -> *const u8 {
@@ -352,5 +677,5 @@ pub extern "C" fn ksav_result_ptr() -> *const u8 {
 /// The module's ABI version, so the loader can refuse a stale artifact.
 #[no_mangle]
 pub extern "C" fn ksav_lex_abi() -> u32 {
-    3
+    4
 }
