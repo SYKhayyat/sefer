@@ -215,7 +215,7 @@ let openHydraState: Hydra | null = null;
 export function openHydra() {
   if (!runtime.view) return;
   const doc = docTextOf(runtime.view.state.doc);
-  const pos = runtime.view.state.selection.main.head;
+  const pos = runtime.view.state.selection.main.from;
   // The key is a decision that cannot wait for the engine's answer. `structureAt`
   // reads the shelf; while the answer for the text just inserted (a list from
   // the ribbon) is still out, the local scan already says which structure the
@@ -245,7 +245,7 @@ function renderHydra() {
   const h = openHydraState;
   if (!h) return;
   const doc = docTextOf(runtime.view.state.doc);
-  const pos = runtime.view.state.selection.main.head;
+  const pos = runtime.view.state.selection.main.from;
 
   let group = "";
   const cells: Node[] = [];

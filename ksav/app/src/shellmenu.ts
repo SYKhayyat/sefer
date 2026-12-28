@@ -79,8 +79,7 @@ export interface Here {
 export function here(): Here {
   const doc = docTextNow();
   const pos = runtime.view?.state.selection.main.from ?? 0;
-  const caret = runtime.view?.state.selection.main.head ?? 0;
-  return { doc, pos, structPos: structure.structureNear(doc, caret)?.pos ?? caret, kb: keybindings() };
+  return { doc, pos, structPos: structure.structureNear(doc, pos)?.pos ?? pos, kb: keybindings() };
 }
 
 /**

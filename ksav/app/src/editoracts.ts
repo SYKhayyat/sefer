@@ -319,7 +319,7 @@ export function runStructureAction(action: structure.StructureAction, sticky = f
   if (!runtime.view) return false;
   noteAction(action.id);
   const doc = docTextOf(runtime.view.state.doc);
-  const caret = runtime.view.state.selection.main.head;
+  const caret = runtime.view.state.selection.main.from;
   const pos = sticky ? (structure.structureNear(doc, caret)?.pos ?? caret) : caret;
   // A note body is the innermost structure: a list or table operation at a
   // caret inside one would act on the enclosing row instead of the note.
@@ -367,7 +367,7 @@ export function runStructureActionWhenReady(
   noteAction(action.id);
   const first = runtime.view;
   const doc = docTextOf(first.state.doc);
-  const caret = first.state.selection.main.head;
+  const caret = first.state.selection.main.from;
   const pos = sticky ? (structure.structureNear(doc, caret)?.pos ?? caret) : caret;
   if (action.structure !== "note" && structure.likelyStructure(doc, pos, "note")) return false;
   pendingStructure.push({ action, sticky, fallback });
@@ -404,7 +404,7 @@ function pumpStructure(): Promise<void> {
   if (!view || !next.action.resolve) return pumpStructure();
   const action = next.action;
   const doc = docTextOf(view.state.doc);
-  const caret = view.state.selection.main.head;
+  const caret = view.state.selection.main.from;
   const pos = next.sticky ? (structure.structureNear(doc, caret)?.pos ?? caret) : caret;
   if (action.structure !== "note" && structure.likelyStructure(doc, pos, "note")) return pumpStructure();
   // The answer is an edit like any other: keys pressed while it is out wait
@@ -500,7 +500,7 @@ function pumpStructure(): Promise<void> {
 export function runStructureKey(act: structure.StructureAction, view: EditorView): boolean {
   if (runStructureAction(act)) return true;
   const doc = docTextOf(view.state.doc);
-  const pos = view.state.selection.main.head;
+  const pos = view.state.selection.main.from;
   if (!act.resolve || !structure.likelyStructure(doc, pos, act.structure)) return false;
   const newline = () => {
     const sel = view.state.selection.main;

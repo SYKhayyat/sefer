@@ -148,7 +148,7 @@ function drawContextBar() {
   const sel = runtime.view.state?.selection?.main;
   if (!sel) return;
   const doc = docTextOf(runtime.view.state.doc);
-  const pos = sel.head;
+  const pos = sel.from;
   // Which caret this draw is for, and that its answer is still out: the strip
   // records both so a fence can wait for the app's own settle (#345).
   bar.dataset.caret = String(pos);

@@ -133,7 +133,7 @@ function paletteActions(): { id: string; label: string; key: string }[] {
   const doc = docTextOf(runtime.view.state.doc);
   const here = new Set(
     structure
-      .availableAt(doc, runtime.view.state.selection.main.head)
+      .availableAt(doc, runtime.view.state.selection.main.from)
       .filter((a) => a.enabled)
       .map((a) => a.action.id),
   );
