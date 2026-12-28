@@ -32,10 +32,16 @@
 //!   name cut off mid-word, control characters, a runaway paste. None has to
 //!   compile; all must be a verdict, and none may take longer than `BUDGET`.
 //!
-//! Each document is bounded in time (`BUDGET`): a compile that never finishes is
-//! a stalled window rather than a crash, and a test suite that hangs is one
-//! nobody runs. The budget is generous, because #213 is the issue about cost and
-//! this file is about verdicts.
+//! Each document is bounded in **thread CPU time** (`BUDGET`): a compile that
+//! never finishes is a stalled window rather than a crash, and a test suite that
+//! hangs is one nobody runs. The budget is generous, because #213 is the issue
+//! about cost and this file is about verdicts.
+//!
+//! CPU time of this thread, not wall time: this binary runs its tests in
+//! parallel, and the wall clock charges one document for every moment the
+//! machine spent on something else (#99). The whole process's CPU time does not
+//! answer either — it sums the tests running beside this one. The thread's own
+//! clock advances only while this thread is compiling the document.
 
 use std::time::{Duration, Instant};
 
@@ -243,10 +249,100 @@ fn random_opener(rng: &mut Rng, pairs: &[(String, String)]) -> String {
     }
 }
 
-/// How long one generated document may take. Generous: `tests/nesting.rs`
-/// measures a 20,000-bracket document at about a second in a debug build, and
-/// the generated ones are shorter than that.
+/// How much CPU time one generated document may take. Generous:
+/// `tests/nesting.rs` measures a 20,000-bracket document at about a second in a
+/// debug build, and the generated ones are shorter than that.
 const BUDGET: Duration = Duration::from_secs(20);
+
+/// The CPU time this thread has used so far, where the platform can say.
+///
+/// The budget is about one compile's cost, so it must not be charged for the
+/// time this thread spent descheduled while other tests took the machine:
+/// wall-clock time counts that (#99), and the process's CPU time sums every
+/// other test thread as well. This thread's own CPU time advances only while
+/// this thread is running.
+#[cfg(windows)]
+fn thread_cpu_time() -> Option<Duration> {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    impl FileTime {
+        fn ticks(&self) -> u64 {
+            (u64::from(self.high) << 32) | u64::from(self.low)
+        }
+    }
+    unsafe extern "system" {
+        fn GetCurrentThread() -> *mut core::ffi::c_void;
+        fn GetThreadTimes(
+            thread: *mut core::ffi::c_void,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+    }
+    let zero = FileTime { low: 0, high: 0 };
+    let (mut creation, mut exit, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: the current thread's pseudo-handle needs no closing, and each
+    // pointer is a live `FILETIME` for the duration of the call.
+    let ok = unsafe {
+        GetThreadTimes(
+            GetCurrentThread(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    (ok != 0).then(|| {
+        // Both fields are counted in 100-nanosecond ticks.
+        Duration::from_nanos(
+            kernel
+                .ticks()
+                .saturating_add(user.ticks())
+                .saturating_mul(100),
+        )
+    })
+}
+
+/// The CPU time this thread has used so far, where the platform can say.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn thread_cpu_time() -> Option<Duration> {
+    #[repr(C)]
+    struct Timespec {
+        seconds: core::ffi::c_long,
+        nanos: core::ffi::c_long,
+    }
+    // `CLOCK_THREAD_CPUTIME_ID` is a different number on Linux (3) and macOS
+    // (16); both name this thread's own CPU clock.
+    const CLOCK_THREAD_CPUTIME_ID: core::ffi::c_int =
+        if cfg!(target_os = "macos") { 16 } else { 3 };
+    unsafe extern "C" {
+        fn clock_gettime(clock: core::ffi::c_int, at: *mut Timespec) -> core::ffi::c_int;
+    }
+    let mut at = Timespec {
+        seconds: 0,
+        nanos: 0,
+    };
+    // SAFETY: `at` is a live `timespec` written by the call.
+    let ok = unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut at) };
+    if ok != 0 || at.nanos < 0 {
+        return None;
+    }
+    Some(Duration::new(
+        u64::try_from(at.seconds).ok()?,
+        u32::try_from(at.nanos).ok()?,
+    ))
+}
+
+/// Platforms without a thread CPU clock fall back to wall time.
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+fn thread_cpu_time() -> Option<Duration> {
+    None
+}
 
 /// How many documents of each family.
 const SEEDS: u64 = 400;
@@ -263,10 +359,16 @@ fn a_generated_corpus_of_documents_all_come_back_with_a_verdict() {
         .chain((1..=SEEDS).map(|s| (s, Family::Fragment)))
     {
         let body = document(seed, family);
-        let started = Instant::now();
+        let wall = Instant::now();
+        let cpu_before = thread_cpu_time();
         let outcome =
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| probe::layout(&body, &cfg)));
-        let elapsed = started.elapsed();
+        // The thread's CPU time where the platform reports it; a platform with
+        // no thread CPU clock falls back to the wall time.
+        let elapsed = match (cpu_before, thread_cpu_time()) {
+            (Some(before), Some(after)) => after.saturating_sub(before),
+            _ => wall.elapsed(),
+        };
         match outcome {
             Ok(Ok(_)) => {
                 ok_count += 1;
@@ -329,9 +431,9 @@ fn a_generated_corpus_of_documents_all_come_back_with_a_verdict() {
         }
         assert!(
             elapsed < BUDGET,
-            "seed {seed} {family:?} took {elapsed:?}, past the {BUDGET:?} budget — a compile \
-             that never finishes is a stalled window rather than a crash, and it still stops \
-             a writer. Document:\n{body:?}"
+            "seed {seed} {family:?} used {elapsed:?} of CPU, past the {BUDGET:?} budget — a \
+             compile that never finishes is a stalled window rather than a crash, and it still \
+             stops a writer. Document:\n{body:?}"
         );
         if elapsed > slowest {
             slowest = elapsed;
