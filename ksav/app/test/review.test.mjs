@@ -111,6 +111,16 @@ export async function run() {
     const doc = "א#הוספה[x]ב#הערת_עורך[note]ג";
     const out = review.decideAll(doc, "accept", ["insert"]);
     check("a kind filter accepts only that kind", out, "אxב#הערת_עורך[note]ג");
+
+    // A mark of the chosen kind nested inside a mark of another kind must still
+    // be decided: the outer kind is not being rewritten, so the inner offsets
+    // stay valid.
+    const nested = "א#הוספה[לפני #הערת_עורך[note] אחרי]ב";
+    check(
+      "a comment inside an untouched insertion is still resolved",
+      review.decideAll(nested, "accept", ["comment"]),
+      "א#הוספה[לפני  אחרי]ב",
+    );
   }
 
   // ------------------------------------------------------------ excerpts
