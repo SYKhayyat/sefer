@@ -152,6 +152,7 @@ export const ICON_OF: Readonly<Record<string, IconId>> = {
   settingsDrawer: "settings",
   help: "help-circle",
   keysDrawer: "keyboard",
+  thatFeltOff: "camera",
   toggleTheme: "sun",
   toggleLang: "language",
   nikud: "ksav:nikud",

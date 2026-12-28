@@ -125,6 +125,7 @@ rather than leaving two actions on one key.
 | `Ctrl+-` | Smaller | הקטנה |
 | `Ctrl+0` | Back to 100% | חזרה ל־100% |
 | `Ctrl+Alt+S` | Keep this version | שמירת גרסה |
+| `Ctrl+Alt+Shift+H` | That felt off | משהו לא הרגיש נכון |
 
 ## Not in the table
 

@@ -89,6 +89,7 @@ import { openNotesChooser } from "./noteschooser";
 import { openFormula } from "./formulas";
 import { openSectionSetup } from "./sectionsetup";
 import { insertImage } from "./assets";
+import { recordFelt } from "./felt";
 
 export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   // Every action that inserts a registry command, generated from the one table
@@ -191,6 +192,8 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   { id: "commandsDrawer", run: () => (openCommands(), true) },
   { id: "gitPanel", run: () => (openGit(), true) },
   { id: "keysDrawer", run: () => (openKeys(), true) },
+  // A local record of the window and the last commands. See `felt.ts`.
+  { id: "thatFeltOff", run: () => (voidAction("save_file", () => recordFelt()), true) },
   { id: "ribbonCustomize", run: () => (runtime.openCustomize(), true) },
   // Word's Ctrl+F1: the ribbon folds to its tab row, or comes back (§4). A
   // setting, so the shell redraws from it and the next launch opens the same way.

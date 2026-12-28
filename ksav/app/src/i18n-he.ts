@@ -1730,6 +1730,12 @@ export const HE: Dict = {
   "sc.zoomOut": "הקטנה",
   "sc.zoomReset": "חזרה ל־100%",
   "sc.snapshot": "שמירת גרסה",
+  "sc.thatFeltOff": "משהו לא הרגיש נכון",
+  feltTitle: "משהו לא הרגיש נכון",
+  feltAsk: "נשמר קובץ במחשב הזה ובו החלון (כולל הטקסט שעל המסך), הפקודות האחרונות והגדרות הממשק. דבר אינו נשלח לשום מקום. הערה (לא חובה):",
+  feltSave: "שמירה",
+  feltSaved: "הרישום נשמר.",
+  feltDownloaded: "הרישום הורד.",
   paneSplitter: "שינוי גודל החלוניות",
   // The pane tree. "Arrangement" rather than "layout", because a layout was one
   // of three fixed things and an arrangement is whatever the writer built.

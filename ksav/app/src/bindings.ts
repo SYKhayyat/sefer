@@ -426,6 +426,9 @@ export const DEFAULT_KEYS: Record<string, string> = {
   // them — one writes the file, one keeps a point to come back to — is worth a
   // key each rather than one key and a panel.
   snapshot: "Mod-Alt-s",
+  // "That felt off": save a local record of what just happened. Shift keeps it
+  // clear of AltGr symbols and of the Mac's Cmd+Alt+H.
+  thatFeltOff: "Mod-Alt-Shift-h",
 };
 
 /**
