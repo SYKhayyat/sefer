@@ -101,6 +101,45 @@ check("ordinary prose is not", noteDepthAt("shalom olam", 4), 0);
   check("while the marker's prose stays ordinary", noteDepthAt(doc, 2), 0);
 }
 
+// Differential test (#39): before the engine's note index lands, the scan
+// fallback has to answer the same depth the installed rows would. The oracle
+// is the engine's own recorded note rows for every document (`note-oracle.json`,
+// the answers `note_oracle.rs` holds), so the two answers cannot drift.
+{
+  const oracle = JSON.parse(
+    readFileSync(path.join(HERE, "..", "..", "engine", "tests", "fixtures", "note-oracle.json"), "utf8"),
+  );
+  installIndex("מסמך אחר", []);
+  const wrong = [];
+  let checked = 0;
+  for (const doc of oracle.docs) {
+    if (typeof doc.text !== "string" || !doc.notes?.length) continue;
+    const positions = new Set();
+    for (const n of doc.notes) {
+      if (!n.hasBody) continue;
+      positions.add(n.bodyFrom);
+      positions.add(n.bodyTo);
+      const step = Math.max(1, Math.floor((n.bodyTo - n.bodyFrom) / 8));
+      for (let p = n.bodyFrom; p <= n.bodyTo; p += step) positions.add(p);
+    }
+    for (const p of positions) {
+      let best = -1;
+      for (const n of doc.notes) {
+        if (n.hasBody && n.bodyFrom <= p && p <= n.bodyTo && n.depth > best) best = n.depth;
+      }
+      const want = best + 1;
+      const got = noteDepthAt(doc.text, p);
+      checked++;
+      if (got !== want && wrong.length < 5) wrong.push(`${doc.id}@${p}: index ${want}, fallback ${got}`);
+    }
+  }
+  ok(
+    `the fallback note depth agrees with the engine's index over ${checked} positions of the oracle corpus`,
+    checked > 1000 && wrong.length === 0,
+    wrong.join("; "),
+  );
+}
+
 // …and the command it produces follows the document, not the interface.
 //
 // Tier 1 is the **ordinary note**, in both languages. `ksav.typ` defines
