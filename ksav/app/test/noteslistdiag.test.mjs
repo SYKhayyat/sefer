@@ -12,7 +12,7 @@ import { ONE_SOURCE, openApp } from "./pageserve.mjs";
 
 /** The document: one good note and one with a command that does not exist. */
 const BODY = "פתיחה\n#הערה[הערה תקינה]\nהמשך\n";
-const BAD_BODY = "#הערה[סוף #הדגשא שגוי]\n";
+const BAD_BODY = "#הערה[שורה ראשונה\nסוף #הדגשא שגוי]\n";
 
 export async function run() {
   const app = await openApp({ panes: ONE_SOURCE, engine: true });
