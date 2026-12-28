@@ -95,7 +95,7 @@ function whyNot(a: PlacedAction, h: Here): string | null {
   const act = structure.actionById(a.id);
   if (act) return structure.whyNot(act, h.doc, h.structPos);
   if (a.id === "tieredNote" && !notes.canTierNoteAt(h.doc, h.pos)) return "whyNoteOnNoteNeedsANote";
-  if (a.id === "toc" && !heads.canAddContents(h.doc)) return "why.contentsAlready";
+  if (a.id === "toc" && heads.canAddContents(h.doc) === false) return "why.contentsAlready";
   if (a.command) {
     // Whether a command may be written here is the engine's `insertedit plan`
     // (#444) — the same answer a refusal comes back as when the writer tries
