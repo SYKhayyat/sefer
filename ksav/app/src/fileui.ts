@@ -184,6 +184,23 @@ function showChosenBody(id: string, body: string) {
 }
 
 /**
+ * Give a document everything a file on disk says about it, apart from its body.
+ *
+ * A `.ksav` with images, commands or a page setup is JSON around the text, so
+ * "take the file" means all of it: replacing only the body left the old fields
+ * on the open document, and the next save wrote them back over the file.
+ */
+export function adoptDiskFields(
+  doc: docs.KsavDoc,
+  chosen: { assets: docs.DocAsset[]; customCommands?: string; config?: docs.KsavDoc["config"] },
+): void {
+  doc.assets = chosen.assets;
+  if (chosen.customCommands === undefined) delete doc.customCommands;
+  else doc.customCommands = chosen.customCommands;
+  if (chosen.config) doc.config = chosen.config;
+}
+
+/**
  * Keep the version about to be replaced in that document's history.
  *
  * `id` may be a document other than the one on screen (`openBound` is reached
@@ -422,19 +439,32 @@ export async function saveFile() {
  */
 export async function reloadFromDisk() {
   const binding = runtime.currentBinding;
-  if (!binding) return;
+  const id = runtime.currentDoc?.id;
+  if (!binding || !id) return;
   if (!(await ask(t("confirmReloadFromDisk"), { danger: true }))) return;
   // The snapshot is what makes this reversible; if it cannot be kept, the text
   // it was taken for stays on screen (and the failure banner says why).
+  // The dialog and the reads below are awaits; the file belongs to one
+  // document, and a switch behind any of them must not load it into another.
+  if (runtime.currentDoc?.id !== id) return;
   if (!(await keepCurrentText())) return;
   const opened = await files.reread(binding);
   if (opened === null) {
     setStatus(t("rereadFailed"), "err");
     return;
   }
-  loadBody(opened);
-  await watch.markInSync(runtime.currentDoc.id, binding);
-  save.markFileSaved();
+  // The file's bytes are not the document's text: a `.ksav` that carries
+  // anything besides text is a wrapper, and has to be read as one.
+  const parsed = docs.parseDoc(opened, runtime.currentDoc.title);
+  const config = parsed.config ?? { dir: await docs.inferredDir(parsed.body) };
+  if (runtime.currentDoc?.id !== id) return;
+  adoptDiskFields(runtime.currentDoc, { ...parsed, config });
+  runtime.currentDoc.title = parsed.title;
+  runtime.currentDoc.body = parsed.body;
+  loadBody(parsed.body);
+  await watch.markInSync(id, binding);
+  save.markFileSaved(id);
+  updateTitleBar();
   clearChromeNotice();
   setStatus(tf("reloadedFrom", binding.name), "ok");
 }
