@@ -12,11 +12,17 @@
 //  3. ticking one box does not lose the others.
 
 import { check, ok } from "./harness.mjs";
-import { keptKeys, profileNames, rows, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
+import { groupTick, grouped, keptKeys, profileNames, rows, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
 import { speakInterface } from "../.tmp-test/say.mjs";
 
 const shelf = (key, title, kept = false) => ({ key, title, kept });
-const one = (name, en_name = null) => ({ class: name, name, en_name, works: [name] });
+const one = (name, en_name = null, group = "mefarshim") => ({
+  class: name,
+  name,
+  en_name,
+  works: [name],
+  group,
+});
 const kept = (cls, name, en_name = null) => ({ class: cls, name, en_name });
 
 /** Berakhot, on a shelf that keeps Rashi and Tosafot, with the Ran chosen for
@@ -91,6 +97,24 @@ export function run() {
     [["רשי", true], ["תוספות", true], ["יהונתן אייבשיץ", true], ["ר\"ן", false]],
   );
   check("a shelf that keeps nothing adds no box", rows(VIEW, [ran], "Talmud").length, 3);
+
+  // --------------------------------------------------------------- the headings
+  const mixed = {
+    ...VIEW,
+    classes: [one("רשי"), one("אונקלוס", "Onkelos", "targum"), one("תוספות")],
+  };
+  check(
+    "targum is listed first, the rest keep their order, and empty headings are left out",
+    grouped(rows(mixed, [ran], "Talmud/Bavli")).map((g) => [g.group, g.rows.map((r) => r.class)]),
+    [
+      ["targum", ["אונקלוס"]],
+      ["mefarshim", ["רשי", "תוספות"]],
+      ["absent", ["ר\"ן"]],
+    ],
+  );
+  check("a heading with every row ticked", groupTick(["a", "b"], ["a", "b"]), "all");
+  check("with some", groupTick(["a"], ["a", "b"]), "some");
+  check("with none", groupTick(["c"], ["a", "b"]), "none");
 
   // ----------------------------------------------------------------- one box
   check("ticking a third adds it", toggled(["רשי"], "תוספות", true), ["רשי", "תוספות"]);

@@ -2148,6 +2148,8 @@ pub struct GedolahChoice {
     pub en_name: Option<String>,
     /// His seforim on this base, by slug, in printed order.
     pub works: Vec<String>,
+    /// The group he is listed under — [`crate::gedolah::group_of`].
+    pub group: &'static str,
 }
 
 /// What the chooser draws: the classes the shelf offers on the sefer being
@@ -2203,6 +2205,14 @@ impl GedolahChoices {
             title: crate::taxonomy::shelf_title(key, shelf.arrangement(), shelf.shipped()),
             kept: profiles.keeps(key),
         };
+        // By his first sefer here: one box per man, so one group per man.
+        let group = |works: &[String]| {
+            let work = works.first().and_then(|slug| shelf.work(slug));
+            match (work, shelf.work(&base_slug)) {
+                (Some(work), Some(base)) => crate::gedolah::group_of(work, base),
+                _ => "mefarshim",
+            }
+        };
         Some(Self {
             shelves: crate::gedolah::shelves_above(shelf, &base_slug)
                 .iter()
@@ -2211,6 +2221,7 @@ impl GedolahChoices {
             classes: crate::gedolah::available(shelf, &base_slug)
                 .into_iter()
                 .map(|class| GedolahChoice {
+                    group: group(&class.works),
                     class: class.key,
                     name: class.name,
                     en_name: class.en_name,

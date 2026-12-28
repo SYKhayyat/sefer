@@ -1759,6 +1759,15 @@ body {
   padding: 0 14px;
 }
 
+.gedolahview-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 2px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .gedolahview-class {
   display: flex;
   align-items: center;
