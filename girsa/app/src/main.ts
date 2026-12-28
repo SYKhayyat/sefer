@@ -83,6 +83,7 @@ import {
   showingSaid,
   THEME_ROUND,
   themeSaid,
+  cycleStanding,
 } from "./toolbar.ts";
 import { doorLabel, doorTitle, nothingHere } from "./mefarshim.ts";
 import { route, type Caret, type Held, type Panel } from "./panel.ts";
@@ -940,7 +941,7 @@ async function sayTodaysDaf(on: HTMLElement): Promise<void> {
   // reader wants beside the daf and neither of which is worth a second line of
   // toolbar.
   const tomorrow = luach.tomorrow.find((l) => l.key === "daf-yomi");
-  const lines = [`${luach.weekday}, ${luach.hebrew}`, `${daf.day} / ${daf.of}`];
+  const lines = [`${luach.weekday}, ${luach.hebrew}`, cycleStanding(daf.day, daf.of)];
   if (tomorrow) lines.push(`${say("tomorrow")}: ${tomorrow.place}`);
   if (!daf.here) lines.push(say("dafYomiNotHere"));
   on.title = lines.join(" · ");
