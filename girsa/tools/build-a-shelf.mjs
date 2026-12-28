@@ -811,6 +811,15 @@ function deltaOf(before, after) {
 }
 
 /**
+ * A path as a PowerShell single-quoted string. PowerShell ends such a string at
+ * a typographic single quote as well as at `'`, and each is escaped by writing
+ * it twice.
+ */
+function powershellQuoted(path) {
+  return `'${path.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+}
+
+/**
  * Unpack an archive with whatever this machine has, in the order that has a
  * chance of working for the archive it was given.
  *
@@ -845,7 +854,11 @@ async function unzip(archive, into) {
   const rar = ["unar", ["-q", "-f", "-o", into, archive]];
   const winzip = [
     "powershell",
-    ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${into}' -Force`],
+    [
+      "-NoProfile",
+      "-Command",
+      `Expand-Archive -LiteralPath ${powershellQuoted(archive)} -DestinationPath ${powershellQuoted(into)} -Force`,
+    ],
   ];
   const unrar = ["unrar", ["x", "-o+", archive, `${into}/`]];
   const sevenZip = ["7z", ["x", "-y", `-o${into}`, archive]];
@@ -1207,6 +1220,78 @@ function declareUnpacked(tree, source, content = null) {
   writeFileSync(path, `${JSON.stringify(version, null, 2)}\n`);
 }
 
+/** A name beside `path` that nothing has yet, saying why it was set aside. */
+function asideName(path, why) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  let name = `${path}.${why}-${stamp}`;
+  for (let again = 2; existsSync(name); again += 1) name = `${path}.${why}-${stamp}-${again}`;
+  return name;
+}
+
+/**
+ * Whether a tree that has been replaced holds only what this tool put there:
+ * the content its record names, and a declaration it wrote. Anything else may
+ * be somebody's own work, and the answer is then no.
+ */
+async function onlyWhatWasUnpacked(tree, record) {
+  const contentSha = record.content?.sha256;
+  if (!contentSha) return false;
+  try {
+    const root = libraryIn(tree);
+    if (!root) return false;
+    if (root !== tree && readdirSync(tree).some((name) => name !== "otzaria_latest")) return false;
+    if ((await libraryContent(root)).sha256 !== contentSha) return false;
+    const declaration = join(root, "library.json");
+    if (!existsSync(declaration)) return true;
+    const written = JSON.parse(readFileSync(declaration, "utf8"));
+    return (
+      written.edition === "Otzaria" &&
+      written.content === `sha256:${contentSha}` &&
+      Object.keys(written).every((key) => ["edition", "provenance", "content"].includes(key))
+    );
+  } catch {
+    // A link, or a file that will not be read: not something to delete.
+    return false;
+  }
+}
+
+/**
+ * Give the arriving tree the library's name. The tree that stood is renamed
+ * aside first, never deleted first, so there is no moment at which the only
+ * whole copy of anything is half removed; and if either rename fails the
+ * library that stood is put back under its own name with its record.
+ *
+ * Returns where the old tree now is, or nothing when there was none.
+ */
+function swapIn(arriving, tree, record) {
+  let previous = null;
+  if (existsSync(tree)) {
+    previous = asideName(tree, "previous");
+    renameSync(tree, previous);
+  }
+  const kept = existsSync(record) ? readFileSync(record) : null;
+  try {
+    rmSync(record, { force: true });
+    renameSync(arriving, tree);
+  } catch (error) {
+    if (previous) renameSync(previous, tree);
+    if (kept) writeFileSync(record, kept);
+    throw error;
+  }
+  return previous;
+}
+
+/**
+ * Keep an archive this tool has no record of -- somebody put it there -- out of
+ * the way of the one about to take its name.
+ */
+function keepUnrecordedArchive(zip, settled) {
+  if (!existsSync(zip) || !recorded(settled).lacks) return;
+  const kept = asideName(zip, "kept");
+  renameSync(zip, kept);
+  console.log(`   there was an archive here with no record of it; it is kept as ${kept}`);
+}
+
 /**
  * Unpack the archive beside the library's place, check it, and only then give
  * it the library's name.
@@ -1262,9 +1347,18 @@ async function unpackBeside(zip, tree, sha256, source = null, before = null) {
           : `There is no library in ${tree}.`),
     );
   }
-  rmSync(record, { force: true });
-  rmSync(tree, { recursive: true, force: true });
-  renameSync(arriving, tree);
+  const stood = recorded(record);
+  let previous;
+  try {
+    previous = swapIn(arriving, tree, record);
+  } catch (error) {
+    rmSync(arriving, { recursive: true, force: true });
+    throw new Error(
+      `the new library could not take the name ${tree}: ${error.message}\n` +
+        `Nothing was replaced. If Girsa or another program has that folder open, close it and\n` +
+        `run this again.`,
+    );
+  }
   declareUnpacked(tree, source, content.sha256);
   const made = {
     sha256,
@@ -1292,6 +1386,23 @@ async function unpackBeside(zip, tree, sha256, source = null, before = null) {
       removed: delta.removed,
     };
     writeFileSync(`${tree}.delta.json`, `${JSON.stringify(written, null, 2)}\n`);
+  }
+  // Last, once the new library stands and is recorded: the old tree goes only
+  // if it is provably what this tool unpacked.
+  if (previous) {
+    if (await onlyWhatWasUnpacked(previous, stood)) {
+      try {
+        rmSync(previous, { recursive: true, force: true });
+      } catch (error) {
+        console.log(`   the old library could not be removed (${error.message}); it is in ${previous}`);
+      }
+    } else {
+      console.log(
+        `   the folder that was replaced is not only what was unpacked into it, so it was\n` +
+          `   kept: ${previous}\n` +
+          `   Delete it yourself once you have taken anything of yours out of it.`,
+      );
+    }
   }
   return content;
 }
@@ -1606,6 +1717,7 @@ async function main() {
           );
         }
         if (!dryRun) {
+          keepUnrecordedArchive(zip, settled);
           const record = {
             bytes: expected.size,
             sha256: expected.sha256,
@@ -1670,6 +1782,7 @@ async function main() {
             ...(newest.tag ? { release: newest.tag } : {}),
             at: new Date().toISOString(),
           };
+          keepUnrecordedArchive(zip, settled);
           writeFileSync(settled, `${JSON.stringify(record)}\n`);
           renameSync(arriving, zip);
           from = arrived.sha256;
@@ -1902,7 +2015,7 @@ Done. Point Girsa at it:
 Girsa looks there first, then beside the executable, then two levels up.`);
 }
 
-export { settleLfs, unzip, verifyZip, verifyUnpacked, libraryContent, deltaOf };
+export { settleLfs, unzip, verifyZip, verifyUnpacked, libraryContent, deltaOf, powershellQuoted };
 
 if (isMain) {
   main().catch((error) => {

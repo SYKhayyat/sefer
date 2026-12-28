@@ -597,6 +597,18 @@ impl Drop for Place {
     }
 }
 
+/// The things in the libraries folder whose name starts with this.
+fn set_aside(place: &Place, prefix: &str) -> Vec<PathBuf> {
+    fs::read_dir(place.libraries())
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(prefix))
+        })
+        .collect()
+}
+
 fn said(out: &Output) -> String {
     format!(
         "{}{}",
@@ -644,6 +656,14 @@ fn a_library_left_half_unpacked_is_unpacked_again_and_not_taken_as_it_is() {
         "it does not say that it would not take the tree as it found it:\n{said}"
     );
     assert_eq!(place.ran(), all_five(), "{said}");
+    // Nothing says who wrote that tree, so it is set aside and not deleted.
+    let aside = set_aside(&place, "otzaria_latest.previous-");
+    assert_eq!(aside.len(), 1, "the tree with no record was not kept:\n{said}");
+    assert_eq!(
+        fs::read_to_string(aside[0].join(SEFORIM).join("first.txt")).unwrap(),
+        "as it",
+        "{said}"
+    );
 
     // And what a stopped unpacking leaves now is beside the library's place
     // and never in it, so the next run finds no tree to mistake.
@@ -743,6 +763,11 @@ fn a_newer_archive_is_unpacked_in_place_of_the_library_the_older_one_left() {
         place.sefer("only-in-the-older-one.txt"),
         None,
         "a sefer the newer archive does not hold was left in the library:\n{said}"
+    );
+    // The older tree was only what had been unpacked into it, so it is gone.
+    assert!(
+        set_aside(&place, "otzaria_latest.previous-").is_empty(),
+        "an untouched library was kept beside its replacement:\n{said}"
     );
     let record = fs::read_to_string(place.libraries().join("otzaria_latest.done")).unwrap();
     assert!(
@@ -1827,5 +1852,89 @@ try {
     assert!(
         said.contains("REFUSED:") && said.contains("a link"),
         "an archive holding a link was handed to the extractor:\n{said}"
+    );
+}
+
+/// A library somebody added to, then asked to have unpacked again, is replaced
+/// and not destroyed: the folder with their file in it is still on the disk.
+#[test]
+fn a_replaced_library_holding_somebodys_own_file_is_kept_beside() {
+    let place = Place::new("own-file");
+    place.arrives(&the_older_archive());
+    place.built();
+    fs::write(place.tree().join(SEFORIM).join("my-notes.txt"), "mine").unwrap();
+    // What the refusal over a changed tree tells the reader to do.
+    fs::remove_file(place.libraries().join("otzaria_latest.done")).unwrap();
+
+    let said = place.built();
+
+    assert_eq!(place.sefer("my-notes.txt"), None, "{said}");
+    let aside = set_aside(&place, "otzaria_latest.previous-");
+    assert_eq!(aside.len(), 1, "the changed library was not kept:\n{said}");
+    assert_eq!(
+        fs::read_to_string(aside[0].join(SEFORIM).join("my-notes.txt")).unwrap(),
+        "mine",
+        "{said}"
+    );
+}
+
+/// An archive somebody put in the libraries folder, with no record beside it,
+/// is not overwritten by the one brought from a folder.
+#[test]
+fn an_archive_with_no_record_is_kept_when_another_takes_its_name() {
+    let place = Place::new("unrecorded-zip");
+    let theirs = place.libraries().join("otzaria_latest.zip");
+    fs::write(&theirs, b"somebody's own archive").unwrap();
+
+    let usb = place.dir.join("usb");
+    fs::create_dir_all(&usb).unwrap();
+    let archive = the_newer_archive();
+    fs::write(usb.join("otzaria_latest.zip"), &archive).unwrap();
+    let provenance = serde_json::json!({
+        "schema_version": 1,
+        "tag": "a-test",
+        "asset": {
+            "name": "otzaria_latest.zip",
+            "sha256": sha256_of_bytes(&place, &archive),
+            "size": archive.len(),
+        }
+    });
+    fs::write(
+        usb.join("otzaria_release_provenance.json"),
+        provenance.to_string(),
+    )
+    .unwrap();
+
+    let out = place.offline(&usb, &[]);
+    let said = said(&out);
+
+    assert!(out.status.success(), "the offline update failed:\n{said}");
+    let kept = set_aside(&place, "otzaria_latest.zip.kept-");
+    assert_eq!(kept.len(), 1, "their archive was not kept:\n{said}");
+    assert_eq!(fs::read(&kept[0]).unwrap(), b"somebody's own archive");
+    assert_eq!(fs::read(&theirs).unwrap(), archive, "{said}");
+}
+
+/// A folder with an apostrophe in its name must not end the string the Windows
+/// extractor is handed.
+#[test]
+fn a_path_with_an_apostrophe_stays_one_powershell_string() {
+    let script = r#"
+import { pathToFileURL } from "node:url";
+const { powershellQuoted } = await import(pathToFileURL(process.env.GIRSA_SHELF_TOOL).href);
+process.stdout.write(powershellQuoted("O'Brien\u2019s"));
+"#;
+    let out = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .env("GIRSA_SHELF_TOOL", repo().join("tools/build-a-shelf.mjs"))
+        .output()
+        .expect("node quotes the path");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "'O''Brien\u{2019}\u{2019}s'",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

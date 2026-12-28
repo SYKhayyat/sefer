@@ -188,6 +188,13 @@ tag. A tree that is not the content the record says is refused, with both
 hashes named. A library given by `--otzaria <path>` is hashed the same way and
 named by its content when it has no archive record.
 
+**Replacing a library.** The new tree takes the name by rename, after the old
+one has been renamed aside. The old tree is removed only when it is exactly what
+was unpacked into it; otherwise it stays as `otzaria_latest.previous-<time>`
+for you to look through and delete. An `otzaria_latest.zip` with no record beside
+it is likewise kept, as `otzaria_latest.zip.kept-<time>`, when another archive
+takes its name.
+
 **The delta, computed where the patch is not published.** There is no patch
 DB to apply: the release ships the whole archive. What can be known locally is
 what changed, so an update that replaces a library writes
