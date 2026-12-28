@@ -54,16 +54,24 @@ fn walk(store: &SegmentStore) -> usize {
     read
 }
 
-/// The fastest of seven walks. One walk of a whole sefer is a machine doing
-/// something else away from the number being measured; a single interruption is
-/// enough to make a sub-millisecond walk look twice as long, and the best of
-/// seven is the walk that ran without one.
+/// The fastest of seven samples, each sample [`REPEATS`] walks as the time one
+/// walk took that time divided down again. A single walk of a whole sefer is
+/// sub-millisecond — mostly scheduling noise on a loaded machine (#108) — and
+/// repeating it makes each sample long enough to mean something.
+const REPEATS: u32 = 64;
+
 fn best_of(store: &SegmentStore) -> (Duration, usize) {
     let mut best: Option<(Duration, usize)> = None;
     for _ in 0..7 {
         let began = Instant::now();
-        let read = walk(store);
-        let took = began.elapsed();
+        let mut read = 0;
+        for _ in 0..REPEATS {
+            read = walk(store);
+            // The count is handed to `black_box` so the walk is not optimised
+            // away.
+            std::hint::black_box(read);
+        }
+        let took = began.elapsed() / REPEATS;
         if best.as_ref().is_none_or(|(had, _)| took < *had) {
             best = Some((took, read));
         }
@@ -87,6 +95,7 @@ fn a_sweep_of_the_whole_sefer_doubles_when_the_sefer_does() {
     let large = sefer(16_000);
     let mut best_small: Option<(Duration, usize)> = None;
     let mut best_large: Option<(Duration, usize)> = None;
+    // Each side is the fastest of seven interleaved samples.
     for _ in 0..7 {
         let (one, read_small) = best_of(&small);
         assert_eq!(read_small, 4_000, "the whole sefer was walked");
