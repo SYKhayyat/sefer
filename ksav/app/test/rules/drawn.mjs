@@ -146,11 +146,37 @@ const DRAWN = async () => {
   const chips = {};
   const classes = {};
   let text = "";
+  const record = (pane, line, got, caret) => {
+    const cls = [...new Set(got.cls.map(([c]) => c))].sort().join(" ");
+    lines.push({ pane, line, text: got.text, caret, cls, chips: got.chips });
+    chips[pane] = (chips[pane] ?? 0) + got.chips;
+    for (const [c, t] of got.cls) classes[c] = (classes[c] ?? "") + "\n" + t;
+  };
+  const readContent = (content, view, seen) => {
+    // A table is a block widget, not a line: it is drawn all the same.
+    for (const el of content.querySelectorAll(".cm-line, .pm-table-wrap")) {
+      let at;
+      try {
+        at = view.state.doc.lineAt(view.posAtDOM(el)).number;
+      } catch {
+        continue;
+      }
+      if (seen.has(at)) continue;
+      const styled = [el, ...el.querySelectorAll('[class*="pm-"]')];
+      const cls = [];
+      for (const s of styled) for (const c of s.classList) if (c.startsWith("pm-")) cls.push([c, s.textContent]);
+      seen.set(at, { text: el.innerText, chips: el.querySelectorAll(".pm-fn").length, cls });
+    }
+  };
   for (const content of document.querySelectorAll("[data-pane] .cm-content")) {
     // A notes list virtualizes its rows: scrolling this box's neighbour makes
     // the list follow, and a row that leaves the window is destroyed, detaching
     // the node this static NodeList captured. It is no longer drawn in any box.
     if (!content.isConnected) continue;
+    // The hidden head is the notes-list box's state, not its drawing, and its
+    // 1px-wide layout makes its scrollHeight enormous. The visible row editors
+    // are read through the list's own scrollbar below instead.
+    if (content.closest(".nl-head") || content.closest(".nl-scroller")) continue;
     const paneEl = content.closest("[data-pane]");
     if (!paneEl) continue;
     const view = content.cmView?.rootView?.view;
@@ -163,28 +189,42 @@ const DRAWN = async () => {
     for (let top = 0; ; top += Math.max(200, scroller.clientHeight - 40)) {
       scroller.scrollTop = top;
       await frame();
-      // A table is a block widget, not a line: it is drawn all the same.
-      for (const el of content.querySelectorAll(".cm-line, .pm-table-wrap")) {
-        let at;
-        try {
-          at = view.state.doc.lineAt(view.posAtDOM(el)).number;
-        } catch {
-          continue;
-        }
-        if (seen.has(at)) continue;
-        const styled = [el, ...el.querySelectorAll('[class*="pm-"]')];
-        const cls = [];
-        for (const s of styled) for (const c of s.classList) if (c.startsWith("pm-")) cls.push([c, s.textContent]);
-        seen.set(at, { text: el.innerText, chips: el.querySelectorAll(".pm-fn").length, cls });
-      }
+      readContent(content, view, seen);
       if (top + scroller.clientHeight >= scroller.scrollHeight) break;
     }
     chips[pane] = 0;
-    for (const [line, got] of seen) {
-      const cls = [...new Set(got.cls.map(([c]) => c))].sort().join(" ");
-      lines.push({ pane, line, text: got.text, caret: line === caret, cls, chips: got.chips });
-      chips[pane] += got.chips;
-      for (const [c, t] of got.cls) classes[c] = (classes[c] ?? "") + "\n" + t;
+    for (const [line, got] of seen) record(pane, line, got, line === caret);
+  }
+  // The virtualized notes list: scroll its scroller through the whole list and
+  // read every live row editor. Each row is its own small editor, so its lines
+  // are numbered across the list rather than within the row's own document.
+  let nextLine = 1_000_000;
+  for (const scroller of document.querySelectorAll("[data-pane] .nl-scroller")) {
+    const paneEl = scroller.closest("[data-pane]");
+    if (!paneEl) continue;
+    const pane = paneEl.dataset.pane;
+    chips[pane] ??= 0;
+    const read = new Map(); // row id -> local line numbers already read
+    const readRow = (content) => {
+      const view = content.cmView?.rootView?.view;
+      if (!view) return;
+      const row = content.closest(".nl-row");
+      const id = row?.dataset.row ?? "";
+      let seen = read.get(id);
+      if (!seen) read.set(id, seen = new Set());
+      const got = new Map();
+      readContent(content, view, got);
+      for (const [line, value] of got) {
+        if (seen.has(line)) continue;
+        seen.add(line);
+        record(pane, nextLine++, value, false);
+      }
+    };
+    for (let top = 0; ; top += Math.max(200, scroller.clientHeight - 40)) {
+      scroller.scrollTop = top;
+      await frame();
+      for (const content of scroller.querySelectorAll(".nl-row .cm-content")) readRow(content);
+      if (top + scroller.clientHeight >= scroller.scrollHeight) break;
     }
   }
   return { text, lines, chips, classes };
