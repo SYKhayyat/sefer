@@ -424,5 +424,8 @@ export async function run() {
     }
   }
   langs.restore();
-  if (wasDoc) runtime.setCurrentDoc(wasDoc);
+  // Put the document back even when there was none before this file: leaving
+  // the last English fixture installed made every later test read `dir: "ltr"`
+  // through `docLangAt`'s tiebreak (notescaffold asks for a Hebrew line).
+  runtime.setCurrentDoc(wasDoc);
 }
