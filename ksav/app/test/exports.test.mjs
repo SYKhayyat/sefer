@@ -943,6 +943,39 @@ export async function run() {
     }
 
     {
+      // A document whose stem is `ksav` must not write its document body over
+      // the prelude it imports (`ksav.typ`), and the multi-export panel must
+      // not let the compact pair overwrite the self-contained `.typ` ticked
+      // beside it.
+      runtime.setCurrentDoc?.(null);
+      withDoc(BALANCED);
+      runtime.setBackend({
+        async assemble(_body, _cfg, _assets, opts) {
+          return {
+            ok: true,
+            typst_source: opts?.compact
+              ? '#import "ksav.typ": *\n#show: מסמך\n\nפתיחה\n'
+              : "#let ...\nפתיחה\n",
+            prelude: opts?.compact ? "#let מסמך(..) = none\n" : "",
+            prelude_name: "ksav.typ",
+            diagnostics: [],
+          };
+        },
+      });
+      captured.downloads.length = 0;
+      await exports_.exportTypstCompact();
+      check(
+        "a compact export whose stem matches the prelude does not overwrite it",
+        captured.downloads.map((d) => d.name),
+        ["ksav.typ", "ksav-doc.typ"],
+      );
+      const one = await exports_.prepareExport("typst");
+      const pair = await exports_.prepareExport("typstCompact");
+      const names = [...one.files, ...pair.files].map((f) => f.name);
+      check("the multi-export panel writes both Typst formats under different names", names.length, new Set(names).size);
+    }
+
+    {
       // Half a pair is not a file. A document importing a prelude that was never
       // written is the exact failure the compact option exists to avoid, so the
       // document is refused and the writer is told — rather than saving something
