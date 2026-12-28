@@ -2445,6 +2445,7 @@ dependencies = [
  "krilla",
  "krilla-svg",
  "ksav-lex",
+ "ksav-note",
  "ksav-settings",
  "serde",
  "serde_json",
@@ -2466,6 +2467,13 @@ name = "ksav-lex"
 version = "0.1.1"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "ksav-note"
+version = "0.1.1"
+dependencies = [
+ "ksav-lex",
 ]
 
 [[package]]
