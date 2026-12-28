@@ -11,6 +11,7 @@
 //! different things about why two places are not shown together.
 
 use girsa_app::parallels::{self, Refused};
+use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{ComparedRow, ComparedSide, LinkRow, Parallels};
 use girsa_corpus::segment::SegmentId;
 
@@ -29,12 +30,9 @@ pub(crate) fn parallels(shared: tauri::State<'_, Shared>, at: String) -> Result<
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let (standing, language) = {
         let sefer = state.sefer(at.work())?;
-        let nth = sefer.position_of(&at).ok_or_else(|| {
-            girsa_app::trouble::refuse(
-                girsa_app::trouble::Code::NoSuch,
-                format!("{at} is not in this sefer"),
-            )
-        })?;
+        let nth = sefer
+            .position_of(&at)
+            .ok_or_else(|| refuse(Code::NoSuch, format!("{at} is not in this sefer")))?;
         let standing = sefer.standing(&sefer.segments[nth].id);
         (standing, state.session.language)
     };
@@ -97,10 +95,7 @@ pub(crate) fn compare(
             title: named.title,
             address: named.address,
             said,
-            counting: girsa_app::display::Shown::of(&side.text, state.session.pointing)
-                .text()
-                .to_string(),
-            text: side.text.clone(),
+            text: as_printed(&side.text, state.session.shemos, state.session.pointing),
         }
     };
     Ok(ComparedRow {
@@ -151,11 +146,45 @@ pub(crate) fn compare_copy(
     })
 }
 
+/// A side's words as a pane prints them: the reader's shemos and pointing,
+/// markup off, and a line break as a space.
+fn as_printed(
+    stored: &str,
+    shemos: girsa_app::shemos::Shemos,
+    pointing: girsa_app::session::Pointing,
+) -> String {
+    let written = girsa_app::shemos::written(stored, shemos);
+    girsa_app::display::Shown::of(&written, pointing).spaced().0
+}
+
 /// The refusal as the window should say it.
 ///
 /// `Refused` is its own error type with a sentence per way a comparison is
 /// not shown; `girsa_app` already decided which one applies. The shell repeats
-/// none of the decision.
+/// none of the decision, and only names it so the window can say it in the
+/// reader's language.
 fn refusal(why: Refused) -> String {
-    why.to_string()
+    let code = match &why {
+        Refused::NotOnShelf(_) => Code::NoSefer,
+        Refused::WillNotOpen { .. } => Code::WillNotOpen,
+        Refused::NoSuchPlace(_) => Code::NoSuch,
+        Refused::Gone(_) => Code::PlaceGone,
+        Refused::OnePlace(_) => Code::OnePlace,
+        Refused::Unjoined | Refused::NotParallel { .. } => Code::NotParallel,
+        Refused::Rejected => Code::ParallelRejected,
+    };
+    refuse(code, why)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_printed;
+    use girsa_app::session::Pointing;
+    use girsa_app::shemos::Shemos;
+
+    #[test]
+    fn a_compared_side_is_printed_without_its_markup() {
+        let printed = as_printed("<b>אָמַר</b><br>רבא", Shemos::AsWritten, Pointing::Plain);
+        assert_eq!(printed, "אמר רבא");
+    }
 }

@@ -18,7 +18,8 @@
 //
 // The two boxes hold refs, and nothing else is kept. Asking again after a
 // sefer is re-segmented follows both places through the redirect table and
-// says which of them moved; the engine's refusal is shown in its own sentence.
+// says which of them moved; the engine's refusal arrives with a name on it and
+// is said in the window's language.
 
 import { api, type ComparedRow, type LinkRow, type Parallels } from "./api.ts";
 import { about, button, field, shut } from "./controls.ts";
@@ -31,7 +32,9 @@ import { clearTrouble, trouble } from "./trouble.ts";
 type Opened = (work: string, at: string) => Promise<void>;
 
 /** What the claim behind a comparison was, in one line. */
-export function claimSaid(row: ComparedRow): string {
+export function claimSaid(
+  row: Pick<ComparedRow, "method" | "confidence" | "curated">,
+): string {
   const percent = `${Math.round(row.confidence * 100)}%`;
   if (row.method === "machine-found") {
     const notCurated = row.curated ? "" : ` · ${say("compareNotCurated")}`;
@@ -46,7 +49,7 @@ export function claimSaid(row: ComparedRow): string {
 /** A lane row's label: the sefer, the place, and how the claim was made. */
 export function laneRowSaid(row: LinkRow): string {
   const place = row.gone ? row.title : `${row.title} ${row.said}`;
-  return `${place} · ${row.method} · ${Math.round(row.confidence * 100)}%`;
+  return `${place} · ${claimSaid(row)}`;
 }
 
 export class CompareView {
@@ -146,8 +149,14 @@ export class CompareView {
     this.actions.replaceChildren();
     this.columns.replaceChildren();
     this.lane.replaceChildren();
-    if (left) this.left.value = left;
-    if (right) this.right.value = right;
+    // A new left place takes its own partner or none: the box must not keep
+    // the other side of the comparison before this one.
+    if (left) {
+      this.left.value = left;
+      this.right.value = right ?? "";
+    } else if (right) {
+      this.right.value = right;
+    }
     const one = this.left.value.trim();
     if (!one) {
       this.note.textContent = say("compareRefsFirst");
@@ -155,11 +164,14 @@ export class CompareView {
     }
     this.askedAt = one;
     this.note.textContent = say("compareLaneReading");
+    let found: Parallels | null = null;
     try {
-      const found = await api.parallels(one);
+      found = await api.parallels(one);
       if (this.askedAt !== one) return;
       this.drawLane(found);
+      this.note.textContent = "";
     } catch (e) {
+      if (this.askedAt !== one) return;
       this.note.textContent = trouble(e, "general").said;
     }
     if (this.right.value.trim()) {
@@ -167,13 +179,17 @@ export class CompareView {
       return;
     }
     const first = this.lane.querySelector<HTMLButtonElement>(
-      ".compare-lane-compare",
+      ".compare-lane-compare:not(:disabled)",
     );
     if (first) {
       first.click();
       return;
     }
-    this.note.textContent = say("compareLaneEmpty");
+    // A lane that could not be read, or that may be missing half its claims,
+    // is not a place with no parallels.
+    if (found && found.parallels.length === 0 && !found.incoming_unknown) {
+      this.note.textContent = say("compareLaneEmpty");
+    }
   }
 
   close(): void {
@@ -186,7 +202,7 @@ export class CompareView {
 
   private drawLane(found: Parallels): void {
     this.lane.replaceChildren();
-    if (found.parallels.length === 0) {
+    if (found.parallels.length === 0 && !found.incoming_unknown) {
       const empty = document.createElement("p");
       empty.className = "compare-lane-empty";
       empty.textContent = say("compareLaneEmpty");
@@ -221,6 +237,7 @@ export class CompareView {
       void this.compare();
     });
     compare.classList.add("compare-lane-compare");
+    compare.disabled = row.gone;
     line.append(what, open, compare);
     return line;
   }
@@ -302,10 +319,6 @@ export class CompareView {
       moved.title = `${side.asked} → ${side.at}`;
       head.append(moved);
     }
-    const counting = document.createElement("span");
-    counting.className = "compare-count";
-    counting.textContent = side.counting;
-    head.append(counting);
     const text = document.createElement("p");
     text.className = "compare-text";
     text.textContent = side.text;

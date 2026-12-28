@@ -1469,10 +1469,9 @@ pub struct ComparedSide {
     pub address: String,
     /// Title and address together, for a heading.
     pub said: String,
-    /// What is printed there.
+    /// What is printed there, as a pane draws it: no markup, in the reader's
+    /// pointing and shemos.
     pub text: String,
-    /// How many characters that text is, in the reader's pointing.
-    pub counting: String,
 }
 
 /// Two places somebody called parallel, side by side (#47).

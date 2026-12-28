@@ -3011,7 +3011,8 @@ async function jumpToParallel(): Promise<void> {
     const lane = await api.parallels(at);
     const first = lane.parallels.find((row) => !row.gone);
     if (!first) {
-      announce(say("noParallel"), false);
+      // With the incoming half unread, "none" is not something we know.
+      announce(say(lane.incoming_unknown ? "linksNoInbound" : "noParallel"), false);
       return;
     }
     await openFound(first.work, first.at);

@@ -262,6 +262,11 @@ const CODED: Record<string, (doing: string) => string> = {
   // The desks panel catches this one by name and offers to name it; a line here
   // so any other caller that meets it says something real.
   "not-kept": () => say("codeNotKept"),
+  // The compare desk's refusals (#55).
+  "not-parallel": () => say("codeNotParallel"),
+  "parallel-rejected": () => say("codeParallelRejected"),
+  "place-gone": () => say("codePlaceGone"),
+  "one-place": () => say("codeOnePlace"),
 
   // `girsa_post::PostError::code()`. The three below used to be matched by
   // their English words, here *and* in Ksav's `diagnostics.ts`, with four
