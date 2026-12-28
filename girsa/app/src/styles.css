@@ -1769,6 +1769,10 @@ body {
   cursor: pointer;
 }
 
+.gedolahview-class.is-absent .gedolahview-class-name {
+  opacity: 0.55;
+}
+
 .gedolahview-none {
   font-family: var(--plain);
   font-size: 11px;

@@ -49,6 +49,36 @@ export function keptKeys(profiles: KeptProfile[], shelf: string): string[] {
   return profile ? profile.classes.map((one) => one.class) : [];
 }
 
+/** One box in the chooser's list. */
+export interface Row {
+  class: string;
+  name: string;
+  en_name: string | null;
+  /** `false` for a class the shelf keeps that has no sefer on this one. */
+  here: boolean;
+}
+
+/**
+ * Every box the list draws for one shelf: the classes offered on this sefer,
+ * then those the shelf keeps that have nothing on it.
+ *
+ * The second half is not decoration. A kept class is sent back on *keep*
+ * whether or not it has a box, so one without a box could never be unticked
+ * from here.
+ */
+export function rows(view: GedolahChoices, profiles: KeptProfile[], shelf: string): Row[] {
+  const offered: Row[] = view.classes.map((one) => ({
+    class: one.class,
+    name: one.name,
+    en_name: one.en_name,
+    here: true,
+  }));
+  const absent = (profiles.find((one) => one.key === shelf)?.classes ?? [])
+    .filter((kept) => !offered.some((row) => row.class === kept.class))
+    .map((kept) => ({ class: kept.class, name: kept.name, en_name: kept.en_name, here: false }));
+  return [...offered, ...absent];
+}
+
 /** The names of one profile's classes, for the row that lists them. */
 export function profileNames(classes: KeptClass[]): string[] {
   return classes.map((one) => person(one.name, one.en_name));
@@ -192,7 +222,8 @@ export class GedolahChooser {
       this.showProfiles();
       return;
     }
-    this.note.textContent = say("gedolahChooserAbout");
+    // The standing sentence is `about()`'s, below; this line is for trouble.
+    this.note.textContent = "";
     this.shelfBox.hidden = view.shelves.length === 0;
     this.shelfBox.replaceChildren(
       ...view.shelves.map((shelf) => {
@@ -225,16 +256,18 @@ export class GedolahChooser {
     }
     const kept = new Set(keptKeys(this.profiles, this.chosen));
     this.ticked = kept;
-    if (view.classes.length === 0) {
+    const list = rows(view, this.profiles, this.chosen);
+    if (list.length === 0) {
       const none = document.createElement("p");
       none.className = "gedolahview-none";
       none.textContent = say("gedolahChooserNoClasses");
       this.classesBox.replaceChildren(none);
     } else {
       this.classesBox.replaceChildren(
-        ...view.classes.map((one) => {
+        ...list.map((one) => {
           const row = document.createElement("label");
-          row.className = "gedolahview-class";
+          row.className = one.here ? "gedolahview-class" : "gedolahview-class is-absent";
+          if (!one.here) row.title = say("gedolahAbsentWhy");
           const box = field(person(one.name, one.en_name));
           box.type = "checkbox";
           box.value = one.class;

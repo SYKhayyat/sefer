@@ -12,7 +12,7 @@
 //  3. ticking one box does not lose the others.
 
 import { check, ok } from "./harness.mjs";
-import { keptKeys, profileNames, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
+import { keptKeys, profileNames, rows, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
 import { speakInterface } from "../.tmp-test/say.mjs";
 
 const shelf = (key, title, kept = false) => ({ key, title, kept });
@@ -83,6 +83,14 @@ export function run() {
   );
   check("a shelf that keeps nothing shows nothing ticked", keptKeys(PROFILES, "Talmud"), []);
   check("a shelf that has gone keeps nothing", keptKeys(PROFILES, "gone"), []);
+
+  const ran = { ...PROFILES[0], classes: [...PROFILES[0].classes, kept("ר\"ן", "ר\"ן")] };
+  check(
+    "a kept class with nothing on this sefer still has a box, after the ones that do",
+    rows(VIEW, [ran], "Talmud/Bavli").map((row) => [row.class, row.here]),
+    [["רשי", true], ["תוספות", true], ["יהונתן אייבשיץ", true], ["ר\"ן", false]],
+  );
+  check("a shelf that keeps nothing adds no box", rows(VIEW, [ran], "Talmud").length, 3);
 
   // ----------------------------------------------------------------- one box
   check("ticking a third adds it", toggled(["רשי"], "תוספות", true), ["רשי", "תוספות"]);
