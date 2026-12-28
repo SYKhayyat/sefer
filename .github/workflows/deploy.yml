@@ -76,10 +76,7 @@ jobs:
   build:
     name: build the offline bundle
     runs-on: ubuntu-22.04
-    # The whole editor group runs below, mutation run included, which alone took
-    # 32 minutes. `ci.yml` gives that run a job of its own with 90.
-    # The group has since outgrown 120: a run was cancelled at exactly 2h.
-    timeout-minutes: 180
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -138,6 +135,55 @@ jobs:
           cp ../wasm/pkg/ksav_wasm_bg.wasm ../wasm/pkg/ksav_wasm_bg.wasm.d.ts src/wasmpkg/
           npm run build:wasm
 
+      # Everything the checks measure and the publish job ships. They all take
+      # these files, so what is tested is what is published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ksav-site
+          path: |
+            ./ksav/app/dist
+            ./ksav/app/src/wasmpkg
+            ./ksav/wasm/pkg
+          if-no-files-found: error
+          retention-days: 1
+
+  # The whole editor tree, split across runners. One runner doing it in turn
+  # passed two hours and was cancelled. `KSAV_GATE_SHARD` takes every M-th
+  # check, so the shards together are every check once. The mutation run is
+  # left out here and has legs of its own below.
+  checks:
+    name: checks (${{ matrix.shard }} of 6)
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps: &check-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@da2b554c362a8fbda0a607a8a294b84449b1f5a4 # 1.97.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            ./ksav/lexwasm -> target
+            ./ksav/engine -> target
+          cache-on-failure: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ksav/app/package-lock.json
+      - name: Install wasm-pack
+        run: |
+          if ! wasm-pack --version 2>/dev/null | grep -q '^wasm-pack 0\.13\.1 '; then
+            cargo install wasm-pack --version 0.13.1 --locked --force
+          fi
+      - name: Install
+        working-directory: ./ksav/app
+        run: npm ci
       # Some editor checks drive the native engine, and the Word import check
       # makes its documents with pandoc. The pinned release, as in `ci.yml`.
       - name: Build the native engine
@@ -150,42 +196,55 @@ jobs:
           curl -fsSL --retry 3 -o /tmp/pandoc.deb https://github.com/jgm/pandoc/releases/download/3.7.0.2/pandoc-3.7.0.2-1-amd64.deb
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 update
           sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 install -y /tmp/pandoc.deb unzip
-      # Test what is about to be published, in this job, against these bytes.
-      #
-      # This file used to publish whatever was at the tag without running
-      # anything, and `ci.yml` deliberately skipped tags — so the build that goes
-      # to actual readers was the only build in the repository nothing checked.
-      # `ci.yml` runs on tags now, but that is a *different* workflow on a
-      # different checkout: it can be green while this one publishes a bundle
-      # that was never assembled successfully. The site is what this job builds,
-      # so the gate belongs here.
-      #
-      # The whole editor group, not a subset. It is a
-      # group of `ksav/tools/gate.mjs` rather than a command, which is why the
-      # typechecker came along — this step used to run the suite alone, and the
-      # reason it did is that whoever wrote it had to remember a second line.
-      #
-      # **After** the bundle, not before it — #91 fixed this in `ci.yml` and the
-      # same bug was still here, so the first dispatch of this workflow never
-      # published anything.
-      #
-      # `browserlang.test.mjs` measures the **built** app in a real browser, and
-      # `dist/` is git-ignored, so a checkout has none. Run before the bundle it
-      # skips itself — "no dist/ — run `npm run build` first" — and the suite's
-      # own fence, *a file that reports no assertions cannot go red*, turns that
-      # skip into a failure. Which is exactly what it did: 8163 assertions
-      # passed, 0 failed, and the job died on a file that had checked nothing,
-      # with a message that pointed at the test instead of at the missing build.
-      #
-      # Here it also means what the comment above claims. The gate measures the
-      # bytes that are about to be published — wasm included — instead of a
-      # bundle assembled afterwards from the same tree.
+      # The browser checks refuse a `dist/` older than `app/src/`. So: write
+      # the generated sources first, then fetch the built files, then date them
+      # after everything that was just written.
+      - name: Build the in-editor lexer
+        working-directory: ./ksav/app
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_BENCH_LTO: "false"
+        run: npm run build:lex
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ksav-site
+          path: ./ksav
+      - name: Date the built files
+        working-directory: ./ksav/app
+        run: find dist -type f -exec touch {} +
       - name: Check the editor
         working-directory: ./ksav
         env:
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_BENCH_LTO: "false"
-        run: node tools/gate.mjs editor --require
+          KSAV_GATE_SHARD: ${{ matrix.shard && !matrix.mutants && format('{0}/6', matrix.shard) || '' }}
+          KSAV_MUTANTS_SHARD: ${{ matrix.mutants && format('{0}/4', matrix.mutants) || '' }}
+        run: node tools/gate.mjs ${{ matrix.mutants && 'editor-mutants' || 'editor --without=editor-mutants' }} --require
+
+  mutants:
+    name: mutations (${{ matrix.mutants }} of 4)
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        mutants: [1, 2, 3, 4]
+    steps: *check-steps
+
+  deploy:
+    name: publish
+    needs: [build, checks, mutants]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ksav-site
+          path: ./ksav
 
       # Pages has no rewrite rules, so a reload on any path that is not a real
       # file 404s. Ksav puts the whole document in the fragment and never routes
@@ -206,14 +265,5 @@ jobs:
         with:
           path: ./ksav/app/dist
 
-  deploy:
-    name: publish
-    needs: build
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
