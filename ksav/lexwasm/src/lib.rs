@@ -365,6 +365,11 @@ fn input_str<'a>(buffer: &'a [u8], off: usize, len: usize) -> Option<&'a str> {
 /// Read a note's arguments and answer the destination it names. The input
 /// buffer holds the command then the argument text. The answer is the
 /// destination id, a NUL, and the region name (empty when there is none).
+///
+/// # Safety
+///
+/// The first `cmd_len + args_len` bytes of the reserved input buffer must have
+/// been written by the caller and be valid UTF-8.
 #[no_mangle]
 pub unsafe extern "C" fn ksav_note_dest(cmd_len: usize, args_len: usize) -> i32 {
     let buffer = input();
@@ -395,6 +400,11 @@ pub unsafe extern "C" fn ksav_note_dest(cmd_len: usize, args_len: usize) -> i32 
 
 /// Read a note's own arguments at `from` from the whole document text in the
 /// input buffer. The answer has the same shape as `ksav_note_dest`.
+///
+/// # Safety
+///
+/// The first `text_len + cmd_len` bytes of the reserved input buffer must have
+/// been written by the caller and be valid UTF-8.
 #[no_mangle]
 pub unsafe extern "C" fn ksav_note_destination(text_len: usize, from: u32, cmd_len: usize) -> i32 {
     let buffer = input();
@@ -431,6 +441,12 @@ pub unsafe extern "C" fn ksav_note_destination(text_len: usize, from: u32, cmd_l
 /// The answer is a six-word little-endian header (`at`, `insertAt`,
 /// `definitionFrom`, errand flag, errand file length, result text length),
 /// then the errand file's bytes and the result text's bytes.
+///
+/// # Safety
+///
+/// The input buffer must hold the concatenated UTF-8 strings and heading
+/// records described above, with the given lengths, after a reservation for
+/// their total size.
 #[allow(clippy::too_many_arguments)]
 #[no_mangle]
 pub unsafe extern "C" fn ksav_file_body(
