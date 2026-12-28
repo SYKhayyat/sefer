@@ -241,6 +241,12 @@ export async function run() {
     );
     const spot = spans.nodesBetween(now, mid + 1, mid + 2);
     ok("only a wanted stretch is materialized", spot.length === 0 || spot[0].from >= mid + 1);
+    spans.stackAt(now, mid + 1);
+    spans.bodyAt(now, mid + 1);
+    ok(
+      "and the containment questions the caret asks do not materialize every node",
+      !!Object.getOwnPropertyDescriptor(now, "nodes")?.get,
+    );
     check("and it is the fresh scan", firstDifference(plain(now), plain(spans.scanFromScratch(edited))), null);
     ok("the prefix nodes are the same objects", now.nodes[0] === was.nodes[0]);
     ok(

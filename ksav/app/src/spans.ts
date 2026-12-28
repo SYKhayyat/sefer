@@ -3595,51 +3595,6 @@ export function delimitersOf(doc: { toString(): string }): Delimiters {
   return fresh;
 }
 
-/**
- * The per-depth index over one scan's nodes.
- *
- * Containment is the query, and it used to be answered by walking the whole
- * node list per call — 6.3 ms per caret move at 1,000 pages, growing faster
- * than the document (the audit's #157, measured through #159's fixture: ×5.8
- * cost for a ×4.3 document). Two facts make a cheap index:
- *
- *   - the scan's node list is in document order — `from` ascending, and among
- *     equal `from` the parent before the child, so **each depth level is
- *     sorted by `from` on its own**;
- *   - nodes at the same depth are disjoint and in order, so **at most one of
- *     them contains any position**.
- *
- * So the index is one bucket per depth, each sorted as the scan's own list
- * already is, built once per scan (a WeakMap keyed on the Scan — never on the
- * text, which is the expensive identity) and shared by every query. One
- * containment answer is a binary search plus one bounds check, and "the stack"
- * is the handful of levels that have an answer, collected from the deepest
- * outward.
- */
-interface NodeIndex {
-  /** Nodes at each depth. Level `d` is sorted by `from`; levels are disjoint. */
-  levels: Node[][];
-  maxDepth: number;
-}
-
-const NODE_INDEX = new WeakMap<Scan, NodeIndex>();
-
-function nodeIndex(s: Scan): NodeIndex {
-  let idx = NODE_INDEX.get(s);
-  if (idx) return idx;
-  const levels: Node[][] = [];
-  for (const n of s.nodes) {
-    // Growing by length leaves holes at depths a document never reaches, and
-    // pushing into one is the same crash with a shorter trace.
-    while (levels.length <= n.depth) levels.push([]);
-    levels[n.depth].push(n);
-  }
-  const maxDepth = levels.length - 1;
-  idx = { levels, maxDepth };
-  NODE_INDEX.set(s, idx);
-  return idx;
-}
-
 const BY_NAME = new WeakMap<Scan, Map<string, Node[]>>();
 /** The same index, by the mark an edit carries from the scan it was made of. */
 const NAME_INDEX_OF_MARK = new WeakMap<object, Map<string, Node[]>>();
@@ -3740,32 +3695,17 @@ export function nodesNamed(s: Scan, names: readonly string[]): readonly Node[] {
   return several.sort((a, b) => a.from - b.from || a.depth - b.depth);
 }
 
-/** The node at this level containing `pos`, or none — one binary search. */
-function atLevel(nodes: Node[], pos: number): Node | null {
-  let lo = 0;
-  let hi = nodes.length - 1;
-  let ans: Node | null = null;
-  // Rightmost `from <= pos`. Equal-from nodes are parent-first, so the last
-  // match at this level is the one to bounds-check.
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (nodes[mid].from <= pos) {
-      ans = nodes[mid];
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  return ans && pos <= ans.to ? ans : null;
-}
-
-/** Every call containing `pos`, outermost first. */
+/**
+ * Every call containing `pos`, outermost first.
+ *
+ * Read from the scan's own document-order list (`nodesAcross`) rather than a
+ * per-depth index built out of every node: the answer is the ancestor chain of
+ * the node before `pos` plus the nodes beginning at it, and on a carried scan
+ * that is found in the node pieces without materializing the moved forest.
+ * The context bar's stale check asks this on every keystroke.
+ */
 export function stackAt(scan: Scan, pos: number): Node[] {
-  const { levels } = nodeIndex(scan);
-  const out: Node[] = [];
-  for (let d = 0; d < levels.length; d++) {
-    const n = atLevel(levels[d] ?? [], pos);
-    if (n) out.push(n);
-  }
-  return out;
+  return nodesAcross(scan, pos, pos);
 }
 
 /** The scan of `doc` and the stack of nodes containing `pos`, read once. */
@@ -3810,13 +3750,11 @@ export function inComment(scan: Scan, pos: number): boolean {
 
 /** The whole `[…]` body a position sits in, if any. */
 export function bodyAt(scan: Scan, pos: number): Group | null {
-  const { levels } = nodeIndex(scan);
-  // Innermost wins, so walk from the deepest level out; a level holds at most
-  // one containing node, and its bodies are in order (only one can hold `pos`).
-  for (let d = levels.length - 1; d >= 0; d--) {
-    const n = atLevel(levels[d] ?? [], pos);
-    if (!n) continue;
-    for (const b of n.bodies) if (pos >= b.from && pos <= b.to) return b;
+  // Innermost wins, so walk the stack from the deepest node out; only one body
+  // of one node can hold `pos`.
+  const stack = nodesAcross(scan, pos, pos);
+  for (let i = stack.length - 1; i >= 0; i--) {
+    for (const b of stack[i].bodies) if (pos >= b.from && pos <= b.to) return b;
   }
   return null;
 }
