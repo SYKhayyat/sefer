@@ -873,8 +873,18 @@ mod tests {
         // one range.
         //
         // Four times the corrections is linear at about 4× and a range seek is
-        // about 1×. The allowance is 2.5×, fastest of five interleaved runs.
+        // about 1×. The allowance is 2.5×.
+        //
+        // One question takes a few hundred nanoseconds, so a single reading is
+        // mostly clock granularity and a loaded machine's noise (#108). Each
+        // sample therefore repeats the question enough times to last tens of
+        // milliseconds, and each side is the fastest of five interleaved
+        // samples.
         const ALLOWED: f64 = 2.5;
+        // 100,000 questions of this kind is tens of milliseconds of work — long
+        // enough that a few milliseconds of scheduling noise cannot be most of
+        // the reading.
+        const REPEATS: u32 = 100_000;
         fn layer_of(works: u32) -> Layer {
             let mut layer = Layer::nowhere();
             for n in 0..works {
@@ -888,14 +898,21 @@ mod tests {
         assert!(small.touches("sefer-0"));
         assert!(!small.touches("not-a-sefer"));
         assert_eq!(small.names_in("sefer-7").count(), 1);
-        let timed = |layer: &Layer| {
-            let began = std::time::Instant::now();
+        for layer in [&small, &large] {
             let touched = layer.touches("not-a-sefer");
             let named = layer.names_in("not-a-sefer").count();
-            let took = began.elapsed();
             assert!(!touched);
             assert_eq!(named, 0);
-            took
+        }
+        let timed = |layer: &Layer| {
+            let began = std::time::Instant::now();
+            for _ in 0..REPEATS {
+                // The answers are handed to `black_box` so the loop's work is
+                // not optimised away.
+                std::hint::black_box(layer.touches("not-a-sefer"));
+                std::hint::black_box(layer.names_in("not-a-sefer").count());
+            }
+            began.elapsed() / REPEATS
         };
         let mut best_small: Option<std::time::Duration> = None;
         let mut best_large: Option<std::time::Duration> = None;
