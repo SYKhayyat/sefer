@@ -102,6 +102,35 @@ export class Latest {
   }
 }
 
+/**
+ * A `Latest` for work that callers await and then build on.
+ *
+ * Dropping a superseded redraw is not enough where the caller goes on to use
+ * what was drawn: it would carry on before anything was on the screen. So a
+ * superseded run resolves (or rejects) with the newest one instead.
+ */
+export class Following {
+  private readonly asks = new Latest();
+  private newest: Promise<void> = Promise.resolve();
+
+  /**
+   * Start `job`. It must check its ticket after each wait, before writing
+   * anything. A superseded job's own failure is dropped.
+   */
+  run(job: (ticket: Ticket) => Promise<void>): Promise<void> {
+    const ticket = this.asks.take();
+    const mine: Promise<void> = job(ticket).then(
+      () => (ticket.current() ? undefined : this.newest),
+      (error: unknown) => {
+        if (ticket.current()) throw error;
+        return this.newest;
+      },
+    );
+    this.newest = mine;
+    return mine;
+  }
+}
+
 /** One request's claim on the panel it will draw into. */
 export interface Ticket {
   /** Whether nothing newer has been asked since this one was taken. */

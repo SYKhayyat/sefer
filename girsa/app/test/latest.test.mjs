@@ -12,8 +12,9 @@
 // This is that rule as a unit test, which it can be because `Latest` is a
 // function of nothing but the order things were asked in.
 
+import { readFileSync } from "node:fs";
 import { check, ok, notOk } from "./harness.mjs";
-import { Latest } from "../.tmp-test/latest.mjs";
+import { Following, Latest } from "../.tmp-test/latest.mjs";
 
 /** A promise that resolves when told to. */
 function held() {
@@ -127,5 +128,65 @@ export async function run() {
     ok("a ticket is current the moment it is taken", mine.current());
     latest.take();
     notOk("and stops being current when a newer one is taken", mine.current());
+  }
+
+  // ---------------------------------------------------- a superseded redraw (#133)
+
+  {
+    const slow = held();
+    const fast = held();
+    const drawn = [];
+    let firstDone = false;
+    const reloads = new Following();
+    const job = (answer) => async (ticket) => {
+      const said = await answer.promise;
+      if (ticket.current()) drawn.push(said);
+    };
+
+    const first = reloads.run(job(slow)).then(() => (firstDone = true));
+    const second = reloads.run(job(fast));
+
+    slow.release("older state");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    notOk("the superseded caller waits for the newer redraw", firstDone);
+    fast.release("newer state");
+    await Promise.all([first, second]);
+    check("and only the newer state is drawn", drawn, ["newer state"]);
+  }
+
+  {
+    const slow = held();
+    const reloads = new Following();
+    const first = reloads.run(async () => {
+      await slow.promise;
+      throw new Error("stale");
+    });
+    const second = reloads.run(async () => {});
+    slow.release();
+    await second;
+    let failed = "";
+    await first.catch((e) => (failed = e.message));
+    check("a superseded redraw's failure is dropped", failed, "");
+
+    await reloads
+      .run(async () => {
+        throw new Error("current");
+      })
+      .catch((e) => (failed = e.message));
+    check("and a current one reaches its caller", failed, "current");
+  }
+
+  // ---------------------------------------------------- the window uses it
+
+  {
+    const src = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const at = src.indexOf("function reload(): Promise<void> {");
+    const body = at >= 0 ? src.slice(at, src.indexOf("async function redraw()", at)) : "";
+    ok("reload is where this guard looks", body.length > 0);
+    ok("reload takes a newest-request ticket", body.includes("reloads.run("));
+    ok(
+      "and keeps only a current state answer",
+      /if \(!ticket\.current\(\)\) return;\s+state = answer;/u.test(body),
+    );
   }
 }

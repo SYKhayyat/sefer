@@ -87,7 +87,7 @@ import {
 import { doorLabel, doorTitle, nothingHere } from "./mefarshim.ts";
 import { route, type Caret, type Held, type Panel } from "./panel.ts";
 import { presenceSaid } from "./presence.ts";
-import { Latest } from "./latest.ts";
+import { Following, Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
 import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
@@ -1193,8 +1193,23 @@ async function openSeferAt(slug: string, where: Where = "tab"): Promise<void> {
   }
 }
 
-async function reload(): Promise<void> {
-  state = await api.state();
+/** Only the newest `state` answer is kept and drawn (#133). */
+const reloads = new Following();
+/** A newer draw stops an older one between panes (#133). */
+const drawing = new Latest();
+
+function reload(): Promise<void> {
+  return reloads.run(async (ticket) => {
+    const answer = await api.state();
+    if (!ticket.current()) return;
+    state = answer;
+    await redraw();
+  });
+}
+
+/** Everything a fresh `state` changes on the screen. */
+async function redraw(): Promise<void> {
+  if (!state) return;
   // **A number, not a percentage.** `styles.css` scales every reading size with
   // `calc(19px * var(--reading-size) / 100)`, and `calc` cannot multiply a
   // length by a percentage — the declaration is invalid at computed-value time
@@ -1263,6 +1278,7 @@ function replaceChrome(chrome: HTMLElement): void {
 
 async function draw(): Promise<void> {
   if (!root || !state) return;
+  const ticket = drawing.take();
   const chrome = document.createElement("div");
   chrome.className = "app";
   chrome.append(tabBar(), toolBar());
@@ -1375,6 +1391,8 @@ async function draw(): Promise<void> {
     // built. The reader got a toolbar over an unlabelled black rectangle, and
     // every pane after the failing one was never drawn either.
     const read = await reads.get(pane.id);
+    // A newer draw has replaced these slots and will fill them itself.
+    if (!ticket.current()) return;
     if (!read || "trouble" in read) {
       sayTrouble(slot, read?.trouble, "read_page");
       slot.classList.add("pane-broken");
@@ -1418,6 +1436,7 @@ async function draw(): Promise<void> {
         sayTrouble(slot, e, "read_page");
         slot.classList.add("pane-broken");
       }
+      if (!ticket.current()) return;
       continue;
     }
 
