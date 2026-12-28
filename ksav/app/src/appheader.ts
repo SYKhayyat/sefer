@@ -105,9 +105,20 @@ const CHIP_ACTION: Record<header.ChipId, string> = {
 };
 
 export const CHIP_RUN: Record<header.ChipId, () => void> = {
-  save: () => FILE_RUN.save(),
-  undo: () => void undoHere(runtime.view),
-  redo: () => void redoHere(runtime.view),
+  // The chips are shell buttons, but saving and undoing are about the document:
+  // give the keyboard back to the text rather than leaving focus on the chip.
+  save: () => {
+    FILE_RUN.save();
+    runtime.view?.focus();
+  },
+  undo: () => {
+    undoHere(runtime.view);
+    runtime.view?.focus();
+  },
+  redo: () => {
+    redoHere(runtime.view);
+    runtime.view?.focus();
+  },
   styles: openStyles,
   outline: toggleOutline,
   notesPane: toggleNotesPane,
