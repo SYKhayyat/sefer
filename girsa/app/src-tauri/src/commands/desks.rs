@@ -83,7 +83,7 @@ pub(crate) fn desk_keep(
     let now = state.session.workspace.clone();
     state.session.desks.insert(name.clone(), now);
     state.session.desk = Some(name);
-    state.save();
+    state.try_save()?;
     Ok(desk_rows(&state))
 }
 
@@ -144,7 +144,7 @@ pub(crate) fn desk_open(
     }
     state.session.workspace = going_to;
     state.session.desk = Some(name);
-    state.save();
+    state.try_save()?;
     Ok(desk_rows(&state))
 }
 
@@ -170,6 +170,6 @@ pub(crate) fn desk_forget(
     if state.session.desk.as_deref() == Some(name.as_str()) {
         state.session.desk = None;
     }
-    state.save();
+    state.try_save()?;
     Ok(desk_rows(&state))
 }

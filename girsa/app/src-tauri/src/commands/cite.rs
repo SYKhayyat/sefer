@@ -289,6 +289,6 @@ pub(crate) fn set_cite_style(
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.cite = girsa_cite::CiteStyle::named(&style)
         .ok_or_else(|| refuse(Code::NoSuch, format!("no such style: {style}")))?;
-    state.save();
+    state.try_save()?;
     Ok(())
 }

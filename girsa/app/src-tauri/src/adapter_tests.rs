@@ -3123,10 +3123,42 @@ fn a_setting_that_could_not_be_saved_is_refused_and_not_answered_as_saved() {
         "the reader is not told the setting was not kept: {said}"
     );
 
-    let said =
-        crate::commands::settings::set_language(shared, girsa_app::session::Language::English)
-            .refused("the language change was reported as saved as well");
+    let said = crate::commands::settings::set_language(
+        shared.clone(),
+        girsa_app::session::Language::English,
+    )
+    .refused("the language change was reported as saved as well");
     assert_eq!(refusal(&said), Some(girsa_app::trouble::Code::ReadOnly));
+
+    // Every command whose whole job is to change a remembered setting or the
+    // arrangement has to answer with the failed write too. Each of these used
+    // `State::save`, which logs to the terminal and returns nothing, so the
+    // window was told the change was kept and the next start put the old value
+    // back with nothing having said so.
+    for said in [
+        crate::commands::panes::set_pointing(shared.clone(), "plain".to_string())
+            .refused("a pointing change that did not save was answered as saved"),
+        crate::commands::luach::set_shemos(shared.clone(), "as-written".to_string())
+            .refused("a shemos change that did not save was answered as saved"),
+        crate::commands::luach::set_day_turns_at(shared.clone(), 20)
+            .refused("a day-turn hour that did not save was answered as saved"),
+        crate::commands::cite::set_cite_style(shared.clone(), "english".to_string())
+            .refused("a citation style that did not save was answered as saved"),
+        crate::commands::desks::desk_keep(shared.clone(), "my desk".to_string(), false)
+            .refused("a kept desk that did not save was answered as kept"),
+        crate::commands::panes::set_ratio(shared.clone(), 0, 500)
+            .refused("a divider that did not save was answered as saved"),
+    ] {
+        assert_eq!(
+            refusal(&said),
+            Some(girsa_app::trouble::Code::ReadOnly),
+            "the failed save did not refuse as read-only: {said}"
+        );
+        assert!(
+            said.contains("could not be saved"),
+            "the reader is not told the change was not kept: {said}"
+        );
+    }
 }
 
 #[test]
