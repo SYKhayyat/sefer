@@ -32,6 +32,7 @@ import { gitMayHaveChanged, forgetGit } from "./gitui";
 import { tellGirsaWhereItIs } from "./girsa";
 import * as layouts from "./layouts";
 import * as panestate from "./panestate";
+import { scheduleCompile } from "./compile";
 /**
  * A document already bound to this exact file, if there is one.
  *
@@ -176,11 +177,20 @@ async function keepLayout(binding: files.FileBinding | null) {
  * store had been given the disk's copy while the editor kept Ksav's older text,
  * so the next autosave wrote the old text straight back over the file the
  * writer had just chosen to take.
+ *
+ * The other fields come with it, for the same reason: the open document keeps
+ * its own assets, commands and page setup, and its next save writes them.
  */
-function showChosenBody(id: string, body: string) {
-  if (runtime.currentDoc?.id !== id || runtime.docText() === body) return;
-  runtime.currentDoc.body = body;
-  loadBody(body);
+function showChosen(
+  id: string,
+  chosen: { body: string } & Parameters<typeof adoptDiskFields>[1],
+) {
+  const doc = runtime.currentDoc;
+  if (doc?.id !== id) return;
+  adoptDiskFields(doc, chosen);
+  doc.body = chosen.body;
+  if (runtime.docText() !== chosen.body) loadBody(chosen.body);
+  else scheduleCompile();
 }
 
 /**
@@ -228,11 +238,11 @@ async function openBound(id: string, opened: { text: string; binding: files.File
   if (!stored || stored.fileBacked) {
     await enterDoc(id);
     if (stored) {
-      if (runtime.currentDoc?.id === id && runtime.docText() !== stored.body) {
+      if (runtime.currentDoc?.id === id) {
         // Replacing the editor's own text with the file's is the same
         // destructive act as reload-from-disk, and gets the same safety copy.
-        if (!(await keepBeforeReplace(id, stored.body))) return;
-        showChosenBody(id, stored.body);
+        if (runtime.docText() !== stored.body && !(await keepBeforeReplace(id, stored.body))) return;
+        showChosen(id, stored);
       }
       save.markFileSaved(id);
       await watch.markInSync(id, opened.binding);
@@ -268,7 +278,7 @@ async function openBound(id: string, opened: { text: string; binding: files.File
       if (opened.binding.kind === "tauri") await docs.adoptFileBacked(merged);
       else await docs.putDoc(merged);
       await enterDoc(id);
-      showChosenBody(id, merged.body);
+      showChosen(id, merged);
       save.markFileSaved(id);
       await watch.markInSync(id, opened.binding);
       setStatus(t("loadedFromDisk"), "ok");

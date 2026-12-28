@@ -34,4 +34,9 @@ export async function run() {
     "reload parses the file instead of loading its raw bytes",
     reload.includes("docs.parseDoc(opened") && reload.includes("loadBody(parsed.body)"),
   );
+
+  ok(
+    "Open's take-the-file route refreshes the open document's fields too",
+    FILEUI.includes("showChosen(id, merged)") && FILEUI.includes("showChosen(id, stored)"),
+  );
 }
