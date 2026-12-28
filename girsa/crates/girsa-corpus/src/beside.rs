@@ -25,7 +25,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long a lock may be held before another process assumes its holder died.
 const STALE_AFTER: Duration = Duration::from_secs(30);
@@ -98,14 +99,38 @@ pub fn lock_path(path: &Path) -> PathBuf {
 #[derive(Debug)]
 pub struct Held {
     path: PathBuf,
+    /// What this holder wrote inside the lock file, so a drop can tell its
+    /// own lock from one a later holder has taken over.
+    token: String,
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
+        // A holder paused past `STALE_AFTER` loses the lock: the next writer
+        // breaks it and writes its own file. Removing unconditionally let the
+        // old holder's drop delete the new holder's lock, and a third writer
+        // then walked straight in while the second was still writing.
+        //
         // Best effort and deliberately silent. A lock file that outlives its
         // holder is broken by the next writer after `STALE_AFTER`.
-        let _ = std::fs::remove_file(&self.path);
+        if std::fs::read_to_string(&self.path).is_ok_and(|held| held.trim() == self.token) {
+            let _ = std::fs::remove_file(&self.path);
+        }
     }
+}
+
+/// A string no two holders in this process share, and no other process shares
+/// because the pid is in it.
+fn fresh_token() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!(
+        "{}-{nanos}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// Take the advisory lock on `path`, waiting for whoever has it.
@@ -123,7 +148,17 @@ pub fn hold(path: &Path) -> Option<Held> {
             .create_new(true)
             .open(&lock)
         {
-            Ok(_) => return Some(Held { path: lock }),
+            Ok(mut file) => {
+                let mine = fresh_token();
+                // The token lives in the lock file so a drop can prove the
+                // file is still the one it made. A failed write leaves an
+                // empty file no holder will own, which goes stale on its own.
+                let _ = file.write_all(mine.as_bytes());
+                return Some(Held {
+                    path: lock,
+                    token: mine,
+                });
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if is_stale(&lock) {
                     // The holder is gone. Removing it does not take the lock —
@@ -216,5 +251,30 @@ mod tests {
         drop(second);
         drop(held);
         assert!(!lock.exists(), "the lock is released on drop");
+    }
+
+    /// A holder that was paused past the limit has lost the lock. Its drop
+    /// must not remove the new holder's lock file.
+    #[test]
+    fn a_broken_holder_does_not_release_the_new_holders_lock() {
+        let path = scratch("taken-over.jsonl");
+        let first = hold(&path).expect("takes it");
+        let lock = lock_path(&path);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&lock)
+            .expect("the lock file");
+        file.set_modified(SystemTime::now() - STALE_AFTER - Duration::from_secs(1))
+            .expect("its age is set");
+        drop(file);
+
+        let second = hold(&path).expect("breaks the stale lock and takes it");
+        drop(first);
+        assert!(
+            lock.exists(),
+            "the old holder's drop removed the lock the new holder owns"
+        );
+        drop(second);
+        assert!(!lock.exists(), "the holder that still owns it releases it");
     }
 }
