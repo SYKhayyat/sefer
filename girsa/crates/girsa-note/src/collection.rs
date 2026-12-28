@@ -372,22 +372,20 @@ impl Collections {
         let mut changed = Vec::new();
         let names: Vec<String> = self.by_name.keys().cloned().collect();
         for name in names {
-            let Some(folder) = self.by_name.get_mut(&name) else {
+            let Some(folder) = self.by_name.get(&name).cloned() else {
                 continue;
             };
             let before = folder.members.len();
-            folder.members.retain(|member| match member {
+            let mut trimmed = folder;
+            trimmed.members.retain(|member| match member {
                 Member::Work(wanted) => wanted != slug,
                 _ => true,
             });
-            if folder.members.len() != before {
+            if trimmed.members.len() != before {
+                // Written down before it is held, so a failed save leaves
+                // memory saying what the disk says.
+                self.save(trimmed)?;
                 changed.push(name);
-                let trimmed = folder.clone();
-                // Written through the same append the reader's own edits use,
-                // so a member taken here and one taken by hand are the same
-                // kind of row on disk.
-                let saved = self.save(trimmed)?;
-                let _ = saved;
             }
         }
         Ok(changed)
@@ -403,19 +401,18 @@ impl Collections {
         let mut changed = Vec::new();
         let names: Vec<String> = self.by_name.keys().cloned().collect();
         for holder in names {
-            let Some(folder) = self.by_name.get_mut(&holder) else {
+            let Some(folder) = self.by_name.get(&holder).cloned() else {
                 continue;
             };
             let before = folder.members.len();
-            folder.members.retain(|member| match member {
+            let mut trimmed = folder;
+            trimmed.members.retain(|member| match member {
                 Member::Query(wanted) => wanted != name,
                 _ => true,
             });
-            if folder.members.len() != before {
+            if trimmed.members.len() != before {
+                self.save(trimmed)?;
                 changed.push(holder);
-                let trimmed = folder.clone();
-                let saved = self.save(trimmed)?;
-                let _ = saved;
             }
         }
         Ok(changed)
@@ -649,6 +646,44 @@ mod tests {
         let held = back.get("thursday").expect("it persisted");
         assert!(!held.members.iter().any(|m| matches!(m, Member::Query(_))));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_save_leaves_memory_saying_what_the_disk_says() {
+        // #141: taking a work or a query out must not change memory when the
+        // append that records it fails.
+        let dir = crate::note::tests::scratch("collections-failed-save");
+        let (mut collections, _) = Collections::open(&dir);
+        let mut folder = Collection::new("thursday", "חבורה יום ה").made_at(1);
+        folder.put(Member::Place(place(1)));
+        folder.put(Member::Work("note/מאימתי".to_string()));
+        folder.put(Member::Query("מאימתי".to_string()));
+        collections.save(folder).expect("saves");
+
+        // Make the log unappendable: the path collections.jsonl is a directory.
+        let log = path_in(&dir);
+        assert!(log.is_file(), "the log is on disk before it is blocked");
+        std::fs::remove_file(&log).expect("removes the log");
+        std::fs::create_dir(&log).expect("makes the log unwritable");
+
+        assert!(collections.without_work("note/מאימתי").is_err());
+        assert!(
+            collections.get("thursday").is_some_and(|f| f
+                .members
+                .iter()
+                .any(|m| matches!(m, Member::Work(w) if w == "note/מאימתי"))),
+            "the work is still held when the save failed"
+        );
+        assert!(collections.without_query("מאימתי").is_err());
+        assert!(
+            collections.get("thursday").is_some_and(|f| f
+                .members
+                .iter()
+                .any(|m| matches!(m, Member::Query(q) if q == "מאימתי"))),
+            "the query is still held when the save failed"
+        );
+
+        std::fs::remove_dir_all(&dir).expect("cleans up");
     }
 
     fn holds_place(folder: &Collection) -> bool {
