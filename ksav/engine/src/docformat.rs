@@ -1978,6 +1978,22 @@ fn is_hebrew_letter(c: char) -> bool {
     ('\u{05d0}'..='\u{05ea}').contains(&c)
 }
 
+/// A Hebrew combining mark (niqqud or cantillation). A letter and its points
+/// are one word: a mark before or after an inline delimiter is part of the
+/// Hebrew border, not a character that breaks it.
+fn is_hebrew_mark(c: char) -> bool {
+    ('\u{0591}'..='\u{05c7}').contains(&c)
+}
+
+/// A bidi control or isolate. Writers and Word put these around Hebrew and
+/// foreign phrases; they are invisible and must not decide whether a delimiter
+/// hugs its word.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 /// Org's paired inline markup, with the border rules `org.ts` writes down: the
 /// delimiters hug their content, and stand on a border (start/whitespace/open
 /// bracket before, end/whitespace/punctuation after; `/` also takes a Hebrew
@@ -1989,25 +2005,35 @@ fn inline_emphasis(line: &str, delim: char, hebrew_border: bool, command: &str) 
     let mut out = String::new();
     let mut i = 0usize;
     let border_before = |idx: usize| -> bool {
-        if idx == 0 {
+        // Bidi controls are invisible: look past them for the character the
+        // delimiter actually stands beside.
+        let mut at = idx;
+        while at > 0 && is_bidi_control(chars[at - 1]) {
+            at -= 1;
+        }
+        if at == 0 {
             return true;
         }
-        let c = chars[idx - 1];
+        let c = chars[at - 1];
         c.is_whitespace()
             || matches!(c, '-' | '(' | '{' | '\'' | '"')
-            || (hebrew_border && is_hebrew_letter(c))
+            || (hebrew_border && (is_hebrew_letter(c) || is_hebrew_mark(c)))
     };
     let border_after = |idx: usize| -> bool {
-        if idx >= n {
+        let mut at = idx;
+        while at < n && is_bidi_control(chars[at]) {
+            at += 1;
+        }
+        if at >= n {
             return true;
         }
-        let c = chars[idx];
+        let c = chars[at];
         c.is_whitespace()
             || matches!(
                 c,
                 '-' | '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '"' | ')' | ']' | '}'
             )
-            || (hebrew_border && is_hebrew_letter(c))
+            || (hebrew_border && (is_hebrew_letter(c) || is_hebrew_mark(c)))
     };
     while i < n {
         if chars[i] == delim && border_before(i) {
@@ -4808,5 +4834,25 @@ mod tests {
             .to_string();
         assert!(org.contains("*א ב*"), "{org}");
         assert!(org.contains("/ג ד/"), "{org}");
+    }
+    /// A bidi control or a niqqud mark beside a delimiter does not break the
+    /// border rule: `‏/תורה/` and `בּ/תורה/` are still italic, and a closing
+    /// delimiter followed by an RLM still closes.
+    #[test]
+    fn org_emphasis_hugs_hebrew_with_points_and_bidi_marks() {
+        let cases: &[(&str, &str)] = &[
+            ("\u{200f}/תורה/", "#נטוי[תורה]"),
+            ("ב\u{05bc}/תורה/", "ב\u{05bc}#נטוי[תורה]"),
+            ("א\u{200f}/תורה/", "א\u{200f}#נטוי[תורה]"),
+            ("/תורה/\u{200f} הבא", "#נטוי[תורה]\u{200f} הבא"),
+            ("*תּוֹרָה*\u{200e}", "#הדגשה[תּוֹרָה]\u{200e}"),
+        ];
+        for (text, want) in cases {
+            let body = convert("org", "ksav", text)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains(want), "{text:?} -> {body:?}");
+        }
     }
 }
