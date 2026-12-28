@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { check } from "./harness.mjs";
-import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "../.tmp-test/home.mjs";
+import { HOME_EXAMPLES, HOME_LOOP, homeLearning, homeRecent, parashaCard } from "../.tmp-test/home.mjs";
 
 const card = (slug) => ({ slug, he_title: slug, en_title: slug });
 
@@ -36,6 +36,13 @@ export function run() {
   const main = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
   const none = main.slice(main.indexOf("function noCorpus()"), main.indexOf("function noCorpus()") + 2600);
   check("the first-run screen teaches the loop, not only the command", none.includes("HOME_LOOP"), true);
+
+  check("the home surface offers three one-click searches", HOME_EXAMPLES.length, 3);
+  check(
+    "each example is wired to the search panel",
+    main.includes("for (const phrase of HOME_EXAMPLES)") && main.includes("find.showPhrase(openFound, phrase)"),
+    true,
+  );
 
   // H4: the weekly parasha card says the sidra's names and the Shabbat it is
   // read on, in the interface's language, and never invents a card.
