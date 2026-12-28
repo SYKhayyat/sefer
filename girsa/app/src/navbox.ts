@@ -114,6 +114,23 @@ export function intentOf(answer: Answer): Intent {
 }
 
 /**
+ * A bare location (`2a`, `ג ד`) read as a place in the sefer being read (C2).
+ *
+ * Only ever an **offer**: the resolver's answer is that the words name no sefer,
+ * and the reader accepts the focused one by pressing it. `null` when there is no
+ * focused sefer to offer, or the answer was not that question.
+ */
+export function withinSefer(
+  intent: Intent,
+  typed: string,
+  title: string | null,
+): { label: string; typed: string } | null {
+  if (intent.what !== "ask" || !title) return null;
+  const line = `${title} ${typed.trim()}`;
+  return { label: line, typed: line };
+}
+
+/**
  * The box itself.
  *
  * Deliberately small: an input, a note under it, and Escape. Everything it can

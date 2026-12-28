@@ -1954,6 +1954,7 @@ const WORDS = {
   homeLead: ["מה לומדים היום?", "What are you learning today?"] as Both,
   homeSearch: ["חפש סוגיה, מילה או מראה מקום", "Search a sugya, a word or a citation"] as Both,
   homeSearchHint: ["חפש סוגיה, מילה או ציטוט…", "search a sugya, a word or a citation…"] as Both,
+  navInThisSefer: ["בספר הפתוח?", "In the sefer you have open?"] as Both,
   homeTry: ["נסו:", "Try:"] as Both,
   homeRecent: ["להמשיך מאיפה שהפסקת", "Continue reading"] as Both,
   homeRecentNone: ["אין עדיין ספרים אחרונים", "No recent seforim yet"] as Both,

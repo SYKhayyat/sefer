@@ -44,7 +44,7 @@ import { TocView } from "./tocview.ts";
 import { FindHere } from "./findhere.ts";
 import { ConcordanceView } from "./concordanceview.ts";
 import { TimelineView } from "./timelineview.ts";
-import { NavBox, intentOf } from "./navbox.ts";
+import { NavBox, intentOf, withinSefer } from "./navbox.ts";
 import { SheetView } from "./sheetview.ts";
 import { printSection } from "./printview.ts";
 import { ExportPanel } from "./exportview.ts";
@@ -995,6 +995,17 @@ async function goToCitation(reference: string): Promise<void> {
         announce(`${said} ${intent.corrected.join(" / ")}`, true);
       }
       return;
+    }
+    // C2: a bare location typed into the box while a sefer is open is offered
+    // as a place in that sefer, never taken as one.
+    if (navbox.isOpen) {
+      const open = tab();
+      const slug = open?.panes.find((pane) => pane.id === open.focused)?.slug;
+      const inside = withinSefer(intent, reference, slug ? (named.get(slug)?.he_title ?? null) : null);
+      if (inside) {
+        navbox.offer(say("navInThisSefer"), [inside]);
+        return;
+      }
     }
     if (intent.what === "sheet") {
       await sheetview.show(intent.refs);

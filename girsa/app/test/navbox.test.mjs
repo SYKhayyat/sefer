@@ -12,7 +12,7 @@
 // so it is the one place that can be tested without a webview.
 
 import { check } from "./harness.mjs";
-import { intentOf, NavBox, noteFromAnswer } from "../.tmp-test/navbox.mjs";
+import { intentOf, NavBox, noteFromAnswer, withinSefer } from "../.tmp-test/navbox.mjs";
 
 /** An answer of one shape, with only the fields the reading touches. */
 const go = { kind: "go", landing: { kind: "at", ids: ["1"] } };
@@ -28,6 +28,14 @@ const reading = (answer) => {
 };
 
 export async function run() {
+  check(
+    "a bare location is offered inside the open sefer (C2)",
+    withinSefer(intentOf(ask("a sefer")), " 2a ", "ברכות"),
+    { label: "ברכות 2a", typed: "ברכות 2a" },
+  );
+  check("nothing open is nothing to offer", withinSefer(intentOf(ask("a sefer")), "2a", null), null);
+  check("an answer that is not that question is left alone", withinSefer(intentOf(nothing), "2a", "ברכות"), null);
+
   // --- one place -------------------------------------------------------------
   //
   // The landing travels with it, because the window goes straight there and a
