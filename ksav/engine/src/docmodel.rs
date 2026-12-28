@@ -2456,7 +2456,9 @@ fn make_heading(text: &str, all: &[Heading], pos: usize, level: u32) -> Option<(
         return set_level(text, on, level);
     }
     let (line, from, to) = line_trimmed(text, pos);
-    if !can_make_heading(None, line, level) {
+    if !can_make_heading(None, line, level)
+        || !crate::edits::can_wrap(text, &scan_bytes(text, false), from, to)
+    {
         return None;
     }
     let en = !line.is_empty() && line.is_ascii();
@@ -2899,8 +2901,10 @@ pub fn heading_edit_request(input: &str) -> Reply {
                         if action == "set-level" {
                             heading_at(&hs, p).is_some_and(|h| can_set_level(h, level))
                         } else {
-                            let (line, _, _) = line_trimmed(text, p);
-                            can_make_heading(heading_at(&hs, p), line, level)
+                            let (line, from, to) = line_trimmed(text, p);
+                            let on = heading_at(&hs, p);
+                            let fits = on.is_some() || crate::edits::can_wrap(text, &facts, from, to);
+                            fits && can_make_heading(on, line, level)
                         }
                     }
                 },
@@ -4231,6 +4235,18 @@ mod tests {
         // The heading the caret is *on* is re-levelled, not wrapped again.
         let answer = heading("#כותרת2[א]", 2, "make", json!({"level": 1}));
         assert_eq!(answer["edit"]["text"], "#כותרת1[א]");
+    }
+
+    #[test]
+    fn heading_edit_refuses_a_line_that_cannot_be_wrapped() {
+        // A row of a table's arguments, and the first half of a note.
+        for (text, at) in [
+            ("#טבלה(\n  תא[א], תא[ב],\n)", 9),
+            ("א #הערה[ב\nג]", 0),
+        ] {
+            let answer = heading(text, at, "make", json!({"level": 1}));
+            assert!(answer["edit"].is_null(), "{text}");
+        }
     }
 
     #[test]

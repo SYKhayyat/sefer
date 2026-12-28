@@ -727,10 +727,10 @@ fn items_for(block: &str) -> Vec<String> {
 fn block_around(doc: &str, from: usize, to: usize) -> (usize, usize) {
     let mut start = doc[..from].rfind('\n').map_or(0, |i| i + 1);
     let mut end = doc[to..].find('\n').map_or(doc.len(), |i| to + i);
-    if from == to {
+    if from == to && !is_heading_line(&doc[start..end]) {
         while start > 0 {
             let prev = doc[..start - 1].rfind('\n').map_or(0, |i| i + 1);
-            if doc[prev..start - 1].trim().is_empty() {
+            if doc[prev..start - 1].trim().is_empty() || is_heading_line(&doc[prev..start - 1]) {
                 break;
             }
             start = prev;
@@ -738,7 +738,7 @@ fn block_around(doc: &str, from: usize, to: usize) -> (usize, usize) {
         while end < doc.len() {
             let next = doc[end + 1..].find('\n').map(|i| end + 1 + i);
             let line_end = next.unwrap_or(doc.len());
-            if doc[end + 1..line_end].trim().is_empty() {
+            if doc[end + 1..line_end].trim().is_empty() || is_heading_line(&doc[end + 1..line_end]) {
                 break;
             }
             end = line_end;
@@ -891,6 +891,15 @@ fn make_list(
     let block = &doc[bf..bt];
     let lines = items_for(block);
     if lines.is_empty() {
+        return None;
+    }
+    // Each item is wrapped on its own, so a table's lines, or a note written
+    // over two lines, cannot be split between items.
+    let facts = scan_bytes(doc, false);
+    let split = structural_pairs(doc, &facts).any(|(open, close)| {
+        open >= bf && close < bt && !lines.iter().any(|l| l.contains(&doc[open..=close]))
+    });
+    if split || !can_wrap(doc, &facts, bf, bt) {
         return None;
     }
     let chosen = if kind != "auto" {
@@ -4713,6 +4722,19 @@ fn structural_pairs<'a>(
     })
 }
 
+/// Would wrapping `from..to` cut a bracket pair in half?
+fn cuts_a_bracket(doc: &str, facts: &crate::scan::Facts, from: usize, to: usize) -> bool {
+    structural_pairs(doc, facts).any(|(open, close)| {
+        (open >= from && open < to && close >= to) || (close >= from && close < to && open < from)
+    })
+}
+
+/// Can `from..to` be put inside a content command: it is written as content,
+/// not as a call's arguments, and holds no half of a bracket pair.
+pub(crate) fn can_wrap(doc: &str, facts: &crate::scan::Facts, from: usize, to: usize) -> bool {
+    mode_at_in(facts, from) == "content" && !cuts_a_bracket(doc, facts, from, to)
+}
+
 /// A line that is a heading and nothing else, aligned or not. Such a line is a
 /// paragraph of its own even with no blank line after it.
 fn is_heading_line(line: &str) -> bool {
@@ -5888,6 +5910,16 @@ mod tests {
             centre("#כותרת1[אבג]\nדהו", "דהו"),
             "#כותרת1[אבג]\n#מרכז[דהו]"
         );
+    }
+
+    #[test]
+    fn list_make_never_splits_a_table_or_a_note_between_items() {
+        for text in ["#טבלה(\n  עמודות: 2,\n  תא[א], תא[ב],\n)", "א #הערה[ב\nג]"] {
+            let answer = edit(text, "make", json!({"pos": 0}));
+            assert!(answer["edit"].is_null(), "{text}");
+        }
+        let answer = edit("#כותרת1[א]\nב", "make", json!({"pos": 11}));
+        assert_eq!(answer["edit"]["text"], "#כותרת1[א]\n#רשימה(\n  פריט[ב],\n)");
     }
 
     #[test]
