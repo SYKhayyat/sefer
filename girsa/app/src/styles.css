@@ -2389,7 +2389,7 @@ body {
 
 .link-where {
   flex: 1;
-  text-align: right;
+  text-align: start;
   font-family: var(--hebrew);
   font-size: 15px;
   color: var(--ink);

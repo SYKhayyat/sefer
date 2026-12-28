@@ -106,6 +106,16 @@ export async function run() {
     "no font file is bundled or fetched by the stylesheet",
     !/@font-face/.test(css) && !/url\([^)]*\.(?:woff2?|ttf|otf)/i.test(css),
   );
+
+  // The links panel's place button is a wide button whose label is set in the
+  // window's language. `text-align: right` put a Hebrew name on the right in
+  // the Hebrew window and left the same name floating on the wrong side in the
+  // English one, where the document runs left to right.
+  ok(
+    "the links place button aligns to the start of the window, not the right side",
+    /\.link-where\s*\{[^}]*text-align:\s*start/.test(css) &&
+      !/\.link-where\s*\{[^}]*text-align:\s*right/.test(css),
+  );
 }
 
 /**
