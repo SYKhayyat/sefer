@@ -68,7 +68,10 @@ const LOOK = () => {
     return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < innerWidth && r.top < innerHeight && s.visibility !== "hidden" && s.display !== "none";
   };
   const view = document.querySelector("section.source-pane .cm-content")?.cmView?.rootView?.view;
-  const sel = view?.state.selection.main;
+  // The caret is read where the writer is: in a note's row when that holds
+  // focus, since the text box's own caret follows it only from the keyboard.
+  const row = document.activeElement?.closest(".nl-row .cm-content")?.cmView?.rootView?.view;
+  const sel = (row ?? view)?.state.selection.main;
   const stored = JSON.parse(localStorage.getItem("ksav.settings") ?? "{}").tabs ?? { tabs: [], active: 0 };
   const panes = [...document.querySelectorAll("section.pane[data-pane]")].filter(on)
     .map((s) => (s.classList.contains("preview-pane") ? "preview" : s.classList.contains("source-pane") ? "source" : "other"));

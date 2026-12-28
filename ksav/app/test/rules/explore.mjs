@@ -189,10 +189,13 @@ const TO_TOP = async () => {
   }
   // Set again until it stays: on a long document CodeMirror's next measure can
   // put a pane back where its anchor was.
-  const panes = [...document.querySelectorAll("[data-pane] .cm-scroller")];
+  const panes = [...document.querySelectorAll("[data-pane] .cm-scroller, [data-pane] .nl-scroller")];
   for (let i = 0; i < 20; i++) {
     for (const s of panes) s.scrollTop = 0;
     await frames();
+    // A box that follows the caret scrolls itself back a moment later (the
+    // notes list does), so the top has to hold, not only be reached.
+    await new Promise((r) => setTimeout(r, 400));
     if (panes.every((s) => s.scrollTop === 0)) break;
   }
 };
@@ -207,9 +210,18 @@ const SNAPSHOT = () => ({
   // on screen: CodeMirror draws some way past the edge, and how far depends on
   // its last measure, so on a long document the drawn tail differs between two
   // looks at the same screen.
+  // The notes list is one scroller of many small editors: a row is on screen
+  // by the list's box, and a row drawn only ahead of the scroll is left out.
   text: [...document.querySelectorAll(".cm-content")]
+    .filter((c) => {
+      const list = c.closest(".nl-scroller");
+      if (!list) return true;
+      const box = list.getBoundingClientRect();
+      const r = c.getBoundingClientRect();
+      return r.bottom > box.top && r.top < box.bottom;
+    })
     .map((c) => {
-      const box = (c.closest(".cm-scroller") ?? c).getBoundingClientRect();
+      const box = (c.closest(".nl-scroller") ?? c.closest(".cm-scroller") ?? c).getBoundingClientRect();
       return [...c.querySelectorAll(".cm-line")]
         .filter((l) => {
           const r = l.getBoundingClientRect();

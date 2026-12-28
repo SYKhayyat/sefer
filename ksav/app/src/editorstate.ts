@@ -293,7 +293,6 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
         const sources = sourcesOf(runtime.backend);
         if (!sources || !plain) return false;
         e.preventDefault();
-        const at = v.state.selection.main;
         const pastedDoc = runtime.currentDoc?.id ?? null;
         // Every range, not just the main one.
         //
@@ -316,7 +315,8 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
           })),
           { userEvent: "input.paste", annotations: Transaction.time.of(pastedAt) },
         );
-        const from = at.from;
+        // Where it landed: past a hidden `]` it is moved inside (`typeInsideArgument`).
+        const from = v.state.selection.main.head - plain.length;
         void sources
           .clipboardSource()
           .then((markup) => {

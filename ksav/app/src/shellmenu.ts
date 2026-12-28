@@ -207,6 +207,9 @@ export function runPlaced(a: PlacedAction): void {
   abortMenuPrefetch();
   closeMenus();
   foldShellMenubar();
+  // Back to the text before the command runs, as the command list does: a
+  // command that redraws the panes would otherwise leave the caret nowhere.
+  runtime.view?.focus();
   if (a.kind === "command") {
     void insertSnippet(a.command!.insert);
     return;

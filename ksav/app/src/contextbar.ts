@@ -374,6 +374,8 @@ function drawContextBar() {
               runtime.setStatus(t(why), "warn");
               return;
             }
+            // Back to the text first, as the menu and the command list do.
+            runtime.view?.focus();
             chromeWiring().runStructureAction(action, true);
           },
         },

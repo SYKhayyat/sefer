@@ -193,9 +193,11 @@ export class NotesListView {
     const row = rows[index];
     if (!row) return false;
     const local = Math.max(0, Math.min(row.range.to, pos)) - row.range.from;
+    // On screen first: a row off screen is dropped by the next window, and the
+    // caret goes with it.
+    this.revealRow(index);
     let handle = this.handles.get(row.id);
     if (!handle) {
-      this.scrollDOM.scrollTop = this.pieceTop(index);
       this.follow();
       handle = this.handles.get(row.id);
     }

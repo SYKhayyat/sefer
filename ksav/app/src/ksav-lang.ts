@@ -7,8 +7,8 @@
 
 import { EditorView, ViewPlugin, Decoration, ViewUpdate, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { Annotation, ChangeDesc, Prec, RangeSetBuilder, StateEffect, StateField, type RangeSet } from "@codemirror/state";
-import type { EditorState, EditorSelection, Transaction, TransactionSpec } from "@codemirror/state";
+import { Annotation, ChangeDesc, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, Transaction, type RangeSet } from "@codemirror/state";
+import type { EditorSelection, TransactionSpec } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
 import { foldService, codeFolding } from "@codemirror/language";
 import { FOLD_OPEN, FOLD_CLOSE } from "./hiding";
@@ -347,6 +347,57 @@ export function atomicOf(deco: DecorationSet): RangeSet<Decoration> {
 export const writerAtomic = EditorView.atomicRanges.of((v) => {
   const f = v.state.field(proseMode, false);
   return f ? atomicOf(f.deco) : Decoration.none;
+});
+
+/**
+ * Where text typed at `pos` goes when the caret is just past the hidden end of a
+ * list item or table cell, or null when it may stay.
+ *
+ * `פריט[משנה ב],` draws as the words alone, so the caret after `],` looks like
+ * the caret at the end of the item. It is inside the call's arguments, where
+ * prose is a compile error (#145). The text goes before the `]`.
+ */
+export function backIntoArgument(doc: string, pos: number): number | null {
+  let j = pos;
+  while (doc[j - 1] === " " || doc[j - 1] === "\t") j--;
+  if (doc[j - 1] === ",") j--;
+  if (doc[j - 1] !== "]") return null;
+  const close = j - 1;
+  const { frames } = scan(doc);
+  const body = frames.find((f) => f.close === close && doc[f.open] === "[");
+  if (!body) return null;
+  // Frames come outermost-first, so the last one around the opener is its parent.
+  let parent: number | null = null;
+  for (const f of frames) if (f.open < body.open && f.close > close) parent = f.open;
+  return parent !== null && doc[parent] === "(" ? close : null;
+}
+
+/** The writer's typing, pasting or dropping past a hidden `]` goes inside it. */
+export const typeInsideArgument = EditorState.transactionFilter.of((tr) => {
+  if (!tr.docChanged || !tr.startState.field(proseMode, false)) return tr;
+  if (!(tr.isUserEvent("input.type") && !tr.isUserEvent("input.type.compose")) && !tr.isUserEvent("input.paste") && !tr.isUserEvent("input.drop")) return tr;
+  const changes: { from: number; to: number; insert: string }[] = [];
+  let moved: number | null = null;
+  tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+    let at: number | null = null;
+    // A line break after the item is how the next one gets its line.
+    if (from === to && inserted.length && inserted.toString().trim()) {
+      const near = tr.startState.sliceDoc(Math.max(0, from - 40), from);
+      if (/\][ \t]*,?[ \t]*$/u.test(near)) at = backIntoArgument(docTextOf(tr.startState.doc), from);
+    }
+    if (at !== null) moved = at;
+    changes.push({ from: at ?? from, to: at ?? to, insert: inserted.toString() });
+  });
+  if (moved === null) return tr;
+  const set = tr.startState.changes(changes);
+  const time = tr.annotation(Transaction.time);
+  return {
+    changes: set,
+    selection: { anchor: set.mapPos(moved, 1) },
+    userEvent: tr.annotation(Transaction.userEvent),
+    annotations: time === undefined ? [] : [Transaction.time.of(time)],
+    scrollIntoView: tr.scrollIntoView,
+  };
 });
 
 /**
