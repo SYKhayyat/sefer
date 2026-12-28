@@ -230,9 +230,6 @@ pub const THOUSAND: u32 = 1000;
 /// that wants to say so can.
 #[must_use]
 pub fn to_hebrew(n: u32) -> String {
-    if n == 0 {
-        return String::new();
-    }
     if is_written_in_digits(n) {
         return n.to_string();
     }
@@ -250,13 +247,14 @@ pub fn to_hebrew(n: u32) -> String {
 
 /// Whether a number comes out as digits rather than as letters, and why.
 ///
-/// Two cases, both of them ambiguity rather than laziness: a round thousand reads
-/// as its own thousands count (1,000 and 1 are both `א'`), and from a million up
-/// the thousands count would need the notation itself, which nests and stops being
-/// readable.
+/// Three cases, all of them ambiguity rather than laziness: zero has no letters
+/// of its own (returning nothing made a citation of level 0 vanish and made the
+/// number fail to read back), a round thousand reads as its own thousands count
+/// (1,000 and 1 are both `א'`), and from a million up the thousands count would
+/// need the notation itself, which nests and stops being readable.
 #[must_use]
 pub fn is_written_in_digits(n: u32) -> bool {
-    n >= THOUSAND && (n % THOUSAND == 0 || n / THOUSAND >= THOUSAND)
+    n == 0 || (n >= THOUSAND && (n % THOUSAND == 0 || n / THOUSAND >= THOUSAND))
 }
 
 /// The mark that distinguishes a numeral from a word.
@@ -448,6 +446,11 @@ mod tests {
         // Not the round thousands, and not below the ceiling.
         assert!(!is_written_in_digits(999));
         assert!(!is_written_in_digits(1001));
+        // Zero is written, not erased: an empty string reads back as nothing
+        // and made a citation of level 0 print without its number.
+        assert!(is_written_in_digits(0));
+        assert_eq!(to_hebrew(0), "0");
+        assert_eq!(parse(&to_hebrew(0)), Some(0));
         // And a million up, where the thousands count would need the notation
         // itself and stop being readable.
         assert!(is_written_in_digits(1_000_001));
