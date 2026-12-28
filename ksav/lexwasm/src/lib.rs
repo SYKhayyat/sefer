@@ -11,7 +11,11 @@
 //!   bytes of that buffer into the static result buffer and answers its byte
 //!   length.
 //! - `ksav_result_ptr() -> ptr`: the result buffer, valid until the next scan.
-//! - `ksav_lex_abi() -> u32`: the ABI version (3).
+//! - `ksav_classify(len) -> out_len`: classify supplied facts;
+//! - `ksav_args(len, from, to, mode) -> out_len`: split an argument list;
+//! - `ksav_is_name_start`, `ksav_is_name_ch`, `ksav_lang_en`,
+//!   `ksav_name_end`, `ksav_name_start_before`: the name rule;
+//! - `ksav_lex_abi() -> u32`: the ABI version (4).
 //!
 //! # Why binary and not the engine's JSON
 //!
@@ -25,13 +29,13 @@
 //! loader decoded into version-1 wire objects, validated, and copied again;
 //! that bridge cost more than the lexer did).
 //!
-//! # The result layout (ABI 3)
+//! # The result layout (ABI 4)
 //!
 //! The result buffer is a `u32` array, so every section is 4-byte aligned and
 //! the reader takes a typed-array view over it instead of decoding field by
 //! field. All offsets in the header are **word** offsets from the buffer start.
 //!
-//! ## Header (24 words)
+//! ## Header (32 words)
 //!
 //! | word | meaning |
 //! |---|---|
@@ -50,6 +54,10 @@
 //! | 21 | name blob byte length |
 //! | 22 | word offset of the name blob (UTF-8, padded to whole words) |
 //! | 23 | lexer passes taken (1 balanced, 2 when the recovery pass ran) |
+//! | 24, 25 | classified node count, word offset |
+//! | 26, 27 | node group count, word offset |
+//! | 28, 29 | cell reference count, word offset |
+//! | 30, 31 | node value count, word offset |
 //!
 //! ## Sections
 //!
