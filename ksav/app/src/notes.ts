@@ -153,7 +153,9 @@ export function noteDepthAt(doc: string, pos: number): number {
     const depthAt = (at: number, seen: Set<string>): number => {
       let depth = 0;
       for (const n of sc.nodes) {
-        if (!n.hash) continue;
+        // Inside a code argument (`#רשימה(פריט[…],הערה[])`, a table cell) the
+        // note is written without `#`; the engine's index counts it, and the
+        // fallback has to answer the same depth the index will.
         const name = canonicalName(n.name);
         if (!opensNoteBody(name)) continue;
         if (inBody(sc, n, at)) depth++;
