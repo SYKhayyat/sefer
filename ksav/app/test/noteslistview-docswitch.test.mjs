@@ -67,7 +67,7 @@ const NOTES_STATE = () => {
 };
 
 export async function run() {
-  const app = await openApp({ wait: 1500, init: [PICK_FILE] });
+  const app = await openApp({ wait: 1500, engine: true, init: [PICK_FILE] });
   if (app.skip) {
     ok("docswitch: a built app and browser are needed", /no dist|chrom|browser/iu.test(app.skip), app.skip);
     return;

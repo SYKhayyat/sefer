@@ -15,7 +15,7 @@ import { EditorView } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import * as panestate from "./panestate";
 import { updateContextBar } from "./contextbar";
-import { autoCompartment, autoExtension, proseCompartment, proseOrRaw } from "./compartments";
+import { autoCompartment, autoExtension, proseCompartment, proseOrRaw, drawingExtensions, headDrawing } from "./compartments";
 import * as paneview from "./paneview";
 import * as panedrag from "./panedrag";
 import * as panescroll from "./panescroll";
@@ -41,7 +41,6 @@ import { compileNow, bodyOnScreen } from "./compile";
 import { voidAction, action } from "./asyncaction";
 import { notesList as isNotesListScope } from "./views";
 import { quiet, quietDrawing } from "./narrowing";
-import { drawingExtensions, headDrawing } from "./editorstate";
 import { mountNotesListView, forgetNotesListView, notesListViewOf } from "./noteslistview";
 
 /**

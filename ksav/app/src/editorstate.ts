@@ -36,24 +36,7 @@ import { apparatusLint } from "./apparatus-lint";
 import { bidiSupport } from "./bidi";
 import { bracketLint } from "./bracket-lint";
 import { changeGutter, changeHighlight, changes } from "./changes";
-import {
-  autoCompartment,
-  autoExtension,
-  buildShortcutKeymap,
-  dirCompartment,
-  editorTheme,
-  builtinsCompartment,
-  builtinKeymaps,
-  pairCompartment,
-  pairExtension,
-  phraseCompartment,
-  proseCompartment,
-  proseOrRaw,
-  shortcutCompartment,
-  themeCompartment,
-  whitespaceCompartment,
-  whitespaceExtension,
-} from "./compartments";
+import { autoCompartment, autoExtension, buildShortcutKeymap, dirCompartment, editorTheme, builtinsCompartment, builtinKeymaps, pairCompartment, pairExtension, phraseCompartment, proseCompartment, proseOrRaw, shortcutCompartment, themeCompartment, whitespaceCompartment, whitespaceExtension, headDrawing, provideDrawing } from "./compartments";
 import { scheduleCompile } from "./compile";
 import { deferredNotes } from "./deferred-editor";
 import { troubleSaid } from "./diagnostics";
@@ -94,23 +77,8 @@ export interface StateDeps {
   structureKeymap: () => KeyBinding[];
 }
 
-/**
- * The editor's extensions, in the order they take precedence.
- *
- * `structureCompartment` is created per call and stays private: it belongs to one
- * state, and nothing outside this file reconfigures it (`reconfigureShortcuts`
- * goes through `compartments.ts`).
- */
-/**
- * The drawing extensions a box needs to show its text, in one compartment so a
- * notes-list pane's hidden head can be reconfigured to carry none of them: the
- * box's state gives the list its undo history, narrowing, mirrors and marks,
- * while the visible row editors do the drawing.
- */
-export const headDrawing = new Compartment();
-
 /** The view-side extensions: everything that draws and nothing the state needs. */
-export function drawingExtensions(): Extension[] {
+function drawingExtensions(): Extension[] {
   return [
     drawSelection(),
     highlightActiveLine(),
@@ -148,6 +116,10 @@ export function drawingExtensions(): Extension[] {
     overviewRuler,
   ];
 }
+
+// `panehost.ts` puts these back on a head it re-scopes, and cannot import this
+// module without closing a cycle.
+provideDrawing(drawingExtensions);
 
 export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
   const structureCompartment = new Compartment();

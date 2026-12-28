@@ -20,7 +20,7 @@ import { searchKeymap } from "@codemirror/search";
 import { boxFindNext, boxFindPrevious } from "./boxsearch";
 import { closeBracketsKeymap, completionKeymap } from "@codemirror/autocomplete";
 import { foldKeymap } from "@codemirror/language";
-import { CharCategory, Compartment, Prec, EditorState, EditorSelection, findClusterBreak, type Line } from "@codemirror/state";
+import { CharCategory, Compartment, Prec, EditorState, EditorSelection, findClusterBreak, type Line, type Extension } from "@codemirror/state";
 import { autocompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
 import { COMMAND_SUPPORT, type CommandGap } from "./engine.gen";
 import * as runtime from "./runtime";
@@ -846,4 +846,25 @@ function bidiMarkName(code: number): string {
   const mark = BIDI_MARKS[code];
   if (!mark) return "";
   return `${mark.tag} — ${getLang() === "en" ? mark.en : mark.he}`;
+}
+
+/**
+ * The editor's extensions, in the order they take precedence.
+ *
+ * `structureCompartment` is created per call and stays private: it belongs to one
+ * state, and nothing outside this file reconfigures it (`reconfigureShortcuts`
+ * goes through `compartments.ts`).
+ */
+/**
+ * The drawing extensions a box needs to show its text, in one compartment so a
+ * notes-list pane's hidden head can be reconfigured to carry none of them: the
+ * box's state gives the list its undo history, narrowing, mirrors and marks,
+ * while the visible row editors do the drawing.
+ */
+export const headDrawing = new Compartment();
+
+/** The view-side drawing, registered by `editorstate.ts`, which owns the list. */
+export let drawingExtensions: () => Extension[] = () => [];
+export function provideDrawing(build: () => Extension[]): void {
+  drawingExtensions = build;
 }

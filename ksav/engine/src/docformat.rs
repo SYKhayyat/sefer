@@ -1982,7 +1982,9 @@ fn is_hebrew_letter(c: char) -> bool {
 /// are one word: a mark before or after an inline delimiter is part of the
 /// Hebrew border, not a character that breaks it.
 fn is_hebrew_mark(c: char) -> bool {
-    ('\u{0591}'..='\u{05c7}').contains(&c)
+    // `girsa-hebrew`'s answer: the range holds four word separators that are
+    // not marks.
+    girsa_hebrew::is_mark(c)
 }
 
 /// A bidi control or isolate. Writers and Word put these around Hebrew and
