@@ -171,6 +171,9 @@ pub(crate) fn folders(shared: tauri::State<'_, Shared>) -> Result<Vec<FolderRow>
         .map(|folder| FolderRow {
             name: folder.name.clone(),
             title: folder.title.clone(),
+            key: girsa_search::scope::folder_key(&folder.name),
+            seforim: girsa_search::scope::folder_seforim(folder, |_| true)
+                .map_or(0, |works| works.len()),
             members: folder
                 .members
                 .iter()

@@ -52,20 +52,6 @@ import { sayTrouble, trouble } from "./trouble.ts";
 /** What a box on one row reads. */
 type Tick = "in" | "out" | "off";
 
-/** The scope key of a folder row, shared with `find_scope_folder` in Rust. */
-export function folderKey(name: string): string {
-  return `folder:${name}`;
-}
-
-/** How many seforim a folder names on the shelf, for its scope row. */
-export function folderSeforim(folder: FolderRow): number {
-  const works = new Set<string>();
-  for (const member of folder.members) {
-    if (member.work) works.add(member.work);
-  }
-  return works.size;
-}
-
 /**
  * Fold a shelf-tree read into the panel's tree state.
  *
@@ -265,7 +251,7 @@ export class ScopePanel {
     title.textContent = say("scopeFolders");
     this.foldersBox.append(title);
     for (const folder of this.folders) {
-      const key = folderKey(folder.name);
+      const key = folder.key;
       const row = document.createElement("div");
       row.className = `scope-row is-folder is-${this.tick(key)}`;
       const gap = document.createElement("span");
@@ -275,14 +261,14 @@ export class ScopePanel {
       name.textContent = folder.title || folder.name;
       const count = document.createElement("span");
       count.className = "scope-count";
-      count.textContent = folderSeforim(folder).toLocaleString("he-IL");
+      count.textContent = folder.seforim.toLocaleString("he-IL");
       row.append(gap, this.folderBox(folder), name, count);
       this.foldersBox.append(row);
     }
   }
 
   private folderBox(folder: FolderRow): HTMLElement {
-    const key = folderKey(folder.name);
+    const key = folder.key;
     const state = this.tick(key);
     const label = folder.title || folder.name;
     const title = state === "in" ? say("scopeUntick") : say("scopeTick");

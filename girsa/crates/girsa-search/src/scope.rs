@@ -725,6 +725,10 @@ mod tests {
         let named = folder_seforim(&folder, |slug| matches!(slug, "a" | "b"));
         assert_eq!(named, Some(vec!["a".to_string(), "b".to_string()]));
         assert_eq!(folder_key("thursday"), "folder:thursday");
+        // A folder row's count is every distinct sefer it names, whether or
+        // not it is on this shelf — the same answer the window's scope row read
+        // before it was taken from here.
+        assert_eq!(folder_seforim(&folder, |_| true).map(|w| w.len()), Some(3));
         // A folder that names nothing on the shelf is no step at all.
         let empty = girsa_note::Collection::new("empty", "ריק");
         assert_eq!(folder_seforim(&empty, |_| true), None);

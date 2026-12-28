@@ -2229,6 +2229,10 @@ export interface FolderRow {
   title: string;
   members: FolderMember[];
   tags: string[];
+  /** `folder:<name>`, spelled once in `girsa_search::scope::folder_key`. */
+  key: string;
+  /** How many distinct seforim the folder names. */
+  seforim: number;
 }
 
 /** One kind of thing carrying one tag, and how many. */
