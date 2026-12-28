@@ -330,7 +330,13 @@ export async function flushSaves(): Promise<void> {
  * already up from `reportSaveFailure` so the writer is told why.
  */
 export async function saveBeforeLeaving(): Promise<boolean> {
-  const landed = await saveNow();
+  let landed = await saveNow();
+  // A write that landed is not the same as a document that is clean. A
+  // keystroke arriving while the write was in flight leaves `unsavedChanges`
+  // set (#177) and the save still answers true; switching now would replace
+  // the view the newer text exists in. Flush again until the answer and the
+  // flag agree, or the write fails and the caller is held where it is.
+  while (landed && unsavedChanges) landed = await saveNow();
   if (landed) return true;
   return !unsavedChanges && !hasUnsavedFileChanges();
 }

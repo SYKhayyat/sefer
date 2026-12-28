@@ -26,6 +26,7 @@ import {
   dirtyDocuments,
   currentFailure,
   saveNow,
+  saveBeforeLeaving,
   scheduleSave,
   flushSaves,
   serialized,
@@ -43,6 +44,7 @@ import * as runtime from "../.tmp-test/runtime.mjs";
 import * as docs from "../.tmp-test/docs.mjs";
 import * as watch from "../.tmp-test/watch.mjs";
 import * as assets from "../.tmp-test/assets.mjs";
+import * as files from "../.tmp-test/files.mjs";
 
 const TAURI = { kind: "tauri", name: "kuntres.ksav", path: "/tmp/kuntres.ksav" };
 const DOWNLOAD = { kind: "download", name: "kuntres.ksav" };
@@ -339,6 +341,72 @@ export async function run() {
       release();
       check("the autosave wrote the file", await p, true);
       ok("an edit during the write leaves the dot (#177)", hasUnsavedFileChanges());
+    }
+
+    // -------------------------- a keystroke during the save before leaving
+    //
+    // `saveBeforeLeaving` answered by the save's own success flag alone. A
+    // keystroke that landed while that write was in flight left the flag set
+    // (#177) but the write still returned true, so the switch proceeded over a
+    // document that was still unsaved. The stale text was already on its way
+    // out of the view; the second flush is what carries the keystroke.
+    {
+      const written = [];
+      let began;
+      const started = new Promise((r) => (began = r));
+      let release;
+      const gate = new Promise((r) => (release = r));
+      let writes = 0;
+      globalThis.window.__TAURI_INTERNALS__ = {
+        invoke: async (cmd, args) => {
+          if (cmd === "ksav_write_file") {
+            written.push(args?.contents ?? "");
+            writes += 1;
+            if (writes === 1) {
+              began();
+              await gate;
+            }
+            return null;
+          }
+          if (cmd === "ksav_file_stamp") return { mtime: 1, size: 1 };
+          return null;
+        },
+      };
+      const doc = await docs.createDoc("עוזב", "first", [], undefined, undefined, { fileBacked: true });
+      try {
+        await files.rememberBinding(doc.id, TAURI);
+        runtime.setCurrentDoc(doc);
+        runtime.setCurrentBinding(TAURI);
+        await watch.markInSync(doc.id, TAURI);
+        runtime.setView({
+          state: { doc: { toString: () => "first", length: 5 } },
+          dispatch() {},
+          focus() {},
+        });
+        markFileSaved(doc.id);
+        scheduleSave();
+        const leaving = saveBeforeLeaving();
+        await started; // the first write holds the older text
+        runtime.setView({
+          state: { doc: { toString: () => "first and second", length: 16 } },
+          dispatch() {},
+          focus() {},
+        });
+        scheduleSave(); // the writer types while that write is in flight
+        release();
+        ok("the switch may proceed once the newer text is written", await leaving);
+        check(
+          "a keystroke during the write before leaving reaches the bound file",
+          docs.parseDoc(written[written.length - 1] ?? "", "").body,
+          "first and second",
+        );
+        notOk("…and the document is clean when it leaves", hasUnsavedChanges());
+      } finally {
+        await flushSaves().catch(() => {});
+        delete globalThis.window.__TAURI_INTERNALS__;
+        watch.forget(doc.id);
+        runtime.setCurrentBinding(null);
+      }
     }
 
     // ------------------------------------------------ flushing before reading
