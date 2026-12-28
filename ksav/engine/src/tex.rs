@@ -454,6 +454,9 @@ pub fn build_with_deadline(
     limit: Duration,
 ) -> Result<Built, BuildError> {
     let started = Instant::now();
+    // #121: the same grammar and refusal as the Typst route, before TeX runs.
+    let selection = crate::pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
+        .map_err(|m| range_refused("LuaLaTeX", m))?;
     let files = latex::source_files(doc, assets);
     let line_map = latex::emit_mapped(doc).1;
     let key = job_key(&files);
@@ -464,8 +467,10 @@ pub fn build_with_deadline(
         std::fs::read(dir.join("built.pdf")),
         std::fs::read_to_string(dir.join("document.log")),
     ) {
+        let full = crate::pdftext::dedupe_mark_glyphs(&pdf);
+        let pdf = trim_pages("LuaLaTeX", &full, &selection)?;
         return Ok(Built {
-            pdf: crate::pdftext::dedupe_mark_glyphs(&pdf),
+            pdf,
             log,
             passes: 0,
             dir,
@@ -535,8 +540,9 @@ pub fn build_with_deadline(
         let aux = std::fs::read(dir.join("document.aux")).ok();
         let settled = !log.contains("Rerun") && aux == previous_aux;
         if settled || passes == MAX_PASSES {
-            let pdf = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
-            std::fs::write(dir.join("built.pdf"), &pdf)?;
+            let full = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
+            std::fs::write(dir.join("built.pdf"), &full)?;
+            let pdf = trim_pages("LuaLaTeX", &full, &selection)?;
             prune_jobs(cache, KEEP_JOBS, Some(&dir));
             return Ok(Built {
                 pdf,
@@ -585,6 +591,9 @@ pub fn build_context_with_deadline(
 ) -> Result<Built, BuildError> {
     let started = Instant::now();
     let context = context_binary(install).ok_or(BuildError::NoEngine("ConTeXt"))?;
+    // #121: the same grammar and refusal as the Typst route, before TeX runs.
+    let selection = crate::pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
+        .map_err(|m| range_refused("ConTeXt", m))?;
     let files = crate::model::context::source_files(doc, assets);
     let line_map = crate::model::context::emit_mapped(doc).1;
     let key = job_key(&files);
@@ -593,8 +602,10 @@ pub fn build_context_with_deadline(
         std::fs::read(dir.join("built.pdf")),
         std::fs::read_to_string(dir.join("document.log")),
     ) {
+        let full = crate::pdftext::dedupe_mark_glyphs(&pdf);
+        let pdf = trim_pages("ConTeXt", &full, &selection)?;
         return Ok(Built {
-            pdf: crate::pdftext::dedupe_mark_glyphs(&pdf),
+            pdf,
             log,
             passes: 0,
             dir,
@@ -692,8 +703,9 @@ pub fn build_context_with_deadline(
             log,
         });
     }
-    let pdf = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
-    std::fs::write(dir.join("built.pdf"), &pdf)?;
+    let full = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
+    std::fs::write(dir.join("built.pdf"), &full)?;
+    let pdf = trim_pages("ConTeXt", &full, &selection)?;
     prune_jobs(cache, KEEP_JOBS, Some(&dir));
     // ConTeXt counts its own passes, and its log does not say how many.
     Ok(Built {
@@ -702,6 +714,26 @@ pub fn build_context_with_deadline(
         passes: 1,
         dir,
     })
+}
+
+/// A `pdf_pages` spec the Typst route would refuse, refused here in the same
+/// words. `run_tex` answers `BuildError::Failed` with its `errors` list, which
+/// is the same place a TeX failure's message arrives in.
+fn range_refused(engine: &'static str, message: String) -> BuildError {
+    BuildError::Failed {
+        engine,
+        log: String::new(),
+        errors: vec![message],
+    }
+}
+
+/// Narrow the built PDF to `selection` (#121).
+fn trim_pages(
+    engine: &'static str,
+    pdf: &[u8],
+    selection: &crate::pdfpages::PageSelection,
+) -> Result<Vec<u8>, BuildError> {
+    crate::pdfpages::trim(pdf, selection).map_err(|message| range_refused(engine, message))
 }
 
 /// What a ConTeXt log says was lost because the face asked for was not found:
@@ -829,4 +861,42 @@ fn job_key(files: &[(String, Cow<'_, [u8]>)]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     files.hash(&mut h);
     h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{page_ranges_for_export, parse_page_spec};
+    use crate::{Assets, DocConfig};
+
+    /// #121: a range the Typst route refuses never launches the TeX engine and
+    /// comes back with the same sentence.
+    #[test]
+    fn a_refused_pdf_pages_spec_stops_before_tex_runs() {
+        let cfg = DocConfig {
+            pdf_pages: "9-2".into(),
+            ..DocConfig::default()
+        };
+        let assets = Assets::default();
+        let doc = Document::read("שלום", &cfg, &assets);
+        let install = Install {
+            lualatex: PathBuf::from("no-such-lualatex-on-purpose"),
+            source: Source::System,
+            missing: Vec::new(),
+        };
+        let err = build_with_deadline(
+            &doc,
+            &assets,
+            &install,
+            Path::new("no-such-cache-on-purpose"),
+            &AtomicBool::new(false),
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        let expected = page_ranges_for_export(&parse_page_spec("9-2")).unwrap_err();
+        match err {
+            BuildError::Failed { errors, .. } => assert_eq!(errors, vec![expected]),
+            other => panic!("expected a refusal, got {other}"),
+        }
+    }
 }

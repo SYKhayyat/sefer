@@ -158,6 +158,8 @@ pub mod pagetext;
 /// editor's hand-written scanner is checked against offline, since it cannot
 /// ask for the answer mid-keystroke.
 pub mod parse;
+/// Narrowing a TeX engine's PDF to the selected `pdf_pages` range (#121).
+pub mod pdfpages;
 /// A built PDF's pages as SVG, for the `printed` box (#273).
 pub mod pdfsvg;
 /// Rewriting a PDF's `/ToUnicode` text layer so a split pointed cluster maps
