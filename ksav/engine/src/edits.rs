@@ -4695,10 +4695,68 @@ fn align_command(edge: &str, lang: &str) -> String {
     }
 }
 
+/// The bracket pairs a wrapper must never cut through: every content block, and
+/// the argument list of a call. A parenthesis after a space is prose.
+fn structural_pairs<'a>(
+    doc: &'a str,
+    facts: &'a crate::scan::Facts,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    facts.closes.iter().copied().filter(|&(open, _)| {
+        match doc.as_bytes().get(open) {
+            Some(b'[') => true,
+            Some(b'(') => doc[..open]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace()),
+            _ => false,
+        }
+    })
+}
+
+/// A line that is a heading and nothing else, aligned or not. Such a line is a
+/// paragraph of its own even with no blank line after it.
+fn is_heading_line(line: &str) -> bool {
+    let t = line.trim();
+    if !t.starts_with('#') || !t.ends_with(']') {
+        return false;
+    }
+    let Some((name, _, name_to)) = command_at(t) else {
+        return false;
+    };
+    if edge_of(&name).is_some() {
+        return t[name_to..]
+            .strip_prefix('[')
+            .and_then(|r| r.strip_suffix(']'))
+            .is_some_and(is_heading_line);
+    }
+    crate::docnodes::canonical_name(&name)
+        .strip_prefix("כותרת")
+        .is_some_and(|level| level.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// [`paragraph_in`], grown until no bracket pair crosses either end.
+fn balanced_paragraph(doc: &str, facts: &crate::scan::Facts, pos: usize) -> (usize, usize) {
+    let (mut a, mut b) = paragraph_in(doc, pos);
+    loop {
+        let before = (a, b);
+        for (open, close) in structural_pairs(doc, facts) {
+            if open >= a && open < b && close >= b {
+                b = paragraph_in(doc, close).1;
+            }
+            if close >= a && close < b && open < a {
+                a = paragraph_in(doc, open).0;
+            }
+        }
+        if (a, b) == before {
+            return (a, b);
+        }
+    }
+}
+
 fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
     let mut from = line_start(doc, pos);
     let mut to = line_end(doc, pos);
-    if doc[from..to].trim().is_empty() {
+    if doc[from..to].trim().is_empty() || is_heading_line(&doc[from..to]) {
         return (from, to);
     }
     loop {
@@ -4706,7 +4764,8 @@ fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
             break;
         }
         let prev = line_start(doc, from - 1);
-        if doc[prev..line_end(doc, prev)].trim().is_empty() {
+        let line = &doc[prev..line_end(doc, prev)];
+        if line.trim().is_empty() || is_heading_line(line) {
             break;
         }
         from = prev;
@@ -4714,7 +4773,7 @@ fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
     while to < doc.len() {
         let next = to + 1;
         let end = line_end(doc, next);
-        if doc[next..end].trim().is_empty() {
+        if doc[next..end].trim().is_empty() || is_heading_line(&doc[next..end]) {
             break;
         }
         to = end;
@@ -4723,7 +4782,8 @@ fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
 }
 
 fn paragraphs_in(doc: &str, from: usize, to: usize) -> Vec<(usize, usize)> {
-    let first = paragraph_in(doc, from);
+    let facts = scan_bytes(doc, false);
+    let first = balanced_paragraph(doc, &facts, from);
     if to <= first.1 {
         return vec![first];
     }
@@ -4736,7 +4796,7 @@ fn paragraphs_in(doc: &str, from: usize, to: usize) -> Vec<(usize, usize)> {
         if pos >= to {
             break;
         }
-        let next = paragraph_in(doc, pos);
+        let next = balanced_paragraph(doc, &facts, pos);
         out.push(next);
         if next.1 <= first.1 {
             break;
@@ -5074,7 +5134,7 @@ pub fn insertedit_request(input: &str) -> Reply {
                 Ok(p) => p,
                 Err(r) => return r,
             };
-            let (pf, pt) = paragraph_in(text, pos);
+            let (pf, pt) = balanced_paragraph(text, &scan_bytes(text, false), pos);
             let edge = wrapper_in(text, pf, pt).map(|w| w.edge);
             Reply::ok(json!({ "edge": edge }))
         }
@@ -5804,6 +5864,27 @@ mod tests {
         }
         assert_eq!(results[1]["result"]["reason"], "illegalChildOutside");
         assert_eq!(results[2]["result"]["kind"], "note");
+    }
+
+    /// Alignment wraps whole paragraphs: never half of a note that has a blank
+    /// line in it, and never the heading standing directly over the text.
+    #[test]
+    fn insertedit_alignment_keeps_brackets_and_headings_whole() {
+        let centre = |doc: &str, at: &str| {
+            let pos = u16p(doc, doc.find(at).unwrap());
+            value(insertedit_request(
+                &json!({"text": doc, "op": "plan", "pos": pos, "snippet": "#מרכז[|]"}).to_string(),
+            ))["result"]["text"]
+                .clone()
+        };
+        assert_eq!(
+            centre("אבג #הערה[דהו\n\nזחט] יכל", "אבג"),
+            "#מרכז[אבג #הערה[דהו\n\nזחט] יכל]"
+        );
+        assert_eq!(
+            centre("#כותרת1[אבג]\nדהו", "דהו"),
+            "#כותרת1[אבג]\n#מרכז[דהו]"
+        );
     }
 
     /// The alignment a paragraph already has, which is what the ribbon's three
