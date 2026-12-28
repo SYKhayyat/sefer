@@ -132,6 +132,17 @@ function gitField(key: string, placeholder = "", value = ""): HTMLInputElement {
 }
 
 /**
+ * Drop every draft when the document or file behind the drawer changes.
+ *
+ * A draft belongs to the repository and scope it was written for: carrying a
+ * half-written commit message or remote address into another sefer's drawer
+ * would offer it for a commit that has nothing to do with it.
+ */
+export function forgetGitDrafts(): void {
+  gitDrafts.clear();
+}
+
+/**
  * The version-control drawer.
  *
  * Rebuilt whole on every change rather than patched, like every other panel

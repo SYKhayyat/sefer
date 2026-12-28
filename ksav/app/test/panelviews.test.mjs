@@ -20,6 +20,7 @@ import { check, ok, notOk } from "./harness.mjs";
 import { installChrome } from "./harness.mjs";
 import {
   gitPanel,
+  forgetGitDrafts,
   keysPanel,
   reviewPanel,
   STYLE_SECTIONS,
@@ -282,6 +283,14 @@ export async function run() {
       check("the commit was sent", act.done, [["commit", { message: "פרק ראשון", all: false }]]);
       const third = gitPanel(view(), recorder());
       check("the consumed message does not come back", messageOf(third).value, "");
+
+      // A draft must not cross into another document's drawer.
+      type(messageOf(third), "טיוטה");
+      const fourth = gitPanel(view(), recorder());
+      check("a newly typed draft is kept", messageOf(fourth).value, "טיוטה");
+      forgetGitDrafts();
+      const fifth = gitPanel(view(), recorder());
+      check("switching documents clears the drawer's drafts", messageOf(fifth).value, "");
     }
 
     {

@@ -170,6 +170,8 @@ export function forgetGit(): void {
   gitCommits = [];
   gitBranches = [];
   gitRemotes = [];
+  // Drafts belong to the document/repository being left, not the one arriving.
+  panelviews.forgetGitDrafts();
   if (isGitOpen()) voidAction("general", () => refreshGit());
 }
 
