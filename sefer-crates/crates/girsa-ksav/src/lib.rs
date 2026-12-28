@@ -315,10 +315,15 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
 /// Both of this module's walks ask this before treating a `/` or a `מקור:` as
 /// markup, so a citation-looking call inside a comment is not counted as a
 /// citation and is not rewritten by [`retargeted`].
-fn comment_end(s: &str, at: usize) -> Option<usize> {
+fn comment_end(s: &str, at: usize, markup: bool) -> Option<usize> {
     let rest = s.get(at..)?;
     let bytes = rest.as_bytes();
     if bytes.starts_with(b"//") {
+        if markup
+            && (s.as_bytes()[..at].ends_with(b"http:") || s.as_bytes()[..at].ends_with(b"https:"))
+        {
+            return None;
+        }
         return Some(rest.find('\n').map_or(s.len(), |i| at + i + 1));
     }
     if !bytes.starts_with(b"/*") {
@@ -339,6 +344,40 @@ fn comment_end(s: &str, at: usize) -> Option<usize> {
         } else {
             i += 1;
         }
+    }
+    Some(s.len())
+}
+
+/// One past the closing backticks of the raw block opened at byte offset `at`
+/// of `s`, or `None` when no raw block opens there.
+///
+/// Typst's raw blocks are inert: a `//` inside them is text, not a comment, and
+/// a bracket inside one does not open or close anything. An unterminated raw
+/// block runs to the end of the text, as Typst reads it.
+pub(crate) fn raw_end(s: &str, at: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    if bytes.get(at) != Some(&b'`') {
+        return None;
+    }
+    let mut run = 1usize;
+    while bytes.get(at + run) == Some(&b'`') {
+        run += 1;
+    }
+    if run == 2 {
+        return Some(at + 2);
+    }
+    let mut found = 0usize;
+    let mut i = at + run;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            found += 1;
+            if found == run {
+                return Some(i + 1);
+            }
+        } else {
+            found = 0;
+        }
+        i += 1;
     }
     Some(s.len())
 }
@@ -366,8 +405,14 @@ fn call_args(rest: &str) -> &str {
             at += ch.len_utf8();
             continue;
         }
+        if ch == '`' {
+            if let Some(end) = raw_end(rest, at) {
+                at = end;
+                continue;
+            }
+        }
         if ch == '/' {
-            if let Some(end) = comment_end(rest, at) {
+            if let Some(end) = comment_end(rest, at, false) {
                 at = end;
                 continue;
             }
@@ -474,10 +519,19 @@ fn keys_in(markup: &str) -> Vec<Key> {
             }
             continue;
         }
+        let in_markup = stack.last().is_none_or(|frame| frame.0 == Mode::Content);
+        if ch == '`' {
+            // A raw block is inert: `//` and `מקור:` inside it are text.
+            if let Some(end) = raw_end(markup, at) {
+                at = end;
+                continue;
+            }
+        }
         if ch == '/' {
             // A comment is not markup: `// #מקור(מקור: "girsa:…")[…]` in a
             // comment is somebody's note, not a citation the document stores.
-            if let Some(end) = comment_end(markup, at) {
+            // In markup, an `http://` or `https://` link is not a comment.
+            if let Some(end) = comment_end(markup, at, in_markup) {
                 at = end;
                 continue;
             }
@@ -758,8 +812,14 @@ fn value_of(args: &str, key: &str) -> Option<(usize, usize, String)> {
             at += ch.len_utf8();
             continue;
         }
+        if ch == '`' {
+            if let Some(end) = raw_end(args, at) {
+                at = end;
+                continue;
+            }
+        }
         if ch == '/' {
-            if let Some(end) = comment_end(args, at) {
+            if let Some(end) = comment_end(args, at, false) {
                 at = end;
                 continue;
             }
@@ -1582,6 +1642,60 @@ mod retargeting {
             after.contains("// #מקור(מקור: \"girsa:bavli/berakhot/2a:1\")[הערה]"),
             "the comment changed: {after}"
         );
+    }
+
+    #[test]
+    fn urls_strings_raws_and_escapes_are_not_comments() {
+        // A markup URL is a link, not the start of a comment: a citation after
+        // it on the same line is still read and rewritten.
+        let citation = mekor("ברכות ב.", Some("girsa:bavli/berakhot/2a:1"), None);
+        for link in ["https://example.org/a", "http://example.org/b"] {
+            let document = format!("ראה {link} {citation}");
+            assert_eq!(cited_in(&document).len(), 1, "{document}");
+            let after = retargeted(&document, |_| Some("girsa:bavli/berakhot/2a:2".into()));
+            assert_eq!(cited_in(&after)[0].reference, "girsa:bavli/berakhot/2a:2");
+            assert!(after.contains(link), "the link changed: {after}");
+        }
+        // Inside a code string `//` is text, not a comment, so the citation
+        // that follows on the same line is still seen.
+        let document = format!("#קישור(\"https://example.org\")[א] {citation}");
+        assert_eq!(cited_in(&document).len(), 1, "{document}");
+        // Inside a raw block `//` is text too.
+        let document = format!("טקסט `// לא הערה` {citation}");
+        assert_eq!(cited_in(&document).len(), 1, "{document}");
+        // An escaped `\/\/` in markup is two slashes of prose, not a comment.
+        let document = format!("א \\/\\/ ב {citation}");
+        assert_eq!(cited_in(&document).len(), 1, "{document}");
+        // A real comment still hides the citation that follows it on its line.
+        let document = format!("// {citation}\n{citation}");
+        assert_eq!(cited_in(&document).len(), 1, "{document}");
+    }
+
+    #[test]
+    fn a_retargeted_round_trip_with_urls_strings_and_comments_is_byte_identical() {
+        let citation = mekor("ברכות ב.", Some("girsa:bavli/berakhot/2a:1"), None);
+        let document = format!(
+            concat!(
+                "ראה https://example.org/a #קישור(\"http://example.org/b\")[קישור]\n",
+                "// {c}\n",
+                "א \\/\\/ ב `https://example.org/c // טקסט`\n",
+                "{c}\n",
+            ),
+            c = citation
+        );
+        assert_eq!(retargeted(&document, |_| None), document);
+        let moved = retargeted(&document, |_| Some("girsa:bavli/berakhot/2a:2".into()));
+        let old = format!("\n{citation}");
+        let new = format!(
+            "\n{}",
+            mekor("ברכות ב.", Some("girsa:bavli/berakhot/2a:2"), None)
+        );
+        assert_eq!(moved, document.replace(&old, &new));
+        assert!(
+            moved.contains(&format!("// {citation}")),
+            "the comment changed: {moved}"
+        );
+        assert_eq!(cited_in(&moved).len(), 1);
     }
 
     #[test]
