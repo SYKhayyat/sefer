@@ -338,6 +338,111 @@ try {
     }
   });
 
+  // ---- Engine answers that land after typing must not move a caret or drop text
+  //
+  // The engine's note placement and note index answers arrive a round trip after
+  // the edit that asked for them. A writer who keeps typing through that answer
+  // must keep their caret where they left it and keep every letter: each pause
+  // below is how long the writer waits before the next key, so the answer lands
+  // both before and after it.
+  for (const pause of [0, 100, 400, 1000]) {
+    await only(`pause-note-insertion-${pause}`, async () => {
+      const win = await openDerived(app, `pause-note-${pause}.ksav`, "פתיחה.", "פתיחה");
+      const { page, errors, close } = win;
+      try {
+        await page.evaluate(() => {
+          const p = [...document.querySelectorAll("[data-pane]")].find((x) => !x.querySelector(".cm-notes-list"));
+          const v = [...p.querySelectorAll(".cm-content")].find((c) => !c.closest(".nl-head")).cmView.rootView.view;
+          v.focus();
+          v.dispatch({ selection: { anchor: v.state.doc.length } });
+        });
+        await page.keyboard.type("מ");
+        await page.waitForTimeout(pause);
+        await page.keyboard.press("Control+Shift+f");
+        await page.keyboard.type("ראשונה");
+        await page.waitForTimeout(pause);
+        await page.keyboard.type("שנייה");
+        await page.waitForTimeout(1200);
+        const body = (await page.evaluate(PANES)).find((p) => !p.notes);
+        record(
+          `pause note insertion (${pause} ms): typing before and after the note key keeps every letter and the caret`,
+          !!body && body.doc === "פתיחה.מ#הערה[ראשונהשנייה]",
+          body?.doc,
+        );
+        record(`pause note insertion (${pause} ms): nothing threw`, errors.length === 0, errors.slice(0, 3).join(" | "));
+      } finally {
+        await close();
+      }
+    });
+
+    await only(`pause-nested-insertion-${pause}`, async () => {
+      const win = await openDerived(app, `pause-nested-${pause}.ksav`, "פתיחה.", "פתיחה");
+      const { page, errors, close } = win;
+      try {
+        await page.evaluate(() => {
+          const p = [...document.querySelectorAll("[data-pane]")].find((x) => !x.querySelector(".cm-notes-list"));
+          const v = [...p.querySelectorAll(".cm-content")].find((c) => !c.closest(".nl-head")).cmView.rootView.view;
+          v.focus();
+          v.dispatch({ selection: { anchor: v.state.doc.length } });
+        });
+        await page.keyboard.press("Control+Shift+f");
+        await page.waitForTimeout(600);
+        await page.keyboard.type("ראשונה");
+        await page.waitForTimeout(pause);
+        await page.keyboard.press("Control+Shift+n");
+        await page.keyboard.type("אבגד");
+        await page.waitForTimeout(pause);
+        await page.keyboard.type("הו");
+        await page.waitForTimeout(1200);
+        const body = (await page.evaluate(PANES)).find((p) => !p.notes);
+        record(
+          `pause nested insertion (${pause} ms): typing before and after Ctrl+Shift+N keeps every letter and the caret`,
+          !!body && body.doc === "פתיחה.#הערה[ראשונה#הערה_ב[אבגדהו]]",
+          body?.doc,
+        );
+        record(`pause nested insertion (${pause} ms): nothing threw`, errors.length === 0, errors.slice(0, 3).join(" | "));
+      } finally {
+        await close();
+      }
+    });
+
+    await only(`pause-switch-rows-${pause}`, async () => {
+      const win = await openDerived(
+        app,
+        `pause-switch-${pause}.ksav`,
+        "פתיחה #הערה[אבג] אמצע #הערה[דהו] סוף.",
+        "פתיחה",
+      );
+      const { page, errors, close } = win;
+      try {
+        await page.evaluate(() => {
+          const rows = [...document.querySelectorAll(".nl-row-editor .cm-content")].map((c) => c.cmView.view);
+          rows[1].focus();
+          rows[1].dispatch({ selection: { anchor: rows[1].state.doc.length } });
+        });
+        await page.keyboard.type("שנייה");
+        await page.waitForTimeout(pause);
+        await page.evaluate(() => {
+          const rows = [...document.querySelectorAll(".nl-row-editor .cm-content")].map((c) => c.cmView.view);
+          rows[1].focus();
+          rows[1].dispatch({ selection: { anchor: 0 } });
+        });
+        await page.keyboard.press("ArrowUp");
+        await page.keyboard.type("ראשונה");
+        await page.waitForTimeout(1200);
+        const body = (await page.evaluate(PANES)).find((p) => !p.notes);
+        record(
+          `pause switch rows (${pause} ms): typing then switching rows keeps the words in their own notes`,
+          !!body && body.doc === "פתיחה #הערה[אבגראשונה] אמצע #הערה[דהושנייה] סוף.",
+          body?.doc,
+        );
+        record(`pause switch rows (${pause} ms): nothing threw`, errors.length === 0, errors.slice(0, 3).join(" | "));
+      } finally {
+        await close();
+      }
+    });
+  }
+
   // ---- A citation in a note draws as a mark in the notes list, not raw markup
   await only("note-row-draws-markup", async () => {
     const doc = 'טקסט #הערה[ראה #ציון_מקור("ברכות", מקום: "ל״ה ע״א") כאן] סוף.';

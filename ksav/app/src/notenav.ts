@@ -31,6 +31,7 @@ import { beginEdit } from "./editgate";
 import { noteFlow, remembered } from "./edits";
 import * as panes from "./panes";
 import * as panestate from "./panestate";
+import * as runtime from "./runtime";
 import * as tabs from "./tabs";
 import { narrowedTo, reaches } from "./narrowing";
 import { notesRowPaneId } from "./noteslistview";
@@ -191,7 +192,16 @@ export async function followIntoNote(origin: string | null, v: EditorView): Prom
   const doc = docTextOf(v.state.doc);
   try {
     const answer = await noteFlow(doc, "at", { pos });
-    if (docTextOf(v.state.doc) !== doc) return;
+    // The answer is about the text as it stood when the note went in, and the
+    // view this was called with may since have been replaced by a redraw. If
+    // the live document has changed (the writer typed in the new note while the
+    // answer was out) or the live caret has moved past `pos`, putting it back
+    // there would yank the caret to the note's start and send the writer's next
+    // letter or command before the word they just typed. Only move a caret that
+    // is still where the insertion left it.
+    const live = runtime.view ?? panestate.primaryView() ?? v;
+    if (docTextOf(live.state.doc) !== doc) return;
+    if (live.state.selection.main.head !== pos) return;
     const note = noteOf(answer.note);
     if (note) enter(origin, note, pos);
   } catch (e) {
