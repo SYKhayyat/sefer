@@ -693,7 +693,7 @@ jobs:
             checks: browser-previewpages browser-pagesetup browser-arrangement browser-surfaces browser-firstminute
             engine: true
           - part: writing
-            checks: browser-noteswriter browser-typing
+            checks: browser-noteswriter browser-typing browser-uatnotes
             engine: false
           - part: extras
             checks: browser-interference browser-undoable browser-scroll browser-uatedit browser-toggles browser-popups
