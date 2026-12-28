@@ -301,6 +301,44 @@ pub fn cited_in(markup: &str) -> Vec<Cited> {
     out
 }
 
+/// If a Typst comment opens at the byte offset `at` of `s`, the byte offset
+/// just past it.
+///
+/// A comment is not markup: `//` runs to the end of its line and `/* … */`
+/// runs to the *matching* `*/`, nesting as Typst nests them. An unterminated
+/// one runs to the end of the text, which is what the compressor reads too.
+///
+/// Both of this module's walks ask this before treating a `/` or a `מקור:` as
+/// markup, so a citation-looking call inside a comment is not counted as a
+/// citation and is not rewritten by [`retargeted`].
+fn comment_end(s: &str, at: usize) -> Option<usize> {
+    let rest = s.get(at..)?;
+    let bytes = rest.as_bytes();
+    if bytes.starts_with(b"//") {
+        return Some(rest.find('\n').map_or(s.len(), |i| at + i + 1));
+    }
+    if !bytes.starts_with(b"/*") {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else if bytes[i..].starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return Some(at + i);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    Some(s.len())
+}
+
 /// The arguments of the call this `מקור:` sits in, from just after its
 /// opening `(` up to the `)` that closes it — and never past that into the
 /// citation's body, where the words of prose could hold anything.
@@ -308,7 +346,11 @@ fn call_args(rest: &str) -> &str {
     let mut depth = 1usize;
     let mut in_string = false;
     let mut escaped = false;
-    for (at, ch) in rest.char_indices() {
+    let mut at = 0usize;
+    while at < rest.len() {
+        let Some(ch) = rest[at..].chars().next() else {
+            break;
+        };
         if in_string {
             if escaped {
                 escaped = false;
@@ -317,7 +359,14 @@ fn call_args(rest: &str) -> &str {
             } else if ch == '"' {
                 in_string = false;
             }
+            at += ch.len_utf8();
             continue;
+        }
+        if ch == '/' {
+            if let Some(end) = comment_end(rest, at) {
+                at = end;
+                continue;
+            }
         }
         match ch {
             '"' => in_string = true,
@@ -330,6 +379,7 @@ fn call_args(rest: &str) -> &str {
             }
             _ => {}
         }
+        at += ch.len_utf8();
     }
     // A malformed call with no closing paren. Still only up to the body's
     // bracket, as before, so one broken citation cannot swallow the next one.
@@ -419,6 +469,14 @@ fn keys_in(markup: &str) -> Vec<Key> {
                 at += next.len_utf8();
             }
             continue;
+        }
+        if ch == '/' {
+            // A comment is not markup: `// #מקור(מקור: "girsa:…")[…]` in a
+            // comment is somebody's note, not a citation the document stores.
+            if let Some(end) = comment_end(markup, at) {
+                at = end;
+                continue;
+            }
         }
         if stack.last().map(|frame| frame.0) == Some(Mode::Code) {
             match ch {
@@ -695,6 +753,12 @@ fn value_of(args: &str, key: &str) -> Option<(usize, usize, String)> {
             in_string = true;
             at += ch.len_utf8();
             continue;
+        }
+        if ch == '/' {
+            if let Some(end) = comment_end(args, at) {
+                at = end;
+                continue;
+            }
         }
         if args[at..].starts_with(key) {
             let after_key = at + key.len();
@@ -1463,6 +1527,41 @@ mod retargeting {
         let after = retargeted(markup, |_| Some("girsa:bavli/berakhot/2a:2".to_string()));
         assert_eq!(after.matches("2a:2").count(), 2, "{after}");
         assert!(!after.contains("2a:1"), "{after}");
+    }
+
+    #[test]
+    fn a_citation_inside_a_comment_is_not_a_citation() {
+        // A comment is not markup, and the module contract says a ref in a
+        // comment is not this function's to rewrite. A citation-looking call
+        // kept in a comment for the writer's own reference was counted as a
+        // citation the document stores — and then rewritten — so `cited_in`
+        // disagreed with the document and `retargeted` edited a note nobody
+        // had written as a citation.
+        for comment in [
+            "// #מקור(מקור: \"girsa:bavli/berakhot/2a:1\")[א]\n",
+            "/* #מקור(מקור: \"girsa:bavli/berakhot/2a:1\")[א] */\n",
+            "/* outer /* inner #מקור(מקור: \"girsa:bavli/berakhot/2a:1\")[א] */ still */\n",
+        ] {
+            let document = format!("{comment}טקסט");
+            assert!(cited_in(&document).is_empty(), "{document:?}");
+            assert_eq!(
+                retargeted(&document, |_| Some("girsa:bavli/berakhot/9a:9".into())),
+                document,
+                "a comment was rewritten: {document:?}"
+            );
+        }
+        // And a real citation on the same document is still read and rewritten.
+        let document = format!(
+            "// #מקור(מקור: \"girsa:bavli/berakhot/2a:1\")[הערה]\n{}",
+            mekor("ברכות ב.", Some("girsa:bavli/berakhot/2a:1"), None)
+        );
+        assert_eq!(cited_in(&document).len(), 1, "{document}");
+        let after = retargeted(&document, |_| Some("girsa:bavli/berakhot/2a:2".into()));
+        assert_eq!(cited_in(&after)[0].reference, "girsa:bavli/berakhot/2a:2");
+        assert!(
+            after.contains("// #מקור(מקור: \"girsa:bavli/berakhot/2a:1\")[הערה]"),
+            "the comment changed: {after}"
+        );
     }
 
     #[test]
