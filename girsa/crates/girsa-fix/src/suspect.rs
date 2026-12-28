@@ -803,14 +803,10 @@ impl Queue {
         self.entries = entries;
         // A rebuild is a replacement, so this is the one write that is still a
         // whole file — and it is also the compaction, since it lands exactly
-        // the entries the queue now holds.
-        //
-        // **This is the on-demand compaction `Store::compact` warns about.** It
-        // writes the entries this process holds and nothing else, so a second
-        // Girsa that decided a finding while the scan was running loses that
-        // decision. It is bounded — one queue, and a decision is one word — and
-        // it is not fixed here, because the fix is a read offset on the `Store`
-        // trait rather than a special case in this one caller.
+        // the entries the queue now holds. `Store::compact` carries forward
+        // anything another process appended after this queue was opened, so a
+        // decision made while the scan was running survives the rewrite (and,
+        // being a later line for the same id, still wins).
         self.compact()?;
         Ok(report)
     }
@@ -1109,6 +1105,43 @@ mod tests {
         assert_eq!(normalized("רמב\"ם"), "רמבמ");
         assert!(looks_common("דבר"));
         assert!(!looks_common("."));
+    }
+
+    #[test]
+    fn a_refresh_keeps_a_decision_another_process_appended() {
+        // `refresh` replaces `entries` and compacts. A second process that
+        // decides a finding between the two refreshes appends a decision line
+        // this queue never replayed; before the read offset reached
+        // `Store::compact`, the rewrite renamed that line away.
+        let dir = std::env::temp_dir().join(format!("girsa-queue-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let found = || {
+            vec![
+                Suspect::new("קורינ", "קורים", 1, 12_000, Edit::Letter),
+                Suspect::new("ברכזת", "ברכות", 1, 12_000, Edit::Letter),
+            ]
+        };
+        let (mut queue, trouble) = Queue::open(&dir);
+        assert!(trouble.is_empty(), "{trouble:?}");
+        queue.refresh(found()).expect("refreshes");
+
+        let decided_id = found()[1].id.clone();
+        let (mut other, _) = Queue::open(&dir);
+        assert!(
+            other.decide(&decided_id, Decision::Dismissed).unwrap(),
+            "the decision was recorded"
+        );
+
+        queue.refresh(found()).expect("refreshes");
+
+        let (reopened, trouble) = Queue::open(&dir);
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(
+            reopened.get(&decided_id).and_then(|s| s.decided),
+            Some(Decision::Dismissed),
+            "a refresh dropped another process's decision"
+        );
     }
 
     #[test]
