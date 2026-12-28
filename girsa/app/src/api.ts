@@ -417,8 +417,6 @@ export interface ComparedSide {
   /** Title and address, for a heading. */
   said: string;
   text: string;
-  /** How many characters the text is, in the reader's pointing. */
-  counting: string;
 }
 
 /** Two places the graph says are parallel, side by side (#47). */

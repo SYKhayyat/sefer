@@ -302,10 +302,6 @@ export class CompareView {
       moved.title = `${side.asked} → ${side.at}`;
       head.append(moved);
     }
-    const counting = document.createElement("span");
-    counting.className = "compare-count";
-    counting.textContent = side.counting;
-    head.append(counting);
     const text = document.createElement("p");
     text.className = "compare-text";
     text.textContent = side.text;

@@ -97,10 +97,7 @@ pub(crate) fn compare(
             title: named.title,
             address: named.address,
             said,
-            counting: girsa_app::display::Shown::of(&side.text, state.session.pointing)
-                .text()
-                .to_string(),
-            text: side.text.clone(),
+            text: as_printed(&side.text, state.session.shemos, state.session.pointing),
         }
     };
     Ok(ComparedRow {
@@ -151,6 +148,17 @@ pub(crate) fn compare_copy(
     })
 }
 
+/// A side's words as a pane prints them: the reader's shemos and pointing,
+/// markup off, and a line break as a space.
+fn as_printed(
+    stored: &str,
+    shemos: girsa_app::shemos::Shemos,
+    pointing: girsa_app::session::Pointing,
+) -> String {
+    let written = girsa_app::shemos::written(stored, shemos);
+    girsa_app::display::Shown::of(&written, pointing).spaced().0
+}
+
 /// The refusal as the window should say it.
 ///
 /// `Refused` is its own error type with a sentence per way a comparison is
@@ -158,4 +166,17 @@ pub(crate) fn compare_copy(
 /// none of the decision.
 fn refusal(why: Refused) -> String {
     why.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_printed;
+    use girsa_app::session::Pointing;
+    use girsa_app::shemos::Shemos;
+
+    #[test]
+    fn a_compared_side_is_printed_without_its_markup() {
+        let printed = as_printed("<b>אָמַר</b><br>רבא", Shemos::AsWritten, Pointing::Plain);
+        assert_eq!(printed, "אמר רבא");
+    }
 }
