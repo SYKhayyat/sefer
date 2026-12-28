@@ -2416,7 +2416,7 @@ impl OrgCtx {
         let inner: Vec<String> = rest
             .iter()
             .map(|l| {
-                let cut = l.get(margin..).unwrap_or("");
+                let cut = l.get(margin..).unwrap_or(l.trim_start());
                 // An indented `*` is a bullet; at column zero it is a heading.
                 match cut.strip_prefix("* ") {
                     Some(item) if margin > 0 => format!("- {item}"),
