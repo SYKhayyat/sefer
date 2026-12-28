@@ -51,6 +51,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use girsa_corpus::commentator::{en_stem, key_of};
+use girsa_corpus::taxonomy::{class_of, shelf_of};
 use girsa_corpus::work::Work;
 use serde::{Deserialize, Serialize};
 
@@ -324,6 +325,30 @@ pub fn available(shelf: &Shelf, slug: &str) -> Vec<Class> {
         });
     }
     out
+}
+
+/// The group a mefaresh is listed under when a set is chosen (#52): `targum`,
+/// `midrash`, `halacha` or `mefarshim`.
+///
+/// A targum is one by its own taxonomy. Midrash and halacha are asked of the
+/// shelf **against the base's**: a midrash on a pasuk is another kind of sefer
+/// from the Chumash, while the Shach on the Shulchan Arukh stands on a halacha
+/// shelf only because what he comments on does, and is a mefaresh there.
+#[must_use]
+pub fn group_of(work: &Work, base: &Work) -> &'static str {
+    if class_of(work) == "targum" {
+        return "targum";
+    }
+    let top = |work: &Work| shelf_of(work).into_iter().next();
+    let own = top(work);
+    if own != top(base) {
+        match own.as_deref() {
+            Some("מדרש") => return "midrash",
+            Some("הלכה") => return "halacha",
+            _ => {}
+        }
+    }
+    "mefarshim"
 }
 
 /// Resolve chosen class keys on one base: the seforim the shelf places on it,
@@ -726,6 +751,27 @@ mod tests {
             name: class.to_string(),
             en_name: None,
         }
+    }
+
+    #[test]
+    fn a_mefaresh_is_grouped_by_what_he_is_beside_the_base() {
+        let on = |slug: &str, categories: &[&str]| {
+            let mut work = crate::shelf::tests::work(slug);
+            work.categories = categories.iter().map(|c| (*c).to_string()).collect();
+            work
+        };
+        let chumash = on("genesis", &["Tanakh", "Torah"]);
+        let onkelos = on("onkelos", &["Tanakh", "Targum"]);
+        let midrash = on("rabbah", &["Midrash", "Aggadah"]);
+        let rashi = on("rashi", &["Tanakh", "Rishonim on Tanakh"]);
+        let oc = on("oc", &["Halakhah", "Shulchan Arukh"]);
+        let shach = on("shach", &["Halakhah", "Shulchan Arukh", "Commentary"]);
+
+        assert_eq!(group_of(&onkelos, &chumash), "targum");
+        assert_eq!(group_of(&midrash, &chumash), "midrash");
+        assert_eq!(group_of(&rashi, &chumash), "mefarshim");
+        assert_eq!(group_of(&shach, &oc), "mefarshim");
+        assert_eq!(group_of(&shach, &chumash), "halacha");
     }
 
     #[test]

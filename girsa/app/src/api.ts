@@ -1506,6 +1506,8 @@ export interface GedolahChoice {
   en_name: string | null;
   /** His seforim on this base, by slug, in printed order. */
   works: string[];
+  /** The group he is listed under — `girsa_app::gedolah::group_of`. */
+  group: string;
 }
 
 /** One commentator kept for a shelf, as `girsa_app::gedolah::Kept` writes him. */

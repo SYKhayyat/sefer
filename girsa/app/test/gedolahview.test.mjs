@@ -12,11 +12,17 @@
 //  3. ticking one box does not lose the others.
 
 import { check, ok } from "./harness.mjs";
-import { keptKeys, profileNames, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
+import { groupTick, grouped, keptKeys, profileNames, rows, startShelf, toggled } from "../.tmp-test/gedolahview.mjs";
 import { speakInterface } from "../.tmp-test/say.mjs";
 
 const shelf = (key, title, kept = false) => ({ key, title, kept });
-const one = (name, en_name = null) => ({ class: name, name, en_name, works: [name] });
+const one = (name, en_name = null, group = "mefarshim") => ({
+  class: name,
+  name,
+  en_name,
+  works: [name],
+  group,
+});
 const kept = (cls, name, en_name = null) => ({ class: cls, name, en_name });
 
 /** Berakhot, on a shelf that keeps Rashi and Tosafot, with the Ran chosen for
@@ -48,6 +54,22 @@ export function run() {
     startShelf(VIEW, PROFILES),
     "Talmud/Bavli",
   );
+  const tanakh = { key: "Tanakh", title: "תנ״ך", classes: [kept("רשי", "רש\"י")] };
+  check(
+    "a shelf this sefer does not stand on is never where it starts",
+    startShelf(VIEW, [tanakh, ...PROFILES]),
+    "Talmud/Bavli",
+  );
+  check(
+    "and with only that one kept, it starts on the sefer's own",
+    startShelf(VIEW, [tanakh]),
+    "Talmud/Bavli/Berakhot",
+  );
+  check(
+    "the nearest shelf that keeps something wins over one above it",
+    startShelf(VIEW, [{ ...tanakh, key: "Talmud" }, ...PROFILES]),
+    "Talmud/Bavli",
+  );
   check(
     "with nothing kept it starts on the sefer's own shelf",
     startShelf(VIEW, []),
@@ -67,6 +89,32 @@ export function run() {
   );
   check("a shelf that keeps nothing shows nothing ticked", keptKeys(PROFILES, "Talmud"), []);
   check("a shelf that has gone keeps nothing", keptKeys(PROFILES, "gone"), []);
+
+  const ran = { ...PROFILES[0], classes: [...PROFILES[0].classes, kept("ר\"ן", "ר\"ן")] };
+  check(
+    "a kept class with nothing on this sefer still has a box, after the ones that do",
+    rows(VIEW, [ran], "Talmud/Bavli").map((row) => [row.class, row.here]),
+    [["רשי", true], ["תוספות", true], ["יהונתן אייבשיץ", true], ["ר\"ן", false]],
+  );
+  check("a shelf that keeps nothing adds no box", rows(VIEW, [ran], "Talmud").length, 3);
+
+  // --------------------------------------------------------------- the headings
+  const mixed = {
+    ...VIEW,
+    classes: [one("רשי"), one("אונקלוס", "Onkelos", "targum"), one("תוספות")],
+  };
+  check(
+    "targum is listed first, the rest keep their order, and empty headings are left out",
+    grouped(rows(mixed, [ran], "Talmud/Bavli")).map((g) => [g.group, g.rows.map((r) => r.class)]),
+    [
+      ["targum", ["אונקלוס"]],
+      ["mefarshim", ["רשי", "תוספות"]],
+      ["absent", ["ר\"ן"]],
+    ],
+  );
+  check("a heading with every row ticked", groupTick(["a", "b"], ["a", "b"]), "all");
+  check("with some", groupTick(["a"], ["a", "b"]), "some");
+  check("with none", groupTick(["c"], ["a", "b"]), "none");
 
   // ----------------------------------------------------------------- one box
   check("ticking a third adds it", toggled(["רשי"], "תוספות", true), ["רשי", "תוספות"]);

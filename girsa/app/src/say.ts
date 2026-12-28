@@ -595,6 +595,11 @@ const WORDS = {
     "נקבעו למדף {shelf}: {count}",
     "kept for the shelf {shelf}: {count}",
   ] as Both,
+  gedolahGroupTargum: ["תרגום", "Targum"] as Both,
+  gedolahGroupMidrash: ["מדרש", "Midrash"] as Both,
+  gedolahGroupMefarshim: ["מפרשים", "Mefarshim"] as Both,
+  gedolahGroupHalacha: ["הלכה", "Halakhah"] as Both,
+  gedolahGroupAbsent: ["קבועים ואין להם כאן", "Kept, with nothing on this sefer"] as Both,
   gedolahProfiles: [
     "מדפים ששומרים מפרשים",
     "Shelves that keep mefarshim",

@@ -27,15 +27,15 @@ import { sayTrouble } from "./trouble.ts";
 /**
  * Which shelf the chooser should start on.
  *
- * A shelf that keeps something already is the one the reader came to change;
- * where there are none, the sefer's own shelf — nearest first, which is the
- * order `GedolahChoices.shelves` is in. And where the sefer stands on none,
- * nothing is chosen and the list is empty.
+ * The nearest shelf above this sefer that keeps something is the one whose set
+ * applies here, so it is the one the reader came to change; where none does,
+ * the sefer's own shelf. Only shelves this sefer stands on are candidates: a
+ * set kept for Tanach is not a choice on a Gemara, and Rust would refuse it.
+ * Where the sefer stands on no shelf, nothing is chosen.
  */
 export function startShelf(view: GedolahChoices, profiles: KeptProfile[]): string | null {
-  const kept = profiles.find((profile) => profile.classes.length > 0);
-  if (kept) return kept.key;
-  return view.shelves[0]?.key ?? null;
+  const kept = view.shelves.find((shelf) => keptKeys(profiles, shelf.key).length > 0);
+  return kept?.key ?? view.shelves[0]?.key ?? null;
 }
 
 /**
@@ -47,6 +47,76 @@ export function startShelf(view: GedolahChoices, profiles: KeptProfile[]): strin
 export function keptKeys(profiles: KeptProfile[], shelf: string): string[] {
   const profile = profiles.find((one) => one.key === shelf);
   return profile ? profile.classes.map((one) => one.class) : [];
+}
+
+/** One box in the chooser's list. */
+export interface Row {
+  class: string;
+  name: string;
+  en_name: string | null;
+  /** `false` for a class the shelf keeps that has no sefer on this one. */
+  here: boolean;
+  /** The heading he stands under; `absent` where `here` is false. */
+  group: string;
+}
+
+/**
+ * Every box the list draws for one shelf: the classes offered on this sefer,
+ * then those the shelf keeps that have nothing on it.
+ *
+ * The second half is not decoration. A kept class is sent back on *keep*
+ * whether or not it has a box, so one without a box could never be unticked
+ * from here.
+ */
+export function rows(view: GedolahChoices, profiles: KeptProfile[], shelf: string): Row[] {
+  const offered: Row[] = view.classes.map((one) => ({
+    class: one.class,
+    name: one.name,
+    en_name: one.en_name,
+    here: true,
+    group: one.group,
+  }));
+  const absent = (profiles.find((one) => one.key === shelf)?.classes ?? [])
+    .filter((kept) => !offered.some((row) => row.class === kept.class))
+    .map((kept) => ({
+      class: kept.class,
+      name: kept.name,
+      en_name: kept.en_name,
+      here: false,
+      group: "absent",
+    }));
+  return [...offered, ...absent];
+}
+
+/** The headings, in the order they are listed. */
+const GROUPS = {
+  targum: "gedolahGroupTargum",
+  midrash: "gedolahGroupMidrash",
+  mefarshim: "gedolahGroupMefarshim",
+  halacha: "gedolahGroupHalacha",
+  absent: "gedolahGroupAbsent",
+} as const;
+
+/** One heading and the boxes under it. */
+export interface Group {
+  group: keyof typeof GROUPS;
+  rows: Row[];
+}
+
+/** The rows under their headings; a heading with nothing under it is left out.
+ * The order within a heading is the order the rows came in. */
+export function grouped(list: Row[]): Group[] {
+  return (Object.keys(GROUPS) as (keyof typeof GROUPS)[])
+    .map((group) => ({ group, rows: list.filter((row) => row.group === group) }))
+    .filter((one) => one.rows.length > 0);
+}
+
+/** How a heading's own box stands over its rows: all ticked, none, or some. */
+export function groupTick(ticked: Iterable<string>, keys: string[]): "all" | "none" | "some" {
+  const on = new Set(ticked);
+  const count = keys.filter((key) => on.has(key)).length;
+  if (count === 0) return "none";
+  return count === keys.length ? "all" : "some";
 }
 
 /** The names of one profile's classes, for the row that lists them. */
@@ -192,7 +262,8 @@ export class GedolahChooser {
       this.showProfiles();
       return;
     }
-    this.note.textContent = say("gedolahChooserAbout");
+    // The standing sentence is `about()`'s, below; this line is for trouble.
+    this.note.textContent = "";
     this.shelfBox.hidden = view.shelves.length === 0;
     this.shelfBox.replaceChildren(
       ...view.shelves.map((shelf) => {
@@ -223,35 +294,69 @@ export class GedolahChooser {
       this.keepButton.disabled = true;
       return;
     }
-    const kept = new Set(keptKeys(this.profiles, this.chosen));
-    this.ticked = kept;
-    if (view.classes.length === 0) {
+    this.ticked = new Set(keptKeys(this.profiles, this.chosen));
+    const list = rows(view, this.profiles, this.chosen);
+    if (list.length === 0) {
       const none = document.createElement("p");
       none.className = "gedolahview-none";
       none.textContent = say("gedolahChooserNoClasses");
       this.classesBox.replaceChildren(none);
     } else {
-      this.classesBox.replaceChildren(
-        ...view.classes.map((one) => {
-          const row = document.createElement("label");
-          row.className = "gedolahview-class";
-          const box = field(person(one.name, one.en_name));
-          box.type = "checkbox";
-          box.value = one.class;
-          box.checked = kept.has(one.class);
-          box.addEventListener("change", () => {
-            this.ticked = new Set(toggled(this.ticked, one.class, box.checked));
-            this.settle();
-          });
-          const name = document.createElement("span");
-          name.className = "gedolahview-class-name";
-          name.textContent = person(one.name, one.en_name);
-          row.append(box, name);
-          return row;
-        }),
-      );
+      this.classesBox.replaceChildren(...grouped(list).map((group) => this.groupElement(group)));
     }
     this.settle();
+  }
+
+  /** One heading, its box for the whole group, and the boxes under it. */
+  private groupElement(group: Group): HTMLElement {
+    const out = document.createElement("div");
+    out.className = "gedolahview-group";
+    const keys = group.rows.map((one) => one.class);
+    const said = say(GROUPS[group.group]);
+    const whole = field(said);
+    whole.type = "checkbox";
+    const boxes: HTMLInputElement[] = [];
+    const settleWhole = (): void => {
+      const state = groupTick(this.ticked, keys);
+      whole.checked = state === "all";
+      whole.indeterminate = state === "some";
+    };
+    whole.addEventListener("change", () => {
+      for (const box of boxes) {
+        box.checked = whole.checked;
+        this.ticked = new Set(toggled(this.ticked, box.value, whole.checked));
+      }
+      this.settle();
+    });
+    const head = document.createElement("label");
+    head.className = "gedolahview-group-head";
+    const title = document.createElement("span");
+    title.textContent = said;
+    head.append(whole, title);
+    out.append(head);
+
+    for (const one of group.rows) {
+      const row = document.createElement("label");
+      row.className = one.here ? "gedolahview-class" : "gedolahview-class is-absent";
+      if (!one.here) row.title = say("gedolahAbsentWhy");
+      const box = field(person(one.name, one.en_name));
+      box.type = "checkbox";
+      box.value = one.class;
+      box.checked = this.ticked.has(one.class);
+      box.addEventListener("change", () => {
+        this.ticked = new Set(toggled(this.ticked, one.class, box.checked));
+        settleWhole();
+        this.settle();
+      });
+      boxes.push(box);
+      const name = document.createElement("span");
+      name.className = "gedolahview-class-name";
+      name.textContent = person(one.name, one.en_name);
+      row.append(box, name);
+      out.append(row);
+    }
+    settleWhole();
+    return out;
   }
 
   private settle(): void {
