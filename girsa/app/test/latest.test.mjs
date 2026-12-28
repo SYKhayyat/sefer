@@ -189,4 +189,24 @@ export async function run() {
       /if \(!ticket\.current\(\)\) return;\s+state = answer;/u.test(body),
     );
   }
+
+  // The date and dictionary panels (#132).
+  {
+    const src = readFileSync(new URL("../src/main.ts", import.meta.url), "utf8");
+    const between = (from, to) => {
+      const at = src.indexOf(from);
+      return at >= 0 ? src.slice(at, src.indexOf(to, at)) : "";
+    };
+    const stale = /if \(!ticket\.current\(\)\) return;/gu;
+
+    const lookup = between('const word = field(say("dictionaryWord")', "const row =");
+    ok("the dictionary lookup is where this guard looks", lookup.length > 0);
+    ok("each lookup takes a ticket", lookup.includes("const ticket = asks.take();"));
+    check("a stale entry and a stale refusal are both dropped", lookup.match(stale)?.length, 2);
+
+    const date = between("function openDatePanel(): void {", "const row =");
+    ok("the date panel is where this guard looks", date.length > 0);
+    ok("each conversion takes a ticket", date.includes("const ticket = asks.take();"));
+    check("both answers and the refusal are dropped when stale", date.match(stale)?.length, 3);
+  }
 }

@@ -677,8 +677,11 @@ function openLexiconPanel(preset?: LookupRequest): void {
   const out = document.createElement("div");
   out.className = "date-out";
   out.setAttribute("role", "status");
+  const asks = new Latest();
   const run = (): void => {
     tap((async () => {
+      // Taken before the empty check: clearing the box is a newer question too.
+      const ticket = asks.take();
       out.replaceChildren();
       const typed = word.value.trim();
       if (!typed) return;
@@ -687,6 +690,7 @@ function openLexiconPanel(preset?: LookupRequest): void {
           kind.value as "aramaic" | "acronyms",
           typed,
         );
+        if (!ticket.current()) return;
         const said = lexiconSaid(lookup.answer);
         const line = document.createElement("p");
         line.textContent = said.said;
@@ -709,6 +713,7 @@ function openLexiconPanel(preset?: LookupRequest): void {
           out.append(list);
         }
       } catch (e) {
+        if (!ticket.current()) return;
         out.textContent = trouble(e).said;
       }
     })());
@@ -827,8 +832,10 @@ function openDatePanel(): void {
   const out = document.createElement("p");
   out.className = "date-out";
   out.setAttribute("role", "status");
+  const asks = new Latest();
   const run = (): void => {
     tap((async () => {
+      const ticket = asks.take();
       try {
         const y = Number.parseInt(year.value, 10);
         const m = Number.parseInt(month.value, 10);
@@ -838,6 +845,7 @@ function openDatePanel(): void {
           return;
         }
         const answer = await api.convertDate(mode.value as "civil" | "hebrew", y, m, d);
+        if (!ticket.current()) return;
         const said = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
         if (kind.value === "none") {
           out.textContent = said;
@@ -851,6 +859,7 @@ function openDatePanel(): void {
           d,
           { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() },
         );
+        if (!ticket.current()) return;
         const lines = [said];
         for (const line of life.lines) {
           lines.push(
@@ -860,6 +869,7 @@ function openDatePanel(): void {
         if (kind.value === "aveilut") lines.push(say("lifeAveilutWhy"));
         out.textContent = lines.join("\n");
       } catch (e) {
+        if (!ticket.current()) return;
         out.textContent = trouble(e, "date").said;
       }
     })());
