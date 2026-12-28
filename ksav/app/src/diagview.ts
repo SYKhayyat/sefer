@@ -217,8 +217,8 @@ const dismissed = new Set<string>();
  * separate things to go and fix. Which is why errors are not dismissible at
  * all; see `canDismiss`.
  */
-function keyOf(s: Shown): string {
-  return `${s.d.file ?? ""} ${s.said}`;
+export function keyOf(s: Shown): string {
+  return `${s.d.file ?? ""} ${s.d.message}`;
 }
 
 /**

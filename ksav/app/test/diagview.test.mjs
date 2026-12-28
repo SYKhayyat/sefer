@@ -15,7 +15,7 @@
 
 import { check, ok, notOk } from "./harness.mjs";
 import { getLang, setLang } from "../.tmp-test/i18n.mjs";
-import { preambleLines, lineInDocument, show, shown, markedLines, shorten, MAX_MESSAGE_CHARS } from "../.tmp-test/diagview.mjs";
+import { preambleLines, lineInDocument, show, shown, keyOf, markedLines, shorten, MAX_MESSAGE_CHARS } from "../.tmp-test/diagview.mjs";
 
 const err = (over) => ({ severity: "error", message: "m", raw: "r", line: null, column: null, ...over });
 
@@ -62,6 +62,15 @@ export async function run() {
   // A line that resolves into the preamble is not shown as a location either.
   const inPreamble = show(err({ line: 1, column: 2, message: "משהו" }), 4);
   check("a preamble line is not offered as a place", inPreamble.said, "משהו");
+
+  // ---------------------------------------------------------- dismissal
+
+  // A dismissed warning stays dismissed when typing above it moves its line.
+  check(
+    "the dismissal key does not carry the line",
+    keyOf(show(err({ line: 3, column: 1, message: "w" }), 0)),
+    keyOf(show(err({ line: 9, column: 4, message: "w" }), 0)),
+  );
 
   // ---------------------------------------------------------- marks
 
