@@ -2501,3 +2501,28 @@ header { position: relative; }
   box-shadow: 0 10px 24px rgb(0 0 0 / .16); z-index: calc(var(--z-drawer) + 2);
 }
 .menubar[data-folded="open"] .menu-btn { height: 28px; padding: 0 10px; font-size: var(--text-md); }
+/* ---- the multi-note list (noteslistview.ts) --------------------------------
+   A notes-list box draws its notes as a virtualized list of single-range
+   editors. The pane's own editor is the box's state and is not shown; the list
+   scrolls in its place. */
+/* The head view is the box's state, not its drawing. Keep it out of layout
+   and out of sight, but focusable: before the first note's rows exist there is
+   nothing else for a programmatic focus to land in, and a display:none element
+   cannot take focus. */
+.cm-editor.nl-head {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0;
+  pointer-events: none;
+  clip-path: inset(50%);
+}
+.pane-host:has(> .nl-scroller) { overflow: hidden; }
+.nl-scroller { height: 100%; overflow-y: auto; box-sizing: border-box; }
+.nl-rows { display: block; }
+.nl-spacer { width: 1px; pointer-events: none; }
+.nl-row { display: block; }
+.nl-editor { display: block; }
+.cm-editor.nl-row-editor { height: auto; }
+.nl-row-editor .cm-scroller { overflow: visible; }

@@ -467,7 +467,27 @@ export function narrowedTo(state: EditorState): Span | null {
  * comment came to be indistinguishable, which is a mistake this repository has
  * already paid for once.
  */
-function hiddenBy(state: EditorState, span: Span | null, pads: readonly number[]): DecorationSet {
+function hiddenBy(state: EditorState, span: Span | null, pads: readonly number[], quiet = false): DecorationSet {
+  const quietDoc = (): DecorationSet =>
+    state.doc.length > 0
+      ? Decoration.set([Decoration.replace({ block: true }).range(0, state.doc.length)])
+      : Decoration.none;
+  if (quiet) {
+    // The hidden state view of a notes list draws no box of its own — the
+    // virtualized rows are the box. It still keeps its state and is focusable
+    // as the fallback, but its DOM must not show the raw document: hide the
+    // whole text when there is no list yet, and the gaps between note bodies
+    // otherwise. No headers here: those are the visible rows' own.
+    if (!span || !span.pieces || (span.pending && !span.pieces.length) || span.gone || span.empty) return quietDoc();
+    const out: Range<Decoration>[] = [];
+    let at = 0;
+    span.pieces.forEach((p) => {
+      gap(state, at, p.from, null, out);
+      at = p.to;
+    });
+    if (!span.pending) gap(state, at, state.doc.length, null, out);
+    return Decoration.set(out);
+  }
   if (!span) return Decoration.none;
   // Pending with no pieces: the engine has not described this edit yet and
   // there is nothing to stand in for it, so hiding by nothing hid the note the
@@ -548,10 +568,29 @@ interface Hiding {
 const NO_PADS: readonly number[] = [];
 
 /** What a pane hides, worked out from its state and nothing before it. */
+/**
+ * Whether this view draws the box at all.
+ *
+ * A notes-list box keeps its pane view as the box's state (the narrowing, the
+ * history, `runtime.view`) but draws its notes as a list of per-row editors
+ * (noteslistview.ts). Setting this on that view hides the view's own text
+ * outside the note bodies and draws no duplicate headers or highlights, so the
+ * hidden state view contributes no raw markup to the DOM either.
+ */
+export const quietDrawing = StateEffect.define<boolean>();
+
+export const quiet = StateField.define<boolean>({
+  create: () => false,
+  update(value, tr) {
+    for (const e of tr.effects) if (e.is(quietDrawing)) return e.value;
+    return value;
+  },
+});
+
 function hidden(state: EditorState): Hiding {
   const span = narrowedTo(state);
   const pads = state.field(alignPads, false) ?? NO_PADS;
-  return { span, pads, deco: hiddenBy(state, span, pads), index: indexGeneration() };
+  return { span, pads, deco: hiddenBy(state, span, pads, state.field(quiet, false)), index: indexGeneration() };
 }
 
 /**
@@ -567,7 +606,9 @@ export const hiding = StateField.define<Hiding>({
   update(prev, tr) {
     const before = tr.startState;
     const state = tr.state;
+    const quietChanged = before.field(quiet) !== state.field(quiet);
     const told =
+      quietChanged ||
       before.field(narrowAnchor) !== state.field(narrowAnchor) ||
       before.field(leaderCaret) !== state.field(leaderCaret) ||
       before.field(alignPads) !== state.field(alignPads);
@@ -582,8 +623,8 @@ export const hiding = StateField.define<Hiding>({
     const span = narrowedTo(state);
     const pads = state.field(alignPads);
     // A caret the list is told and does not hang on leaves it the list it was.
-    if (!tr.docChanged && span === prev.span && pads === prev.pads) return prev;
-    if (span === null && prev.span === null) return prev;
+    if (!tr.docChanged && !quietChanged && span === prev.span && pads === prev.pads) return prev;
+    if (!quietChanged && span === null && prev.span === null) return prev;
     return hidden(state);
   },
 });
@@ -806,6 +847,7 @@ export function currentNote(state: EditorState): Piece | null {
 }
 
 function highlighted(state: EditorState): DecorationSet {
+  if (state.field(quiet, false)) return Decoration.none;
   const p = currentNote(state);
   return p && p.to > p.from ? Decoration.set([Decoration.mark({ class: "notes-box-caret" }).range(p.from, p.to)]) : Decoration.none;
 }
@@ -850,10 +892,25 @@ export const narrowing: Extension = [
   ownPick,
   litNote,
   alignPads,
+  quiet,
   // A list of notes is read one note at a time: the editor-wide "active line"
   // band and the dimming of text outside the caret's tag both act on *source*
   // lines, which here hold several notes at once (styles.css, `.cm-notes-list`).
-  EditorView.editorAttributes.of((view) => (isNotesList(view.state) ? { class: "cm-notes-list" } : null)),
+  EditorView.editorAttributes.of((view) => {
+    // The head view of a notes-list box is its state, not its drawing: the list
+    // of row editors is what draws it (noteslistview.ts). Derive that class
+    // from the state too, rather than adding it to `view.dom` by hand:
+    // CodeMirror rewrites the editor's class attribute from this facet on
+    // every update and would drop a hand-added `nl-head` the first time the
+    // head view gained focus.
+    const cls = [
+      isNotesList(view.state) ? "cm-notes-list" : "",
+      view.state.field(quiet, false) ? "nl-head" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return cls ? { class: cls } : null;
+  }),
   // Its own set, and not part of `hidden`: those ranges are atomic, and a
   // highlighted note must stay editable. `hiding` is read as well as the doc,
   // because the note index landing replaces the list the highlight is in

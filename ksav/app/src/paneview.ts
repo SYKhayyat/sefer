@@ -22,6 +22,7 @@ import { setStatus } from "./runtime";
 import { revealNoteAt } from "./notenav";
 import { headingsNow } from "./headings";
 import { shelfState } from "./edits";
+import { isNotesRowView } from "./noteslistview";
 
 /**
  * Put a change into every other source pane, without recording it again.
@@ -67,7 +68,10 @@ function mirrorChange(from: EditorView, tr: Transaction) {
  */
 function inHistory(command: StateCommand, v: EditorView): boolean {
   const primary = panestate.primaryView();
-  if (!primary || primary === v || !panestate.paneViewsAll().includes(v)) return command(v);
+  // A notes-list row editor is a single-range editor of one note: it carries
+  // no history of its own either, so Ctrl+Z in a row is the primary's too.
+  const row = isNotesRowView(v);
+  if (!primary || primary === v || (!panestate.paneViewsAll().includes(v) && !row)) return command(v);
   panestate.setForwarding(true);
   try {
     // The primary is not the box being typed in: the undo the writer asked
@@ -76,6 +80,7 @@ function inHistory(command: StateCommand, v: EditorView): boolean {
   } finally {
     panestate.setForwarding(false);
   }
+  if (row) return true;
   v.dispatch({
     selection: primary.state.selection,
     scrollIntoView: true,
@@ -87,7 +92,18 @@ export const undoHere = (v: EditorView): boolean => inHistory(undo, v);
 export const redoHere = (v: EditorView): boolean => inHistory(redo, v);
 
 /** One source pane's editor. */
-export function makePaneView(host: HTMLElement, state: EditorState): EditorView {
+/**
+ * `onTr`, when given, is told of every transaction this view has just applied.
+ * It exists for the notes-list renderer: the pane's view stays the box's state
+ * (hidden behind the virtualized rows), and this is how the list learns what
+ * happened to it — a mirrored change, a caret reported from a row, a scope's
+ * answer landing.
+ */
+export function makePaneView(
+  host: HTMLElement,
+  state: EditorState,
+  onTr?: (view: EditorView, tr: Transaction) => void,
+): EditorView {
   const view: EditorView = new EditorView({
     state,
     parent: host,
@@ -207,9 +223,11 @@ export function makePaneView(host: HTMLElement, state: EditorState): EditorView 
             ...(was ? { userEvent: was } : {}),
           });
         }
+        onTr?.(view, tr);
         return;
       }
       view.update([tr]);
+      onTr?.(view, tr);
       mirrorChange(view, tr);
       // A find that lands inside a note the box hides shows the note: the same
       // door the note's own key opens, so the writer reads the match instead of

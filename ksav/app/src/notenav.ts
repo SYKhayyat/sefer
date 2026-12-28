@@ -33,6 +33,7 @@ import * as panes from "./panes";
 import * as panestate from "./panestate";
 import * as tabs from "./tabs";
 import { narrowedTo, reaches } from "./narrowing";
+import { notesRowPaneId } from "./noteslistview";
 import { docTextOf, scan as scanSpans, stackAt } from "./spans";
 import { canonicalName } from "./mode";
 import { opensNoteBody } from "./note-commands";
@@ -315,9 +316,13 @@ function enter(origin: string | null, note: NoteHere, pos: number): void {
  */
 export function returnFrom(v: EditorView): boolean {
   const back = top();
-  if (!back || panestate.paneViewOf(back.into) !== v) return false;
-  const doc = docTextOf(v.state.doc);
-  const pos = v.state.selection.main.head;
+  // A row editor of a notes list is the pane's visible half; the way back is
+  // recorded against the pane's head view (noteslistview.ts).
+  const paneId = notesRowPaneId(v);
+  const paneView = paneId ? panestate.paneViewOf(paneId) : v;
+  if (!back || !paneView || panestate.paneViewOf(back.into) !== paneView) return false;
+  const doc = docTextOf(paneView.state.doc);
+  const pos = paneView.state.selection.main.head;
   // The caret is still in the note it was taken into — asked of the scan, not
   // of the engine. The old ask went through the shelf, so an Esc pressed before
   // the note index answered did nothing and threw the way back away: a writer
