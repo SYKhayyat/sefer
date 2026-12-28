@@ -451,6 +451,97 @@ pub unsafe extern "C" fn ksav_scan(len: usize) -> i32 {
     }
 }
 
+/// Whether a UTF-16 code unit may begin, or continue, a command name.
+///
+/// The one rule every reader of a command name asks (#304); it lives here so
+/// the view has no second spelling of the name class.
+#[no_mangle]
+pub extern "C" fn ksav_is_name_start(c: u32) -> u32 {
+    let ok = (0x41..=0x5a).contains(&c)
+        || (0x61..=0x7a).contains(&c)
+        || (0x0590..=0x05ff).contains(&c)
+        || c == 0x5f;
+    u32::from(ok)
+}
+
+#[no_mangle]
+pub extern "C" fn ksav_is_name_ch(c: u32) -> u32 {
+    let ok = ksav_is_name_start(c) == 1
+        || (0x30..=0x39).contains(&c)
+        || c == 0x2d;
+    u32::from(ok)
+}
+
+/// Whether the first character of a command name is Latin (English spelling).
+#[no_mangle]
+pub extern "C" fn ksav_lang_en(c: u32) -> u32 {
+    u32::from((0x41..=0x5a).contains(&c) || (0x61..=0x7a).contains(&c))
+}
+
+/// One past the name starting at UTF-16 offset `at` in the reserved input.
+///
+/// # Safety
+///
+/// The first `len` bytes of the input buffer must be UTF-8 text written after
+/// a `ksav_reserve` of at least `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ksav_name_end(len: usize, at: usize) -> i32 {
+    let buffer = input();
+    if len > buffer.capacity() {
+        return -1;
+    }
+    let bytes: &[u8] = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buffer.as_ptr(), len)
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    if at >= units.len() || ksav_is_name_start(units[at] as u32) == 0 {
+        return at as i32;
+    }
+    let mut end = at + 1;
+    while end < units.len() && ksav_is_name_ch(units[end] as u32) == 1 {
+        end += 1;
+    }
+    end as i32
+}
+
+/// The start of the name ending at UTF-16 offset `end` in the reserved input.
+///
+/// # Safety
+///
+/// The first `len` bytes of the input buffer must be UTF-8 text written after
+/// a `ksav_reserve` of at least `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ksav_name_start_before(len: usize, end: usize) -> i32 {
+    let buffer = input();
+    if len > buffer.capacity() {
+        return -1;
+    }
+    let bytes: &[u8] = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buffer.as_ptr(), len)
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let end = end.min(units.len());
+    let mut i = end;
+    while i > 0 && ksav_is_name_ch(units[i - 1] as u32) == 1 {
+        i -= 1;
+    }
+    if i < end && ksav_is_name_start(units[i] as u32) == 1 {
+        i as i32
+    } else {
+        end as i32
+    }
+}
+
 /// Split an argument list or find its top-level colon, using the text in the
 /// reserved input buffer.
 ///
