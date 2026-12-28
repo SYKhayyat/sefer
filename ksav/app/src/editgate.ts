@@ -22,12 +22,11 @@ import {
   deleteGroupForward,
   deleteLineBoundaryBackward,
   deleteLineBoundaryForward,
-  redo,
-  undo,
 } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import type { Transaction } from "@codemirror/state";
 import * as runtime from "./runtime";
+import { undoHere, redoHere } from "./paneview";
 
 type Queued =
   | {
@@ -263,10 +262,10 @@ function replayBeforeInput(inputType: string, data: string | null): void {
       deleteLineBoundaryForward(view);
       return;
     case "historyUndo":
-      undo(view);
+      undoHere(view);
       return;
     case "historyRedo":
-      redo(view);
+      redoHere(view);
       return;
     default:
       if (inputType.startsWith("insert") && data) insertText(data);

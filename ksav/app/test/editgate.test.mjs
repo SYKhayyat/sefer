@@ -13,6 +13,8 @@ import { beginEdit, editPending } from "../.tmp-test/editgate.mjs";
 import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import { defaultKeymap } from "@codemirror/commands";
+import * as panes from "../.tmp-test/panes.mjs";
+import * as panestate from "../.tmp-test/panestate.mjs";
 
 const EDIT_SERVICES = new Set([
   "/insertedit",
@@ -126,6 +128,45 @@ export async function run() {
     fire("compositionend", { data: "\u05d0\u05d1" });
     end();
     check("a held composition is inserted once, as its final text", view.text(), "שלום \u05d0\u05d1");
+  });
+
+  // A soft keyboard's undo in a split reaches the primary, where the document's
+  // history lives, instead of calling undo on a mirror that records no history.
+  await withGateWindow(async ({ runtime, fire }) => {
+    const first = panes.leaf("source");
+    const second = panes.leaf("source");
+    panestate.setPaneTree(panes.split(first, first.id, "row", second));
+    let primary = EditorState.create({ doc: "abc", extensions: [runtime.historyExtension()] });
+    primary = primary.update({ changes: { from: 3, insert: "d" }, userEvent: "input.type" }).state;
+    let mirror = EditorState.create({ doc: "abcd", extensions: [runtime.historyExtension()] });
+    const makeView = (get, set) => ({
+      get state() {
+        return get();
+      },
+      dispatch(spec) {
+        set(get().update(spec).state);
+      },
+      focus() {},
+      scrollDOM: { scrollTop: 0 },
+    });
+    const primaryView = makeView(() => primary, (s) => (primary = s));
+    const mirrorView = makeView(() => mirror, (s) => (mirror = s));
+    panestate.registerPaneView(first.id, primaryView);
+    panestate.registerPaneView(second.id, mirrorView);
+    runtime.setView(mirrorView);
+    try {
+      const end = beginEdit();
+      fire("beforeinput", { inputType: "historyUndo", data: null });
+      end();
+      check("a held soft-keyboard undo takes the primary's last edit back", primary.doc.toString(), "abc");
+      const endRedo = beginEdit();
+      fire("beforeinput", { inputType: "historyRedo", data: null });
+      endRedo();
+      check("...and redo puts it back on the primary", primary.doc.toString(), "abcd");
+    } finally {
+      panestate.forgetPaneViews();
+      panestate.setPaneTree(panes.leaf("source"));
+    }
   });
 
   // A plain key replayed into the view must pass the editor's input handlers,
