@@ -2239,12 +2239,12 @@ impl OrgCtx {
                     text = rest;
                 }
                 let body = self.raw_ksav(text.trim());
-                blocks.push(format!(
-                    "{}{}{}",
-                    marked(&format!("#כותרת{level}[")),
-                    body,
-                    marked("]")
-                ));
+                let open = if level <= 6 {
+                    format!("#כותרת{level}[")
+                } else {
+                    format!("#כותרת(רמה: {level})[")
+                };
+                blocks.push(format!("{}{}{}", marked(&open), body, marked("]")));
                 i += 1;
                 continue;
             }
@@ -4926,5 +4926,17 @@ mod tests {
         let body = answer["body"].as_str().unwrap();
         assert!(body.contains("[fn::"), "{body}");
         assert!(body.contains("fn"), "{body}");
+    }
+    /// A heading seven levels deep inside a footnote uses the generic heading
+    /// command the body reader writes, not the non-existent `#כותרת7`.
+    #[test]
+    fn a_deep_heading_inside_a_footnote_is_still_a_heading() {
+        let text = "טקסט[fn:1].\n\n[fn:1] הערה\n  ******* פנימי\n";
+        let body = convert("org", "ksav", text)["body"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(body.contains("#כותרת(רמה: 7)[פנימי]"), "{body}");
+        assert!(!body.contains("#כותרת7"), "{body}");
     }
 }
