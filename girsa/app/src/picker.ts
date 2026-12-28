@@ -310,6 +310,10 @@ export class Picker {
   private async redraw(): Promise<void> {
     const query = this.input.value.trim();
     if (query.length === 0 && this.beside) {
+      // Clearing the filter is a new state, not the previous answer. Drawing
+      // the woven list here is synchronous, so without burning the ticket a
+      // search still in flight would stay the newest and land on top of it.
+      this.draws.take();
       // The list arrives woven. `choices`, `following` and `listed` did it here
       // — four sections, three Hebrew headings, an ordering rule and a
       // no-sefer-twice rule, in 277 lines of TypeScript beside a Rust module
