@@ -355,7 +355,9 @@ export function goToLastDoc() {
 function stashFocused() {
   const id = runtime.currentDoc?.id;
   if (!id || !runtime.view || !opendocs.isOpen(id)) return;
-  opendocs.stash(id, runtime.view.state, runtime.view.scrollDOM.scrollTop);
+  // The focused pane may be a mirror of the primary; its text is current but
+  // its undo history is not (see `panestate.stateToStash`).
+  opendocs.stash(id, panestate.stateToStash(runtime.view), runtime.view.scrollDOM.scrollTop);
 }
 
 /**

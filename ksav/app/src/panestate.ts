@@ -26,7 +26,7 @@ import { settings, saveSettings } from "./settings";
 import { preambleOffset, scheduleCompile } from "./compile";
 import { docTextOf } from "./spans";
 import type { LineWindow } from "./preview";
-import { EditorState, type Extension, type StateEffect } from "@codemirror/state";
+import { EditorState, Transaction, type Extension, type StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
 /** The pane roles, named for a list rather than for a strip — the one table,
@@ -468,6 +468,27 @@ export function primaryView(): EditorView | undefined {
     if (v) return v;
   }
   return undefined;
+}
+
+/**
+ * The state to put away when leaving the document, with the one history kept.
+ *
+ * A mirror pane never records changes into its own history (`mirrorChange`
+ * marks them `addToHistory: false`), so the focused pane's state is the right
+ * text and caret but the wrong history whenever focus is not in the primary.
+ * Stashing that state and restoring it on the next switch gave the returning
+ * document a stack that had skipped every edit typed in another pane: undo
+ * after switching documents went to the wrong place or did nothing. Take the
+ * primary's history and put the focused pane's selection on it.
+ */
+export function stateToStash(view: EditorView): EditorState {
+  const primary = primaryView();
+  if (!primary || primary === view) return view.state;
+  if (docTextOf(primary.state.doc) !== docTextOf(view.state.doc)) return view.state;
+  return primary.state.update({
+    selection: view.state.selection,
+    annotations: Transaction.addToHistory.of(false),
+  }).state;
 }
 
 /** A heading with no title still has to be nameable in a sentence. */
