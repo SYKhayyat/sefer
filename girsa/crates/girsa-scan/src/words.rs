@@ -66,6 +66,12 @@ pub struct Words {
     /// Lines in the log, live and superseded — what tells a log that has grown
     /// from one that has not.
     written: usize,
+    /// Whether the log held a line that would not read (or could not be read
+    /// whole). A compaction rewrites the file from `by_page` and would drop
+    /// such a line — the one copy of whatever a crash or a newer build wrote
+    /// there — so a log with trouble in it is left alone, as the personal
+    /// layer's log leaves its own.
+    unreadable: bool,
 }
 
 impl Words {
@@ -85,6 +91,7 @@ impl Words {
 
         let mut by_page = BTreeMap::new();
         let mut lines = 0usize;
+        let mut unreadable = false;
         match std::fs::read(&path) {
             Ok(bytes) => {
                 // Bytes, not `read_to_string`: a crash can stop an append in
@@ -92,6 +99,9 @@ impl Words {
                 // over that one torn line used to forget every page read
                 // before it. Splitting on the newline byte is safe mid-tear,
                 // because a newline never appears inside a multi-byte letter.
+                if std::str::from_utf8(&bytes).is_err() {
+                    unreadable = true;
+                }
                 let body = String::from_utf8_lossy(&bytes);
                 for (line, text) in body.lines().enumerate() {
                     if text.trim().is_empty() {
@@ -103,16 +113,22 @@ impl Words {
                         Ok(read) => {
                             by_page.insert(read.page, read);
                         }
-                        Err(e) => trouble.push(format!(
-                            "{}:{} will not read: {e}",
-                            path.display(),
-                            line + 1
-                        )),
+                        Err(e) => {
+                            unreadable = true;
+                            trouble.push(format!(
+                                "{}:{} will not read: {e}",
+                                path.display(),
+                                line + 1
+                            ));
+                        }
                     }
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => trouble.push(format!("{}: {e}", path.display())),
+            Err(e) => {
+                unreadable = true;
+                trouble.push(format!("{}: {e}", path.display()));
+            }
         }
 
         let mut fixes: BTreeMap<usize, Vec<Fix>> = BTreeMap::new();
@@ -143,6 +159,7 @@ impl Words {
                 written: lines,
                 by_page,
                 fixes,
+                unreadable,
             },
             trouble,
         )
@@ -285,7 +302,7 @@ impl Words {
         let Some(path) = self.path.clone() else {
             return Ok(());
         };
-        if self.written <= self.by_page.len() * 2 {
+        if self.unreadable || self.written <= self.by_page.len() * 2 {
             return Ok(());
         }
         let mut body = String::new();
@@ -615,6 +632,31 @@ mod tests {
         assert_eq!(words.pages_read(), 1);
         assert_eq!(trouble.len(), 1);
         assert!(trouble[0].contains(":2"), "{trouble:?}");
+    }
+
+    #[test]
+    fn compaction_does_not_erase_a_page_line_it_could_not_read() {
+        let dir = scratch("compaction-keeps-bad-line");
+        let path = Words::dir_in(&dir, "user/x");
+        std::fs::create_dir_all(&path).expect("a directory");
+        let original = "{\"page\":1,\"by\":\"embedded\",\"words\":[]}
+not json at all
+";
+        std::fs::write(path.join("pages.jsonl"), original).expect("writes");
+        let (mut words, trouble) = Words::open(&dir, "user/x");
+        assert_eq!(trouble.len(), 1, "{trouble:?}");
+
+        // A second line for page 1 makes the log long enough to compact
+        // (written 3 > twice the one live page). Compacting from `by_page`
+        // would write only the parsed page and drop the unreadable line.
+        words
+            .record(page(1, "מאימתי"))
+            .expect("the valid page records");
+        let after = std::fs::read_to_string(path.join("pages.jsonl")).expect("reads");
+        assert!(
+            after.contains("not json at all"),
+            "a compaction erased the line it could not read: {after}"
+        );
     }
 
     #[test]
