@@ -624,7 +624,7 @@ export const hiding = StateField.define<Hiding>({
     const pads = state.field(alignPads);
     // A caret the list is told and does not hang on leaves it the list it was.
     if (!tr.docChanged && !quietChanged && span === prev.span && pads === prev.pads) return prev;
-    if (span === null && prev.span === null) return prev;
+    if (!quietChanged && span === null && prev.span === null) return prev;
     return hidden(state);
   },
 });
