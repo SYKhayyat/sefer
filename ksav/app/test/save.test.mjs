@@ -343,6 +343,79 @@ export async function run() {
       ok("an edit during the write leaves the dot (#177)", hasUnsavedFileChanges());
     }
 
+    // ------------------------- the background write cannot overwrite a newer save
+    //
+    // The timer wrote the snapshot it read straight to the bound file, outside
+    // the queue the saves use. A debounced save that landed while that write
+    // was in flight put the newer text on disk first, and the older snapshot
+    // then overwrote it and stamped the file as in sync — so the editor showed
+    // the new text, the file held the old one, and nothing said they differed.
+    {
+      const completed = [];
+      let writes = 0;
+      let secondBegan;
+      const onSecond = new Promise((r) => (secondBegan = r));
+      let release;
+      const gate = new Promise((r) => (release = r));
+      globalThis.window.__TAURI_INTERNALS__ = {
+        invoke: async (cmd, args) => {
+          if (cmd === "ksav_path_allowed") return true;
+          if (cmd === "ksav_file_stamp") return { mtime: 1, size: 1 };
+          if (cmd === "ksav_write_file") {
+            writes += 1;
+            if (writes === 2) {
+              secondBegan();
+              await gate;
+            }
+            completed.push(args?.contents ?? "");
+            return null;
+          }
+          return null;
+        },
+      };
+      const doc = await docs.createDoc("רץ", "old", [], undefined, undefined, { fileBacked: true });
+      try {
+        await files.rememberBinding(doc.id, TAURI);
+        runtime.setCurrentDoc(doc);
+        runtime.setCurrentBinding(TAURI);
+        await watch.markInSync(doc.id, TAURI);
+        runtime.setView({
+          state: { doc: { toString: () => "old", length: 3 } },
+          dispatch() {},
+          focus() {},
+        });
+        markFileSaved(doc.id);
+        markFileDirty(doc.id);
+        const auto = autosaveToFile(true, async () => {
+          await flushSaves();
+          return docs.serializeDoc(runtime.currentDoc, "");
+        });
+        await onSecond; // the background write holds the older snapshot
+        runtime.setView({
+          state: { doc: { toString: () => "new text", length: 8 } },
+          dispatch() {},
+          focus() {},
+        });
+        scheduleSave();
+        const newer = saveNow(); // a keystroke's save, carrying the newer text
+        release();
+        check("the background write finishes", await auto, true);
+        await newer;
+        check(
+          "an older background write cannot overwrite a newer save",
+          docs.parseDoc(completed[completed.length - 1] ?? "", "").body,
+          "new text",
+        );
+        notOk("…and the document is clean again", hasUnsavedChanges());
+      } finally {
+        release();
+        await flushSaves().catch(() => {});
+        delete globalThis.window.__TAURI_INTERNALS__;
+        watch.forget(doc.id);
+        runtime.setCurrentBinding(null);
+      }
+    }
+
     // -------------------------- a keystroke during the save before leaving
     //
     // `saveBeforeLeaving` answered by the save's own success flag alone. A
