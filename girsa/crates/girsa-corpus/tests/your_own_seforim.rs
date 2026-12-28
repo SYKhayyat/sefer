@@ -332,6 +332,40 @@ fn two_files_with_one_name_are_two_seforim() {
     );
 }
 
+/// A title longer than a filesystem will take as one path component.
+///
+/// A dropped file's name is the sefer's title and its slug becomes a directory
+/// under `personal/works/user/` and a file name under `personal/files/`. 400
+/// Hebrew letters is 400 UTF-16 units and 800 bytes — past NTFS's and ext4's
+/// 255 — and `mine::add` failed in `create_dir_all` with an I/O error: a file
+/// that parsed fine could not be put on the shelf, and the copy made for it
+/// was left behind as litter.
+#[test]
+fn a_file_with_a_very_long_title_is_still_added() {
+    let dir = scratch("girsa-mine-long-title");
+    let personal = dir.join("personal");
+    let file = write(&dir, "ספר.txt", "ראשון\n\nשני".as_bytes());
+    let title = "א".repeat(400);
+
+    let added = import::mine::add(&personal, &file, Some(&title)).expect("it is added");
+    assert_eq!(added.work.slug.chars().count(), "user/".len() + 64);
+    assert_eq!(added.segments.len(), 2);
+    // And it reads back from its own copy under that shorter name.
+    let back = import::read_back(&personal, &added.work.slug).expect("it reads back");
+    assert_eq!(back.segments[0].text, "ראשון");
+    // A second file of the same very long title is still a second sefer.
+    let other = write(&dir, "ספר-אחר.txt", "אחר".as_bytes());
+    let second = import::mine::add(&personal, &other, Some(&title)).expect("it is added");
+    assert_ne!(second.work.slug, added.work.slug);
+    assert_eq!(
+        import::read_back(&personal, &second.work.slug)
+            .unwrap()
+            .segments[0]
+            .text,
+        "אחר"
+    );
+}
+
 /// The one that is easy to get wrong: `girsa-import` truncates and rewrites
 /// `corpus/works/index.jsonl` on every run. A sefer of yours filed in that file
 /// would be gone at the next corpus update with nothing to say so.
