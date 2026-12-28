@@ -411,7 +411,7 @@ export interface ClassifyFacts {
  * Rust `ksav_classify` reads: six u32 header words (text bytes, head, close,
  * comment, raw, string counts), the UTF-8 text padded to a word, then heads
  * (stride 4), closes (2), comments (2), raws (2) and strings (2), all u32
- * little-endian. The answer has the ABI-4 header with only the node, group,
+ * little-endian. The answer has the ABI-5 header with only the node, group,
  * cell-reference, value and name sections filled.
  */
 export function classifyWithWasm<T>(text: string, facts: ClassifyFacts, read: (image: LexImage) => T): T {
