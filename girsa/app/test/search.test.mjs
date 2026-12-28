@@ -53,6 +53,14 @@ export async function run() {
   const outBody = outAt >= 0 ? src.slice(outAt, src.indexOf("out.classList.add", outAt)) : "";
   ok("narrowing by a facet row drops the old rung", narrowBody.includes("this.rung = null;"));
   ok("taking a facet row out drops the old rung too", outBody.includes("this.rung = null;"));
+  // Opening the search scoped to one of the reader's folders (B5) is also a
+  // new scope, so the rung and the page from the old answer are dropped too.
+  const folderAt = src.indexOf("async showFolder(");
+  const folderBody =
+    folderAt >= 0 ? src.slice(folderAt, src.indexOf("async drawControls", folderAt)) : "";
+  ok("opening a folder-scoped search is where this guard looks", folderBody.length > 0);
+  ok("a folder-scoped search drops a rung applied to the old search", folderBody.includes("this.rung = null;"));
+  ok("and starts at the first page", folderBody.includes("this.page = 1;"));
 
   // --- regular, semantic or hybrid (#19) ------------------------------------
   //
