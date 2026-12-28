@@ -30,13 +30,13 @@ function wrappersAt(marked) {
 export async function run() {
   // ---------------------------------------------------------------- the word at the caret
   check("inside a word: the whole word", wordAt("שלום עולם", 2), { from: 0, to: 4 });
-  check("at the start edge: the word after it", wordAt("שלום עולם", 0), { from: 0, to: 4 });
-  check("at the end edge: the word before it", wordAt("שלום עולם", 4), { from: 0, to: 4 });
-  check("the next word's start edge", wordAt("שלום עולם", 5), { from: 5, to: 9 });
-  check("the next word's end edge", wordAt("שלום עולם", 9), { from: 5, to: 9 });
+  check("at the start edge: no word", wordAt("שלום עולם", 0), null);
+  check("at the end edge: no word", wordAt("שלום עולם", 4), null);
+  check("the next word's start edge: no word", wordAt("שלום עולם", 5), null);
+  check("inside the next word", wordAt("שלום עולם", 7), { from: 5, to: 9 });
   check("between two spaces: no word", wordAt("שלום  עולם", 5), null);
   check("on an empty line: no word", wordAt("\n\n", 1), null);
-  check("before punctuation: the word before it", wordAt("שלום, עולם", 4), { from: 0, to: 4 });
+  check("before punctuation: no word", wordAt("שלום, עולם", 4), null);
   check("after punctuation: no word", wordAt("שלום, עולם", 5), null);
   check("a hyphen joins the word as the scanner reads it", wordAt("על-פי", 4), { from: 0, to: 5 });
   check("combining marks stay in the word", wordAt("שָׁלוֹם", 2), { from: 0, to: 7 });

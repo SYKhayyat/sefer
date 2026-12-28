@@ -28,10 +28,21 @@ export function caretInView(view: EditorView): boolean {
 const watched = new WeakSet<EditorView>();
 const wasVisible = new WeakMap<EditorView, boolean>();
 
+/**
+ * Read where the caret is at the next measure. Layout may not be read while
+ * CodeMirror is applying an update, which is when the listener below runs.
+ */
+function remember(view: EditorView): void {
+  view.requestMeasure?.({
+    key: wasVisible,
+    read: (v) => wasVisible.set(v, caretInView(v)),
+  });
+}
+
 /** Remember whether this view's caret is in sight, so a resize can tell what moved. */
 export function trackCaretInView(view: EditorView): void {
   if (!view || typeof view.coordsAtPos !== "function" || !view.scrollDOM?.addEventListener) return;
-  wasVisible.set(view, caretInView(view));
+  remember(view);
   if (watched.has(view)) return;
   watched.add(view);
   view.scrollDOM.addEventListener(

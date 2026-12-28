@@ -2,8 +2,8 @@
 //
 // They used to always insert an empty `#…[…|…]` at the caret, even in the
 // middle of a word. There is one sensible reading of a style chosen while the
-// caret touches a word: set that whole word. Everywhere else — an empty line,
-// between two spaces — the empty command stays, so the next thing typed is in
+// caret is inside a word: set that whole word. Everywhere else — an empty line,
+// a word's edge — the empty command stays, so the next thing typed is in
 // the chosen style; if the writer moves away without typing, the empty command
 // is removed rather than left behind.
 //
@@ -29,18 +29,17 @@ const FONT_NAMES = bothSpellings("גופן_שונה");
 const SIZE_NAMES = bothSpellings("גודל_גופן");
 
 /**
- * The word the caret is inside or at the edge of, or null.
+ * The word the caret is strictly inside, or null.
  *
- * At the edge means exactly that: a caret just before the first letter or just
- * after the last is touching that word. Between two spaces (or on an empty line)
- * it touches nothing.
+ * As a word processor reads it: a caret just before the first letter or just
+ * after the last is about to type, and the choice is for what gets typed.
  */
 export function wordAt(text: string, pos: number): WordRange | null {
   let from = pos;
   while (from > 0 && WORD_CHAR.test(text[from - 1] ?? "")) from--;
   let to = pos;
   while (to < text.length && WORD_CHAR.test(text[to] ?? "")) to++;
-  return from < to ? { from, to } : null;
+  return from < pos && pos < to ? { from, to } : null;
 }
 
 /**

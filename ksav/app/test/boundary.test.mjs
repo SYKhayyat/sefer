@@ -178,7 +178,9 @@ const codeLines = (body) =>
 // (`docTextOf`) and the view's own narrowing helpers (`narrowedTo`,
 // `currentNote`, `alignPads`) to keep the rows aligned with the box. Neither
 // answers a document question the engine already answers.
-const READERS = 81;
+// `styleapply.ts` decides what the font and size boxes wrap at the caret, a
+// question about the writer's gesture that no engine service answers.
+const READERS = 82;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;
