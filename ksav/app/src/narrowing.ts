@@ -467,7 +467,27 @@ export function narrowedTo(state: EditorState): Span | null {
  * comment came to be indistinguishable, which is a mistake this repository has
  * already paid for once.
  */
-function hiddenBy(state: EditorState, span: Span | null, pads: readonly number[]): DecorationSet {
+function hiddenBy(state: EditorState, span: Span | null, pads: readonly number[], quiet = false): DecorationSet {
+  const quietDoc = (): DecorationSet =>
+    state.doc.length > 0
+      ? Decoration.set([Decoration.replace({ block: true }).range(0, state.doc.length)])
+      : Decoration.none;
+  if (quiet) {
+    // The hidden state view of a notes list draws no box of its own — the
+    // virtualized rows are the box. It still keeps its state and is focusable
+    // as the fallback, but its DOM must not show the raw document: hide the
+    // whole text when there is no list yet, and the gaps between note bodies
+    // otherwise. No headers here: those are the visible rows' own.
+    if (!span || !span.pieces || (span.pending && !span.pieces.length) || span.gone || span.empty) return quietDoc();
+    const out: Range<Decoration>[] = [];
+    let at = 0;
+    span.pieces.forEach((p) => {
+      gap(state, at, p.from, null, out);
+      at = p.to;
+    });
+    if (!span.pending) gap(state, at, state.doc.length, null, out);
+    return Decoration.set(out);
+  }
   if (!span) return Decoration.none;
   // Pending with no pieces: the engine has not described this edit yet and
   // there is nothing to stand in for it, so hiding by nothing hid the note the
@@ -553,8 +573,9 @@ const NO_PADS: readonly number[] = [];
  *
  * A notes-list box keeps its pane view as the box's state (the narrowing, the
  * history, `runtime.view`) but draws its notes as a list of per-row editors
- * (noteslistview.ts). Setting this on that view leaves its decorations empty, so
- * the hidden view contributes no duplicate headers or highlights to the DOM.
+ * (noteslistview.ts). Setting this on that view hides the view's own text
+ * outside the note bodies and draws no duplicate headers or highlights, so the
+ * hidden state view contributes no raw markup to the DOM either.
  */
 export const quietDrawing = StateEffect.define<boolean>();
 
@@ -569,8 +590,7 @@ export const quiet = StateField.define<boolean>({
 function hidden(state: EditorState): Hiding {
   const span = narrowedTo(state);
   const pads = state.field(alignPads, false) ?? NO_PADS;
-  if (state.field(quiet, false)) return { span, pads, deco: Decoration.none, index: indexGeneration() };
-  return { span, pads, deco: hiddenBy(state, span, pads), index: indexGeneration() };
+  return { span, pads, deco: hiddenBy(state, span, pads, state.field(quiet, false)), index: indexGeneration() };
 }
 
 /**
