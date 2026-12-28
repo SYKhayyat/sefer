@@ -533,7 +533,19 @@ async function fileAssets(assets: DocAsset[]): Promise<StoredAsset[]> {
  * record keeps metadata only. A write the shell refuses (the path is not
  * admitted this session) throws, so the caller cannot believe a save landed.
  */
-export async function putDoc(doc: KsavDoc): Promise<void> {
+export async function putDoc(
+  doc: KsavDoc,
+  opts: {
+    /**
+     * A file-backed save whose file landed must not be reported as failed
+     * because the metadata record beside it could not be written (#124). The
+     * file is the document's store on the desktop; metadata is a cache the
+     * library can rebuild from the files. The save path asks for this; direct
+     * callers still see the error so a metadata conflict is not silent there.
+     */
+    tolerateMetadataFailure?: boolean;
+  } = {},
+): Promise<void> {
   // A save that was queued before the document was deleted must not bring it
   // back. Deleting the open document leaves it as `runtime.currentDoc` until
   // the switch completes, and `openDoc` flushes saves before switching — so the
@@ -551,7 +563,11 @@ export async function putDoc(doc: KsavDoc): Promise<void> {
     // the metadata record now would put the deleted document back into the
     // library on the next boot.
     if (deletedDocs.has(doc.id)) return;
-    await putFileMetadata(doc);
+    try {
+      await putFileMetadata(doc);
+    } catch (e) {
+      if (!opts.tolerateMetadataFailure) throw e;
+    }
     return;
   }
   const saved: KsavDoc = { ...doc, assets: doc.assets ?? [], updated: Date.now() };
@@ -574,6 +590,12 @@ export async function putDoc(doc: KsavDoc): Promise<void> {
       // the transaction is what stops a late save from resurrecting the
       // deleted document's record after the delete transaction has committed.
       if (deletedDocs.has(saved.id)) return undefined;
+      // The tombstone above is per window. A document this window read or
+      // created and that is no longer in the store was deleted by another
+      // window: a late save must not write it back (#126). Refuse loudly so the
+      // writer still has the text in the editor and the rescue rather than a
+      // silent resurrection of a document somebody deleted on purpose.
+      if (!cur && seenRev.has(saved.id)) throw new StorageConflictError();
       const curRev = cur?.rev ?? 0;
       if (cur && cur.writer !== WRITER && curRev !== expected) throw new StorageConflictError();
       nextRev = curRev + 1;
@@ -617,7 +639,24 @@ async function putFileMetadata(doc: KsavDoc, when = Date.now()): Promise<void> {
   doc.updated = when;
   const existing = index.find((e) => e.id === doc.id);
   upsert(entryFor({ ...doc, updated: when }, existing?.fileName));
-  await store.put(DOCS, doc.id, metadataRecord(doc, when));
+  const expected = seenRev.get(doc.id) ?? 0;
+  let nextRev = 0;
+  // Read, check and write in one transaction, the same rule as `putDoc`.
+  // `store.put` had no revision or writer check, so two windows saving the
+  // same file-backed document overwrote each other's metadata — the later
+  // window put back its older title or layout and the other window's change
+  // was gone, though the text in the file was unaffected (#125).
+  await store.updateMany<KsavDoc>(DOCS, doc.id, (cur) => {
+    if (deletedDocs.has(doc.id)) return undefined;
+    // Same cross-window deletion rule as `putDoc` (#126): metadata for a
+    // document deleted in another window must not recreate it.
+    if (!cur && seenRev.has(doc.id)) throw new StorageConflictError();
+    const curRev = cur?.rev ?? 0;
+    if (cur && cur.writer !== WRITER && curRev !== expected) throw new StorageConflictError();
+    nextRev = curRev + 1;
+    return [[doc.id, { ...metadataRecord(doc, when), rev: nextRev, writer: WRITER }]];
+  });
+  if (nextRev) seenRev.set(doc.id, nextRev);
   await collectAssets().catch(() => {
     /* cleanup is best effort; the file is already written */
   });

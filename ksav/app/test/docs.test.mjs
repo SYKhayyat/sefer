@@ -213,6 +213,28 @@ export async function run() {
       await store.get(store.DOCS, racing.id),
       null,
     );
+
+    // #126: `deletedDocs` is one window's memory. When another window deletes a
+    // document this one has open, the late save finds no current record and
+    // used to write the whole record back, silently undoing the deletion.
+    const stolen = await docs.createDoc("נעלם", "טקסט");
+    await store.del(store.DOCS, stolen.id);
+    let lateConflict = null;
+    try {
+      await docs.putDoc({ ...stolen, body: "מאוחר" });
+    } catch (e) {
+      lateConflict = e;
+    }
+    check(
+      "a late save after another window deleted the document is refused",
+      lateConflict && lateConflict.name,
+      "StorageConflictError",
+    );
+    check(
+      "…and the deleted document is not written back",
+      await store.get(store.DOCS, stolen.id),
+      null,
+    );
   }
 
   // ------------------------------------------------------------ history
