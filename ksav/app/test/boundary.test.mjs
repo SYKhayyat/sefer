@@ -93,18 +93,12 @@ const MODEL = [
     issue: 238,
     why: "the lexer and the whole-document scan, on the typing path; the engine's `scan` answers it",
   },
-  {
-    file: "notes",
-    service: "notes",
-    issue: 443,
-    why: "reads a note's own args off the scan for its edits; the index itself is the engine's rows, installed by `indexmirror.ts`",
-  },
-  {
-    file: "deferred",
-    service: "compile",
-    issue: 20,
-    why: "which deferred note goes where, decided in TypeScript; the engine lays deferred notes out",
-  },
+  // `notes` and `deferred` left the debt list when their two readings moved to
+  // `ksav-note` (the engine's note crate, reached synchronously through the
+  // in-editor wasm): a note's own arguments -> its destination, and where a
+  // newly deferred body is filed. Both modules still import the grammar for
+  // the view's remaining edits, counted in READERS, but neither answers those
+  // document questions in the view any more. DEBT is 1 now.
 ];
 
 /**
@@ -172,6 +166,9 @@ const codeLines = (body) =>
 // `sourcemotion.ts`. A caret key cannot wait on the engine, so it reads the scan
 // the editor already holds.
 // 79 → 81: the virtualized multi-note view (decisions/2026-11-23 §4).
+// The two note-rule debt entries retired with the `ksav-note` move; READERS is
+// unchanged because `notes.ts` and `deferred.ts` still read the scan for the
+// view's edits and lint.
 // `notelist.ts` is the view model that turns the engine's note index into rows
 // and carries a row's edits through the single-range rule; `noteslistview.ts`
 // draws it and, like every renderer, needs the one allowed flattening

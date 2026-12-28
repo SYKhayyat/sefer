@@ -36,6 +36,19 @@ interface LexExports {
   ksav_scan(len: number): number;
   ksav_result_ptr(): number;
   ksav_lex_abi(): number;
+  ksav_note_dest(cmd_len: number, args_len: number): number;
+  ksav_note_destination(text_len: number, from: number, cmd_len: number): number;
+  ksav_file_body(
+    text_len: number,
+    entry_len: number,
+    name_len: number,
+    companion_len: number,
+    heads_count: number,
+    home_code: number,
+    grouped: number,
+    near: number,
+  ): number;
+  ksav_note_ptr(): number;
 }
 
 /**
@@ -108,10 +121,13 @@ function exportsOf(instance: WebAssembly.Instance): LexExports {
   const ex = instance.exports as WebAssembly.Exports & Partial<LexExports>;
   if (typeof ex.ksav_reserve !== "function" || typeof ex.ksav_scan !== "function" ||
       typeof ex.ksav_result_ptr !== "function" ||
+      typeof ex.ksav_note_dest !== "function" || typeof ex.ksav_note_destination !== "function" ||
+      typeof ex.ksav_file_body !== "function" ||
+      typeof ex.ksav_note_ptr !== "function" ||
       !(ex.memory instanceof WebAssembly.Memory)) {
     throw new Error("lexwasm: the module does not export the ksav_lex ABI");
   }
-  if (ex.ksav_lex_abi?.() !== 3) throw new Error("lexwasm: unexpected lexer ABI version");
+  if (ex.ksav_lex_abi?.() !== 4) throw new Error("lexwasm: unexpected lexer ABI version");
   return ex as LexExports;
 }
 
@@ -219,4 +235,149 @@ export function readLexWasm<T>(text: string, read: (image: LexImage) => T): T | 
     lastError = err instanceof Error ? err.message : String(err);
     return null;
   }
+}
+
+/** Room for `capacity` UTF-8 bytes in the module's input buffer. */
+function noteInput(ex: LexExports, capacity: number): Uint8Array {
+  if (inputView !== null && inputCapacity >= capacity && inputView.buffer === ex.memory.buffer) {
+    return inputView;
+  }
+  inputCapacity = Math.max(capacity, 4096);
+  inputPtr = ex.ksav_reserve(inputCapacity);
+  if (!inputPtr) throw new Error("lexwasm: reservation failed");
+  inputView = new Uint8Array(ex.memory.buffer, inputPtr, inputCapacity);
+  return inputView;
+}
+
+const decoder = new TextDecoder();
+
+/** The destination a note's arguments name — `channels.pickFor` in Rust. */
+export function lexNoteDestination(
+  command: string,
+  args: string,
+): { dest: string; region: string | null } {
+  const ex = installed ?? installEmbedded();
+  const cmd = encoder.encode(command);
+  const arg = encoder.encode(args);
+  const view = noteInput(ex, cmd.length + arg.length);
+  if (ex.memory.buffer !== view.buffer) return lexNoteDestination(command, args);
+  view.set(cmd, 0);
+  view.set(arg, cmd.length);
+  const length = ex.ksav_note_dest(cmd.length, arg.length);
+  if (length < 0) throw new Error("lexwasm: the note destination was refused");
+  const ptr = ex.ksav_note_ptr();
+  const bytes = new Uint8Array(ex.memory.buffer, ptr, length);
+  const nul = bytes.indexOf(0);
+  if (nul < 0) throw new Error("lexwasm: malformed note destination");
+  const dest = decoder.decode(bytes.subarray(0, nul));
+  const region = nul + 1 < length ? decoder.decode(bytes.subarray(nul + 1)) : null;
+  return { dest, region };
+}
+
+/** Read a note's own argument list at `from` in `text` — the Rust answer. */
+export function lexNoteDestinationAt(
+  text: string,
+  from: number,
+  command: string,
+): { dest: string; region: string | null } {
+  const ex = installed ?? installEmbedded();
+  const t = encoder.encode(text);
+  const cmd = encoder.encode(command);
+  const view = noteInput(ex, t.length + cmd.length);
+  if (ex.memory.buffer !== view.buffer) return lexNoteDestinationAt(text, from, command);
+  view.set(t, 0);
+  view.set(cmd, t.length);
+  const length = ex.ksav_note_destination(t.length, from, cmd.length);
+  if (length < 0) throw new Error("lexwasm: the note destination was refused");
+  const ptr = ex.ksav_note_ptr();
+  const bytes = new Uint8Array(ex.memory.buffer, ptr, length);
+  const nul = bytes.indexOf(0);
+  if (nul < 0) throw new Error("lexwasm: malformed note destination");
+  const dest = decoder.decode(bytes.subarray(0, nul));
+  const region = nul + 1 < length ? decoder.decode(bytes.subarray(nul + 1)) : null;
+  return { dest, region };
+}
+
+export interface FiledBody {
+  text: string;
+  at: number;
+  insertAt?: number;
+  definitionFrom?: number;
+  errand?: { file: string; entry: string };
+}
+
+const HOME_CODE: Record<string, number> = { inline: 1, file: 1, section: 2, companion: 3 };
+
+/** Where a new deferred body is filed, and the text with it in — in Rust. */
+export function lexFileNewBody(
+  text: string,
+  entry: string,
+  name: string | undefined,
+  grouped: boolean,
+  home: string,
+  near: number,
+  companion: string,
+  heads: readonly { from: number; to: number; sectionEnd: number }[],
+): FiledBody {
+  const ex = installed ?? installEmbedded();
+  const t = encoder.encode(text);
+  const e = encoder.encode(entry);
+  const n = encoder.encode(name ?? "");
+  const c = encoder.encode(companion);
+  const h = new Uint8Array(heads.length * 12);
+  const hv = new DataView(h.buffer);
+  for (let i = 0; i < heads.length; i++) {
+    hv.setUint32(i * 12, heads[i].from, true);
+    hv.setUint32(i * 12 + 4, heads[i].to, true);
+    hv.setUint32(i * 12 + 8, heads[i].sectionEnd, true);
+  }
+  const total = t.length + e.length + n.length + c.length + h.length;
+  const view = noteInput(ex, total);
+  if (ex.memory.buffer !== view.buffer) {
+    return lexFileNewBody(text, entry, name, grouped, home, near, companion, heads);
+  }
+  let at = 0;
+  view.set(t, at);
+  at += t.length;
+  view.set(e, at);
+  at += e.length;
+  view.set(n, at);
+  at += n.length;
+  view.set(c, at);
+  at += c.length;
+  view.set(h, at);
+  const length = ex.ksav_file_body(
+    t.length,
+    e.length,
+    name === undefined ? 0 : n.length,
+    c.length,
+    heads.length,
+    HOME_CODE[home] ?? 1,
+    grouped ? 1 : 0,
+    near,
+  );
+  if (length < 0) throw new Error("lexwasm: the note filing was refused");
+  const ptr = ex.ksav_note_ptr();
+  const buffer = ex.memory.buffer;
+  if (ptr + length > buffer.byteLength) throw new Error("lexwasm: answer outside module memory");
+  const dv = new DataView(buffer, ptr, length);
+  const word = (i: number) => dv.getUint32(i * 4, true);
+  const missing = 0xffffffff;
+  const at16 = word(0);
+  const insertAt = word(1);
+  const definitionFrom = word(2);
+  const hasErrand = word(3) === 1;
+  const errandLen = word(4);
+  const textLen = word(5);
+  let off = 24;
+  const file = hasErrand ? decoder.decode(new Uint8Array(buffer, ptr + off, errandLen)) : "";
+  off += errandLen;
+  const outText = decoder.decode(new Uint8Array(buffer, ptr + off, textLen));
+  return {
+    text: outText,
+    at: at16,
+    insertAt: insertAt === missing ? undefined : insertAt,
+    definitionFrom: definitionFrom === missing ? undefined : definitionFrom,
+    errand: hasErrand ? { file, entry } : undefined,
+  };
 }

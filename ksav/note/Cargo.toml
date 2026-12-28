@@ -1,0 +1,14 @@
+[package]
+name = "ksav-note"
+version = "0.1.1"
+edition = "2021"
+description = "The note rules shared by the engine and the in-editor wasm module"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/SYKhayyat/sefer"
+
+[lib]
+name = "ksav_note"
+path = "src/lib.rs"
+
+[dependencies]
+ksav-lex = { path = "../lex", default-features = false }

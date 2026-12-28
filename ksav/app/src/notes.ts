@@ -60,10 +60,10 @@ import type { HeadingInfo } from "./headings";
 import {
   PLACEMENTS,
   channelLine,
+  pickFor,
   destinationArg,
   destinationChannelName,
   destinationOf,
-  pickFor,
   pickLine,
   presetLines,
   declarationsIn,
@@ -78,6 +78,7 @@ import {
 import { dumpFor } from "./apparatus";
 import { canonicalName, translated } from "./mode";
 import { docLangAt, snippetAt } from "./insertion";
+import { lexNoteDestination } from "./lexwasm";
 import { DEFAULT_NOTE_KIND, opensNoteBody, tieredNoteSnippet } from "./note-commands";
 import {
   commandAt,
@@ -944,14 +945,16 @@ export function destinationTargets(doc: string, note: NoteSpan): NotePick[] {
 /**
  * Where a note in the document is printing now.
  *
- * Off the note's own call, through the one reader — `channels.pickFor` — rather
- * than by a second parse of the same markup here. `NoteSpan` already carries the
- * series the note is numbered in for the same reason.
+ * The arguments are read by the engine's note crate through the in-editor wasm
+ * module (`ksav_note::note_destination`), the same answer `channels.pickFor`
+ * gave. `NoteSpan` already carries the series the note is numbered in for the
+ * same reason.
  */
 export function noteDestination(doc: string, note: NoteSpan): NotePick {
   const n = scanSpans(doc).byStart.get(note.from);
   const args = n?.args ? doc.slice(n.args.from, n.args.to) : "";
-  return pickFor(note.command, args);
+  const pick = lexNoteDestination(note.command, args);
+  return { dest: pick.dest as NotePick["dest"], region: pick.region };
 }
 
 /**

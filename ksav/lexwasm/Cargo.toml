@@ -16,6 +16,7 @@ path = "src/lib.rs"
 # server, no services are in that crate, and the JSON serializer feature is
 # off: the wasm module encodes the facts without `serde_json`.
 ksav-lex = { path = "../lex", default-features = false }
+ksav-note = { path = "../note" }
 
 [profile.release]
 opt-level = 3

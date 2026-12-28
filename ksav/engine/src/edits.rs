@@ -3448,6 +3448,41 @@ pub fn noteflow_request(input: &str) -> Reply {
         Err(r) => return r,
     };
     let op = v.get("op").and_then(Value::as_str).unwrap_or("at");
+    // The two note rules the editor reaches synchronously through the in-editor
+    // wasm module are here too, on the existing service, so every engine build
+    // answers them from the same `ksav_note` crate.
+    if op == "note-destination" {
+        let command = v.get("command").and_then(Value::as_str).unwrap_or("");
+        let args = v.get("args").and_then(Value::as_str).unwrap_or("");
+        let pick = ksav_note::pick_for(command, args);
+        return Reply::ok(json!({ "pick": { "dest": pick.dest, "region": pick.region } }));
+    }
+    if op == "file-body" {
+        let entry = v.get("entry").and_then(Value::as_str).unwrap_or("");
+        let name = v.get("name").and_then(Value::as_str);
+        let grouped = v.get("grouped").and_then(Value::as_bool).unwrap_or(false);
+        let home = v.get("home").and_then(Value::as_str).unwrap_or("file");
+        let near = v.get("near").and_then(Value::as_i64).unwrap_or(-1);
+        let companion = v.get("companion").and_then(Value::as_str).unwrap_or("");
+        let mut heads = Vec::new();
+        if let Some(rows) = v.get("heads").and_then(Value::as_array) {
+            for h in rows {
+                heads.push(ksav_note::Heading {
+                    from: h.get("from").and_then(Value::as_u64).unwrap_or(0) as usize,
+                    to: h.get("to").and_then(Value::as_u64).unwrap_or(0) as usize,
+                    section_end: h.get("sectionEnd").and_then(Value::as_u64).unwrap_or(0) as usize,
+                });
+            }
+        }
+        let filed = ksav_note::file_body(text, entry, name, grouped, home, near, companion, &heads);
+        return Reply::ok(json!({
+            "text": filed.text,
+            "at": filed.at,
+            "insertAt": filed.insert_at,
+            "definitionFrom": filed.definition_from,
+            "errand": filed.errand.map(|(file, entry)| json!({ "file": file, "entry": entry })),
+        }));
+    }
     let pos = try_reply!(opt_pos(&v, "pos", text, "noteflow")).unwrap_or(0);
     // The document key the editor's mirrors send (#238): with it the note list
     // is the held one, without it the same list is built from the text.

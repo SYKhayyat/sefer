@@ -37,7 +37,7 @@ export const CLASSIFIED = {
   // Deferring and inlining a body are the engine's `noteflow` service now
   // (#444): what stays here is the file/region rewrite for a body being filed
   // in a home, and the lint's report.
-  deferred: { kind: "plumbing", issue: null, why: "rewrites a body's home and reports the pairing's lint; whether a note moves is `noteflow`'s" },
+  deferred: { kind: "plumbing", issue: null, why: "rewrites a body's home and reports the pairing's lint; whether a note moves is `noteflow`'s, and where a new body is filed is `ksav_note::file_body` through the in-editor wasm" },
   insertion: { kind: "transport", issue: null, why: "the client half of the engine's insertedit: the one insertion path and the writer's snippet settings" },
   notenav: { kind: "transport", issue: null, why: "the client half of the engine's noteflow: which box shows a note, and the two keys" },
   // `BUILT_IN` is the command vocabulary — what the palette lists, what a key can

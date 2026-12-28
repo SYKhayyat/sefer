@@ -54,6 +54,9 @@ path = "tests/fuzz_budget.rs"
 # the small in-editor wasm module (`ksav/lexwasm`) so the editor's synchronous
 # scanner is the engine's own code rather than a second implementation.
 ksav-lex = { path = "../lex" }
+# The note rules shared with the in-editor wasm module: a note's arguments to
+# its destination, and where a deferred body is filed.
+ksav-note = { path = "../note" }
 typst = "0.15"
 typst-layout = "0.15"
 typst-pdf = "0.15"
