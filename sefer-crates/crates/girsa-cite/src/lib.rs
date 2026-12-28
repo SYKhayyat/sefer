@@ -291,6 +291,25 @@ mod tests {
     }
 
     #[test]
+    fn a_zero_level_keeps_its_number_in_the_citation() {
+        // Zero has no Hebrew numeral, and writing nothing for it made a citation
+        // of `0` print with the number missing — `סימן ` as if it were a label
+        // with no value.
+        let reference = Ref::point(
+            vec!["shulchan-arukh".into(), "orach-chayim".into()],
+            Address::new(vec![Level::number(0), Level::number(1)]),
+        );
+        assert_eq!(
+            cite(&shulchan_arukh(), &reference, CiteStyle::HebrewFull),
+            "שולחן ערוך, אורח חיים סימן 0 סעיף א'"
+        );
+        assert_eq!(
+            cite(&shulchan_arukh(), &reference, CiteStyle::HebrewShort),
+            "שולחן ערוך, אורח חיים 0, א'"
+        );
+    }
+
+    #[test]
     fn the_short_form_drops_the_words_and_keeps_the_numbers() {
         assert_eq!(
             cite(
