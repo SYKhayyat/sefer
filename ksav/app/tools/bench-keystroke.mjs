@@ -5,6 +5,16 @@
 //   npx vite build --minify false --outDir /tmp/after       (on the new code)
 //   KSAV_CHROMIUM=<chrome-headless-shell> node tools/bench-keystroke.mjs /tmp/before /tmp/after
 //
+// The `note` window opens its third box through the mode line's "this note"
+// picker, which reads the note index the engine answers. A static bundle has
+// no engine, the index stays empty and the picker refuses, so that window has
+// to be run against the bundle that carries the engine:
+//
+//   VITE_WASM=1 npx vite build --minify false --outDir /tmp/after   (npm run build:wasm)
+//
+// The other windows run on either build; asking for one that needs the engine
+// on a bundle without it is refused before a browser is opened.
+//
 // `NOTES-PERF-FINDINGS.md` says how its numbers were taken: headless Chromium
 // on an unminified build, the sefer fixture at 634 KB in the window a document
 // opens in, the bundles run alternately because single runs on a loaded
@@ -51,7 +61,7 @@
 
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { baseOf, browser, settingsBootFixture } from "../test/pageserve.mjs";
 import { sefer, withNotesInFarBodies, withTwoSeries } from "./seferfixture.mjs";
@@ -149,20 +159,14 @@ function sectionAt(text, at) {
   return title;
 }
 
-/**
- * The sefer with one note after the caret pinned (`מזהה:` on the call), for the
- * `note` window's stored scope `{ part: "notes", under: "n1" }`.
- *
- * The window used to be arranged by clicking the pane menu's "this note" rows,
- * which ask `notesIn` for the note at the caret — and a static bundle has no
- * engine, so the note index is the pending empty list and the picker refuses
- * (`noteBoxNoNote`). The stored window says the same thing without a picker.
- */
-function withPinnedNote(text) {
-  const at = text.indexOf("#הערה[", text.length >> 1);
-  if (at < 0) throw new Error("no note is written after the caret");
-  const head = "#הערה".length;
-  return text.slice(0, at + head) + '(מזהה: "n1")' + text.slice(at + head);
+/** Inside the body of the first note written after a position. */
+function noteAfter(text, at) {
+  // A call that ends a line it did not begin, as `seferfixture.mjs` finds one.
+  const m = /(?<=\S)#[^\s#[(]+\[(?=[^\][]*\]$)/gm;
+  m.lastIndex = at;
+  const found = m.exec(text);
+  if (!found) throw new Error("no note is written after the caret");
+  return found.index + found[0].length + 2;
 }
 
 // A stored window, as `src/panes.ts::validTree` reads one back.
@@ -194,8 +198,28 @@ const WINDOWS = {
   },
   "section-notes": { panes: (text, at) => bodyAnd({ part: "notes", within: sectionAt(text, at) }) },
   note: {
-    text: withPinnedNote,
-    panes: () => bodyAnd({ part: "notes", under: "n1" }),
+    // The "this note" picker reads the note index the engine answers: a
+    // bundle without the engine cannot open this window's box.
+    needsEngine: true,
+    arrange: async (page, pane, text, at) => {
+      const had = await page.evaluate(() => document.querySelectorAll(".cm-content").length);
+      // The box is opened on the note the caret is in, and pins it: the
+      // document is one argument longer for it, after where the typing goes.
+      await page.evaluate(`window.__bench.body.dispatch({ selection: { anchor: ${noteAfter(text, at)} } })`);
+      // The index the picker reads lands a round trip after the document
+      // opens (#443). Ask again until it has, as `notebox.test.mjs` does,
+      // rather than take the refusal for an answer.
+      let modes = 0;
+      for (let attempt = 0; attempt < 50 && !modes; attempt++) {
+        await page.click(`[data-pane="${pane}"] [data-pane-act="open-box"]`);
+        await page.click('[data-open-scope="this-note"]');
+        await page.waitForTimeout(100);
+        modes = await page.locator("[data-open-mode]").count();
+      }
+      if (!modes) throw new Error("the this-note picker never offered a mode: the note index did not land");
+      await page.click('[data-open-mode="writer"]');
+      await page.waitForFunction((n) => document.querySelectorAll(".cm-content").length === n + 1, had, { timeout: 5000 });
+    },
   },
   source: { panes: () => box("p1", { part: "file" }, "source") },
   "far-notes": { text: withNotesInFarBodies },
@@ -205,6 +229,29 @@ const NAMES = WINDOW === "all" ? Object.keys(WINDOWS) : WINDOW.split(",");
 for (const name of NAMES) {
   if (!WINDOWS[name]) {
     console.error(`no window is called ${name}: ${Object.keys(WINDOWS).join(", ")}, or all`);
+    process.exit(2);
+  }
+}
+
+/** Does the bundle in `dir` carry the engine (a wasm module under assets/)? */
+function engineInBundle(dir) {
+  try {
+    return readdirSync(join(dir, "assets")).some((f) => f.endsWith(".wasm"));
+  } catch {
+    return false;
+  }
+}
+
+// A window whose picker reads the engine's note index cannot be arranged on a
+// static bundle: say which build it needs up front, not after a click times out.
+for (const name of NAMES) {
+  if (!WINDOWS[name].needsEngine) continue;
+  for (const d of DISTS) {
+    if (engineInBundle(d)) continue;
+    console.error(
+      `window ${name} opens a box from the engine's note index, and ${d} carries no engine.\n` +
+        `  Build a bundle with one: VITE_WASM=1 npx vite build --minify false --outDir <dir>   (npm run build:wasm)`,
+    );
     process.exit(2);
   }
 }

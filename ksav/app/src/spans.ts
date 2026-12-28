@@ -2372,7 +2372,7 @@ export function docTextOf(doc: { toString(): string } | string): string {
  * scan already holds. The result is the same characters (the tests hold it
  * against `doc.toString()`), only not a second walk of the document tree.
  */
-export function textAfterEdits(before: string, edits: readonly ScanChange[]): string {
+function textAfterEdits(before: string, edits: readonly ScanChange[]): string {
   if (edits.length === 0) return before;
   if (edits.length === 1) {
     const e = edits[0];
@@ -2391,7 +2391,7 @@ export function textAfterEdits(before: string, edits: readonly ScanChange[]): st
  * Record the text of a document version, for `docTextOf` to hand to everybody
  * asking about it before CodeMirror has to be read for it.
  */
-export function holdTextOf(doc: { toString(): string }, text: string): void {
+function holdTextOf(doc: { toString(): string }, text: string): void {
   if (typeof doc === "string") return;
   TEXTS.set(firstOf(doc), text);
 }
