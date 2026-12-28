@@ -546,8 +546,12 @@ function openMeasurePanel(): void {
   const out = document.createElement("div");
   out.className = "date-out measure-out";
   out.setAttribute("role", "status");
+  let asking = 0;
   const run = (): void => {
     tap((async () => {
+      // A second conversion before the first came back is a newer question.
+      // The older answer used to land last and replace this one's reading.
+      const mine = ++asking;
       const value = Number.parseFloat(amount.value.trim());
       if (!Number.isFinite(value) || value < 0 || !from.value) {
         out.textContent = say("measureInvalid");
@@ -555,6 +559,7 @@ function openMeasurePanel(): void {
       }
       try {
         const answer = await api.measureConvert(value, from.value, to.value || undefined);
+        if (mine !== asking) return;
         const said = measureSaid(answer);
         out.replaceChildren();
         for (const line of said.lines) {
