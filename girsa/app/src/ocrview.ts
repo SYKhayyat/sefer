@@ -10,6 +10,7 @@ import { type OcrProgress, ocrRunner, queueTotals } from "./ocrqueue.ts";
 import { fill, say } from "./say.ts";
 import { button, shut } from "./controls.ts";
 import { dock, undock, wideAs } from "./dock.ts";
+import { cssEscape } from "./pane.ts";
 
 export class OcrView {
   readonly element: HTMLElement;
@@ -74,6 +75,15 @@ export class OcrView {
   }
 
   private paint(): void {
+    // Every progress tick rebuilds the controls and the rows. Without this the
+    // button the reader had just pressed with the keyboard — pause, or a scan
+    // sent to the front — would be replaced under them and focus would fall
+    // back to the page.
+    const focused = document.activeElement;
+    const held =
+      focused instanceof HTMLElement && this.element.contains(focused)
+        ? focused.dataset.ocrKey ?? null
+        : null;
     const state = this.state;
     const totals = queueTotals(state.rows);
     this.note.textContent = state.running
@@ -127,6 +137,10 @@ export class OcrView {
 
     this.paintControls();
     this.paintRows();
+    if (!held) return;
+    this.element
+      .querySelector<HTMLElement>(`[data-ocr-key="${cssEscape(held)}"]`)
+      ?.focus({ preventScroll: true });
   }
 
   private paintControls(): void {
@@ -146,6 +160,7 @@ export class OcrView {
       else if (state.paused) void ocrRunner.resume();
       else void ocrRunner.start();
     });
+    toggle.dataset.ocrKey = "toggle";
     this.controls.append(toggle);
   }
 
@@ -186,6 +201,7 @@ export class OcrView {
       );
       action.className = "tool";
       action.disabled = row.next === null;
+      action.dataset.ocrKey = `row:${row.slug}`;
 
       line.append(title, count, next, action);
       this.list.append(line);
