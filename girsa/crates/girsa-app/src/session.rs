@@ -237,6 +237,13 @@ pub struct Session {
     /// anything about these.
     #[serde(default, deserialize_with = "read_writer_lenient")]
     pub writer: Writer,
+    /// Fields a newer version wrote that this build does not know about.
+    ///
+    /// Kept as they were read and written back unchanged on save, so opening a
+    /// session in an older build does not throw away the settings a newer one
+    /// stored (#140).
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    unknown: BTreeMap<String, serde_json::Value>,
 }
 
 /// Read the `writer` block field by field so a wrong-typed Ksav value costs
@@ -657,6 +664,7 @@ impl Default for Session {
             showing: girsa_fix::Showing::default(),
             export_into: None,
             writer: Writer::default(),
+            unknown: BTreeMap::new(),
         }
     }
 }
@@ -1506,6 +1514,46 @@ mod tests {
         assert_eq!(crate::trouble::named(&said), Some(Code::Unreadable));
         assert!(said.contains("not an object"), "and says why: {said}");
         assert_eq!(not_object.writer, Writer::default());
+    }
+
+    #[test]
+    fn a_field_from_a_newer_version_survives_a_load_and_save() {
+        // #140: another writer (a later build) put a field in the session file;
+        // saving from this build must write it back rather than drop it.
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-unknown-field-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+        std::fs::write(
+            &path,
+            r#"{"text_size":120,"from_the_future":{"a":[1,2]},"another":true}"#,
+        )
+        .expect("writes");
+
+        let (mut session, noted) = Session::load(&path);
+        assert!(noted.is_none(), "an unknown field is not a parse failure");
+        assert_eq!(session.text_size, 120);
+        session.text_size = 130;
+        session.save(&path).expect("saves");
+
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("reads"))
+                .expect("valid JSON");
+        assert_eq!(value["text_size"], 130, "the known field was updated");
+        assert_eq!(
+            value["from_the_future"],
+            serde_json::json!({"a": [1, 2]}),
+            "the newer version's field survived"
+        );
+        assert_eq!(value["another"], true);
+        assert!(
+            value.get("nikud").is_none(),
+            "the retired key is still not written back"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
