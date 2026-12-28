@@ -283,7 +283,11 @@ export class NotesListView {
     queueMicrotask(() => {
       if (this.destroyed || !wrap.isConnected) return;
       this.list.measure(row.id, wrap.offsetHeight);
-      this.applySpacers();
+      // The measured height can be far from the 48px estimate the virtual
+      // window was widened with (a long note is hundreds of pixels tall).
+      // Work the window out again from the heights that are now known, or the
+      // rows it let in believing they fit stay live off screen.
+      this.follow();
     });
     return handle.editor;
   }
