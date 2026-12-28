@@ -887,6 +887,13 @@ fn make_list(
     if list_at(doc, ns, from).is_some() || list_at(doc, ns, to).is_some() {
         return None;
     }
+    // Whole lines selected end at the start of the next one, which is not part
+    // of the selection.
+    let to = if to > from && doc[..to].ends_with('\n') {
+        to - 1
+    } else {
+        to
+    };
     let (bf, bt) = block_around(doc, from, to);
     let block = &doc[bf..bt];
     let lines = items_for(block);
@@ -5057,6 +5064,19 @@ fn plan_one(
     facts: &crate::scan::Facts,
     ns: &[Node],
 ) -> Value {
+    // A selection of whole lines ends with the newline. Wrap the words and put
+    // the newline back after the command, not inside it.
+    if to > from && text[..to].ends_with('\n') {
+        if let Some(words) = sel_text.strip_suffix('\n') {
+            let mut answer = plan_one(text, from, to - 1, words, raw, when_silent, facts, ns);
+            if answer["result"]["kind"] == "edit" {
+                if let Some(t) = answer["result"]["text"].as_str() {
+                    answer["result"]["text"] = json!(format!("{t}\n"));
+                }
+            }
+            return answer;
+        }
+    }
     let snippet_in_series =
         continue_level(text, from, &continue_series(text, from, raw, ns), facts);
     if let Some(note) = note_for(&snippet_in_series) {
@@ -5920,6 +5940,22 @@ mod tests {
         }
         let answer = edit("#כותרת1[א]\nב", "make", json!({"pos": 11}));
         assert_eq!(answer["edit"]["text"], "#כותרת1[א]\n#רשימה(\n  פריט[ב],\n)");
+    }
+
+    #[test]
+    fn whole_line_selections_do_not_take_the_next_line() {
+        let text = "א\nב\nג";
+        let answer = edit(text, "make", json!({"pos": 0, "to": 4}));
+        assert_eq!(
+            answer["edit"]["text"],
+            "#רשימה(\n  פריט[א],\n  פריט[ב],\n)\nג"
+        );
+        let answer = value(insertedit_request(
+            &json!({"text": text, "op": "plan", "pos": 0, "to": 2, "selText": "א\n",
+                    "snippet": "#הדגשה[|]"})
+            .to_string(),
+        ));
+        assert_eq!(answer["result"]["text"], "#הדגשה[א]\n");
     }
 
     #[test]
