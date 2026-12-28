@@ -81,6 +81,7 @@ export class NotesListView {
   private pads: readonly number[] = [];
   private spanSig = "";
   private readonly ro: ResizeObserver | undefined;
+  private followFrame = 0;
   private destroyed = false;
 
   constructor(private readonly opts: NotesListOptions) {
@@ -104,11 +105,17 @@ export class NotesListView {
     this.scrollDOM.addEventListener("scroll", () => this.follow(), { passive: true });
     window.addEventListener("resize", this.onResize);
     if (typeof ResizeObserver !== "undefined") {
-      this.ro = new ResizeObserver(() => this.follow());
+      // Coalesce into the next frame: `follow` makes row editors and rewrites
+      // both spacers, and changing the list's layout *inside* the observer's
+      // own callback makes the browser re-observe the box in the same frame
+      // ("ResizeObserver loop completed with undelivered notifications"),
+      // which the crash handler catches as an uncaught error and shows the
+      // crash panel over a window that is perfectly fine.
+      this.ro = new ResizeObserver(() => this.bookFollow());
       this.ro.observe(this.scrollDOM);
     }
     // The first window is laid out once the box has a height.
-    requestAnimationFrame(() => this.follow());
+    this.bookFollow();
     // `view.focus()` on the box (the notes chooser does it after writing the
     // first note, for one) must land in a visible row, not on the hidden head
     // editor: a display:none element cannot take focus, and the writer's next
@@ -464,7 +471,16 @@ export class NotesListView {
     this.applySpacers(w.top, w.bottom);
   }
 
-  private onResize = () => this.follow();
+  private onResize = () => this.bookFollow();
+
+  /** Lay the virtual window out once on the next frame, never twice. */
+  private bookFollow(): void {
+    if (this.destroyed || this.followFrame) return;
+    this.followFrame = requestAnimationFrame(() => {
+      this.followFrame = 0;
+      if (!this.destroyed) this.follow();
+    });
+  }
 
   private applySpacers(top?: number, bottom?: number): void {
     const w = this.list.window;
@@ -537,6 +553,8 @@ export class NotesListView {
     if (this.destroyed) return;
     this.destroyed = true;
     window.removeEventListener("resize", this.onResize);
+    if (this.followFrame) cancelAnimationFrame(this.followFrame);
+    this.followFrame = 0;
     this.ro?.disconnect();
     for (const h of this.handles.values()) h.editor.destroy();
     this.handles.clear();
