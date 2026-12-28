@@ -63,22 +63,56 @@ pub fn temp_path(path: &Path) -> PathBuf {
 /// rename over the real one fails. The half-written file is removed on the way
 /// out of a failed rename, so a failure does not leave litter beside the shelf.
 pub fn write(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let temp = stage(path, body)?;
+    publish(&temp, path)
+}
+
+/// Write `body` beside `path` and return the temp file, still unpublished.
+///
+/// Split out so a set of files can all be written before any of them replaces
+/// the reader's copies: a full disk that fails the third file must not leave
+/// the first two already swapped in. The temp is removed if writing it fails.
+///
+/// # Errors
+///
+/// If the parent directory cannot be made, the file beside cannot be created,
+/// written or flushed.
+pub fn stage(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<PathBuf> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
             std::fs::create_dir_all(dir)?;
         }
     }
     let temp = temp_path(path);
-    {
-        let mut f = std::fs::File::create(&temp)?;
+    let mut f = std::fs::File::create(&temp)?;
+    let wrote = (|| -> std::io::Result<()> {
         f.write_all(body.as_ref())?;
         f.flush()?;
+        Ok(())
+    })();
+    drop(f);
+    if let Err(e) = wrote {
+        // Best effort, and deliberately not reported: the error worth returning
+        // is the one that says the write did not happen, not a second one about
+        // cleaning up the file that proves it. Without this a full disk left a
+        // truncated `.part` beside every failed write forever.
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
     }
-    if let Err(e) = std::fs::rename(&temp, path) {
+    Ok(temp)
+}
+
+/// Rename a staged temp file over its real path, removing it if that fails.
+///
+/// # Errors
+///
+/// If the rename fails. The temp is removed on the way out.
+pub fn publish(temp: &Path, path: &Path) -> std::io::Result<()> {
+    if let Err(e) = std::fs::rename(temp, path) {
         // Best effort, and deliberately not reported: the error worth returning
         // is the one that says the write did not happen, not a second one about
         // cleaning up the file that proves it.
-        let _ = std::fs::remove_file(&temp);
+        let _ = std::fs::remove_file(temp);
         return Err(e);
     }
     Ok(())
@@ -226,6 +260,29 @@ mod tests {
             std::fs::read_to_string(&path).expect("reads"),
             "{\"id\":\"a\"}\n"
         );
+    }
+
+    #[test]
+    fn a_write_that_cannot_replace_its_target_leaves_no_temp_behind() {
+        let path = scratch("target-is-a-directory");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a directory where the file would be");
+        std::fs::write(path.join("keep"), "here").expect("its contents");
+        let _ = std::fs::remove_file(temp_path(&path));
+
+        let failed = write(&path, "new contents");
+        assert!(failed.is_err(), "a rename over a directory cannot succeed");
+        assert!(
+            !temp_path(&path).exists(),
+            "the half-written temp file was left beside the target"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.join("keep")).expect("reads"),
+            "here",
+            "the directory and its contents were touched"
+        );
+        let _ = std::fs::remove_dir_all(&path);
     }
 
     #[test]
