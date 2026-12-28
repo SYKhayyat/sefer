@@ -12,7 +12,9 @@
 //! carried as a UTF-16 offset as the scan advances, the form the service wire
 //! and the editor use.
 
+mod args;
 mod classify;
+pub use args::{split_args, split_args_raw, top_level_colon};
 pub use classify::{classify_nodes, Group, ListKind, NodeFacts, Role};
 
 use std::collections::HashMap;

@@ -451,6 +451,59 @@ pub unsafe extern "C" fn ksav_scan(len: usize) -> i32 {
     }
 }
 
+/// Split an argument list or find its top-level colon, using the text in the
+/// reserved input buffer.
+///
+/// `mode` 0 = `splitArgs` (empty segments dropped), 1 = `splitArgsRaw`
+/// (empty kept), 2 = `topLevelColon`. The answer is a word array in the result
+/// buffer: for the two splits, `count` followed by `count` pairs of UTF-16
+/// offsets; for the colon, one word `position + 1` (zero when there is none).
+///
+/// # Safety
+///
+/// The first `len` bytes of the input buffer must be UTF-8 text written after
+/// a `ksav_reserve` of at least `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn ksav_args(len: usize, from: usize, to: usize, mode: u32) -> i32 {
+    let buffer = input();
+    if len > buffer.capacity() {
+        return -1;
+    }
+    let bytes: &[u8] = if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buffer.as_ptr(), len)
+    };
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return -1;
+    };
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let out = result();
+    out.clear();
+    match mode {
+        2 => {
+            let found = ksav_lex::top_level_colon(&units, from, to);
+            out.push(found.map_or(0, |v| v as u32 + 1));
+        }
+        _ => {
+            let parts = if mode == 1 {
+                ksav_lex::split_args_raw(&units, from, to)
+            } else {
+                ksav_lex::split_args(&units, from, to)
+            };
+            out.push(parts.len() as u32);
+            for (a, b) in parts {
+                out.push(a as u32);
+                out.push(b as u32);
+            }
+        }
+    }
+    match i32::try_from(out.len().saturating_mul(4)) {
+        Ok(length) => length,
+        Err(_) => -1,
+    }
+}
+
 /// Classify the calls of a packed request: text and the lexer facts a caller
 /// already holds. The layout of the request is documented in `lexwasm.ts`
 /// (`classifyWithWasm`); the answer is the same ABI-4 result header with only

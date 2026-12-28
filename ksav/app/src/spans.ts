@@ -118,7 +118,7 @@
 
 import { bothSpellings, withAliases } from "./engine.gen";
 import { delimsOf, demandDelims, type RecordedBrackets } from "./delimits";
-import { classifyWithWasm, LEX_HEADER, lexWasmError, readLexWasm, type LexImage } from "./lexwasm";
+import { classifyWithWasm, LEX_HEADER, lexWasmError, readLexWasm, wasmSplitArgs, wasmTopLevelColon, type LexImage } from "./lexwasm";
 
 // ---------------------------------------------------------------- characters
 
@@ -583,56 +583,6 @@ export interface Delimiter {
    * which would have inserted brackets into the writer's sentences.
    */
   structural: boolean;
-}
-
-/** Nothing runs up to this bracket. */
-const NO_HEAD = { name: "", hash: false } as const;
-
-/**
- * The command whose argument list or body opens at `i`, and whether it was
- * written with the hash.
- *
- * Skips back over complete groups already written, so the second bracket of
- * `#כותרת(רמה: 2)[…]` and of `#גמרא[ברכות][ב.]` still knows whose it is.
- * `openAt` makes that a table lookup rather than a backwards bracket walk, so
- * the whole routine stays bounded by identifier length on the hot path.
- *
- * `base` is the position `openAt` starts at, and the reason this takes a
- * parameter rather than always reading absolute positions: the lexer allocates
- * one table for the whole document and passes 0, while `walkArgs` starts
- * mid-document — sometimes a half-megabyte in, where a table's argument list
- * begins — and sizes its own table to the range it walks.
- *
- * The hash is the half `mode.ts` did not have and needs. In **content** mode a
- * name running up to a `(` is still prose — `#הדגשה[ראה(רש"י) כאן]` lays out as
- * the four words it looks like — so it is the `#`, not the name, that opens an
- * argument list. `#(1, 2)` and `#{ … }` have no name at all and are code.
- */
-function headBefore(
-  text: string,
-  i: number,
-  openAt: Int32Array,
-  base: number,
-): { name: string; hash: boolean } {
-  let j = i - 1;
-  for (;;) {
-    if (j < 0) return NO_HEAD;
-    const c = text.charCodeAt(j);
-    if (c !== 0x29 /* ) */ && c !== 0x5d /* ] */) break;
-    // Stored plus one, so the array's zero fill is the "no opener" answer.
-    const at = openAt[j - base];
-    if (at === 0) return NO_HEAD;
-    j = at - 2;
-  }
-  if (!isNameCh(text.charCodeAt(j))) {
-    return text.charCodeAt(j) === 0x23 /* # */ ? { name: "", hash: true } : NO_HEAD;
-  }
-  const end = j + 1;
-  while (j >= 0 && isNameCh(text.charCodeAt(j))) j--;
-  const start = j + 1;
-  // `רמה: 2(x)` is a number, not a call. A name has to start like one.
-  if (!isNameStart(text.charCodeAt(start))) return NO_HEAD;
-  return { name: text.slice(start, end), hash: j >= 0 && text.charCodeAt(j) === 0x23 };
 }
 
 /** Actual full lexer passes, including the exceptional recovery pass. */
@@ -1754,11 +1704,12 @@ function skipSpaceTab(text: string, i: number): number {
 /**
  * Split an argument list at its top-level commas.
  *
- * Depth- and string-aware through the same rules as the scan, so a cell body
- * full of commas and a `יישור: (left, right)` both survive.
+ * The rule lives in `ksav-lex::args` (`wasmSplitArgs`): depth-, string-,
+ * comment- and escape-aware, the same rules as the scan, so a cell body full
+ * of commas and a `יישור: (left, right)` both survive.
  */
 export function splitArgs(text: string, from: number, to: number): Group[] {
-  return splitArgsRaw(text, from, to).filter((g) => text.slice(g.from, g.to).trim() !== "");
+  return wasmSplitArgs(text, from, to, false);
 }
 
 /**
@@ -1770,16 +1721,7 @@ export function splitArgs(text: string, from: number, to: number): Group[] {
  * position, including the blank ones it is going to write into.
  */
 export function splitArgsRaw(text: string, from: number, to: number): Group[] {
-  const out: Group[] = [];
-  let start = from;
-  walkArgs(text, from, to, (i, c) => {
-    if (c !== ",") return false;
-    out.push({ from: start, to: i });
-    start = i + 1;
-    return false;
-  });
-  out.push({ from: start, to });
-  return out;
+  return wasmSplitArgs(text, from, to, true);
 }
 
 /**
@@ -1789,94 +1731,7 @@ export function splitArgsRaw(text: string, from: number, to: number): Group[] {
  * inside a nested group names nothing.
  */
 export function topLevelColon(text: string, from: number, to: number): number {
-  let found = -1;
-  walkArgs(text, from, to, (i, c) => {
-    if (c !== ":") return false;
-    found = i;
-    return true; // stop
-  });
-  return found;
-}
-
-/**
- * Walk `[from, to)` at argument-list top level, calling `visit` on each
- * character that is neither nested, quoted, escaped nor commented.
- *
- * The shared body of every "split this argument list" routine in `src/`. There
- * were four of them in `styles.ts` alone — none of which the survey that
- * started this work counted — plus one in `table.ts`, one in `deferred.ts` and
- * one here, and all four of the `styles.ts` ones opened a string on any `"`
- * including inside a `[…]` body, where Typst does not.
- */
-function walkArgs(
-  text: string,
-  from: number,
-  to: number,
-  visit: (i: number, ch: string) => boolean,
-): void {
-  let depth = 0;
-  let ctx: Ctx = "code";
-  const stack: Ctx[] = [];
-  // Local, because this walk starts mid-document: a `)` here may close a group
-  // that opened before `from`, and then there is no opener to skip back over.
-  // `headBefore` answers `NO_HEAD` for that, which in code mode changes nothing.
-  // Its own `closer → opener` table, over its own range: absolute positions
-  // minus `from`, because this walk starts mid-document and a table's argument
-  // list can end a half-megabyte into the file. `Math.max` because a caller with
-  // a reversed range gets an empty walk rather than a `RangeError` from the
-  // length, which is what the map this replaced would have done.
-  const openAt = new Int32Array(Math.max(0, to - from + 1));
-  const opens: number[] = [];
-  for (let i = from; i < to; i++) {
-    const c = text[i];
-    if (c === "/" && (text[i + 1] === "/" || text[i + 1] === "*")) {
-      if (text[i + 1] === "/" && text[i - 1] !== ":") {
-        const nl = text.indexOf("\n", i);
-        i = (nl < 0 || nl > to ? to : nl) - 1;
-        continue;
-      }
-      if (text[i + 1] === "*") {
-        const end = text.indexOf("*/", i + 2);
-        i = (end < 0 || end + 2 > to ? to : end + 2) - 1;
-        continue;
-      }
-    }
-    if (ctx === "content" && c === "\\") {
-      i++;
-      continue;
-    }
-    if (ctx === "code" && c === '"') {
-      let j = i + 1;
-      while (j < to && text[j] !== '"') j += text[j] === "\\" ? 2 : 1;
-      i = j;
-      continue;
-    }
-    if (c === "(" || c === "[" || c === "{") {
-      stack.push(ctx);
-      // The same `(` rule the lexer applies, for the same reason: an argument
-      // list holding `פריט[דברי (רש"י) כאן]` used to put everything after the
-      // parenthesis into code mode, where the gershayim opened a string and the
-      // commas inside it stopped separating arguments — so `splitArgs` merged
-      // two list items into one.
-      ctx =
-        c === "["
-          ? "content"
-          : ctx === "code" || headBefore(text, i, openAt, from).hash
-            ? "code"
-            : ctx;
-      opens.push(i);
-      depth++;
-    } else if (c === ")" || c === "]" || c === "}") {
-      if (depth > 0) {
-        depth--;
-        ctx = stack.pop() ?? "code";
-        const open = opens.pop();
-        if (open != null) openAt[i - from] = open + 1;
-      } else if (visit(i, c)) return; // closes the list this walk started in
-    } else if (depth === 0) {
-      if (visit(i, c)) return;
-    }
-  }
+  return wasmTopLevelColon(text, from, to);
 }
 
 /**
