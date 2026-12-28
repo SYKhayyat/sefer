@@ -1270,6 +1270,32 @@ export async function run() {
       check("and the document in the editor is untouched", runtime.docText(), "יהוה אלהים\n");
       exports_.setCleanOptions({ shemosRules: undefined });
     }
+
+    {
+      // #121: a PDF through the document's own engine (LaTeX, ConTeXt) must
+      // carry the page range like the Typst route does — both the single
+      // export and the multi-export panel.
+      const sent = [];
+      withDoc("שלום\n");
+      runtime.setCurrentDoc({ title: "קונטרס", assets: [], config: { engine: "latex" } });
+      runtime.setBackend({
+        async build(_body, config) {
+          sent.push(config);
+          return { ok: true, engine: "latex", pdf_base64: "AA==", report: [], errors: [] };
+        },
+      });
+      exports_.setPages("2-3");
+      await exports_.exportPdf();
+      check("engine PDF export carries the page range", sent[0]?.pdf_pages, "2-3");
+      sent.length = 0;
+      await exports_.prepareExport("pdf");
+      check("engine PDF in the export panel carries the page range", sent[0]?.pdf_pages, "2-3");
+      sent.length = 0;
+      exports_.setPages("");
+      await exports_.prepareExport("pdf");
+      check("and a cleared range passes no restriction", sent[0]?.pdf_pages, undefined);
+      runtime.setCurrentDoc({ title: "קונטרס", assets: [], config: {} });
+    }
   } finally {
     restore();
     runtime.setView(wasView);
