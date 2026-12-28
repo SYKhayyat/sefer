@@ -618,7 +618,21 @@ async function putFileMetadata(doc: KsavDoc, when = Date.now()): Promise<void> {
   doc.updated = when;
   const existing = index.find((e) => e.id === doc.id);
   upsert(entryFor({ ...doc, updated: when }, existing?.fileName));
-  await store.put(DOCS, doc.id, metadataRecord(doc, when));
+  const expected = seenRev.get(doc.id) ?? 0;
+  let nextRev = 0;
+  // Read, check and write in one transaction, the same rule as `putDoc`.
+  // `store.put` had no revision or writer check, so two windows saving the
+  // same file-backed document overwrote each other's metadata — the later
+  // window put back its older title or layout and the other window's change
+  // was gone, though the text in the file was unaffected (#125).
+  await store.updateMany<KsavDoc>(DOCS, doc.id, (cur) => {
+    if (deletedDocs.has(doc.id)) return undefined;
+    const curRev = cur?.rev ?? 0;
+    if (cur && cur.writer !== WRITER && curRev !== expected) throw new StorageConflictError();
+    nextRev = curRev + 1;
+    return [[doc.id, { ...metadataRecord(doc, when), rev: nextRev, writer: WRITER }]];
+  });
+  if (nextRev) seenRev.set(doc.id, nextRev);
   await collectAssets().catch(() => {
     /* cleanup is best effort; the file is already written */
   });

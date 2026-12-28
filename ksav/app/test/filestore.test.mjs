@@ -174,6 +174,43 @@ export async function run() {
       doc.layout = undefined;
     }
 
+    // ------------- two windows cannot overwrite each other's file metadata (#125)
+    {
+      const doc = await docs.createDoc(
+        "מטא",
+        "text\n",
+        [],
+        undefined,
+        undefined,
+        { fileBacked: true },
+      );
+      await files.rememberBinding(doc.id, TAURI);
+      const raw = await store.get(store.DOCS, doc.id);
+      // Another window changed the layout: newer rev, another writer.
+      await store.put(store.DOCS, doc.id, {
+        ...raw,
+        layout: { panes: ["other-window"] },
+        rev: (raw.rev ?? 0) + 1,
+        writer: "another-window",
+      });
+      let conflict = null;
+      try {
+        await docs.putDoc({ ...doc, layout: { panes: ["this-window"] } });
+      } catch (e) {
+        conflict = e;
+      }
+      check(
+        "a file-backed save whose metadata another window changed is refused",
+        conflict && conflict.name,
+        "StorageConflictError",
+      );
+      check(
+        "…and the other window's layout is still in the record",
+        JSON.stringify((await store.get(store.DOCS, doc.id)).layout),
+        JSON.stringify({ panes: ["other-window"] }),
+      );
+    }
+
     // ------------------------------- the one-time migration of bound records
     {
       await resetStorage();
