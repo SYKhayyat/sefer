@@ -332,6 +332,10 @@ export function runStructureAction(action: structure.StructureAction, sticky = f
   // recompile for nothing, so only the caret moves.
   const changed = edit.text !== doc;
   editDoc(edit.text, edit.caret, { scrollIntoView: true });
+  // A context-bar button is a DOM button: clicking it takes focus off the
+  // editor, and a structural edit from there must give it back, or the next
+  // keystroke goes to the button instead of the text.
+  runtime.view.focus();
   if (changed) scheduleCompile();
   requestAnimationFrame(updateContextBar);
   return true;
@@ -455,6 +459,7 @@ function pumpStructure(): Promise<void> {
           if (kept) {
             const text = edit.text.slice(0, edit.caret) + kept.text + edit.text.slice(edit.caret);
             editDoc(text, edit.caret + kept.text.length, { scrollIntoView: true });
+            v.focus();
             scheduleCompile();
             requestAnimationFrame(updateContextBar);
             finish();
@@ -472,6 +477,7 @@ function pumpStructure(): Promise<void> {
         }
         const changed = edit.text !== askedDoc;
         editDoc(edit.text, edit.caret, { scrollIntoView: true });
+        v.focus();
         if (changed) scheduleCompile();
         requestAnimationFrame(updateContextBar);
         finish();
