@@ -523,3 +523,38 @@ export function wasmTopLevelColon(text: string, from: number, to: number): numbe
     return words[0] - 1;
   });
 }
+
+/** Whether a UTF-16 code unit may begin a command name, from the lexer's rule. */
+export function wasmIsNameStart(c: number): boolean {
+  return (installed ?? installEmbedded()).ksav_is_name_start(c) === 1;
+}
+
+/** Whether a UTF-16 code unit may continue a command name. */
+export function wasmIsNameCh(c: number): boolean {
+  return (installed ?? installEmbedded()).ksav_is_name_ch(c) === 1;
+}
+
+/** Whether a command name's first character is Latin (English spelling). */
+export function wasmLangEn(c: number): boolean {
+  return (installed ?? installEmbedded()).ksav_lang_en(c) === 1;
+}
+
+/** Run a text-taking name query through the module's input buffer. */
+function withNameText<T>(text: string, call: (ex: LexExports, bytes: number) => T): T {
+  const ex = installed ?? installEmbedded();
+  const encoded = encoder.encode(text);
+  const ptr = ex.ksav_reserve(encoded.length || 1);
+  if (!ptr) throw new Error("lexwasm: reservation failed");
+  if (encoded.length > 0) new Uint8Array(ex.memory.buffer, ptr, encoded.length).set(encoded);
+  return call(ex, encoded.length);
+}
+
+/** One past the name that begins at `at`, or `at` itself. */
+export function wasmNameEnd(text: string, at: number): number {
+  return withNameText(text, (ex, bytes) => ex.ksav_name_end(bytes, at));
+}
+
+/** The start of the name ending at `end`, or `end` itself. */
+export function wasmNameStartBefore(text: string, end: number): number {
+  return withNameText(text, (ex, bytes) => ex.ksav_name_start_before(bytes, end));
+}

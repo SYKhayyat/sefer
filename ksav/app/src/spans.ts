@@ -118,7 +118,20 @@
 
 import { bothSpellings, withAliases } from "./engine.gen";
 import { delimsOf, demandDelims, type RecordedBrackets } from "./delimits";
-import { classifyWithWasm, LEX_HEADER, lexWasmError, readLexWasm, wasmSplitArgs, wasmTopLevelColon, type LexImage } from "./lexwasm";
+import {
+  classifyWithWasm,
+  LEX_HEADER,
+  lexWasmError,
+  readLexWasm,
+  wasmIsNameCh,
+  wasmLangEn,
+  wasmNameEnd,
+  wasmNameStartBefore,
+  wasmIsNameStart,
+  wasmSplitArgs,
+  wasmTopLevelColon,
+  type LexImage,
+} from "./lexwasm";
 
 // ---------------------------------------------------------------- characters
 
@@ -132,26 +145,18 @@ import { classifyWithWasm, LEX_HEADER, lexWasmError, readLexWasm, wasmSplitArgs,
  * copies, and the one file that decides what markup is did not own it.
  */
 export function isNameStart(c: number): boolean {
-  return (
-    (c >= 0x41 && c <= 0x5a) || // A-Z
-    (c >= 0x61 && c <= 0x7a) || // a-z
-    (c >= 0x0590 && c <= 0x05ff) || // Hebrew
-    c === 0x5f // _
-  );
+  return wasmIsNameStart(c);
 }
 
 /** Whether a character may continue a Typst name: a start character, a digit,
  *  or a hyphen — which Typst allows inside an identifier (`my-command`). */
 export function isNameCh(c: number): boolean {
-  return isNameStart(c) || (c >= 0x30 && c <= 0x39) || c === 0x2d;
+  return wasmIsNameCh(c);
 }
 
 /** One past the end of the name that begins at `at`, or `at` when none does. */
 export function nameEnd(text: string, at: number): number {
-  if (at >= text.length || !isNameStart(text.charCodeAt(at))) return at;
-  let e = at + 1;
-  while (e < text.length && isNameCh(text.charCodeAt(e))) e++;
-  return e;
+  return wasmNameEnd(text, at);
 }
 
 /** One top-level `#let` in a preamble: its name and where the name ends. */
@@ -208,9 +213,7 @@ export function preambleDefinitions(preamble: string): {
 
 /** The start of the name that ends at `end`, or `end` when there is none. */
 export function nameStartBefore(text: string, end: number): number {
-  let i = end;
-  while (i > 0 && isNameCh(text.charCodeAt(i - 1))) i--;
-  return i < end && isNameStart(text.charCodeAt(i)) ? i : end;
+  return wasmNameStartBefore(text, end);
 }
 
 /** A command name read off the text: `#name`, or a bare `name` in code. */
@@ -536,8 +539,7 @@ export const MAX_LEVEL = 9;
 
 /** Which spelling of a command this is. Latin first letter means the English one. */
 export function langOf(name: string): "he" | "en" {
-  const c = name.charCodeAt(0);
-  return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) ? "en" : "he";
+  return wasmLangEn(name.charCodeAt(0)) ? "en" : "he";
 }
 
 // -------------------------------------------------------------------- lexing
