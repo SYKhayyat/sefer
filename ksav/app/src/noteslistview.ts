@@ -17,8 +17,6 @@
 
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Transaction as Tr } from "@codemirror/state";
-import { buildExtensions } from "./editorstate";
-import { structureKeymap } from "./editoracts";
 import { NoteList, forwardRow, type NoteRow, type RowEditor } from "./notelist";
 import { alignPads, narrowedTo, currentNote, type Span } from "./narrowing";
 import { forwardedEdit, noteRowField } from "./ksav-lang";
@@ -199,7 +197,7 @@ export class NotesListView {
             { key: "ArrowUp", run: (v) => this.arrowAt(row.id, -1, v) },
           ]),
         ),
-        ...buildExtensions(writer, { structureKeymap }),
+        ...panestate.paneWiring().rowExtensions(writer),
         // The row's whole document is one note's body (ksav-lang.noteRowField):
         // nested notes draw as prose and a heading in the note gets its
         // `pm-in-note` mark, as they did in the single-editor box.

@@ -1093,6 +1093,7 @@ function installHooks() {
     rebuildPanes: () => (renderPanes(), fitDrawings()),
     refreshHeads: () => refreshPaneHeads(),
     makePaneState: (body, writer, at) => makeState(body, writer, at),
+    rowExtensions: (writer) => buildExtensions(writer, { structureKeymap }),
     applyEditingModes: () => voidAction("save_file", () => setEditingMode(settings.editingMode)),
     fillSidePanes: () => {
       void renderOutline();

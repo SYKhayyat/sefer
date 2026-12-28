@@ -26,7 +26,7 @@ import { settings, saveSettings } from "./settings";
 import { preambleOffset, scheduleCompile } from "./compile";
 import { docTextOf } from "./spans";
 import type { LineWindow } from "./preview";
-import { EditorState, type StateEffect } from "@codemirror/state";
+import { EditorState, type Extension, type StateEffect } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 
 /** The pane roles, named for a list rather than for a strip — the one table,
@@ -59,6 +59,15 @@ export interface PaneWiring {
   refreshHeads(): void;
   /** The state factory: main.ts's `makeState`. */
   makePaneState(body: string, writer: boolean, at?: number): EditorState;
+  /**
+   * The editor's base extension stack for a row of the notes list.
+   *
+   * A notes-list row is a real single-range editor of one note's body, but its
+   * state is made by the view that draws the row; the stack itself lives with
+   * `makeState` in `editorstate.ts`, and wiring it here keeps the view from
+   * importing the editor's whole stack back through the cycle that would make.
+   */
+  rowExtensions(writer: boolean): Extension[];
   /** Re-apply the editing mode to every pane, through the save action. */
   applyEditingModes(): void;
   /** The open set's immediate side refills (outline, notes). */
