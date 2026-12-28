@@ -16,6 +16,7 @@
 // pads) are rewritten for this module's rows in panescroll.
 
 import { Decoration, EditorView, keymap } from "@codemirror/view";
+import { isolateHistory } from "@codemirror/commands";
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Transaction as Tr } from "@codemirror/state";
 import { NoteList, forwardRow, type NoteRow, type RowEditor } from "./notelist";
 import type { Scope } from "./views";
@@ -29,6 +30,8 @@ import { minimalChange } from "./diff";
 import { docTextOf, scan as scanSpans } from "./spans";
 import { errorLines, setErrorLines } from "./errorlines";
 import * as panestate from "./panestate";
+import { allNotesSelected, isWrapped, setAllNotes, wrapParts, type AllNotes } from "./allnotes";
+import { noteRemovalRanges } from "./deferred";
 
 /**
  * The notes a scope takes, read straight from the live text while the engine's
@@ -132,6 +135,10 @@ export class NotesListView {
   private measureRounds = 0;
   /** The row whose own edit is on its way to the primary right now. */
   private forwardingRow: string | null = null;
+  /** Set while every note is selected: a second Ctrl+A (#152). */
+  private allSelected: AllNotes | null = null;
+  /** The change on its way is one made to all notes, which stay selected. */
+  private keepAll = false;
 
   constructor(private readonly opts: NotesListOptions) {
     const { host, head, writer } = opts;
@@ -293,6 +300,9 @@ export class NotesListView {
       extensions: [
         Prec.high(
           keymap.of([
+            // The first Ctrl+A is the editor's own (this note); with the note
+            // already wholly selected, the next one takes all of them.
+            { key: "Mod-a", run: (v) => this.selectAllNotes(v) },
             { key: "ArrowDown", run: (v) => this.arrowAt(row.id, 1, v) },
             { key: "ArrowUp", run: (v) => this.arrowAt(row.id, -1, v) },
           ]),
@@ -441,6 +451,159 @@ export class NotesListView {
     this.follow();
   }
 
+  // ------------------------------------------------------------ all notes
+
+  private selectAllNotes(v: EditorView): boolean {
+    const sel = v.state.selection.main;
+    if (sel.from !== 0 || sel.to !== v.state.doc.length) return false;
+    this.allSelected = {
+      format: (spelled) => this.formatAll(spelled),
+      clear: () => this.clearAll(),
+    };
+    setAllNotes(this.allSelected);
+    this.rowsEl.classList.add("nl-all");
+    // On the window and ahead of the editors: the focused row may scroll out of
+    // the virtual window and be destroyed while all notes stay selected.
+    window.addEventListener("keydown", this.onAllKey, true);
+    window.addEventListener("copy", this.onAllCopy, true);
+    window.addEventListener("cut", this.onAllCopy, true);
+    window.addEventListener("paste", this.onAllPaste, true);
+    document.addEventListener("focusin", this.onAllLeave, true);
+    this.scrollDOM.addEventListener("pointerdown", this.onAllPointer, true);
+    return true;
+  }
+
+  private clearAll(): void {
+    if (!this.allSelected) return;
+    if (allNotesSelected() === this.allSelected) setAllNotes(null);
+    this.allSelected = null;
+    this.rowsEl.classList.remove("nl-all");
+    window.removeEventListener("keydown", this.onAllKey, true);
+    window.removeEventListener("copy", this.onAllCopy, true);
+    window.removeEventListener("cut", this.onAllCopy, true);
+    window.removeEventListener("paste", this.onAllPaste, true);
+    document.removeEventListener("focusin", this.onAllLeave, true);
+    this.scrollDOM.removeEventListener("pointerdown", this.onAllPointer, true);
+  }
+
+  /** Is this event the list's: in one of its rows, or with nothing focused? */
+  private ofList(e: Event): boolean {
+    const at = e.target as Node;
+    return at === document.body || this.scrollDOM.contains(at);
+  }
+
+  private readonly onAllKey = (e: KeyboardEvent): void => {
+    if (!this.ofList(e) || ["Control", "Shift", "Alt", "Meta", "CapsLock"].includes(e.key)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const claim = () => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    if (e.key === "Delete" || e.key === "Backspace") {
+      claim();
+      this.deleteAll();
+    } else if (mod && !e.altKey && e.keyCode === 65) {
+      claim();
+    } else if (e.key === "Escape") {
+      claim();
+      this.clearAll();
+    } else if (!mod && !e.altKey && !/^F\d+$/.test(e.key)) {
+      // Typing or moving ends the selection. A letter must not replace the one
+      // note whose text happens to be selected underneath.
+      this.clearAll();
+      this.collapseRows();
+      if (e.key.length === 1 || e.key === "Enter" || e.key === "Tab") claim();
+    }
+  };
+
+  private readonly onAllCopy = (e: ClipboardEvent): void => {
+    if (!this.ofList(e) || !e.clipboardData) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const doc = docTextOf(this.opts.head.state.doc);
+    e.clipboardData.setData("text/plain", this.list.rows.map((r) => doc.slice(r.range.from, r.range.to)).join("\n"));
+    if (e.type === "cut") this.deleteAll();
+  };
+
+  private readonly onAllPaste = (e: ClipboardEvent): void => {
+    if (!this.ofList(e)) return;
+    // Pasting "over all the notes" has no one meaning: drop the selection
+    // instead of replacing whichever note the keyboard is in.
+    e.preventDefault();
+    e.stopPropagation();
+    this.clearAll();
+    this.collapseRows();
+  };
+
+  private readonly onAllLeave = (e: Event): void => {
+    const at = e.target as Element;
+    if (at.closest?.(".cm-content") && !this.scrollDOM.contains(at)) this.clearAll();
+  };
+
+  private readonly onAllPointer = (e: Event): void => {
+    // The list's own scrollbar is not a click on a note.
+    if (e.target !== this.scrollDOM) this.clearAll();
+  };
+
+  /** Put each row's caret at the end of what it had selected. */
+  private collapseRows(): void {
+    for (const h of this.handles.values()) {
+      const sel = h.view.state.selection.main;
+      if (!sel.empty) h.view.dispatch({ selection: { anchor: sel.to } });
+    }
+  }
+
+  /** One change to the primary, and one undo step of its own. */
+  private dispatchAll(changes: { from: number; to?: number; insert?: string }[], userEvent: string): void {
+    const target = panestate.primaryView() ?? this.opts.head;
+    const was = panestate.forwarding;
+    panestate.setForwarding(true);
+    try {
+      target.dispatch({
+        changes,
+        annotations: [forwardedEdit.of(true), isolateHistory.of("full")],
+        userEvent,
+      });
+    } finally {
+      panestate.setForwarding(was);
+    }
+  }
+
+  private deleteAll(): void {
+    const doc = docTextOf(this.opts.head.state.doc);
+    const cuts = noteRemovalRanges(doc, this.list.rows.map((r) => r.marker));
+    this.clearAll();
+    if (cuts.length) this.dispatchAll(cuts, "delete.selection");
+  }
+
+  private formatAll(spelled: string): boolean {
+    const parts = wrapParts(spelled);
+    if (!parts) return false;
+    const { open, close } = parts;
+    const doc = docTextOf(this.opts.head.state.doc);
+    const ranges = this.list.rows.map((r) => r.range).filter((r) => r.to > r.from);
+    if (!ranges.length) return false;
+    const off = ranges.every((r) => isWrapped(doc.slice(r.from, r.to), open, close));
+    const changes = ranges.flatMap((r) =>
+      off
+        ? [
+            { from: r.from, to: r.from + open.length },
+            { from: r.to - close.length, to: r.to },
+          ]
+        : [
+            { from: r.from, insert: open },
+            { from: r.to, insert: close },
+          ],
+    );
+    this.keepAll = true;
+    try {
+      this.dispatchAll(changes, "input.format");
+    } finally {
+      this.keepAll = false;
+    }
+    return true;
+  }
+
   // ----------------------------------------------------- primary <-> rows
 
   /** Called for every transaction of the head view (the box's own state). */
@@ -448,6 +611,7 @@ export class NotesListView {
     if (this.destroyed) return;
     let removed = false;
     if (tr.docChanged) {
+      if (!this.keepAll) this.clearAll();
       const result = this.list.primaryChanged(tr.changes, tr.newDoc);
       removed = result.gone.length > 0;
       this.applySpacers();
@@ -543,6 +707,7 @@ export class NotesListView {
         const keep = old[match];
         keep.range = nr.range;
         keep.marker = nr.marker;
+        keep.markerTo = nr.markerTo;
         keep.label = nr.label;
         keep.series = nr.series;
         keep.depth = nr.depth;
@@ -841,6 +1006,7 @@ export class NotesListView {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.clearAll();
     window.removeEventListener("resize", this.onResize);
     if (this.followFrame) cancelAnimationFrame(this.followFrame);
     this.followFrame = 0;
