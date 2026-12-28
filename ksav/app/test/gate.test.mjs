@@ -34,7 +34,8 @@
 // that line for the whole documentation fence and this uses the same one.
 
 import { check, ok } from "./harness.mjs";
-import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
@@ -49,6 +50,9 @@ import {
   NEED_FIELD,
   usage,
   checkArgv,
+  CHECK_LIMITS,
+  limitOf,
+  runLimited,
   howToRun,
   missingNeed,
   needLabel,
@@ -2008,5 +2012,78 @@ jobs:
           : ""),
       dead.length === 0,
     );
+  }
+
+  // ------------------------------------------------ a check that hangs is stopped
+  //
+  // Deploy run 52250126388 sat 65 minutes on `diagnostics.mjs` after its first
+  // document, because the gate had no limit of its own: the workflow's
+  // `timeout-minutes` was the only bound, and it cancelled the whole job. Every
+  // check has a limit now, well above the slowest duration in recent CI logs,
+  // and reaching it kills the check's whole process tree and fails that check by
+  // name.
+  {
+    check(
+      "every check has a time limit of its own",
+      CHECKS.filter((c) => !Number.isFinite(CHECK_LIMITS[c.id]) || CHECK_LIMITS[c.id] < 60).map((c) => c.id),
+      [],
+    );
+    ok(
+      "…and the limit is generous, not a few seconds",
+      CHECKS.every((c) => limitOf(c) >= 60_000),
+      CHECKS.map((c) => `${c.id}: ${limitOf(c)}ms`).join(" "),
+    );
+
+    const timed = CHECKS[0];
+    const said = summarise(
+      [{ check: timed, ok: false, secs: 12.3, shown: timed.command.join(" "), timedOut: true }],
+      CHECKS.slice(1),
+    ).join("\n");
+    ok(
+      "a timed-out check is named and marked as stopped at its limit",
+      said.includes("✗") && said.includes(timed.name) && said.includes("time limit"),
+      said,
+    );
+
+    // A real hang with a child process: the timeout must stop the shell's
+    // descendants too, or the hanging browser stays behind and the gate has
+    // only moved the problem.
+    const dir = mkdtempSync(path.join(tmpdir(), "ksav-gate-timeout-"));
+    try {
+      const pidfile = path.join(dir, "pids.json");
+      const helper = path.join(dir, "hang.mjs");
+      writeFileSync(
+        helper,
+        'import { spawn } from "node:child_process";\n' +
+          'import { writeFileSync } from "node:fs";\n' +
+          'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });\n' +
+          `writeFileSync(${JSON.stringify(pidfile)}, JSON.stringify([process.pid, child.pid]));\n` +
+          'setInterval(() => {}, 1000);\n',
+      );
+      const result = await runLimited(`"${process.execPath}" "${helper}"`, {
+        stdio: "ignore",
+        limitMs: 3000,
+      });
+      ok("a hanging command is stopped at its time limit", result.timedOut === true && result.secs < 20, JSON.stringify(result));
+      const pids = existsSync(pidfile) ? JSON.parse(readFileSync(pidfile, "utf8")) : [];
+      ok("the hanging command started its child before the limit", pids.length === 2, JSON.stringify(pids));
+      const alive = (pid) => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      await new Promise((r) => setTimeout(r, 500));
+      const survivors = pids.filter((pid) => alive(pid));
+      ok(
+        "…and the check's child processes are stopped with it",
+        survivors.length === 0,
+        `still alive: ${survivors.join(", ")}`,
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }

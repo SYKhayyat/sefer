@@ -42,7 +42,7 @@
 // direction: every group named here must be run by some job in `ci.yml`, so a
 // check cannot be added to the gate and quietly go unrun on the remote.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1224,6 +1224,113 @@ export const CHECKS = [
  * Everywhere else the check runs and its result is a verdict about the tree,
  * which is what it was always meant to be.
  */
+/**
+ * How long each check may run before the gate stops it, in seconds.
+ *
+ * Every check is bounded on purpose. The browser checks drive a real browser
+ * and previously had no limit of their own: when one hung in deploy run
+ * 52250126388 the job sat for 65 minutes until it was cancelled, because the
+ * only limit was the workflow's `timeout-minutes`. A hang has to fail the one
+ * check that hung, by name, and let the rest of the gate finish.
+ *
+ * The values are generous: each is well above the slowest real duration seen
+ * in the CI logs of 2026-12-24 to 2026-12-28 (the nightly and push runs), and
+ * the smaller checks get minutes where they need seconds. `browser-doors` is
+ * the one exception to the 2.5x margin because its real runs are 31–32 minutes
+ * already, and `editor-mutants` is 32 minutes when run whole.
+ */
+export const CHECK_LIMITS = {
+  "fmt-engine": 120, // 3.4s
+  "fmt-wasm": 120, // 0.1s
+  "fmt-shell": 120, // 0.1s
+  "editor-imports": 120, // 0.1s
+  "editor-lex": 120, // 0.2s
+  "editor-types": 120, // 4.7s
+  "editor-lint": 120, // 10.6s
+  "editor-suite": 360, // 142.0s
+  "browser-suite": 660, // 242.3s
+  "browser-surfaces": 120, // 19.8s
+  "browser-firstminute": 120, // 21.9s
+  "browser-firstlook": 480, // 172.3s
+  "browser-showing": 1200, // 459.7s
+  "browser-survives": 420, // 164.6s
+  "browser-fileactions": 600, // 239.5s
+  "browser-reload": 180, // 65.4s
+  "browser-pagesetup": 120, // 33.3s
+  "browser-arrangement": 120, // 28.9s
+  "browser-panewalk": 360, // 137.5s
+  "browser-scroll": 120, // 32.4s
+  "browser-previewpages": 300, // 114.2s
+  "browser-previewreload": 600, // 226.0s
+  "browser-popups": 120, // 24.7s
+  "browser-notepages": 240, // 81.1s
+  "browser-diagnostics": 660, // 258.2s
+  "browser-legible": 840, // 319.7s
+  "browser-drawn": 360, // 123.6s
+  "browser-covered": 660, // 261.0s
+  "browser-toggles": 120, // 15.3s
+  "browser-dialogs": 120, // 9.8s
+  "browser-doors": 3600, // 1927.3s
+  "browser-keeping": 660, // 252.4s
+  "browser-direction": 120, // 38.7s
+  "browser-typing": 120, // 14.8s
+  "browser-noteswriter": 540, // 195.1s
+  "browser-uatnotes": 780, // 295.4s
+  "browser-uatedit": 120, // 19.0s
+  "editor-corpus": 120, // 0.0s
+  "editor-mutants": 3600, // 735.1s sharded, about 32 minutes whole
+  "editor-uat": 120, // 0.1s
+  "editor-shortcut": 120, // 0.0s
+  "browser-explore": 960, // 369.9s
+  "engine-clippy": 360, // 124.7s
+  "engine-tests": 1860, // 734.8s
+  "engine-doctests": 120, // 4.0s
+  "engine-latex": 1080, // 427.2s
+  "editor-roundtrip": 120, // 2.8s
+  "editor-uatlive": 120, // 1.9s
+  "editor-exports": 120, // 2.2s
+  "editor-editrules": 120, // 12.0s
+  "editor-spellings": 120, // 0.4s
+  "editor-docdir": 120, // 0.9s
+  "editor-wordimport": 120, // 6.2s
+  "engine-context": 120, // 23.5s
+  "engine-corpus": 840, // 325.3s
+  "latex-pdfdir": 120, // 5.6s
+  "latex-printspellings": 120, // 3.6s
+  "latex-keptspellings": 240, // 83.1s
+  "latex-linegaps": 120, // 10.4s
+  "latex-marksprint": 120, // 7.3s
+  "latex-htmlexport": 120, // 3.2s
+  "editor-owners": 120, // 0.1s
+  "editor-registries": 120, // 3.5s
+  "rules-lint": 120, // 3.0s
+  "browser-interference": 120, // 22.2s
+  "browser-undoable": 120, // 26.3s
+  "browser-incremental": 120, // 38.0s
+  "editor-readers": 120, // 0.1s
+  "engine-minigui": 120, // 18.8s
+  "engine-typfile": 120, // 1.3s
+  "editor-generated": 120, // 12.7s
+  "editor-grammarwalk": 240, // 87.2s
+  "corpus-scanners": 120, // 1.3s
+  "corpus-understood": 120, // 3.1s
+  "engine-wasm": 240, // 84.0s
+  "shell-clippy": 300, // 113.4s
+  "shell-tests": 540, // 204.5s
+  "shell-render": 180, // 54.5s
+  "emacs-compile": 120, // 0.5s
+  "emacs-tests": 120, // 0.8s
+  "emacs-tests-live": 120, // 10.4s
+};
+
+/** Used only for a synthetic check that forgot to name its own limit. */
+export const DEFAULT_LIMIT_SECS = 900;
+
+/** The time limit for `check`, in milliseconds. */
+export function limitOf(check) {
+  return (CHECK_LIMITS[check.id] ?? DEFAULT_LIMIT_SECS) * 1000;
+}
+
 export const NEED_FIELD = "needs";
 
 /** The groups, in the order they appear above. */
@@ -1541,7 +1648,8 @@ export function summarise(results, skipped, names = []) {
   const lines = results.map((r) =>
     r.unmeasured
       ? `– ${r.check.name.padEnd(32)} not measured here: ${needLabel(r.unmeasured)}`
-      : `${r.ok ? "✓" : "✗"} ${r.check.name.padEnd(32)} ${r.secs.toFixed(1)}s`,
+      : `${r.ok ? "✓" : "✗"} ${r.check.name.padEnd(32)} ${r.secs.toFixed(1)}s` +
+        (r.timedOut ? `  (stopped at its time limit: ${limitOf(r.check) / 1000}s)` : ""),
   );
 
   if (unmeasured.length) {
@@ -1699,7 +1807,7 @@ export function changedFiles() {
 }
 
 /** `node tools/gate.mjs quick`: run only what the diff against main can affect. */
-function quickMain() {
+async function quickMain() {
   const files = changedFiles();
   if (!files.length) {
     console.log("quick: nothing differs from main — nothing to run");
@@ -1734,7 +1842,7 @@ function quickMain() {
       results.push({ check, secs: 0, ok: true, shown: check.command.join(" "), unmeasured: need });
       continue;
     }
-    results.push(runCheck(check, false, false));
+    results.push(await runCheck(check, false, false));
   }
   console.log("\n" + "-".repeat(60));
   const skipped = CHECKS.filter((c) => !chosen.includes(c));
@@ -1759,8 +1867,80 @@ export function checkArgv(check, release = false) {
   return argv;
 }
 
-/** One check, run where it belongs. Returns the seconds it took, or null if it failed. */
-function runCheck(check, release, deep = false) {
+/**
+ * Stop a process and everything it started.
+ *
+ * On POSIX the child is spawned detached, so it leads a process group and
+ * `kill(-pid)` reaches every descendant, not only the shell. On Windows there
+ * is no process group to signal, so `taskkill /T /F` walks the tree.
+ */
+export function stopTree(pid) {
+  if (!pid) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/**
+ * Run one command through a shell, with a time limit that stops its whole
+ * process tree.
+ *
+ * The gate used `spawnSync`, which can wait forever and cannot kill grandchildren
+ * (a browser, a test runner's worker, a cargo child) when the shell itself is
+ * signalled. Spawned detached (POSIX) or with `taskkill /T` (Windows), a timed
+ * out command leaves nothing running behind it.
+ *
+ * Resolves with `{ status, signal, secs, timedOut, error }`; it never rejects.
+ */
+export function runLimited(command, { cwd, env, stdio = "inherit", limitMs } = {}) {
+  const limit = limitMs ?? DEFAULT_LIMIT_SECS * 1000;
+  return new Promise((resolve) => {
+    const began = process.hrtime.bigint();
+    let timedOut = false;
+    let settled = false;
+    let timer = null;
+    let reap = null;
+    const secs = () => Number(process.hrtime.bigint() - began) / 1e9;
+    const done = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(reap);
+      resolve({ secs: secs(), timedOut, ...result });
+    };
+    const opts = { cwd, env, stdio, shell: true };
+    if (process.platform !== "win32") opts.detached = true;
+    let child;
+    try {
+      child = spawn(command, opts);
+    } catch (error) {
+      done({ error, status: null });
+      return;
+    }
+    child.on("error", (error) => done({ error, status: null }));
+    child.on("close", (status, signal) => done({ status, signal }));
+    timer = setTimeout(() => {
+      timedOut = true;
+      stopTree(child.pid);
+      // A killed process normally closes at once. If a stuck handle keeps the
+      // event from arriving, do not let that hang the gate on top of the hang.
+      reap = setTimeout(() => done({ status: null, signal: "SIGKILL" }), 5000);
+    }, limit);
+  });
+}
+
+/** One check, run where it belongs, under its own time limit. */
+async function runCheck(check, release, deep = false) {
   const cwd = path.join(KSAV, check.cwd);
   const argv = checkArgv(check, release);
   const shown = argv.join(" ");
@@ -1785,23 +1965,30 @@ function runCheck(check, release, deep = false) {
   if (built) env.PATH = `${path.dirname(built)}${path.delimiter}${env.PATH ?? ""}`;
 
   console.log(`\n→ ${check.name}  (${check.cwd}: ${shown})`);
-  const began = process.hrtime.bigint();
+  const limitMs = limitOf(check);
   // Through a shell, because `npx` and `cargo` are `.cmd` shims on Windows and
   // spawn will not find them otherwise. One string rather than a command and an
   // argument array: node deprecates the second form under `shell: true`
   // (DEP0190) precisely because the arguments are concatenated anyway. Every
   // word here is a literal in this file, so there is nothing to inject.
-  const done = spawnSync(shown, { cwd, env, stdio: "inherit", shell: true });
-  const secs = Number(process.hrtime.bigint() - began) / 1e9;
+  const done = await runLimited(shown, { cwd, env, limitMs });
+  const secs = done.secs;
 
   if (done.error) {
     console.log(`✗ ${check.name} could not start: ${done.error.message}`);
     return { check, secs, ok: false, shown };
   }
+  if (done.timedOut) {
+    console.log(
+      `✗ ${check.name} stopped at its time limit of ${Math.round(limitMs / 1000)}s` +
+        ` (ran ${Math.round(secs)}s) — check ${check.id}`,
+    );
+    return { check, secs, ok: false, shown, timedOut: true };
+  }
   return { check, secs, ok: done.status === 0, shown };
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
   const release = args.includes("--release");
   const deep = args.includes("--deep");
@@ -1833,7 +2020,7 @@ function main() {
       console.error("quick takes no group names and no --without= — it picks the checks from the diff");
       process.exit(2);
     }
-    process.exit(quickMain());
+    process.exit(await quickMain());
   }
 
   const unknown = wanted.filter((g) => !NAMES.includes(g));
@@ -1887,7 +2074,7 @@ function main() {
       results.push({ check, secs: 0, ok: true, shown: check.command.join(" "), unmeasured: need });
       continue;
     }
-    results.push(runCheck(check, release, deep));
+    results.push(await runCheck(check, release, deep));
   }
 
   console.log("\n" + "-".repeat(60));
@@ -1912,5 +2099,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.exit(2);
     }
   }
-  main();
+  await main();
 }
