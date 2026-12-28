@@ -100,11 +100,27 @@ export async function keepCurrentText(): Promise<boolean> {
   }
 }
 
+/** The document whose history the modal's rows were built for. */
+let historyFor: string | null = null;
+
 export async function restoreSnapshot(s: docs.Snapshot) {
+  const doc = runtime.currentDoc;
+  if (!doc) return;
+  // The list may have been opened in another sefer: switching documents does
+  // not redraw this modal, and restoring one sefer's snapshot into another
+  // replaces the text the writer is looking at. Refuse; choosing again from
+  // the current document's own history is the only safe move.
+  if (historyFor && historyFor !== doc.id) return;
   if (!(await snapWiring().confirm(t("confirmRestore")))) return;
+  // The confirmation is a dialog; a document switch can happen behind it.
+  // Loading now would put one document's old text into the other.
+  if (runtime.currentDoc?.id !== doc.id) return;
   // Snapshot current before restoring, so it is not lost — and if that snapshot
   // cannot be kept, the text it was meant to protect is not replaced.
   if (!(await keepCurrentText())) return;
+  // Taking the safety snapshot awaits the store; the document can move in that
+  // time as well.
+  if (runtime.currentDoc?.id !== doc.id) return;
   snapWiring().loadBody(s.body);
   closeHistory();
 }
@@ -118,15 +134,30 @@ function closeHistory() {
 
 export async function renderHistory() {
   const host = document.getElementById("history-list");
-  if (!host || !runtime.currentDoc) return;
-  const snaps = await docs.snapshots(runtime.currentDoc.id);
-  const scope = el("div", { class: "history-scope" }, [tf("historyOf", runtime.currentDoc.title)]);
+  const doc = runtime.currentDoc;
+  if (!host || !doc) return;
+  const docId = doc.id;
+  const snaps = await docs.snapshots(docId);
+  // A switch can land while the store is being read. Drawing the old
+  // document's rows now would label them with whichever document is current
+  // when the draw finishes; draw for that one instead.
+  if (runtime.currentDoc?.id !== docId) {
+    if (isPanelOpen("history-modal")) void renderHistory();
+    return;
+  }
+  const rows = await historyList(snaps);
+  if (runtime.currentDoc?.id !== docId) {
+    if (isPanelOpen("history-modal")) void renderHistory();
+    return;
+  }
+  historyFor = docId;
+  const scope = el("div", { class: "history-scope" }, [tf("historyOf", doc.title)]);
   // The scope label and the cost/clear controls are owned by this caller, while
   // rows are owned by drawList. Remove the *whole* unmanaged footer before
   // reconciling; deleting only the first empty marker left old cost notes and
   // clear buttons behind on every refresh.
   host.querySelectorAll<HTMLElement>(".history-scope, .history-footer").forEach((node) => node.remove());
-  drawList(host, await historyList(snaps), LOOKS.history, snaps);
+  drawList(host, rows, LOOKS.history, snaps);
   // Say whose history this is: with one list per document, the title is the
   // thing that makes "restore" a safe button to press. Prepended after the fact
   // because `drawList` owns the list and this is not part of it.
