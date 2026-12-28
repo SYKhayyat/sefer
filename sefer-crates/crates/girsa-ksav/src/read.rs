@@ -368,17 +368,32 @@ impl Reader<'_> {
         c
     }
 
+    /// The byte offset of the character at char index `at`.
+    fn byte_at(&self, at: usize) -> usize {
+        self.chars.get(at).map_or(self.src.len(), |(i, _)| *i)
+    }
+
     /// If a Typst comment opens at the current character, consume it and say
     /// so. `//` runs to the end of its line and leaves the newline for the
     /// caller; `/* … */` runs to its matching ``*/`` and nests as Typst nests
     /// them. A comment left in the text was read as words, and a command
     /// inside one was turned into a block.
-    fn skip_comment(&mut self) -> bool {
+    ///
+    /// `markup` is false inside code (arguments, settings), where `//` is
+    /// always a comment. In markup an `http://` or `https://` link is not a
+    /// comment, but a URL that starts an actual comment still hides its line.
+    fn skip_comment(&mut self, markup: bool) -> bool {
         if self.peek() != Some('/') {
             return false;
         }
         match self.chars.get(self.at + 1).map(|(_, c)| *c) {
             Some('/') => {
+                if markup {
+                    let before = &self.src[..self.byte_at(self.at)];
+                    if before.ends_with(b"http:") || before.ends_with(b"https:") {
+                        return false;
+                    }
+                }
                 self.at += 2;
                 while let Some(c) = self.peek() {
                     if c == '\n' {
@@ -412,6 +427,56 @@ impl Reader<'_> {
         }
     }
 
+    /// Skip a raw block starting at the current character. Backticks open and
+    /// close it; nothing inside is markup, so a `//` or a bracket there is
+    /// text. A run of exactly two backticks is the empty raw block.
+    fn skip_raw(&mut self) -> bool {
+        if self.peek() != Some('`') {
+            return false;
+        }
+        let mut run = 0usize;
+        while self.peek() == Some('`') {
+            run += 1;
+            self.at += 1;
+        }
+        if run == 2 {
+            return true;
+        }
+        let mut found = 0usize;
+        while let Some(c) = self.peek() {
+            self.at += 1;
+            if c == '`' {
+                found += 1;
+                if found == run {
+                    break;
+                }
+            } else {
+                found = 0;
+            }
+        }
+        true
+    }
+
+    /// Skip a Typst string literal in code at the current `"`. A backslash
+    /// escapes the character after it; an unterminated string runs to the end.
+    fn skip_string(&mut self) -> bool {
+        if self.peek() != Some('"') {
+            return false;
+        }
+        self.at += 1;
+        while let Some(c) = self.peek() {
+            self.at += 1;
+            if c == '\\' {
+                if self.peek().is_some() {
+                    self.at += 1;
+                }
+            } else if c == '"' {
+                break;
+            }
+        }
+        true
+    }
+
     /// Finish a paragraph, and let its notes out behind it.
     fn flush(&mut self, text: String) {
         let text = tidy(&text);
@@ -433,9 +498,19 @@ impl Reader<'_> {
                 self.at += 1;
                 return text;
             }
+            // A raw block is inert: `//` and brackets inside it are text.
+            if c == '`' {
+                let from = self.byte_at(self.at);
+                self.skip_raw();
+                let to = self.byte_at(self.at);
+                if let Ok(raw) = std::str::from_utf8(&self.src[from..to]) {
+                    text.push_str(raw);
+                }
+                continue;
+            }
             // A Typst comment is layout, not words. Left in the text it came
             // out as prose and a command written inside one made a block.
-            if self.skip_comment() {
+            if self.skip_comment(true) {
                 continue;
             }
             match c {
@@ -753,7 +828,7 @@ impl Reader<'_> {
         let mut out = Args::default();
         let mut word = String::new();
         while let Some(c) = self.peek() {
-            if self.skip_comment() {
+            if self.skip_comment(false) {
                 continue;
             }
             match c {
@@ -831,7 +906,7 @@ impl Reader<'_> {
         let mut out = String::new();
         let mut depth = 0usize;
         while let Some(c) = self.peek() {
-            if self.skip_comment() {
+            if self.skip_comment(false) {
                 continue;
             }
             match c {
@@ -879,37 +954,124 @@ impl Reader<'_> {
     /// Everything up to the matching `close`, as it stands — brackets and all,
     /// so it can be read as markup afterwards.
     fn raw(&mut self, close: char) -> String {
-        let open = match close {
-            ']' => '[',
-            ')' => '(',
-            _ => close,
-        };
-        let from = self.chars.get(self.at).map_or(self.src.len(), |(i, _)| *i);
-        let mut depth = 0usize;
+        let from = self.byte_at(self.at);
         let mut to = from;
+        // Expected closers: `]` is content markup, `)` is code. The top of the
+        // stack also says which lexical rules apply: a string literal or an
+        // `http://` link in code is not markup and a `//` there only opens a
+        // comment where Typst says it does.
+        let mut stack: Vec<char> = vec![close];
         while let Some(c) = self.peek() {
-            // A bracket inside a comment in a content body does not open or
-            // close a block, so it cannot be counted as one here either.
-            if close == ']' && self.skip_comment() {
-                to = self.chars.get(self.at).map_or(self.src.len(), |(i, _)| *i);
-                continue;
-            }
-            if c == '\\' {
-                self.at += 2;
-                to = self.chars.get(self.at).map_or(self.src.len(), |(i, _)| *i);
-                continue;
-            }
-            if c == close {
-                if depth == 0 {
-                    self.at += 1;
-                    break;
+            let code = stack.last() == Some(&')');
+            if code {
+                if c == '"' {
+                    self.skip_string();
+                    to = self.byte_at(self.at);
+                    continue;
                 }
-                depth -= 1;
-            } else if c == open {
-                depth += 1;
+                if c == '`' {
+                    self.skip_raw();
+                    to = self.byte_at(self.at);
+                    continue;
+                }
+                if c == '/' && self.skip_comment(false) {
+                    to = self.byte_at(self.at);
+                    continue;
+                }
+                match c {
+                    '(' => {
+                        self.at += 1;
+                        stack.push(')');
+                        to = self.byte_at(self.at);
+                    }
+                    ')' => {
+                        self.at += 1;
+                        if stack.last() == Some(&')') {
+                            stack.pop();
+                        }
+                        if stack.is_empty() {
+                            break;
+                        }
+                        to = self.byte_at(self.at);
+                    }
+                    '[' => {
+                        self.at += 1;
+                        stack.push(']');
+                        to = self.byte_at(self.at);
+                    }
+                    _ => {
+                        self.at += 1;
+                        to = self.byte_at(self.at);
+                    }
+                }
+                continue;
             }
-            self.at += 1;
-            to = self.chars.get(self.at).map_or(self.src.len(), |(i, _)| *i);
+            // Content (markup) mode.
+            if c == '\\' {
+                self.at += 1;
+                if self.peek().is_some() {
+                    self.at += 1;
+                }
+                to = self.byte_at(self.at);
+                continue;
+            }
+            if c == '`' {
+                self.skip_raw();
+                to = self.byte_at(self.at);
+                continue;
+            }
+            if c == '/' && self.skip_comment(true) {
+                to = self.byte_at(self.at);
+                continue;
+            }
+            match c {
+                '#' => {
+                    self.at += 1;
+                    if self.peek() == Some('"') {
+                        self.skip_string();
+                        to = self.byte_at(self.at);
+                        continue;
+                    }
+                    while let Some(name) = self.peek() {
+                        if name == '_' || name.is_alphanumeric() {
+                            self.at += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    match self.peek() {
+                        Some('(') => {
+                            self.at += 1;
+                            stack.push(')');
+                        }
+                        Some('[') => {
+                            self.at += 1;
+                            stack.push(']');
+                        }
+                        _ => {}
+                    }
+                    to = self.byte_at(self.at);
+                }
+                '[' => {
+                    self.at += 1;
+                    stack.push(']');
+                    to = self.byte_at(self.at);
+                }
+                ']' => {
+                    self.at += 1;
+                    if stack.last() == Some(&']') {
+                        stack.pop();
+                    }
+                    if stack.is_empty() {
+                        break;
+                    }
+                    to = self.byte_at(self.at);
+                }
+                _ => {
+                    self.at += 1;
+                    to = self.byte_at(self.at);
+                }
+            }
         }
         // Lossy in type only, and checked when the lossy-decode family was swept in
         // B11: `from` and `to` both come from `char_indices` over this same
@@ -1390,6 +1552,39 @@ mod tests {
             read("#ציטוט[אחד /* ] */שניים]"),
             vec![Block::Quote("אחד שניים".into())]
         );
+    }
+
+    #[test]
+    fn urls_strings_raw_blocks_and_escaped_slashes_are_not_comments() {
+        // A markup URL is a link, not a comment: the rest of the line is text.
+        assert_eq!(
+            read("ראה https://example.org/a ואז עוד"),
+            vec![Block::Paragraph("ראה https://example.org/a ואז עוד".into())]
+        );
+        assert_eq!(
+            read("ראה http://example.org/b ואז עוד"),
+            vec![Block::Paragraph("ראה http://example.org/b ואז עוד".into())]
+        );
+        // `//` inside a code string is text, not a comment.
+        assert_eq!(
+            read("#קישור(\"https://example.org\")[קישור] ואז עוד"),
+            vec![Block::Paragraph("קישור ואז עוד".into())]
+        );
+        // The same inside a content body, where the body is first cut out by
+        // raw() before its command arguments are read.
+        assert_eq!(
+            read("#ציטוט[ראה #קישור(\"https://example.org\")[קישור] ואז עוד]"),
+            vec![Block::Quote("ראה קישור ואז עוד".into())]
+        );
+        // `//` inside a backtick raw block is text.
+        assert_eq!(
+            read("א `// ולא הערה` ב"),
+            vec![Block::Paragraph("א `// ולא הערה` ב".into())]
+        );
+        // An escaped `\/\/` is prose, not a comment.
+        assert_eq!(read("א \\/\\/ ב"), vec![Block::Paragraph("א // ב".into())]);
+        // A real comment is still skipped.
+        assert_eq!(read("א // הערה\nב"), vec![Block::Paragraph("א\nב".into())]);
     }
 
     #[test]
