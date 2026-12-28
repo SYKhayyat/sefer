@@ -405,7 +405,7 @@
     {
       "name": "The lexicon the link importer needs is written by the import",
       "source": "crates/girsa-corpus/src/bin/girsa-import.rs",
-      "find": "beside::write(&root.join(\"lexicon.tsv\"), built.tsv)?;",
+      "find": "(lex_path, built.tsv.into_bytes()),",
       "replace": "let _ = &built;",
       "test": {
         "file": "crates/girsa-corpus/src/bin/girsa-import.rs",
