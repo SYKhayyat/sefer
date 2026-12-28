@@ -169,7 +169,10 @@ pub fn cite(sefer: &Sefer, reference: &Ref, style: CiteStyle) -> String {
         return out;
     }
 
-    out.push(' ');
+    // A sefer with no title yet prints its place without a leading space.
+    if !out.is_empty() {
+        out.push(' ');
+    }
     out.push_str(&address(sefer, reference.from(), style));
     if let Some(to) = reference.to() {
         // The two ends of a span, joined the way Sefaria joins them — and the
@@ -287,6 +290,19 @@ mod tests {
                 CiteStyle::HebrewFull
             ),
             "שולחן ערוך, אורח חיים סימן א' סעיף א'"
+        );
+    }
+
+    #[test]
+    fn a_sefer_without_a_title_prints_its_place_without_a_leading_space() {
+        let untitled = Sefer::new("", "");
+        assert_eq!(
+            cite(&untitled, &r("girsa:x/1:1"), CiteStyle::English),
+            "1:1"
+        );
+        assert_eq!(
+            cite(&untitled, &r("girsa:x/1:1"), CiteStyle::HebrewFull),
+            "א' א'"
         );
     }
 
