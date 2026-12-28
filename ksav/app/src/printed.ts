@@ -32,6 +32,10 @@ interface Printed {
   pages: string[];
   text: string;
   engine: Engine;
+  /** The page setup those pages were laid out with. Text and engine alone do
+   *  not identify them: changing the font, margins or direction reflows every
+   *  page without touching a character. */
+  setup: string;
   errors: string[];
 }
 
@@ -128,7 +132,14 @@ export function fillPrintedPanes(): void {
   draw(hold);
   const text = runtime.docText();
   const engine = docConfig().engine ?? "typst";
-  if (!hold || hold.text !== text || hold.engine !== engine) schedulePrintedBuild();
+  if (!hold || hold.text !== text || hold.engine !== engine || hold.setup !== setupKey()) {
+    schedulePrintedBuild();
+  }
+}
+
+/** The page setup as a value: equal configs give equal keys. */
+function setupKey(): string {
+  return JSON.stringify(docConfig());
 }
 
 /** Ask for a printed build after `delay` ms, replacing any timer already booked. */
@@ -153,6 +164,7 @@ async function buildPrinted(): Promise<void> {
   // than this answer, and `fillPrintedPanes` will ask again when this lands.
   const text = runtime.docText();
   const engine = docConfig().engine ?? "typst";
+  const setup = setupKey();
   const res: BuildResult | null = await buildForExport("pdf");
   if (mine !== generation) return;
   if ((runtime.currentDoc?.id ?? null) !== docId) return;
@@ -160,7 +172,7 @@ async function buildPrinted(): Promise<void> {
   const errors = [...(res.errors ?? [])];
   if (res.pages_error) errors.push(res.pages_error);
   const pages = res.ok ? res.pages_svg ?? [] : [];
-  const hold = { pages, text, engine, errors };
+  const hold = { pages, text, engine, setup, errors };
   filePrinted(docId, hold);
   draw(hold);
 }
