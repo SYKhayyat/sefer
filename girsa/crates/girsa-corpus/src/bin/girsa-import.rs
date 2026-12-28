@@ -378,6 +378,7 @@ fn import_all(root: &Path, works: &[Work], threads: usize) -> Imported {
     ));
     let done = Arc::new(AtomicUsize::new(0));
     let failed = Arc::new(AtomicUsize::new(0));
+    let kept_existing = Arc::new(AtomicUsize::new(0));
     let oversized = Arc::new(Mutex::new(girsa_corpus::oversized::Tally::default()));
     let continuity = Arc::new(Mutex::new(
         girsa_corpus::import::continuity::Continuity::default(),
@@ -390,6 +391,7 @@ fn import_all(root: &Path, works: &[Work], threads: usize) -> Imported {
             let queue = Arc::clone(&queue);
             let done = Arc::clone(&done);
             let failed = Arc::clone(&failed);
+            let kept_existing = Arc::clone(&kept_existing);
             let counts = Arc::clone(&counts);
             let oversized = Arc::clone(&oversized);
             let continuity = Arc::clone(&continuity);
@@ -429,6 +431,18 @@ fn import_all(root: &Path, works: &[Work], threads: usize) -> Imported {
                     Err(e) => {
                         failed.fetch_add(1, Ordering::Relaxed);
                         eprintln!("\nFAILED {}: {e}", work.slug);
+                        // `reimport` failed before writing, so the copy already
+                        // on the shelf is untouched. A corrupt or truncated
+                        // source file on a re-run must not also take the sefer
+                        // out of works/index.jsonl: that would hide a sefer
+                        // whose words are still on disk. A work that was never
+                        // imported has no readable shelf copy and stays out.
+                        if let Ok(existing) = import::read_back(root, &work.slug) {
+                            if let Ok(mut written) = written.lock() {
+                                written.push((at, existing.work));
+                                kept_existing.fetch_add(1, Ordering::Relaxed);
+                            }
+                        }
                     }
                 }
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
@@ -440,10 +454,15 @@ fn import_all(root: &Path, works: &[Work], threads: usize) -> Imported {
     });
 
     let failed = failed.load(Ordering::Relaxed);
+    let kept_existing = kept_existing.load(Ordering::Relaxed);
     if failed > 0 {
         // Named as a consequence rather than a statistic: these are the works
         // that will not be in the index, and so not on the shelf.
-        eprintln!("\n{failed} works could not be read, and are not in the index");
+        let gone = failed - kept_existing;
+        eprintln!(
+            "\n{failed} works could not be read: {kept_existing} kept the copy already on \
+             the shelf, {gone} are not on the shelf and not in the index"
+        );
     }
     // Threads finish out of order; the index does not get to be arbitrary. A
     // byte-stable `index.jsonl` is what lets a rebuild be diffed against the
@@ -838,6 +857,51 @@ mod tests {
 
         assert_eq!(imported.works.len(), 1, "only the one that read");
         assert_eq!(imported.works[0].slug, "test/good");
+    }
+
+    /// A corrupt source file on a re-import does not drop a sefer whose old
+    /// words are still on disk from the work catalogue.
+    #[test]
+    fn a_work_whose_source_went_bad_keeps_its_shelf_row() {
+        let dir = scratch("corrupt-source-keeps-row");
+        let origin = dir.join("good.json");
+        a_sefer_on_disk(&origin, "Lemberg, 1893");
+        let corpus = dir.join("corpus");
+        let catalogue_work = as_the_catalogue_builds_it("test/good", origin.clone());
+
+        let first = import_all(&corpus, std::slice::from_ref(&catalogue_work), 1);
+        assert_eq!(first.works.len(), 1);
+        let on_shelf = import::read_back(&corpus, &catalogue_work.slug)
+            .expect("the first import wrote the work");
+        let old_segments = on_shelf.segments;
+
+        // The source file is now truncated. The re-import refuses it and must
+        // leave the shelf copy in the catalogue rather than writing an index
+        // that omits a sefer the shelf can still open.
+        std::fs::write(&origin, "{ truncated").unwrap();
+        let second = import_all(&corpus, std::slice::from_ref(&catalogue_work), 1);
+        assert_eq!(
+            second.works.len(),
+            1,
+            "a readable shelf copy was dropped from the catalogue"
+        );
+        assert_eq!(second.works[0].slug, catalogue_work.slug);
+        let after = import::read_back(&corpus, &catalogue_work.slug)
+            .expect("the old shelf copy is still readable");
+        assert_eq!(after.segments, old_segments, "the old words are untouched");
+
+        // And write_index, which the importer calls with `imported.works`,
+        // keeps that row in works/index.jsonl.
+        let sefaria = dir.join("sefaria");
+        std::fs::create_dir_all(sefaria.join("schemas")).unwrap();
+        std::fs::create_dir_all(sefaria.join("json")).unwrap();
+        let (catalogue, _) = Catalogue::build(&sefaria, &[]).unwrap();
+        write_index(&corpus, &sefaria, &second.works, &catalogue).unwrap();
+        let index = std::fs::read_to_string(corpus.join("works/index.jsonl")).unwrap();
+        assert!(
+            index.contains(&catalogue_work.slug),
+            "the sefer fell out of the work index: {index}"
+        );
     }
 
     /// The corpus work index and its Otzaria lexicon are written
