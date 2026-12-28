@@ -1324,7 +1324,7 @@ fn collect_footnotes(
             }
             flush_list(&mut list, &mut parts);
             if n.tag == "w:tbl" {
-                let text = convert_table(n, out, styles);
+                let text = convert_table(n, out, styles, numbering);
                 if !text.trim().is_empty() {
                     parts.push(text);
                 }
@@ -1461,7 +1461,12 @@ fn cell_is_header(tc: &Node) -> bool {
     })
 }
 
-fn convert_table(tbl: &Node, notes: &Notes, styles: &Styles) -> String {
+fn convert_table(
+    tbl: &Node,
+    notes: &Notes,
+    styles: &Styles,
+    numbering: &HashMap<String, NumberingEntry>,
+) -> String {
     let rows = kids(tbl, "w:tr");
     if rows.is_empty() {
         return String::new();
@@ -1512,23 +1517,42 @@ fn convert_table(tbl: &Node, notes: &Notes, styles: &Styles) -> String {
         for tc in &tcs {
             let span = span_of(tc).min(columns.saturating_sub(placed).max(1));
             let header = row_header || cell_is_header(tc);
-            // A cell may hold paragraphs and a nested table. Only the
+            // A cell may hold paragraphs, lists and a nested table. Only the
             // direct `w:p` children were read, so a nested table's
-            // text vanished without a word in `dropped`.
+            // text vanished without a word in `dropped`; and a list's
+            // paragraphs, read as prose, ran together into one line.
             let mut pieces: Vec<String> = Vec::new();
+            let mut list = ListState::new();
             for child in &tc.children {
                 let Child::Node(n) = child else { continue };
-                let piece = if n.tag == "w:p" {
-                    paragraph_text(n, notes, styles)
+                if n.tag == "w:p" {
+                    let text = paragraph_text(n, notes, styles);
+                    let num_pr = kids(n, "w:pPr")
+                        .into_iter()
+                        .next()
+                        .and_then(|p| kids(p, "w:numPr").into_iter().next());
+                    if let Some(num_pr) = num_pr {
+                        let num_id =
+                            val(kids(num_pr, "w:numId").into_iter().next()).unwrap_or_default();
+                        if !num_id.is_empty() && num_id != "0" {
+                            let level = level_of(num_pr);
+                            list_item(&mut list, &mut pieces, numbering, &num_id, level, text);
+                            continue;
+                        }
+                    }
+                    flush_list(&mut list, &mut pieces);
+                    if !text.trim().is_empty() {
+                        pieces.push(text);
+                    }
                 } else if n.tag == "w:tbl" {
-                    convert_table(n, notes, styles)
-                } else {
-                    String::new()
-                };
-                if !piece.trim().is_empty() {
-                    pieces.push(piece);
+                    flush_list(&mut list, &mut pieces);
+                    let table = convert_table(n, notes, styles, numbering);
+                    if !table.trim().is_empty() {
+                        pieces.push(table);
+                    }
                 }
             }
+            flush_list(&mut list, &mut pieces);
             let text = pieces.join(" ");
             let command = if header { "כותרת_תא" } else { "תא" };
             cells.push(format!("{command}[{text}]"));
@@ -1784,7 +1808,7 @@ pub(crate) fn convert_document(
         let Child::Node(block) = block else { continue };
         if block.tag == "w:tbl" {
             flush_list(&mut list, &mut out);
-            out.push(convert_table(block, &notes, &styles));
+            out.push(convert_table(block, &notes, &styles, &numbering));
             continue;
         }
         if block.tag != "w:p" {
@@ -2427,6 +2451,22 @@ pub(crate) mod tests {
     }
 
     // -------------------------------------------------------------- footnotes
+
+    #[test]
+    fn a_list_inside_a_table_cell_stays_a_list() {
+        let item = |t: &str| {
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"
+            )
+        };
+        let table = format!("<w:tbl><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>", item("א"), item("ב"));
+        let out = convert(&doc(&table));
+        assert!(
+            out.body.contains("תא[#רשימה(\n  פריט[א],\n  פריט[ב],\n)]"),
+            "{}",
+            out.body
+        );
+    }
 
     #[test]
     fn footnotes_come_across_and_word_separators_do_not() {
