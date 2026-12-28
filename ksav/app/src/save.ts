@@ -489,24 +489,40 @@ export async function autosaveToFile(enabled: boolean, text: () => Promise<strin
     const gen = editGeneration;
     const body = await text();
     if (!samePlace()) return false;
-    if (!(await files.saveTo(binding, body))) return false;
-    // The dot in the title bar means *the file is behind the editor*, and an
-    // edit that arrived while this write was in flight is behind too — so the
-    // dot stays. Same race as the library copy's flag, same counter (#177).
-    const moved = editGeneration !== gen;
-    // Named, not the current doc: this write belongs to `docId` whatever the
-    // window switched to while it was in flight.
-    if (!moved) markFileSaved(docId);
-    await watch.markInSync(docId, binding);
-    if (!moved) updateTitleBar(); // the background write cleared the file: drop the dot
-    clearSaveFailure();
-    crash.clearFor(docId);
-    // …and the library learns where the document is, on an autosave as much as
-    // on a Ctrl+S. A registry that only heard about the saves a writer made by
-    // hand would answer *nothing cites this* for every document they left the
-    // autosave to look after — which is most of them.
-    fileWritten();
-    return true;
+    // An edit since the text was read makes this snapshot stale before it is
+    // written; a later save is already on its way and must not be raced.
+    if (editGeneration !== gen) return false;
+    // The file write belongs to the same queue as `saveNow`. Without it this
+    // write could land *after* a newer save that was carried by the queue: the
+    // newer text reached the file, then this older snapshot overwrote it and
+    // stamped the file as in sync, leaving the app believing the old text was
+    // current. Queued here, a newer save waits its turn, and the generation
+    // check above inside the turn drops a snapshot a keystroke has outdated.
+    return await serialized(async () => {
+      if (!samePlace()) return false;
+      if (editGeneration !== gen) return false;
+      // The conflict check is repeated in the turn: another save (or another
+      // program) can have moved the file while this waited behind the queue.
+      if ((await watch.checkFile(docId, binding)) === "changed") return false;
+      if (!(await files.saveTo(binding, body))) return false;
+      // The dot in the title bar means *the file is behind the editor*, and an
+      // edit that arrived while this write was in flight is behind too — so the
+      // dot stays. Same race as the library copy's flag, same counter (#177).
+      const moved = editGeneration !== gen;
+      // Named, not the current doc: this write belongs to `docId` whatever the
+      // window switched to while it was in flight.
+      if (!moved) markFileSaved(docId);
+      await watch.markInSync(docId, binding);
+      if (!moved) updateTitleBar(); // the background write cleared the file: drop the dot
+      clearSaveFailure();
+      crash.clearFor(docId);
+      // …and the library learns where the document is, on an autosave as much as
+      // on a Ctrl+S. A registry that only heard about the saves a writer made by
+      // hand would answer *nothing cites this* for every document they left the
+      // autosave to look after — which is most of them.
+      fileWritten();
+      return true;
+    });
   } catch (e) {
     // A background save that cannot write is still a save that failed. It used
     // to be swallowed here, so a full disk or a lapsed permission looked like a
