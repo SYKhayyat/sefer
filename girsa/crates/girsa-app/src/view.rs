@@ -186,6 +186,10 @@ pub struct FolderRow {
     /// goes in, so it is never sorted.
     pub members: Vec<FolderMember>,
     pub tags: Vec<String>,
+    /// `folder:<name>` — the scope key, from `girsa_search::scope::folder_key`.
+    pub key: String,
+    /// How many distinct seforim the folder names, the count on its scope row.
+    pub seforim: usize,
 }
 
 #[derive(Serialize)]
