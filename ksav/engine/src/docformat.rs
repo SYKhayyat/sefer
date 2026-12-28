@@ -257,12 +257,33 @@ impl Dialect {
             (_, "number") => format!("{index}. "),
             _ => "- ".to_string(),
         };
-        let pad = " ".repeat(marker.chars().count());
-        let body = text
-            .split('\n')
-            .map(|line| line.trim())
-            .collect::<Vec<_>>()
-            .join(&format!("\n{pad}"));
+        // The padding is written as a stand-in that `trim` does not count as
+        // white space. An enclosing list trims every line of this item again
+        // (to lose the source file's own indentation), and padding written as
+        // spaces was lost there: a third level came out beside the second.
+        // `render` turns the stand-ins into spaces once every list is built.
+        let pad = NEST_PAD.to_string().repeat(marker.chars().count());
+        let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
+        let mut body = String::new();
+        for (k, line) in lines.iter().enumerate() {
+            if line.is_empty() {
+                // A blank line before a nested item only loosens the list.
+                let next = lines[k + 1..].iter().find(|l| !l.is_empty());
+                if next.is_some_and(|l| {
+                    let l = l.trim_start_matches(NEST_PAD);
+                    l.starts_with("• ") || list_item_of(l).is_some()
+                }) {
+                    continue;
+                }
+            }
+            if k > 0 {
+                body.push('\n');
+                if !line.is_empty() {
+                    body.push_str(&pad);
+                }
+            }
+            body.push_str(line);
+        }
         format!("{marker}{body}\n")
     }
 
@@ -1803,6 +1824,9 @@ fn plain_arg(raw: &str) -> String {
     }
 }
 
+/// Stands for one column of list nesting until the whole export is written.
+const NEST_PAD: char = '\u{F0000}';
+
 fn tidy(text: &str) -> String {
     let mut lines: Vec<String> = text
         .split('\n')
@@ -1855,7 +1879,7 @@ fn render(source: &str, dialect: Dialect) -> (String, Vec<Warning>) {
     if !walk.collected.is_empty() {
         text.push_str(&dialect.notes(&walk.collected));
     }
-    let tidy = tidy(&text);
+    let tidy = tidy(&text).replace(NEST_PAD, " ");
     let out = if dialect == Dialect::Org {
         // A forced break at the end of a source line must not become a blank line.
         tidy.replace("\\\\\n\n", "\\\\\n")
@@ -4048,6 +4072,20 @@ mod tests {
 
     /// A nested list arrived as its parent item's text with a newline in it,
     /// and was written out flush left: every nested item became a sibling.
+    #[test]
+    fn a_third_list_level_stays_under_the_second() {
+        let text = "#רשימה(פריט[אחת #רשימה(פריט[שתים #רשימה(פריט[שלוש],)],)],)\n";
+        for to in ["markdown", "org"] {
+            let out = convert("ksav", to, text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(out.contains("\n  - שתים"), "{to}: {out}");
+            assert!(out.contains("\n    - שלוש"), "{to}: {out}");
+            assert!(!out.contains('\u{F0000}'), "{to}: {out}");
+        }
+    }
+
     #[test]
     fn a_nested_list_keeps_its_indentation() {
         let text = "#רשימה(פריט[חיצוני #רשימה(פריט[פנימי],)], פריט[שני],)\n";
