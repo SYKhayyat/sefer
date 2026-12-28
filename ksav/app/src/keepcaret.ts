@@ -17,6 +17,8 @@ import type { ViewUpdate } from "@codemirror/view";
 
 /** Is the caret's rectangle within the visible part of the editor scroller? */
 export function caretInView(view: EditorView): boolean {
+  // Unit tests hand `runtime.setView` a view object with no DOM behind it.
+  if (typeof view.coordsAtPos !== "function" || !view.scrollDOM?.getBoundingClientRect) return false;
   const co = view.coordsAtPos(view.state.selection.main.head);
   if (!co) return false;
   const r = view.scrollDOM.getBoundingClientRect();
@@ -28,6 +30,7 @@ const wasVisible = new WeakMap<EditorView, boolean>();
 
 /** Remember whether this view's caret is in sight, so a resize can tell what moved. */
 export function trackCaretInView(view: EditorView): void {
+  if (!view || typeof view.coordsAtPos !== "function" || !view.scrollDOM?.addEventListener) return;
   wasVisible.set(view, caretInView(view));
   if (watched.has(view)) return;
   watched.add(view);
