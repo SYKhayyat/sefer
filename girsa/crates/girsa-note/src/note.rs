@@ -803,11 +803,15 @@ impl Notes {
         let Some(note) = self.get(name).cloned() else {
             return Ok(false);
         };
-        self.by_slug.remove(&note.slug);
         if self.personal.as_os_str().is_empty() {
+            self.by_slug.remove(&note.slug);
             return Ok(true);
         }
         let path = path_in(&self.personal, note.name());
+        // The file goes first: a note that could not be deleted is still a note,
+        // and the in-memory list used to forget it before the delete was
+        // attempted — so a refused removal made the note vanish from the window
+        // while its file was still on disk.
         if let Err(source) = std::fs::remove_file(&path) {
             if source.kind() != std::io::ErrorKind::NotFound {
                 return Err(NoteError::Io {
@@ -816,6 +820,7 @@ impl Notes {
                 });
             }
         }
+        self.by_slug.remove(&note.slug);
         let dir = girsa_corpus::import::work_dir(&self.personal, &note.slug);
         let _ = std::fs::remove_dir_all(dir);
         girsa_corpus::import::uncatalogue(&self.personal, &note.slug)
@@ -1352,6 +1357,23 @@ pub(crate) mod tests {
         let second = notes.start("חבורה", "me");
         assert_eq!(second.slug, "note/חבורה-2");
         let _ = std::fs::remove_dir_all(&personal);
+    }
+
+    #[test]
+    fn a_delete_that_could_not_remove_the_file_keeps_the_note_in_memory() {
+        let personal = scratch("remove-refused");
+        let (mut notes, _) = Notes::open(&personal);
+        notes.write(note()).expect("takes");
+        // A directory in the note's place makes `remove_file` refuse on every
+        // platform, which is the failed delete this is about.
+        let md = path_in(&personal, "מאימתי");
+        std::fs::remove_file(&md).expect("the note file is there");
+        std::fs::create_dir(&md).expect("an obstruction in its place");
+        assert!(notes.remove("מאימתי").is_err(), "the delete was refused");
+        assert!(
+            notes.get("מאימתי").is_some(),
+            "a refused delete forgot the note in memory while its file stayed"
+        );
     }
 
     #[test]
