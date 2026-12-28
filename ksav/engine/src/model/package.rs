@@ -539,6 +539,80 @@ pub fn call_text(call: &Call) -> String {
     out
 }
 
+/// The distinct page-foot note series a document writes notes in, with the
+/// channel name each one belongs to, in series order. A note placed somewhere
+/// other than the page foot is already reported by the office writers, so only
+/// notes that end up in the single footnote sequence are counted here.
+#[must_use]
+pub fn foot_series(body: &Flow) -> Vec<(char, String)> {
+    let channels = super::channels::Channels::of(body);
+    let mut out: std::collections::BTreeMap<char, String> = std::collections::BTreeMap::new();
+    collect_foot_series(body, &channels, &mut out);
+    out.into_iter().collect()
+}
+
+fn collect_foot_series(
+    flow: &Flow,
+    channels: &super::channels::Channels,
+    out: &mut std::collections::BTreeMap<char, String>,
+) {
+    for block in &flow.blocks {
+        match &block.kind {
+            BlockKind::Paragraph(inlines) => collect_foot_series_inlines(inlines, channels, out),
+            BlockKind::Heading(h) => collect_foot_series_inlines(&h.body, channels, out),
+            BlockKind::List(l) => {
+                for entry in &l.items {
+                    if let ListEntry::Item(item) = entry {
+                        collect_foot_series(item, channels, out);
+                    }
+                }
+            }
+            BlockKind::Table(t) => {
+                for row in &t.rows {
+                    for cell in row {
+                        collect_foot_series(&cell.body, channels, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_foot_series_inlines(
+    inlines: &[Inline],
+    channels: &super::channels::Channels,
+    out: &mut std::collections::BTreeMap<char, String>,
+) {
+    for inline in inlines {
+        match inline {
+            Inline::Marked(m) => collect_foot_series_inlines(&m.body, channels, out),
+            Inline::Note(n) => {
+                let at_foot = !matches!(
+                    channels.note_placement(n),
+                    Some(placement) if placement != Placement::Foot
+                );
+                if at_foot && n.region.is_none() {
+                    let series = channels.note_series(n);
+                    let name = super::channels::Channels::note_channel(n)
+                        .unwrap_or_else(|| "הערה".to_string());
+                    out.entry(series).or_insert(name);
+                }
+            }
+            Inline::Call(c) => {
+                if let Some(args) = &c.args {
+                    for value in &args.positional {
+                        if let Value::Content(flow) = value {
+                            collect_foot_series(flow, channels, out);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn channel_placements(flow: &Flow) -> HashMap<String, Option<Placement>> {
     let mut out = HashMap::new();
     walk_channels(flow, &mut out);

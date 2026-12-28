@@ -56,6 +56,7 @@ pub fn export(doc: &Document, assets: &Assets) -> Exported {
         anchor_numbers: package::anchor_numbers(&doc.body),
     };
     x.write_flow(&doc.body);
+    x.warn_merged_series(&doc.body);
     x.finish()
 }
 
@@ -924,6 +925,26 @@ impl Exporter<'_> {
         let body = std::mem::replace(&mut self.out, outer);
         if let Some(frame) = self.note_stack.last_mut() {
             frame.gathered.push(body);
+        }
+    }
+
+    /// ODF has one footnote sequence per document. Several page-foot series
+    /// would otherwise look like one series, so say so in plain words.
+    fn warn_merged_series(&mut self, body: &Flow) {
+        let series = package::foot_series(body);
+        if series.len() > 1 {
+            let names: Vec<String> = series
+                .iter()
+                .map(|(_, name)| format!("\"{name}\""))
+                .collect();
+            self.warn(
+                "footnote series",
+                format!(
+                    "the document has {} footnote series ({}) and OpenDocument numbers all its footnotes as one sequence — the numbers will run together instead of each series starting again at 1",
+                    series.len(),
+                    names.join(", ")
+                ),
+            );
         }
     }
 
@@ -2080,5 +2101,28 @@ mod tests {
         let content = text_of(&files, "content.xml");
         assert!(content.contains("ברכות ל״ה ע״א"), "{content}");
         assert!(content.contains("שבת ג."), "{content}");
+    }
+
+    /// #122: two page-foot note series are one ODF footnote sequence, and
+    /// the writer is told so in plain words instead of sharing numbers in
+    /// silence.
+    #[test]
+    fn two_footnote_series_are_reported_as_one_odf_sequence() {
+        let body = "#ערוץ(\"ביאור\", מיקום: \"רגל\")
+
+טקסט#הערה[ראשונה]#הערה(ערוץ: \"ביאור\")[שנייה].
+";
+        let (exported, _files) = package(body, &rtl_setup(), &Assets::default());
+        let warning = exported
+            .warnings
+            .iter()
+            .find(|w| w.feature == "footnote series")
+            .unwrap_or_else(|| panic!("no footnote series warning: {:?}", exported.warnings));
+        assert!(warning.detail.contains("2"), "{}", warning.detail);
+        assert!(
+            warning.detail.contains("one sequence"),
+            "{}",
+            warning.detail
+        );
     }
 }
