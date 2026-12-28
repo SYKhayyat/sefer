@@ -1045,9 +1045,21 @@ fn write_locked(root: &Path, imported: &ImportedWork) -> Result<(), ImportError>
     let dir = work_dir(root, &imported.work.slug);
     let segments_path = dir.join("segments.jsonl");
     let meta_path = dir.join("work.json");
+    let redirects_path = dir.join(REDIRECTS);
+
+    // A directory in the way of any of the three makes the rename fail after
+    // the earlier files were already replaced. Refuse before touching any.
+    for path in [&meta_path, &segments_path, &redirects_path] {
+        if path.is_dir() {
+            return Err(ImportError::malformed(
+                path,
+                "a directory is in the way of the work's file",
+            ));
+        }
+    }
+
     let meta = serde_json::to_vec_pretty(&imported.work)
         .map_err(|e| ImportError::malformed(&meta_path, e.to_string()))?;
-    crate::beside::write(&meta_path, meta).map_err(ImportError::io(&meta_path))?;
 
     let mut body = String::new();
     for segment in &imported.segments {
@@ -1056,23 +1068,58 @@ fn write_locked(root: &Path, imported: &ImportedWork) -> Result<(), ImportError>
         body.push_str(&line);
         body.push('\n');
     }
-    crate::beside::write(&segments_path, body).map_err(ImportError::io(&segments_path))?;
 
-    let redirects_path = dir.join(REDIRECTS);
-    if imported.redirects.is_empty() {
-        if redirects_path.exists() {
-            fs::remove_file(&redirects_path).map_err(ImportError::io(&redirects_path))?;
+    let mut redirect_body = String::new();
+    if !imported.redirects.is_empty() {
+        for redirect in &imported.redirects {
+            let line = serde_json::to_string(redirect)
+                .map_err(|e| ImportError::malformed(&redirects_path, e.to_string()))?;
+            redirect_body.push_str(&line);
+            redirect_body.push('\n');
         }
-        return Ok(());
     }
-    let mut body = String::new();
-    for redirect in &imported.redirects {
-        let line = serde_json::to_string(redirect)
-            .map_err(|e| ImportError::malformed(&redirects_path, e.to_string()))?;
-        body.push_str(&line);
-        body.push('\n');
+
+    // Stage every file before publishing any. A full disk that fails the last
+    // `write_all` then fails with the reader's old work.json, segments and
+    // redirects all still in place — not a new work.json beside old segments.
+    let mut files: Vec<(&Path, &[u8])> = vec![
+        (&meta_path, meta.as_slice()),
+        (&segments_path, body.as_bytes()),
+    ];
+    if !redirect_body.is_empty() {
+        files.push((&redirects_path, redirect_body.as_bytes()));
     }
-    crate::beside::write(&redirects_path, body).map_err(ImportError::io(&redirects_path))
+    let staged = stage_files(&files)?;
+    for (at, (temp, path)) in staged.iter().enumerate() {
+        if let Err(source) = crate::beside::publish(temp, path) {
+            for (left, _) in &staged[at + 1..] {
+                let _ = fs::remove_file(left);
+            }
+            return Err(ImportError::io(path)(source));
+        }
+    }
+
+    if redirect_body.is_empty() && redirects_path.exists() {
+        fs::remove_file(&redirects_path).map_err(ImportError::io(&redirects_path))?;
+    }
+    Ok(())
+}
+
+/// Write every file beside its target, cleaning up all temps if one fails.
+fn stage_files(files: &[(&Path, &[u8])]) -> Result<Vec<(PathBuf, PathBuf)>, ImportError> {
+    let mut staged: Vec<(PathBuf, PathBuf)> = Vec::with_capacity(files.len());
+    for (path, body) in files {
+        match crate::beside::stage(path, body) {
+            Ok(temp) => staged.push((temp, (*path).to_path_buf())),
+            Err(source) => {
+                for (left, _) in staged {
+                    let _ = fs::remove_file(left);
+                }
+                return Err(ImportError::io(path)(source));
+            }
+        }
+    }
+    Ok(staged)
 }
 
 /// Where the names that are no longer live say they went.
@@ -1465,6 +1512,56 @@ mod tests {
             !lock.exists(),
             "the lock is released when the write finishes"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_work_write_that_fails_at_the_third_file_leaves_the_first_two_as_they_were() {
+        let dir = std::env::temp_dir().join("girsa-import-test-write-set");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a directory");
+        let slug = work().slug;
+        let first = ImportedWork::assemble(work(), vec![raw(&["1"], "הישן")]);
+        write(&dir, &first).expect("writes the first version");
+        let work_dir = work_dir(&dir, &slug);
+        let read = |name: &str| {
+            fs::read_to_string(work_dir.join(name)).expect("reads the old work's file")
+        };
+        let old_meta = read("work.json");
+        let old_segments = read("segments.jsonl");
+
+        // A directory where redirects.jsonl goes makes the third file
+        // unpublishable. The first two must not have been replaced by the new
+        // version before that failure was discovered.
+        let redirects = work_dir.join(REDIRECTS);
+        let _ = fs::remove_file(&redirects);
+        std::fs::create_dir_all(&redirects).expect("a directory in the way");
+        let mut changed = work();
+        changed.en_title = "השני".into();
+        let second = ImportedWork::assemble(
+            changed,
+            vec![raw(&["1"], &"מאימתי קורין את שמע בערבית: ".repeat(1_200))],
+        );
+        assert!(
+            !second.redirects.is_empty(),
+            "the long version has a redirect row to publish"
+        );
+        assert!(
+            write(&dir, &second).is_err(),
+            "the third file cannot be put in place"
+        );
+        assert_eq!(
+            read("work.json"),
+            old_meta,
+            "work.json was replaced before the failure"
+        );
+        assert_eq!(
+            read("segments.jsonl"),
+            old_segments,
+            "segments.jsonl was replaced before the failure"
+        );
+        assert!(!work_dir.join("segments.jsonl.part").exists());
+        assert!(!work_dir.join("work.json.part").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -111,7 +111,21 @@ pub fn write(path: &Path, body: impl AsRef<[u8]>) -> std::io::Result<()> {
         }
     }
     let temp = temp_path(path);
-    std::fs::write(&temp, body)?;
+    let mut file = std::fs::File::create(&temp)?;
+    let wrote = (|| -> std::io::Result<()> {
+        std::io::Write::write_all(&mut file, body.as_ref())?;
+        std::io::Write::flush(&mut file)?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(e) = wrote {
+        // Best effort, and deliberately not reported: the error worth returning
+        // is the one that says the save did not happen, not a second one about
+        // the cleanup of the file that proves it. Without this a full disk left
+        // a truncated `.writing` beside every failed save.
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
     if let Err(e) = std::fs::rename(&temp, path) {
         // Best effort, and deliberately not reported: the error worth returning
         // is the one that says the save did not happen, not a second one about
