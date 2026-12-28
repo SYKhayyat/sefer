@@ -1154,6 +1154,19 @@ export interface StoreIndex {
   plugins: StorePlugin[];
 }
 
+/** One daf's pair of amudim in the contents, each pointing at its entry. */
+export interface TocDaf {
+  daf: string;
+  a: TocEntry | null;
+  b: TocEntry | null;
+}
+
+/** The contents and their amud grid, as one answer. */
+export interface Contents {
+  entries: TocEntry[];
+  daf: TocDaf[];
+}
+
 /** What the store button returns: this Girsa's version and the plugins. */
 export interface PluginStore {
   running: string;
@@ -2348,7 +2361,7 @@ export const api = {
   /** The sefer's table of contents, built from its addresses (A3). One call per
    * sefer: the filter box filters the list it already has. */
   seferContents: (slug: string, typed?: string) =>
-    call<TocEntry[]>(svc.sefer_contents({ slug, typed: typed ?? null })),
+    call<Contents>(svc.sefer_contents({ slug, typed: typed ?? null })),
   /** Open a sefer — **or go to it**, where it is already open. */
   /** Open a sefer — going to it where it already is, unless `again`, which is
    * a second view of it in a tab of its own. See `Workspace::open_again`. */
@@ -3544,11 +3557,14 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
       });
       // A preview only: the shell folds the typed filter through the real
       // normalizer. Here a plain substring is enough to look at the panel.
-      return (typed
-        ? out.filter(
-            (entry) => entry.address.includes(typed) || (entry.title ?? "").includes(typed),
-          )
-        : out) as T;
+      return {
+        entries: typed
+          ? out.filter(
+              (entry) => entry.address.includes(typed) || (entry.title ?? "").includes(typed),
+            )
+          : out,
+        daf: [],
+      } as T;
     }
     case "open_sefer": {
       const whole = pointed(await loadFixtureText(flatten(slug!)));

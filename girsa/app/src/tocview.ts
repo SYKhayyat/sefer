@@ -25,7 +25,7 @@
 // telling יורה דעה סימן א from אורח חיים סימן א in a Tur, and those are two
 // different places with one name.
 
-import { api, type TocEntry } from "./api.ts";
+import { api, type TocDaf, type TocEntry } from "./api.ts";
 import { about, button, field, shut } from "./controls.ts";
 import { dock, undock, wideAs } from "./dock.ts";
 import { Latest } from "./latest.ts";
@@ -197,42 +197,6 @@ export function inside(entries: TocEntry[], line: number): number {
   return found;
 }
 
-/** One daf's pair of amudim in the contents, each pointing at its entry. */
-export interface DafRow {
-  daf: string;
-  a: TocEntry | null;
-  b: TocEntry | null;
-}
-
-/**
- * The amud grid (C6): pair the contents' daf entries into rows of א/ב.
- *
- * The printed address is the only place the scheme is visible here — a daf
- * entry ends `.` for amud alef and `:` for amud bet — so this reads the same
- * addresses the margin prints rather than asking for a second declaration. A
- * work whose contents have no daf rows yields `[]`, and the grid stays hidden.
- */
-export function dafGrid(entries: TocEntry[]): DafRow[] {
-  const rows = new Map<string, DafRow>();
-  const order: DafRow[] = [];
-  for (const entry of entries) {
-    const text = entry.address.trim();
-    const match = /^(?:\u05d3\u05e3|Daf)\s+(.+?)([.:])$/.exec(text);
-    if (!match) continue;
-    const daf = match[1]!.trim();
-    if (!daf) continue;
-    let row = rows.get(daf);
-    if (!row) {
-      row = { daf, a: null, b: null };
-      rows.set(daf, row);
-      order.push(row);
-    }
-    if (match[2] === ".") row.a ??= entry;
-    else row.b ??= entry;
-  }
-  return order.filter((row) => row.a !== null || row.b !== null);
-}
-
 export class TocView {
   readonly element: HTMLElement;
   private readonly list: HTMLElement;
@@ -242,6 +206,8 @@ export class TocView {
   private readonly filter: HTMLInputElement;
   private slug: string | null = null;
   private entries: TocEntry[] = [];
+  /** The amud grid, paired in Rust by `girsa_app::contents::daf_grid`. */
+  private daf: TocDaf[] = [];
   /** The entries after the typed filter — what the window is a window *of*. */
   private shown: TocEntry[] = [];
   /** Where each kept entry sits in [`shown`], so `mark` need not scan for it. */
@@ -362,8 +328,9 @@ export class TocView {
     this.shownIndex.clear();
     const drew = await this.draws.attempt(
       () => api.seferContents(slug),
-      (entries) => {
-        this.entries = entries;
+      (contents) => {
+        this.entries = contents.entries;
+        this.daf = contents.daf;
         this.drawDaf();
       },
       (e) => this.troubleNote(e),
@@ -423,7 +390,7 @@ export class TocView {
 
   private drawDaf(): void {
     this.dafBox.replaceChildren();
-    const rows = dafGrid(this.entries);
+    const rows = this.daf;
     this.dafBox.hidden = rows.length === 0;
     if (rows.length === 0) return;
     const title = document.createElement("p");
@@ -475,7 +442,7 @@ export class TocView {
     if (!slug) return;
     await this.draws.attempt(
       () => api.seferContents(slug, typed),
-      (shown) => this.applyShown(shown),
+      (shown) => this.applyShown(shown.entries),
       (e) => this.troubleNote(e),
     );
   }

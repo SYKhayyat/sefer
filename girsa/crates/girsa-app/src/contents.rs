@@ -62,6 +62,71 @@ pub struct Entry {
     pub from: usize,
 }
 
+/// One daf's pair of amudim in the contents, each pointing at its entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DafRow {
+    pub daf: String,
+    pub a: Option<Entry>,
+    pub b: Option<Entry>,
+}
+
+/// The contents and their amud grid, as one answer for the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Toc {
+    pub entries: Vec<Entry>,
+    pub daf: Vec<DafRow>,
+}
+
+/// Pair the contents' daf entries into rows of א/ב.
+///
+/// The printed address is the only place the scheme is visible here — a daf
+/// entry ends `.` for amud alef and `:` for amud bet — so this reads the same
+/// addresses the margin prints rather than asking for a second declaration. A
+/// work whose contents have no daf rows yields `[]`, and the grid stays hidden.
+#[must_use]
+pub fn daf_grid(entries: &[Entry]) -> Vec<DafRow> {
+    let mut rows: Vec<DafRow> = Vec::new();
+    for entry in entries {
+        let text = entry.address.trim();
+        let rest = text.strip_prefix("דף").or_else(|| text.strip_prefix("Daf"));
+        let Some(rest) = rest else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let Some((body, mark)) = rest
+            .strip_suffix('.')
+            .map(|b| (b, '.'))
+            .or_else(|| rest.strip_suffix(':').map(|b| (b, ':')))
+        else {
+            continue;
+        };
+        let daf = body.trim();
+        if daf.is_empty() {
+            continue;
+        }
+        let at = rows
+            .iter()
+            .position(|row| row.daf == daf)
+            .unwrap_or_else(|| {
+                rows.push(DafRow {
+                    daf: daf.to_string(),
+                    a: None,
+                    b: None,
+                });
+                rows.len() - 1
+            });
+        let slot = if mark == '.' {
+            &mut rows[at].a
+        } else {
+            &mut rows[at].b
+        };
+        if slot.is_none() {
+            *slot = Some(entry.clone());
+        }
+    }
+    rows
+}
+
 /// The contents of one sefer, in reading order, outermost level first.
 ///
 /// Empty for a sefer with no structure to show — a flat sefer whose segments
@@ -378,5 +443,50 @@ mod tests {
         let toc = of(&sefer, CiteStyle::HebrewFull);
         assert_eq!(toc.len(), 1);
         assert_eq!(toc[0].title.as_deref(), Some("פרק א — דיני שחיטה"));
+    }
+}
+
+#[cfg(test)]
+mod daf_grid_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn entry(from: usize, address: &str) -> Entry {
+        Entry {
+            at: format!("girsa:x/{from}"),
+            address: address.to_string(),
+            title: None,
+            depth: 0,
+            from,
+        }
+    }
+
+    #[test]
+    fn daf_entries_pair_into_rows_in_reading_order() {
+        let entries = vec![
+            entry(0, "דף ב."),
+            entry(9, "דף ב:"),
+            entry(18, "דף ג."),
+            entry(30, "סימן א'"),
+        ];
+        let grid = daf_grid(&entries);
+        assert_eq!(
+            grid.iter().map(|r| r.daf.as_str()).collect::<Vec<_>>(),
+            ["ב", "ג"]
+        );
+        assert_eq!(grid[0].a.as_ref().map(|e| e.from), Some(0));
+        assert_eq!(grid[0].b.as_ref().map(|e| e.from), Some(9));
+        assert_eq!(grid[1].a.as_ref().map(|e| e.from), Some(18));
+        assert!(grid[1].b.is_none());
+        assert!(daf_grid(&[entry(0, "סימן א'")]).is_empty());
+    }
+
+    #[test]
+    fn daf_in_english_still_pairs_and_a_lone_amud_keeps_its_row() {
+        let grid = daf_grid(&[entry(0, "Daf 2:"), entry(4, "Daf 3.")]);
+        assert_eq!(grid.len(), 2);
+        assert!(grid[0].a.is_none());
+        assert_eq!(grid[0].b.as_ref().map(|e| e.from), Some(0));
+        assert_eq!(grid[1].a.as_ref().map(|e| e.from), Some(4));
     }
 }

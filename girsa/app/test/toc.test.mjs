@@ -16,7 +16,6 @@ import { readFileSync } from "node:fs";
 import { check, ok } from "./harness.mjs";
 import {
   buildRow,
-  dafGrid,
   firstRow,
   inside,
   nearestScroll,
@@ -51,21 +50,6 @@ export function run() {
     -1,
   );
   check("and a sefer with no contents has nothing to be inside", inside([], 9), -1);
-
-  // --- the amud grid (C6) ----------------------------------------------------
-  const dafim = [
-    entry(0, "דף ב."),
-    entry(9, "דף ב:"),
-    entry(18, "דף ג."),
-    entry(30, "סימן א'"),
-  ];
-  const grid = dafGrid(dafim);
-  check("daf entries pair into rows in reading order", grid.map((r) => r.daf), ["ב", "ג"]);
-  check("amud alef is the dot", grid[0].a.from, 0);
-  check("amud bet is the colon", grid[0].b.from, 9);
-  check("a lone amud still gets a row", grid[1].a.from, 18);
-  check("and its missing partner is empty", grid[1].b, null);
-  check("non-daf contents produce no grid", dafGrid([entry(0, "סימן א'")]), []);
 
   // --- the window: which rows get drawn (Issue #13) --------------------------
   //
