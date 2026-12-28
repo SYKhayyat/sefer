@@ -149,6 +149,9 @@ function clearPageField(key: Field): void {
   // A file-backed document's page setup lives in its file (docs.rememberConfig
   // has nothing to store), so the save is what writes the change.
   if (doc.fileBacked) scheduleSave();
+  // Removing a reserve or a custom page size changes the layout: the preview
+  // has to be laid out again, exactly as it is when the field is set.
+  scheduleCompile();
 }
 
 /**

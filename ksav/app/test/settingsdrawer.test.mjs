@@ -64,6 +64,13 @@ export async function run() {
   const missing = declared.filter((name) => !new RegExp(`\\b${name}\\s*[,:]`, "u").test(call));
   check("every DrawerWiring member is registered in main", missing, []);
 
+  // Clearing an optional page field (the reserve or a custom page size)
+  // removes it from the document, and the page must be laid out again — a
+  // setting that saves but leaves the preview on the old layout is half
+  // applied.
+  const clear = /function clearPageField[\s\S]*?\n\}/u.exec(drawer)?.[0] ?? "";
+  ok("clearing a page field schedules a compile", /scheduleCompile\(\)/u.test(clear));
+
   // A reserve percentage is a share of the actual sheet, not of A4.
   check("A4 is 29.7cm tall", sheetHeightCm({ paper: "a4" }), 29.7);
   check("A5 is 21cm tall", sheetHeightCm({ paper: "a5" }), 21);
