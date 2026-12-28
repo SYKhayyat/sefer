@@ -41,7 +41,7 @@ import { area, button, choice, field, tap, toolStrip } from "./controls.ts";
 import { Latest } from "./latest.ts";
 import { fill, say } from "./say.ts";
 import { proofMarks } from "./proof.ts";
-import { pageText, regionText, wordsInRegion, type Region } from "./scantext.ts";
+import { pageText, pendingSuspects, regionText, wordsInRegion, type Region } from "./scantext.ts";
 import { aspectRatio, pageTurn, quantizedWidth, spreadPair } from "./scanpage.ts";
 
 /**
@@ -106,6 +106,8 @@ export class ScanView {
   private correcting = false;
   /** The box being typed into, so a second click does not leave two. */
   private fixing: HTMLInputElement | null = null;
+  /** *Not an error*, beside the correction box on a word the queue doubts (I2). */
+  private clearing: HTMLButtonElement | null = null;
   /** Set while the reader is highlighting: every box is clickable, and a click
    * picks the ends of a run rather than opening a correction box. */
   private marking = false;
@@ -154,6 +156,8 @@ export class ScanView {
     private readonly onSearch: (text: string) => void = () => undefined,
     /** The page's level changed: the book's aggregate, for a row or a tab. */
     private readonly onProof: (book: import("./api.ts").ProofBook) => void = () => undefined,
+    /** A queue candidate was decided from the page, so the drawer drops it. */
+    private readonly onDecided: (id: string) => void = () => undefined,
   ) {
     this.id = id;
     this.slug = slug;
@@ -782,7 +786,8 @@ export class ScanView {
   ): void {
     // Opening another correction is newer than any write still in flight.
     this.corrections.take();
-    if (this.fixing) this.fixing.remove();
+    this.stopCorrecting();
+    const waiting = pendingSuspects(this.candidates, index);
     // In the overlay, over the word, and not in a `window.prompt` — a browser
     // dialog is a different application's furniture and it cannot show the ink
     // the reader is correcting against.
@@ -823,13 +828,34 @@ export class ScanView {
           this.drawMarks();
           this.paintText();
           this.paintRegion();
-          await after?.();
+          // A candidate the queue sent the reader to is closed by the queue's
+          // own callback; one found by clicking the page is closed here.
+          if (after) await after();
+          else if (waiting.length > 0) await this.decide(waiting, "fixed");
         } catch (e) {
           if (ticket.current() && onPage === this.page) sayTrouble(this.note, e, "fix");
         }
       })());
     });
     this.overlay.append(typed);
+    if (waiting.length > 0) {
+      // The reader checked the ink and the engine was right: clear the doubt
+      // without changing the word.
+      const clear = button(say("suspectsNotAnError"), say("suspectsNotAnErrorWhy"), () => {
+        this.stopCorrecting();
+        tap(this.decide(waiting, "dismissed"));
+      });
+      clear.classList.add("scan-clear");
+      clear.style.left = typed.style.left;
+      clear.style.top = `calc(${typed.style.top} + 2.4em)`;
+      clear.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        this.stopCorrecting();
+      });
+      this.clearing = clear;
+      this.overlay.append(clear);
+    }
     typed.focus();
     typed.select();
   }
@@ -892,6 +918,23 @@ export class ScanView {
   private stopCorrecting(): void {
     this.fixing?.remove();
     this.fixing = null;
+    this.clearing?.remove();
+    this.clearing = null;
+  }
+
+  /** Record what the reader said about queue candidates, and stop offering them. */
+  private async decide(suspects: PageSuspect[], decision: "dismissed" | "fixed"): Promise<void> {
+    const page = this.page;
+    try {
+      for (const suspect of suspects) {
+        await api.suspectDecide(suspect.id, decision);
+        suspect.decided = decision;
+        this.onDecided(suspect.id);
+      }
+    } catch (e) {
+      if (page === this.page) sayTrouble(this.note, e, "read_suspects");
+    }
+    if (page === this.page) this.drawMarks();
   }
 
   /** *Correct a word* — the toggle that makes every box on the page clickable. */

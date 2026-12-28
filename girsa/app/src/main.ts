@@ -1399,6 +1399,7 @@ async function draw(): Promise<void> {
           if (held) held.proof = book;
           redrawTabs();
         },
+        (id) => suspects.taken(id),
       );
       scans.set(pane.id, scan);
       addScanControls(scan, pane.id);

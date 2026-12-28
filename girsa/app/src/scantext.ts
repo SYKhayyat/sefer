@@ -6,7 +6,7 @@
 // the page — enough to survive the tiny skew between boxes on one line, small
 // enough to catch the gap between lines.
 
-import type { WordBox } from "./api.ts";
+import type { PageSuspect, WordBox } from "./api.ts";
 
 /** Vertical drift, as a fraction of the page, that still belongs to one line. */
 export const LINE_GAP = 0.012;
@@ -25,6 +25,12 @@ export function pageText(words: readonly WordBox[]): string {
     top = word.top;
   }
   return out.trim();
+}
+
+/** The queue's candidates still waiting on one word of the page. A decided row
+ * is the reader's answer and is not offered again. */
+export function pendingSuspects(candidates: readonly PageSuspect[], word: number): PageSuspect[] {
+  return candidates.filter((one) => one.word === word && one.decided === null);
 }
 
 /** A rectangle on the page, in the same fractions of the page as a word box. */

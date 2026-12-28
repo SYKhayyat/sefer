@@ -4766,6 +4766,11 @@ body {
   background: color-mix(in srgb, var(--mark) 34%, transparent);
 }
 
+.scan-clear {
+  position: absolute;
+  z-index: 2;
+}
+
 .scan-fix {
   position: absolute;
   z-index: 2;

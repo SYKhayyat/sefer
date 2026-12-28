@@ -1,5 +1,5 @@
 import { check } from "./harness.mjs";
-import { pageText, regionText, wordsInRegion } from "../.tmp-test/scantext.mjs";
+import { pageText, pendingSuspects, regionText, wordsInRegion } from "../.tmp-test/scantext.mjs";
 
 const box = (text, top, left = 0) => ({
   text,
@@ -46,5 +46,16 @@ export function run() {
     "every word of a full-page region is inside it, in order",
     wordsInRegion(words, { left: 0, top: 0, right: 1, bottom: 1 }).map((w) => w.text),
     ["ברכות", "כג", "עמוד"],
+  );
+  const rows = [
+    { id: "a", word: 1, decided: null },
+    { id: "b", word: 1, decided: "dismissed" },
+    { id: "c", word: 2, decided: null },
+    { id: "d", word: null, decided: null },
+  ];
+  check(
+    "only the waiting candidates on the clicked word can be cleared (I2)",
+    pendingSuspects(rows, 1).map((row) => row.id),
+    ["a"],
   );
 }
