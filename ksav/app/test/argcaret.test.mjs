@@ -2,7 +2,7 @@
 // text goes inside the brackets, not into the call's arguments.
 
 import { check } from "./harness.mjs";
-import { backIntoArgument, proseMode, typeInsideArgument } from "../.tmp-test/ksav-lang.mjs";
+import { aboveTheCall, backIntoArgument, proseMode, typeInsideArgument } from "../.tmp-test/ksav-lang.mjs";
 import { EditorState } from "@codemirror/state";
 
 export async function run() {
@@ -18,6 +18,16 @@ export async function run() {
   check("and after a table cell and a space", at("#טבלה(עמודות: 2,\n  תא[אלף], |תא[בית],\n)\n"), "#טבלה(עמודות: 2,\n  תא[אלף|], תא[בית],\n)\n");
   check("after ordinary marked text the caret stays", at("אמר #מודגש[כך],| ועוד\n"), null);
   check("and after a note", at("גוף #הערה[כאן]|\n"), null);
+
+  const list = "טקסט\n\n#רשימה(\n  פריט[א],\n)\n";
+  const open = list.indexOf("(") + 1;
+  check("the empty line above a list is above the call", aboveTheCall(list, open), list.indexOf("#"));
+  check("and above a table with named arguments", aboveTheCall("#טבלה(עמודות: 3,\n  תא[א],\n)\n", 16), 0);
+  check("a call with its text on the same line is left alone", aboveTheCall("#מודגש(\nטקסט", 7), null);
+  const typed = EditorState.create({ doc: list, extensions: [proseMode, typeInsideArgument] })
+    .update({ changes: { from: open, insert: "ב" }, selection: { anchor: open + 1 }, userEvent: "input.type" });
+  check("typing there makes a paragraph above the list", typed.state.doc.toString(), "טקסט\n\nב\n#רשימה(\n  פריט[א],\n)\n");
+  check("with the caret after what was typed", typed.state.selection.main.head, list.indexOf("#") + 1);
 
   for (const userEvent of ["input.type", "input.paste", "input.drop"]) {
     const doc = "#רשימה(\n  פריט[א],\n)\n";

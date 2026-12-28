@@ -372,28 +372,54 @@ export function backIntoArgument(doc: string, pos: number): number | null {
   return parent !== null && doc[parent] === "(" ? close : null;
 }
 
+/**
+ * Where the `#` of a list or table call stands, when `pos` is at the end of the
+ * line that only opens it, or null.
+ *
+ * `#רשימה(` draws as an empty line above the first item, so a caret there looks
+ * like a place for a paragraph. It is inside the call's arguments, where prose
+ * is a compile error. The text goes on a line of its own above the call.
+ */
+export function aboveTheCall(doc: string, pos: number): number | null {
+  const start = doc.lastIndexOf("\n", pos - 1) + 1;
+  const opening = /^([ \t]*)#[^\s#()[\]]+\((?:[^()[\]]*,)?[ \t]*$/u.exec(doc.slice(start, pos));
+  if (!opening || !/^[ \t]*\r?\n\s*[^\s#()[\],]+\[/u.test(doc.slice(pos, pos + 200))) return null;
+  return start + opening[1].length;
+}
+
 /** The writer's typing, pasting or dropping past a hidden `]` goes inside it. */
 export const typeInsideArgument = EditorState.transactionFilter.of((tr) => {
   if (!tr.docChanged || !tr.startState.field(proseMode, false)) return tr;
   if (!(tr.isUserEvent("input.type") && !tr.isUserEvent("input.type.compose")) && !tr.isUserEvent("input.paste") && !tr.isUserEvent("input.drop")) return tr;
   const changes: { from: number; to: number; insert: string }[] = [];
   let moved: number | null = null;
+  let caret = 0;
   tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
     let at: number | null = null;
+    let text = inserted.toString();
     // A line break after the item is how the next one gets its line.
-    if (from === to && inserted.length && inserted.toString().trim()) {
+    if (from === to && inserted.length && text.trim()) {
+      const above = aboveTheCall(docTextOf(tr.startState.doc), from);
+      if (above !== null) {
+        at = above;
+        caret = above + text.length;
+        text += "\n";
+      }
       const near = tr.startState.sliceDoc(Math.max(0, from - 40), from);
-      if (/\][ \t]*,?[ \t]*$/u.test(near)) at = backIntoArgument(docTextOf(tr.startState.doc), from);
+      if (at === null && /\][ \t]*,?[ \t]*$/u.test(near)) {
+        at = backIntoArgument(docTextOf(tr.startState.doc), from);
+        if (at !== null) caret = at + text.length;
+      }
     }
     if (at !== null) moved = at;
-    changes.push({ from: at ?? from, to: at ?? to, insert: inserted.toString() });
+    changes.push({ from: at ?? from, to: at ?? to, insert: text });
   });
   if (moved === null) return tr;
   const set = tr.startState.changes(changes);
   const time = tr.annotation(Transaction.time);
   return {
     changes: set,
-    selection: { anchor: set.mapPos(moved, 1) },
+    selection: { anchor: caret },
     userEvent: tr.annotation(Transaction.userEvent),
     annotations: time === undefined ? [] : [Transaction.time.of(time)],
     scrollIntoView: tr.scrollIntoView,
