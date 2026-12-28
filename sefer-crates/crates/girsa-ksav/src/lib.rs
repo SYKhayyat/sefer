@@ -45,7 +45,8 @@ pub enum CitationPlacement {
     /// A mekor footnote — `#מראה_מקום[…]`. What a sefer does.
     #[default]
     Mekor,
-    /// Inline after the quote, in small type — `#מקור[…]`.
+    /// Inline after the quote, in small type, keeping the ref —
+    /// `#מקור_חי(מקור: "…")[…]`.
     Inline,
 }
 
@@ -79,8 +80,11 @@ pub fn to_ksav(packet: &SourcePacket, placement: CitationPlacement) -> String {
             &packet.quoted,
         )),
         CitationPlacement::Inline if quoting => {
+            // The inline citation is still a citation: it keeps the ref it was
+            // made from. Writing the printed display alone lost the place, so
+            // the document could not regenerate or re-style what it quoted.
             out.push(' ');
-            out.push_str(&inline_citation(&packet.display));
+            out.push_str(&live_citation(&packet.display, &packet.reference));
         }
         // With nothing in front of it there is nothing for a citation to be
         // *inline* with, and `#מקור[…]` alone is a source note floating in the
@@ -1219,6 +1223,22 @@ mod tests {
             markup.contains("מקור: \"girsa:shulchan-arukh/orach-chayim/1:1\""),
             "{markup}"
         );
+    }
+
+    #[test]
+    fn an_inline_citation_still_keeps_the_place_it_quoted() {
+        // `#מקור[…]` kept only the printed display, so an inline quote was a
+        // string with no ref behind it — it could not be regenerated,
+        // re-styled or found by `refs_in`. The inline form is the live one,
+        // which prints the same words and keeps the ref underneath.
+        let markup = to_ksav(&packet(), CitationPlacement::Inline);
+        assert!(markup.contains("#מקור_חי("), "{markup}");
+        assert!(
+            markup.contains("girsa:shulchan-arukh/orach-chayim/1:1"),
+            "{markup}"
+        );
+        assert_eq!(refs_in(&markup), ["girsa:shulchan-arukh/orach-chayim/1:1"]);
+        assert_eq!(cited_in(&markup).len(), 1, "{markup}");
     }
 
     #[test]
