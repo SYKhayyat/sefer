@@ -766,6 +766,9 @@ function closePaneHere(): boolean {
   const id = panestate.activePane ?? panestate.focusedPane;
   if (!id || panes.leaves(paneTree).length < 2) return false;
   panestate.setTree(panes.closePane(paneTree, id));
+  // The × was a DOM button, and the rebuild that removed it leaves focus on
+  // the body; give it back to whichever box survives.
+  runtime.view?.focus();
   return true;
 }
 

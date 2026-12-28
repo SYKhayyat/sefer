@@ -540,7 +540,12 @@ function paneHead(pane: panes.Leaf): HTMLElement {
       glyphBtn(
         "×",
         t("closePane"),
-        () => panestate.setTree(panes.closePane(panestate.paneTree, pane.id)),
+        () => {
+          panestate.setTree(panes.closePane(panestate.paneTree, pane.id));
+          // The button clicked is gone with its pane; keep the writer's next
+          // keystroke in the box that remains.
+          runtime.view?.focus();
+        },
         "pane-btn pane-close",
         { "data-i18n-both": "closePane", "data-pane-act": "close", "data-action": "pane.close" },
       ),
