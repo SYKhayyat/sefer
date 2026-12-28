@@ -1527,6 +1527,26 @@ export function nodesBetween(scan: Scan, from: number, to: number): Node[] {
   return out;
 }
 
+/**
+ * The frames whose openers stand in `[from, to)`, in document order, at their
+ * final offsets.
+ *
+ * For whoever keeps an index over the frames (the tag nesting) and only needs
+ * to look at the stretch an edit reached rather than materialize every frame.
+ */
+export function framesBetween(scan: Scan, from: number, to: number): Frame[] {
+  const wire = wireOf(scan);
+  if (!wire) return scan.frames.filter((f) => f.open >= from && f.open < to);
+  const list = framesSrc(wire);
+  const out: Frame[] = [];
+  for (const p of list.pieces) {
+    const lo = lowerBoundIn(p.base.keys, from - p.delta, p.lo, p.hi);
+    const hi = lowerBoundIn(p.base.keys, to - p.delta, lo, p.hi);
+    for (let i = lo; i < hi; i++) out.push(p.delta === 0 ? p.base.items[i] : list.move(p.base.items[i], p.delta));
+  }
+  return out;
+}
+
 /** Visit every node of a scan with the offset its piece carries. */
 export function forEachScanNode(scan: Scan, visit: (node: Node, shift: number) => void): void {
   const pieces = NODE_PIECES.get(scan);

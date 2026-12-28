@@ -43,7 +43,8 @@ import { Decoration, EditorView, ViewPlugin } from "@codemirror/view";
 import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import type { Range } from "@codemirror/state";
 import type { EditorState, Extension } from "@codemirror/state";
-import { scanDoc } from "./spans";
+import { editOfScan, framesBetween, scanDoc, scanMark } from "./spans";
+import type { ScanEdit } from "./spans";
 import type { Frame, Scan } from "./spans";
 
 /** The nesting, at a line, in `[`, that the caret's tag sits at. */
@@ -90,13 +91,16 @@ export function dimAmount(
 /**
  * The `[` tags of one scan, with the tag each sits in and how deep it is.
  *
- * Built once per scan and kept beside it, the way `headings.ts` keeps its list:
- * the scan is already the memo for one version of the document, so a caret move
- * finds this made and a keystroke makes it in one pass over the frames.
+ * Kept per scan and carried across an edit the way the note numbering is: a
+ * run of tags from an immutable base array, a slice of it, moved by a constant
+ * offset. Typing prose in one paragraph keeps the tags before it and moves the
+ * tags after it as pieces (a few interpolations of an offset), rather than
+ * materializing every frame of the sefer and rebuilding two arrays over them
+ * on every keystroke.
  *
  * Only `[` tags: a parenthesis in a sentence is a parenthesis in a sentence.
  */
-interface Tags {
+interface TagBase {
   frames: Frame[];
   /** The index of the tag each one sits directly inside, or -1. */
   parent: Int32Array;
@@ -104,12 +108,29 @@ interface Tags {
   depth: Int32Array;
 }
 
-const TAGS = new WeakMap<Scan, Tags>();
+interface TagPiece {
+  base: TagBase;
+  lo: number;
+  hi: number;
+  delta: number;
+}
 
-function tagsOf(s: Scan): Tags {
-  const hit = TAGS.get(s);
-  if (hit) return hit;
-  const frames = s.frames.filter((f) => s.text.charCodeAt(f.open) === 0x5b /* [ */);
+interface Tags {
+  pieces: TagPiece[];
+}
+
+const TAGS = new WeakMap<Scan, Tags>();
+const TAGS_BY_MARK = new WeakMap<object, Tags>();
+const MAX_TAG_PIECES = 96;
+
+let WHOLE_TAGS = 0;
+
+/** How many times the tag index was built from every frame of a scan. */
+export function wholeTagCount(): number {
+  return WHOLE_TAGS;
+}
+
+function makeTagBase(frames: Frame[]): TagBase {
   const parent = new Int32Array(frames.length);
   const depth = new Int32Array(frames.length);
   // Frames arrive in the order they open, and two of them either nest or stand
@@ -123,31 +144,130 @@ function tagsOf(s: Scan): Tags {
     depth[i] = around < 0 ? 1 : depth[around] + 1;
     around = i;
   }
-  const made = { frames, parent, depth };
+  return { frames, parent, depth };
+}
+
+function onlyTags(frames: readonly Frame[], text: string): Frame[] {
+  return frames.filter((f) => text.charCodeAt(f.open) === 0x5b /* [ */);
+}
+
+function wholeTags(s: Scan): Tags {
+  WHOLE_TAGS += 1;
+  const frames = onlyTags(s.frames, s.text);
+  return { pieces: frames.length ? [{ base: makeTagBase(frames), lo: 0, hi: frames.length, delta: 0 }] : [] };
+}
+
+/** First index in `[lo, hi)` whose frame opens at or after `at` in base coordinates. */
+function firstOpenAt(base: TagBase, lo: number, hi: number, at: number): number {
+  let a = lo;
+  let b = hi;
+  while (a < b) {
+    const mid = (a + b) >>> 1;
+    if (base.frames[mid].open < at) a = mid + 1;
+    else b = mid;
+  }
+  return a;
+}
+
+function pushPiece(out: TagPiece[], p: TagPiece): void {
+  if (p.hi <= p.lo) return;
+  const last = out[out.length - 1];
+  if (last && last.base === p.base && last.hi === p.lo && last.delta === p.delta) {
+    out[out.length - 1] = { base: p.base, lo: last.lo, hi: p.hi, delta: last.delta };
+  } else out.push(p);
+}
+
+/** The tags after an edit: the stretch's tags re-read, the rest kept and moved. */
+function carriedTags(s: Scan, edit: ScanEdit, old: Tags): Tags | null {
+  const head = edit.head;
+  const newTail = edit.tail + edit.delta;
+  const left: TagPiece[] = [];
+  const right: TagPiece[] = [];
+  for (const p of old.pieces) {
+    const cutHead = firstOpenAt(p.base, p.lo, p.hi, head - p.delta);
+    const cutTail = firstOpenAt(p.base, cutHead, p.hi, edit.tail - p.delta);
+    if (cutHead > p.lo) left.push({ base: p.base, lo: p.lo, hi: cutHead, delta: p.delta });
+    if (cutTail < p.hi) right.push({ base: p.base, lo: cutTail, hi: p.hi, delta: p.delta + edit.delta });
+  }
+  const made: TagPiece[] = [];
+  for (const p of left) pushPiece(made, p);
+  // Only the stretch is read from the new scan; a prose keystroke holds no tag
+  // there and reads none of the frame list at all.
+  const fresh = onlyTags(framesBetween(s, head, newTail), s.text);
+  if (fresh.length) {
+    const base = makeTagBase(fresh);
+    pushPiece(made, { base, lo: 0, hi: fresh.length, delta: 0 });
+  }
+  for (const p of right) pushPiece(made, p);
+  if (made.length > MAX_TAG_PIECES) return null;
+  return { pieces: made };
+}
+
+function tagsOf(s: Scan): Tags {
+  const hit = TAGS.get(s);
+  if (hit) return hit;
+  const edit = editOfScan(s);
+  const old = edit ? TAGS_BY_MARK.get(edit.was) : undefined;
+  const made = (old && edit && carriedTags(s, edit, old)) || wholeTags(s);
   TAGS.set(s, made);
+  TAGS_BY_MARK.set(scanMark(s), made);
   return made;
 }
 
+/** Where a frame of a base array lives now, after the cuts the edits made. */
+function pieceHolding(tags: Tags, base: TagBase, index: number): TagPiece | null {
+  for (const p of tags.pieces) if (p.base === base && index >= p.lo && index < p.hi) return p;
+  return null;
+}
+
+interface TagHit {
+  open: number;
+  close: number;
+  depth: number;
+}
+
 /**
- * The index of the innermost tag around `pos`, or -1.
+ * The innermost tag around `pos`, or null.
  *
  * Half-open the way `framesAt` is: a caret *at* a closer is still inside, and a
  * caret at the opener is not. The last tag to open before `pos` is found by
- * bisection; if it has closed already, whatever holds `pos` holds it too, so the
- * answer is the first of its ancestors that has not.
+ * bisection over the pieces; if it has closed already, whatever holds `pos`
+ * holds it too, so the answer is the first of its ancestors that has not.
  */
-function tagAround(tags: Tags, pos: number): number {
-  const { frames, parent } = tags;
-  let lo = 0;
-  let hi = frames.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (frames[mid].open < pos) lo = mid + 1;
-    else hi = mid;
+function tagAround(tags: Tags, pos: number): TagHit | null {
+  let base: TagBase | null = null;
+  let idx = -1;
+  let delta = 0;
+  let bestOpen = -Infinity;
+  for (const p of tags.pieces) {
+    const i = firstOpenAt(p.base, p.lo, p.hi, pos - p.delta) - 1;
+    if (i < p.lo) continue;
+    const open = p.base.frames[i].open + p.delta;
+    if (open > bestOpen) {
+      bestOpen = open;
+      base = p.base;
+      idx = i;
+      delta = p.delta;
+    }
   }
-  let i = lo - 1;
-  while (i >= 0 && frames[i].close < pos) i = parent[i];
-  return i;
+  if (!base) return null;
+  while (idx >= 0 && base.frames[idx].close + delta < pos) {
+    const par = base.parent[idx];
+    if (par < 0) {
+      idx = -1;
+      break;
+    }
+    const holder = pieceHolding(tags, base, par);
+    if (!holder) {
+      idx = -1;
+      break;
+    }
+    delta = holder.delta;
+    idx = par;
+  }
+  if (idx < 0) return null;
+  const frame = base.frames[idx];
+  return { open: frame.open + delta, close: frame.close + delta, depth: base.depth[idx] };
 }
 
 /** The tag nesting the caret is in, for the whole document. */
@@ -155,15 +275,11 @@ export function nestingAt(state: EditorState, pos: number): TagNesting {
   const doc = state.doc;
   const tags = tagsOf(scanDoc(doc));
   const lineOf = (at: number) => doc.lineAt(Math.max(0, Math.min(at, doc.length))).number;
-  const depthAt = (at: number) => {
-    const i = tagAround(tags, at);
-    return i < 0 ? 0 : tags.depth[i];
-  };
+  const depthAt = (at: number) => tagAround(tags, at)?.depth ?? 0;
   const caret = tagAround(tags, pos);
-  const frame = caret < 0 ? null : tags.frames[caret];
   return {
-    caret: frame ? { from: lineOf(frame.open), to: lineOf(frame.close) } : null,
-    caretDepth: caret < 0 ? 0 : tags.depth[caret],
+    caret: caret ? { from: lineOf(caret.open), to: lineOf(caret.close) } : null,
+    caretDepth: caret ? caret.depth : 0,
     depthAtLine: (line: number) => depthAt(doc.line(line).from),
   };
 }
