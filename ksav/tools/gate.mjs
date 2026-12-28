@@ -503,6 +503,16 @@ export const CHECKS = [
     why: "The body box left note text at its foot and the notes box was not WYSIWYG: the writer could not write a footnote in the writing view.",
   },
   {
+    id: "browser-uatnotes",
+    group: "browser",
+    tree: "editor",
+    name: "using the notes as a writer does: fast typing after a note key, notes on notes, pinned notes",
+    cwd: "app",
+    needs: WASM_BUNDLE,
+    command: ["node", "test/rules/uat-uatnotes.mjs"],
+    why: "The virtualized notes list lost text typed right after a note key, threw on a note on a note, and drew raw citation markup in its rows; this file was never a declared gate check, so CI did not run it.",
+  },
+  {
     id: "browser-uatedit",
     group: "browser",
     tree: "editor",

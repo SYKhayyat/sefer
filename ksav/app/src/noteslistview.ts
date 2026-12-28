@@ -18,10 +18,46 @@
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Transaction as Tr } from "@codemirror/state";
 import { NoteList, forwardRow, type NoteRow, type RowEditor } from "./notelist";
-import { alignPads, narrowedTo, currentNote, type Span } from "./narrowing";
+import type { Scope } from "./views";
+import { canonicalName } from "./mode";
+import { opensNoteBody } from "./note-commands";
+import { seriesOf } from "./channels";
+import { alignPads, narrowedTo, currentNote, type Piece, type Span } from "./narrowing";
 import { forwardedEdit, noteRowField } from "./ksav-lang";
-import { docTextOf } from "./spans";
+import { docTextOf, scan as scanSpans } from "./spans";
 import * as panestate from "./panestate";
+
+/**
+ * The notes a scope takes, read straight from the live text while the engine's
+ * note index is still answering for that text. A just-inserted `#הערה[]` must
+ * be a row at once: the writer's next letter is already on its way.
+ */
+function provisionalPieces(doc: string, scope: Scope): Piece[] {
+  if (scope.part !== "notes" || (scope.under ?? "all") !== "all") return [];
+  const nodes = scanSpans(doc).nodes
+    .filter((n) => n.hash && n.bodies.length > 0 && opensNoteBody(canonicalName(n.name)))
+    .map((n) => ({ n, body: n.bodies[n.bodies.length - 1] }))
+    .sort((a, b) => a.n.from - b.n.from);
+  const [lo, hi] =
+    scope.depth === undefined ? [1, Infinity] : typeof scope.depth === "number" ? [scope.depth, scope.depth] : scope.depth;
+  const seriesOfNode = (n: (typeof nodes)[number]["n"]) => seriesOf(canonicalName(n.name), n.args ? doc.slice(n.args.from, n.args.to) : "");
+  const taken = nodes.filter(({ n }) => {
+    const level = nodes.filter(({ n: m, body }) => m !== n && body.from <= n.from && n.to <= body.to).length + 1;
+    if (level < lo || level > hi) return false;
+    const series = seriesOfNode(n);
+    return !scope.series || scope.series.includes(series);
+  });
+  const outer = taken.filter(
+    ({ n }, i) => !taken.slice(0, i).some(({ body }) => n.from >= body.from && n.to <= body.to),
+  );
+  const counts = new Map<string, number>();
+  return outer.map(({ n, body }) => {
+    const series = seriesOfNode(n);
+    const ordinal = (counts.get(series) ?? 0) + 1;
+    counts.set(series, ordinal);
+    return { from: body.from, to: body.to, label: `${series} ${ordinal}`, marker: n.from, markerTo: n.to };
+  });
+}
 
 /** What the list needs of the box it draws for. */
 export interface NotesListOptions {
@@ -30,6 +66,8 @@ export interface NotesListOptions {
   /** The pane's own editor (the state of the box; hidden behind the list). */
   head: EditorView;
   writer: boolean;
+  /** The pane's scope, for the provisional rows made before the engine answers. */
+  scope: Scope;
 }
 
 /** The row highlight, in the row's own coordinates. */
@@ -89,6 +127,8 @@ export class NotesListView {
   /** A window recompute booked by measurements, and the rounds run since a real follow. */
   private measureFollowQueued = false;
   private measureRounds = 0;
+  /** The row whose own edit is on its way to the primary right now. */
+  private forwardingRow: string | null = null;
 
   constructor(private readonly opts: NotesListOptions) {
     const { host, head, writer } = opts;
@@ -104,9 +144,11 @@ export class NotesListView {
     this.scrollDOM.append(this.rowsEl);
     host.append(this.scrollDOM);
 
+    const doc = docTextOf(head.state.doc);
     const span = narrowedTo(head.state);
-    const rows = NotesListView.rowsOfSpan(docTextOf(head.state.doc), span);
-    this.spanSig = NotesListView.sigOf(span);
+    const effective = this.effectiveSpan(span, doc);
+    const rows = NotesListView.rowsOfSpan(doc, effective);
+    this.spanSig = NotesListView.sigFor(span, effective);
     this.list = new NoteList(rows, (row) => this.makeRow(row, writer), () => 48, 1);
     this.scrollDOM.addEventListener("scroll", () => this.follow(), { passive: true });
     window.addEventListener("resize", this.onResize);
@@ -128,6 +170,10 @@ export class NotesListView {
     // keystroke would go nowhere.
     const headFocus = head.focus.bind(head);
     head.focus = () => {
+      // Already typing in a row: its own caret is the live one, not the head's
+      // (which an asynchronous follow-up may still be holding at the note's
+      // start). Do not pull the caret back to that stale position.
+      if (this.rowFocused()) return;
       if (!this.focusPosition(head.state.selection.main.head)) headFocus();
     };
   }
@@ -156,6 +202,41 @@ export class NotesListView {
     return true;
   }
 
+
+  /**
+   * What the list should draw right now.
+   *
+   * While the engine's note index has not answered for this text yet (a note
+   * has just been inserted), the live document already says where the note's
+   * body is: the pure parser reads it synchronously. Without those provisional
+   * row positions the list keeps the old rows and the focus has nowhere to go
+   * for the new note, so the writer's next letters land in the old note or at
+   * the end of the document.
+   */
+  private effectiveSpan(span: Span | null, doc: string): Span | null {
+    if (!span?.pending) return span;
+    const pieces = provisionalPieces(doc, this.opts.scope);
+    if (!pieces.length) return span;
+    // Not `empty`: the engine's last answer was for a text without these notes,
+    // and the provisional pieces are what the list draws until it answers again.
+    const { empty: _empty, ...rest } = span;
+    return { ...rest, pieces };
+  }
+
+  /**
+   * A signature that changes when the list's membership changes, not when a
+   * body merely grows by a keystroke. The primary's changes already move the
+   * rows through a growing body; a rebuild on every letter would push the new
+   * text into the live row editor mid-dispatch.
+   */
+  private static sigFor(span: Span | null, effective: Span | null): string {
+    if (span?.gone) return "gone";
+    if (span?.away) return "away";
+    if (span?.empty && !effective?.pieces?.length) return "empty";
+    const pieces = effective?.pieces;
+    if (pieces?.length) return pieces.map((p) => `${p.marker}:${p.from}:${p.label}`).join(",");
+    return NotesListView.sigOf(span);
+  }
 
   /** The rows a `Span` (the engine's or a provisional one) describes. */
   static rowsOfSpan(doc: string, span: Span | null): NoteRow[] {
@@ -234,12 +315,18 @@ export class NotesListView {
         if (tr.selection && !tr.docChanged) this.reportSelection(row, tr);
         return;
       }
-      // A row's own edit goes to the primary, in primary coordinates.
+      // A row's own edit goes to the primary, in primary coordinates. Apply it
+      // to the row first: the primary's mirrored change runs `onHeadTransaction`
+      // on this list and refreshes the row's highlight, which may leave the
+      // row's state no longer equal to the one this transaction started from.
       const primary = panestate.primaryView();
       const target = primary ?? head;
       const specs = forwardRow(row, tr.changes);
       const main = tr.state.selection.main;
+      view.update([tr]);
       panestate.setForwarding(true);
+      const wasForwardingRow = this.forwardingRow;
+      this.forwardingRow = row.id;
       try {
         if (specs.length) {
           target.dispatch({
@@ -250,14 +337,13 @@ export class NotesListView {
           });
         }
       } finally {
+        this.forwardingRow = wasForwardingRow;
         panestate.setForwarding(false);
       }
       // The primary's change came back through the list and may have replaced
-      // this row's text (or dropped the row altogether). Only apply the row's
-      // own transaction when its state is still the one it was made against.
+      // this row's text (or dropped the row altogether).
       if (held.dead) return;
-      if (view.state === tr.startState) view.update([tr]);
-      if (tr.selection && !held.dead) this.reportSelection(row, tr);
+      if (tr.selection) this.reportSelection(row, tr);
     };
     const view: EditorView = new EditorView({ state, parent: editorHost, dispatch: dispatchRow });
     held.view = view;
@@ -348,29 +434,44 @@ export class NotesListView {
     if (tr.docChanged) {
       this.list.primaryChanged(tr.changes, tr.newDoc);
       this.applySpacers();
+      this.syncRows();
     }
     // The aligned pads are the box's own state; the list is what draws them.
     const pads = this.opts.head.state.field(alignPads, false) ?? [];
     if (pads.length !== this.pads.length || pads.some((v, i) => v !== this.pads[i])) this.applyPads(pads);
     const span = narrowedTo(this.opts.head.state);
-    const sig = NotesListView.sigOf(span);
+    const effective = this.effectiveSpan(span, docTextOf(this.opts.head.state.doc));
+    const sig = NotesListView.sigFor(span, effective);
     if (sig !== this.spanSig) {
       this.spanSig = sig;
       // Pending with no pieces is the conservative answer while the engine's
-      // note index catches up with this keystroke. Keep the rows we have: the
-      // primary change has already carried them, and clearing the list here
-      // would take the caret out of the row being typed in.
-      if (!(span?.pending && !span.pieces?.length)) this.rebuild(span);
+      // note index catches up with this keystroke. Not even a provisional
+      // piece: keep the rows we have, and the primary change has already
+      // carried them. Clearing the list here would take the caret out of the
+      // row being typed in.
+      if (!(effective?.pending && !effective.pieces?.length)) this.rebuild(effective);
     }
     this.refreshHighlight();
   }
 
-  /** Whether the focus is in one of the list's row editors. */
+  /** Whether the keyboard is in one of this list's row editors. */
   private rowFocused(): boolean {
     const active = document.activeElement;
     if (!active) return false;
     for (const h of this.handles.values()) if (h.view.dom.contains(active)) return true;
     return false;
+  }
+
+  /**
+   * Push a primary change made outside a row (a note key, a body edit, an undo)
+   * into the live row editors that show that text. A row's own edit is left to
+   * its own transaction, which is still on its way through `dispatchRow`.
+   */
+  private syncRows(): void {
+    for (const h of this.handles.values()) {
+      if (h.row.id === this.forwardingRow) continue;
+      if (docTextOf(h.view.state.doc) !== h.row.text) h.editor.setText(h.row.text);
+    }
   }
 
   /**
@@ -384,10 +485,12 @@ export class NotesListView {
    */
   private rebuild(span: Span | null): void {
     const doc = docTextOf(this.opts.head.state.doc);
-    const next = NotesListView.rowsOfSpan(doc, span);
+    const next = NotesListView.rowsOfSpan(doc, this.effectiveSpan(span, doc));
     const old = this.list.rows;
     const oldHeights = this.list.heights;
-    const hadRowFocus = this.rowFocused();
+    const focusedHandle = [...this.handles.values()].find((h) => h.view.dom.contains(document.activeElement));
+    const focusedId = focusedHandle?.row.id ?? null;
+    const focusedSel = focusedHandle ? focusedHandle.view.state.selection.main : null;
     const used = new Set<number>();
     const rows: NoteRow[] = next.map((nr, j) => {
       // Prefer the same index; otherwise the first unused old row whose range
@@ -441,7 +544,20 @@ export class NotesListView {
     // the hidden head into a row once one exists (the fallback that let the
     // writer keep typing while the first note's list was still on its way).
     const head = this.opts.head;
-    if (hadRowFocus || head.dom.contains(document.activeElement)) {
+    if (focusedId && this.handles.has(focusedId)) {
+      // The row that was taking the typing keeps its own caret, not the head's
+      // (which may still be where the note was opened).
+      const h = this.handles.get(focusedId)!;
+      h.view.focus();
+      if (focusedSel) {
+        const len = h.view.state.doc.length;
+        const anchor = Math.max(0, Math.min(len, focusedSel.anchor));
+        const headAt = Math.max(0, Math.min(len, focusedSel.head));
+        h.view.dispatch({ selection: { anchor, head: headAt }, annotations: Transaction.addToHistory.of(false) });
+      }
+    } else if (head.dom.contains(document.activeElement)) {
+      // The keyboard was on the hidden head (a note just opened, no row yet):
+      // move it into the row that now holds the caret.
       this.focusPosition(head.state.selection.main.head);
     }
   }

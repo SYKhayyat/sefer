@@ -272,6 +272,91 @@ try {
     }
   });
 
+  // ---- A second footnote, then typing at once with no pause
+  await only("second-footnote-fast-typing", async () => {
+    const win = await openDerived(app, "second-fast.ksav", "פתיחה #הערה[אבג] אמצע סוף.", "פתיחה");
+    const { page, errors, close } = win;
+    try {
+      await page.evaluate(() => {
+        const p = [...document.querySelectorAll("[data-pane]")].find((x) => !x.querySelector(".notes-box-head"));
+        const v = p.querySelector(".cm-content").cmView.rootView.view;
+        v.focus();
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+      });
+      await page.keyboard.press("Control+Shift+f");
+      await page.keyboard.type("שנייה");
+      await page.waitForTimeout(1500);
+      const a = await page.evaluate(PANES);
+      const body = a.find((p) => !p.notes);
+      record(
+        "a second footnote then typing at once: the words land in the new note, not the old one",
+        !!body && body.doc.includes("#הערה[אבג]") && body.doc.includes("#הערה[שנייה]") && !body.doc.includes("[אבגשנייה]"),
+        body?.doc,
+      );
+      record("second footnote at once: nothing threw", errors.length === 0, errors.slice(0, 3).join(" | "));
+    } finally {
+      await close();
+    }
+  });
+
+  // ---- A note on a note, then typing at once with no pause
+  await only("nested-note-fast-typing", async () => {
+    const win = await openDerived(app, "nested-fast.ksav", "פתיחה.", "פתיחה");
+    const { page, errors, close } = win;
+    const warnings = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning" || m.type() === "error") warnings.push(m.text());
+    });
+    try {
+      await page.evaluate(() => {
+        const p = [...document.querySelectorAll("[data-pane]")].find((x) => !x.querySelector(".notes-box-head"));
+        const v = p.querySelector(".cm-content").cmView.rootView.view;
+        v.focus();
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+      });
+      await page.keyboard.press("Control+Shift+f");
+      await page.waitForTimeout(600);
+      await page.keyboard.type("ראשונה");
+      await page.waitForTimeout(400);
+      await page.keyboard.press("Control+Shift+n");
+      await page.keyboard.type("אבגד");
+      await page.waitForTimeout(1500);
+      const a = await page.evaluate(PANES);
+      const body = a.find((p) => !p.notes);
+      record(
+        "a note on a note then typing at once keeps the letters in order in the new note",
+        !!body && body.doc.includes("#הערה[ראשונה#הערה_ב[אבגד]]"),
+        body?.doc,
+      );
+      record(
+        "a note on a note at once does not throw a RangeError",
+        !warnings.some((w) => w.includes("RangeError")),
+        warnings.slice(0, 2).join(" | "),
+      );
+    } finally {
+      await close();
+    }
+  });
+
+  // ---- A citation in a note draws as a mark in the notes list, not raw markup
+  await only("note-row-draws-markup", async () => {
+    const doc = 'טקסט #הערה[ראה #ציון_מקור("ברכות", מקום: "ל״ה ע״א") כאן] סוף.';
+    const win = await openDerived(app, "cite.ksav", doc, "טקסט");
+    const { page, errors, close } = win;
+    try {
+      const a = await page.evaluate(PANES);
+      const notes = a.filter((p) => p.notes).map((p) => p.inner).join("\n");
+      record(
+        "a citation in a note draws as a mark, not raw #ציון_מקור markup",
+        notes.includes("ברכות") && notes.includes("כאן") && !notes.includes("#ציון_מקור("),
+        notes.slice(0, 120),
+      );
+      record("markup in a note row: nothing threw", errors.length === 0, errors.slice(0, 3).join(" | "));
+    } finally {
+      await close();
+    }
+  });
+
   // ---- The note at the caret, opened in a box of its own from the notes box
   await only("pin-note-from-notes-box", async () => {
     const win = await openDerived(app, "pin.ksav", "פתיחה #הערה[אבג] סוף.", "פתיחה");
