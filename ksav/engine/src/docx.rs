@@ -1310,6 +1310,14 @@ fn collect_footnotes(
                     let num_id =
                         val(kids(num_pr, "w:numId").into_iter().next()).unwrap_or_default();
                     if !num_id.is_empty() && num_id != "0" {
+                        // A second list with a different `w:numId` is another
+                        // list, as in the body reader: keeping the first list's
+                        // kind merged a bulleted list and a numbered list in a
+                        // footnote into whichever came first.
+                        if list.num_id.is_some() && list.num_id.as_deref() != Some(num_id.as_str())
+                        {
+                            flush_list(&mut list, &mut parts);
+                        }
                         if list.num_id.is_none() {
                             list.num_id = Some(num_id.clone());
                             if let Some(entry) = numbering.get(&num_id) {
@@ -2795,5 +2803,36 @@ pub(crate) mod tests {
     fn a_table_with_no_cells_is_not_written_as_a_zero_column_table() {
         let out = convert(&doc("<w:tbl><w:tr></w:tr></w:tbl>")).body;
         assert!(!out.contains("#טבלה"), "{out}");
+    }
+    /// Two different lists inside one footnote stay two lists with their own
+    /// kinds. The note reader kept the first list's `w:numId` kind and merged
+    /// the second list's items into it.
+    #[test]
+    fn two_lists_inside_a_footnote_keep_their_own_kinds() {
+        let numbering = r#"<w:numbering xmlns:w="w">
+          <w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum>
+          <w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/><w:start w:val="1"/></w:lvl></w:abstractNum>
+          <w:num w:numId="10"><w:abstractNumId w:val="1"/></w:num>
+          <w:num w:numId="20"><w:abstractNumId w:val="2"/></w:num>
+        </w:numbering>"#;
+        let item = |num: &str, text: &str| {
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num}\"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"
+            )
+        };
+        let footnotes = format!(
+            "<w:footnotes xmlns:w=\"w\"><w:footnote w:id=\"2\">{}{}</w:footnote></w:footnotes>",
+            item("10", "א"),
+            item("20", "ב")
+        );
+        let p =
+            "<w:p><w:r><w:t>בראשית</w:t></w:r><w:r><w:footnoteReference w:id=\"2\"/></w:r></w:p>";
+        let out = convert_document(&doc(p), &footnotes, numbering, "", "")
+            .unwrap()
+            .body;
+        assert!(out.contains("#רשימה("), "{out}");
+        assert!(out.contains("#ממוספרת("), "{out}");
+        assert!(out.contains("פריט[א]"), "{out}");
+        assert!(out.contains("פריט[ב]"), "{out}");
     }
 }
