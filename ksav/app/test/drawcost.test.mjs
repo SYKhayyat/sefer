@@ -41,7 +41,7 @@ import { install } from "./noterows.mjs";
 import { stubEdits, settledEdits } from "./fakeedits.mjs";
 import { wordsOf } from "../.tmp-test/words.mjs";
 import { settled, stubWords } from "./fakewords.mjs";
-import { clearScanCache, editBetween, scan, scanMissCount } from "../.tmp-test/spans.mjs";
+import { clearScanCache, docTextOf, editBetween, editFindCount, scan, scanMissCount } from "../.tmp-test/spans.mjs";
 import { SEFER_810, list, sefer, table } from "../tools/seferfixture.mjs";
 
 const WRITER = [narrowing, proseMode];
@@ -548,7 +548,8 @@ export async function run() {
       ok("thousands of them made for it", whole > 5_000, whole);
     }
     const drawnWholeBefore = wholeDrawCount();
-    const at = SEFER_810.indexOf("עיין שם באריכות", SEFER_810.length >> 1) + 8;
+    const editFinds = editFindCount();
+    const at = SEFER_810.indexOf("דברי הפוסקים", SEFER_810.length >> 1) + 3;
     const keys = 10;
     let made = 0;
     const m = meter();
@@ -562,8 +563,19 @@ export async function run() {
       m.stop();
     }
     check(`no keystroke in ${box} draws the sefer`, wholeDrawCount() - drawnWholeBefore, 0);
+    check(
+      `no keystroke in ${box} finds its edit by comparing the whole text`,
+      editFindCount() - editFinds,
+      0,
+    );
     atMost(`a keystroke in ${box} makes a paragraph's decorations, not the sefer's`, made / keys, 40, "decorations");
-    atMost("and copies the document once, for the scan", m.tally.chars / keys / state.doc.length, 1.01, "copies");
+    atMost(
+      `a keystroke in ${box} reads a few characters out of CodeMirror's document tree, never the document`,
+      m.tally.chars / keys,
+      8,
+      "characters a keystroke",
+    );
+    check(`and the text held for ${box} is the document`, docTextOf(state.doc), state.doc.toString());
     check("and the drawing is the size it was", state.field(proseMode).deco.size, there);
     check("and is the sefer drawn from nothing", disagreement(state, drawnWhole(state)), null);
   }

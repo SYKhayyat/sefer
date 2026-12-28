@@ -27,6 +27,10 @@ import { markerFields } from "./deferred";
 import { destinationForChannel, seriesOf } from "./channels";
 import { indexGeneration, unclosedBody } from "./notes";
 import {
+  cachedScan,
+  carryScan,
+  changedTextOf,
+  scanChangesOf,
   scan,
   splitArgs,
   topLevelColon,
@@ -36,6 +40,8 @@ import {
   type Scan,
   docTextOf,
   editBetween,
+  editOfScan,
+  scanMark,
   forEachScanNode,
   nodesAcross,
   nodesBetween,
@@ -1933,9 +1939,12 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
   const moved = prev.deco.map(ChangeDesc.fromJSON(sections));
   // What is left of the stretch's own decorations goes, up to its last line
   // break and no further: the next line's first decoration begins right
-  // after it.
+  // after it. The stretch begins one past `head`: a decoration that ends
+  // exactly where the edit starts is wholly before it and unchanged (a
+  // deletion at the start of a line must not take the previous line's
+  // comment or chip with it).
   const deco = moved.update({
-    filterFrom: head,
+    filterFrom: head + 1,
     filterTo: Math.max(head, tail - 1),
     filter: () => false,
     add: inSight(drawn.ranges, narrowed).map((r) => r.deco.range(r.from, r.to)),
@@ -2018,10 +2027,19 @@ interface LineHead {
 }
 
 const LINE_HEADS = new WeakMap<object, LineHead[]>();
+/** The same list, by the mark an edit carries from the scan it was made of. */
+const LINE_HEADS_BY_MARK = new WeakMap<object, LineHead[]>();
 
-function lineHeads(s: Scan): LineHead[] {
-  const hit = LINE_HEADS.get(s);
-  if (hit) return hit;
+let WHOLE_LINE_HEADS = 0;
+
+/** How many times the headings-by-line list was built from every node. */
+export function wholeLineHeadCount(): number {
+  return WHOLE_LINE_HEADS;
+}
+
+/** The heading opening each line, built whole from a scan's nodes. */
+function allLineHeads(s: Scan): LineHead[] {
+  WHOLE_LINE_HEADS += 1;
   const out: LineHead[] = [];
   forEachScanNode(s, (n, shift) => {
     if (n.role !== "heading") return;
@@ -2034,7 +2052,45 @@ function lineHeads(s: Scan): LineHead[] {
     if (out.length && out[out.length - 1].lineFrom === lineFrom) return;
     out.push({ from, lineFrom, level: n.level ?? 1 });
   });
+  return out;
+}
+
+/**
+ * The heading list after an edit: the headings before the stretch are the same,
+ * the stretch's are read from the new scan, and the ones after it moved by the
+ * length change. Null when the old list cannot say what the new one is.
+ */
+function carriedLineHeads(s: Scan, edit: { head: number; tail: number; delta: number }, old: readonly LineHead[]): LineHead[] | null {
+  const { head, tail, delta } = edit;
+  const before = firstAtLeast(old, head, (h) => h.from);
+  const keptTail = firstAtLeast(old, tail, (h) => h.from);
+  const out = old.slice(0, before);
+  for (const n of nodesBetween(s, head, tail + delta)) {
+    if (n.role !== "heading") continue;
+    const from = n.from;
+    const lineFrom = s.text.lastIndexOf("\n", from - 1) + 1;
+    if (s.text.slice(lineFrom, from).trim() !== "") continue;
+    if (out.length && out[out.length - 1].lineFrom === lineFrom) continue;
+    out.push({ from, lineFrom, level: n.level ?? 1 });
+  }
+  for (let i = keptTail; i < old.length; i++) {
+    const h = old[i];
+    // A heading on the line the edit was on: what stands before it on that
+    // line may have changed, so the list cannot be carried.
+    if (h.lineFrom <= head) return null;
+    out.push({ from: h.from + delta, lineFrom: h.lineFrom + delta, level: h.level });
+  }
+  return out;
+}
+
+function lineHeads(s: Scan): LineHead[] {
+  const hit = LINE_HEADS.get(s);
+  if (hit) return hit;
+  const edit = editOfScan(s);
+  const old = edit ? LINE_HEADS_BY_MARK.get(edit.was) : undefined;
+  const out = (old && edit && carriedLineHeads(s, edit, old)) || allLineHeads(s);
   LINE_HEADS.set(s, out);
+  LINE_HEADS_BY_MARK.set(scanMark(s), out);
   return out;
 }
 
@@ -2417,7 +2473,23 @@ export const proseMode = StateField.define<ProseValue>({
     // with every decoration filtered out. The text did not change; the drawing
     // still has to be made again.
     if (prev.basis.index !== indexGeneration()) return proseDecorations(tr.state);
-    if (tr.docChanged) return redrawn(prev, tr.state) ?? proseDecorations(tr.state);
+    if (tr.docChanged) {
+      // The edit is in the transaction: carry the scan and the text from it
+      // rather than finding the edit by comparing the old and new 634 KB text
+      // in `spans.ts::scanBy` (`editOf`, 1.2 ms a keystroke) or flattening
+      // CodeMirror's Text tree (`doc.toString()`, 0.98 ms at the budget's
+      // size). Slicing the text the previous version already holds costs no
+      // copy until a reader first flattens it, and that is paid once.
+      const after = changedTextOf(tr);
+      if (!cachedScan(after)) {
+        const before = docTextOf(tr.startState.doc);
+        const edits = scanChangesOf(tr.changes);
+        // Front to back in the old text's coordinates: applying the later edit
+        // first leaves every earlier offset valid.
+        carryScan(before, edits.reverse(), after);
+      }
+      return redrawn(prev, tr.state) ?? proseDecorations(tr.state);
+    }
     // A box narrowed to other notes shows other bodies open.
     if (tr.effects.some((e) => e.is(drawProseReveal) || e.is(setNarrow) || e.is(narrowAnswered))) return proseDecorations(tr.state);
     // So does a list of the notes on the note the body's caret is in, when

@@ -1527,6 +1527,26 @@ export function nodesBetween(scan: Scan, from: number, to: number): Node[] {
   return out;
 }
 
+/**
+ * The frames whose openers stand in `[from, to)`, in document order, at their
+ * final offsets.
+ *
+ * For whoever keeps an index over the frames (the tag nesting) and only needs
+ * to look at the stretch an edit reached rather than materialize every frame.
+ */
+export function framesBetween(scan: Scan, from: number, to: number): Frame[] {
+  const wire = wireOf(scan);
+  if (!wire) return scan.frames.filter((f) => f.open >= from && f.open < to);
+  const list = framesSrc(wire);
+  const out: Frame[] = [];
+  for (const p of list.pieces) {
+    const lo = lowerBoundIn(p.base.keys, from - p.delta, p.lo, p.hi);
+    const hi = lowerBoundIn(p.base.keys, to - p.delta, lo, p.hi);
+    for (let i = lo; i < hi; i++) out.push(p.delta === 0 ? p.base.items[i] : list.move(p.base.items[i], p.delta));
+  }
+  return out;
+}
+
 /** Visit every node of a scan with the offset its piece carries. */
 export function forEachScanNode(scan: Scan, visit: (node: Node, shift: number) => void): void {
   const pieces = NODE_PIECES.get(scan);
@@ -2168,6 +2188,7 @@ const INCREMENTAL_FROM = 16_384;
 const CACHE_SIZE = 4;
 const CACHE: Scan[] = [];
 let SCAN_MISSES = 0;
+let EDIT_FINDS = 0;
 
 /**
  * Number of whole-document scans since the last test reset: scans taken from
@@ -2183,9 +2204,22 @@ export function scanMissCount(): number {
   return SCAN_MISSES;
 }
 
+/**
+ * How many times the edit between two texts was found by comparing them over
+ * the document (`editOf`) since the last reset.
+ *
+ * A keystroke's change is already known to the transaction that made it
+ * (`ksav-lang.ts::proseMode` carries the scan from `tr.changes`), so the
+ * typing path should not have to find the edit in the text at all.
+ */
+export function editFindCount(): number {
+  return EDIT_FINDS;
+}
+
 /** Reset the scan counters, without evicting any scan. */
 export function resetScanInstrumentation(): void {
   SCAN_MISSES = 0;
+  EDIT_FINDS = 0;
   LEX_PASSES = 0;
   FACT_VISITS = 0;
 }
@@ -2325,6 +2359,79 @@ export function docTextOf(doc: { toString(): string } | string): string {
   const fresh = doc.toString();
   TEXTS.set(doc, fresh);
   return fresh;
+}
+
+/**
+ * The text after `edits` applied to `before`, front to back in `before`'s
+ * coordinates.
+ *
+ * Slices and joins rather than `doc.toString()`: CodeMirror's `Text#toString`
+ * concatenates every leaf chunk into a rope of hundreds of pieces and then the
+ * first character read flattens all of it — 0.98 ms at 634 KB in Node, against
+ * 0.43 ms for one slice-and-join built from the text the previous version's
+ * scan already holds. The result is the same characters (the tests hold it
+ * against `doc.toString()`), only not a second walk of the document tree.
+ */
+export function textAfterEdits(before: string, edits: readonly ScanChange[]): string {
+  if (edits.length === 0) return before;
+  if (edits.length === 1) {
+    const e = edits[0];
+    return before.slice(0, e.from) + e.insert + before.slice(e.to);
+  }
+  let out = "";
+  let pos = 0;
+  for (const e of edits) {
+    out += before.slice(pos, e.from) + e.insert;
+    pos = e.to;
+  }
+  return out + before.slice(pos);
+}
+
+/**
+ * Record the text of a document version, for `docTextOf` to hand to everybody
+ * asking about it before CodeMirror has to be read for it.
+ */
+export function holdTextOf(doc: { toString(): string }, text: string): void {
+  if (typeof doc === "string") return;
+  TEXTS.set(firstOf(doc), text);
+}
+
+/** A transaction's changes as `ScanChange`s, front to back in the old text. */
+export function scanChangesOf(changes: {
+  iterChanges(
+    f: (fromA: number, toA: number, fromB: number, toB: number, inserted: { toString(): string }) => void,
+  ): void;
+}): ScanChange[] {
+  const out: ScanChange[] = [];
+  changes.iterChanges((from, to, _fromB, _toB, inserted) => out.push({ from, to, insert: inserted.toString() }));
+  return out;
+}
+
+/**
+ * The text of a transaction's new document version, held for `docTextOf`.
+ *
+ * Computed once per version from the text the previous version already holds
+ * and the transaction's changes (see `textAfterEdits`), whoever asks first —
+ * a state field before `proseMode` (narrowing's hiding) and `proseMode` itself.
+ */
+export function changedTextOf(tr: {
+  startState: { doc: { toString(): string } };
+  state: { doc: { toString(): string } };
+  changes: {
+    iterChanges(
+      f: (fromA: number, toA: number, fromB: number, toB: number, inserted: { toString(): string }) => void,
+    ): void;
+  };
+}): string {
+  const doc = tr.state.doc;
+  if (typeof doc !== "string") {
+    const hit = TEXTS.get(firstOf(doc));
+    if (hit !== undefined) return hit;
+  }
+  const before = docTextOf(tr.startState.doc);
+  const after = textAfterEdits(before, scanChangesOf(tr.changes));
+  holdTextOf(doc, after);
+  return after;
 }
 
 /** The scan of a CodeMirror document, paying for its text at most once. */
@@ -2998,6 +3105,7 @@ function windowWire(scan: Scan): ScanWire {
  * and a keystroke near the top walked the whole rest of the document.
  */
 function editOf(before: string, after: string): ScanChange | null {
+  EDIT_FINDS += 1;
   const room = Math.min(before.length, after.length);
   const delta = after.length - before.length;
   const CHUNK = 4096;
@@ -3165,6 +3273,25 @@ export function editBetween(was: Scan, now: Scan): ScanEdit | null {
   const edit = EDIT_OF.get(now);
   if (!edit || edit.was !== MARK_OF.get(was)) return null;
   return { head: edit.head, tail: edit.tail, delta: edit.delta };
+}
+
+/**
+ * The stable identity of a scan: the mark an edit made from it carries.
+ *
+ * For an index kept with a scan (the tag nesting, the headings by line) to be
+ * found again from the next scan without holding the old scan or its text.
+ */
+export function scanMark(scan: Scan): object {
+  return markOfScan(scan);
+}
+
+/**
+ * The edit `now` was made by, and the mark of the scan it was made from, or
+ * null when it was scanned whole or from a scan nothing here holds.
+ */
+export function editOfScan(now: Scan): (ScanEdit & { was: object }) | null {
+  const edit = EDIT_OF.get(now);
+  return edit ? { head: edit.head, tail: edit.tail, delta: edit.delta, was: edit.was } : null;
 }
 
 /**
@@ -3468,51 +3595,6 @@ export function delimitersOf(doc: { toString(): string }): Delimiters {
   return fresh;
 }
 
-/**
- * The per-depth index over one scan's nodes.
- *
- * Containment is the query, and it used to be answered by walking the whole
- * node list per call — 6.3 ms per caret move at 1,000 pages, growing faster
- * than the document (the audit's #157, measured through #159's fixture: ×5.8
- * cost for a ×4.3 document). Two facts make a cheap index:
- *
- *   - the scan's node list is in document order — `from` ascending, and among
- *     equal `from` the parent before the child, so **each depth level is
- *     sorted by `from` on its own**;
- *   - nodes at the same depth are disjoint and in order, so **at most one of
- *     them contains any position**.
- *
- * So the index is one bucket per depth, each sorted as the scan's own list
- * already is, built once per scan (a WeakMap keyed on the Scan — never on the
- * text, which is the expensive identity) and shared by every query. One
- * containment answer is a binary search plus one bounds check, and "the stack"
- * is the handful of levels that have an answer, collected from the deepest
- * outward.
- */
-interface NodeIndex {
-  /** Nodes at each depth. Level `d` is sorted by `from`; levels are disjoint. */
-  levels: Node[][];
-  maxDepth: number;
-}
-
-const NODE_INDEX = new WeakMap<Scan, NodeIndex>();
-
-function nodeIndex(s: Scan): NodeIndex {
-  let idx = NODE_INDEX.get(s);
-  if (idx) return idx;
-  const levels: Node[][] = [];
-  for (const n of s.nodes) {
-    // Growing by length leaves holes at depths a document never reaches, and
-    // pushing into one is the same crash with a shorter trace.
-    while (levels.length <= n.depth) levels.push([]);
-    levels[n.depth].push(n);
-  }
-  const maxDepth = levels.length - 1;
-  idx = { levels, maxDepth };
-  NODE_INDEX.set(s, idx);
-  return idx;
-}
-
 const BY_NAME = new WeakMap<Scan, Map<string, Node[]>>();
 /** The same index, by the mark an edit carries from the scan it was made of. */
 const NAME_INDEX_OF_MARK = new WeakMap<object, Map<string, Node[]>>();
@@ -3613,32 +3695,17 @@ export function nodesNamed(s: Scan, names: readonly string[]): readonly Node[] {
   return several.sort((a, b) => a.from - b.from || a.depth - b.depth);
 }
 
-/** The node at this level containing `pos`, or none — one binary search. */
-function atLevel(nodes: Node[], pos: number): Node | null {
-  let lo = 0;
-  let hi = nodes.length - 1;
-  let ans: Node | null = null;
-  // Rightmost `from <= pos`. Equal-from nodes are parent-first, so the last
-  // match at this level is the one to bounds-check.
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (nodes[mid].from <= pos) {
-      ans = nodes[mid];
-      lo = mid + 1;
-    } else hi = mid - 1;
-  }
-  return ans && pos <= ans.to ? ans : null;
-}
-
-/** Every call containing `pos`, outermost first. */
+/**
+ * Every call containing `pos`, outermost first.
+ *
+ * Read from the scan's own document-order list (`nodesAcross`) rather than a
+ * per-depth index built out of every node: the answer is the ancestor chain of
+ * the node before `pos` plus the nodes beginning at it, and on a carried scan
+ * that is found in the node pieces without materializing the moved forest.
+ * The context bar's stale check asks this on every keystroke.
+ */
 export function stackAt(scan: Scan, pos: number): Node[] {
-  const { levels } = nodeIndex(scan);
-  const out: Node[] = [];
-  for (let d = 0; d < levels.length; d++) {
-    const n = atLevel(levels[d] ?? [], pos);
-    if (n) out.push(n);
-  }
-  return out;
+  return nodesAcross(scan, pos, pos);
 }
 
 /** The scan of `doc` and the stack of nodes containing `pos`, read once. */
@@ -3683,13 +3750,11 @@ export function inComment(scan: Scan, pos: number): boolean {
 
 /** The whole `[…]` body a position sits in, if any. */
 export function bodyAt(scan: Scan, pos: number): Group | null {
-  const { levels } = nodeIndex(scan);
-  // Innermost wins, so walk from the deepest level out; a level holds at most
-  // one containing node, and its bodies are in order (only one can hold `pos`).
-  for (let d = levels.length - 1; d >= 0; d--) {
-    const n = atLevel(levels[d] ?? [], pos);
-    if (!n) continue;
-    for (const b of n.bodies) if (pos >= b.from && pos <= b.to) return b;
+  // Innermost wins, so walk the stack from the deepest node out; only one body
+  // of one node can hold `pos`.
+  const stack = nodesAcross(scan, pos, pos);
+  for (let i = stack.length - 1; i >= 0; i--) {
+    for (const b of stack[i].bodies) if (pos >= b.from && pos <= b.to) return b;
   }
   return null;
 }

@@ -28,9 +28,11 @@
 import { check, ok } from "./harness.mjs";
 import { atMost, counting, countedIn, meter, quickest, withinScans } from "./costs.mjs";
 import { EditorState } from "@codemirror/state";
-import { nestingAt, tagDimDecorations } from "../.tmp-test/tagdim.mjs";
-import { scan, scanFromScratch, scanDoc } from "../.tmp-test/spans.mjs";
-import { SEFER_810 } from "../tools/seferfixture.mjs";
+import { nestingAt, tagDimDecorations, wholeTagCount } from "../.tmp-test/tagdim.mjs";
+import { proseMode } from "../.tmp-test/ksav-lang.mjs";
+import { narrowing } from "../.tmp-test/narrowing.mjs";
+import { clearScanCache, scan, scanFromScratch, scanDoc } from "../.tmp-test/spans.mjs";
+import { SEFER_810, sefer } from "../tools/seferfixture.mjs";
 import { soup, stream } from "./soup.mjs";
 
 /** The dimming's default strength, as `editorstate.ts` hands it over. */
@@ -151,16 +153,67 @@ export function run() {
   }
 
   {
+    // A keystroke carries the tag index: the tags before the stretch are kept,
+    // the stretch's are read from the new scan and the tail moves as pieces.
+    // Counted: the whole index is not built from every frame again (that was
+    // one materialization of the frame list and two array passes a keystroke).
     let state = standingAt(inNote);
+    scanDoc(state.doc);
+    tagDimDecorations(screenAround(state), STRENGTH);
+    const built = wholeTagCount();
     state = state.update({ changes: { from: inNote, insert: "ב" }, selection: { anchor: inNote + 1 } }).state;
-    const frames = framesCounted(state.doc);
-    try {
-      tagDimDecorations(screenAround(state), STRENGTH);
-    } finally {
-      frames.stop();
+    tagDimDecorations(screenAround(state), STRENGTH);
+    check("a keystroke does not rebuild the tag index from every frame", wholeTagCount() - built, 0);
+    const carried = nestingAt(state, inNote + 1);
+    const lines = [];
+    for (let n = Math.max(1, carried.caret.from - 2); n <= Math.min(state.doc.lines, carried.caret.to + 2); n++) lines.push(n);
+    const wantLines = lines.map((n) => carried.depthAtLine(n));
+    clearScanCache();
+    const fresh = nestingAt(state, inNote + 1);
+    check("and the carried nesting is the one built from nothing", [carried.caret, carried.caretDepth, wantLines], [fresh.caret, fresh.caretDepth, lines.map((n) => fresh.depthAtLine(n))]);
+  }
+
+  // A chain of random edits: after each, the nesting the carried tag index
+  // answers is the one a scan built from nothing answers.
+  {
+    let wrong = null;
+    for (let seed = 1; seed <= 2 && !wrong; seed += 1) {
+      let s = seed >>> 0;
+      const next = () => {
+        s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+        return s >>> 8;
+      };
+      const base = sefer(12);
+      let state = EditorState.create({
+        doc: base,
+        selection: { anchor: base.length >> 1 },
+        extensions: [narrowing, proseMode],
+      });
+      const pieces = ["א", "מילה ", "\n\n", "#הדגשה[מודגש]", "#הערה[עיין שם]", "#הערה[חיצונית #הערה[פנימית] עוד]", " # הערה\n"];
+      for (let step = 0; step < 20 && !wrong; step += 1) {
+        const len = state.doc.length;
+        const from = next() % len;
+        const cut = next() % 3 === 0 ? Math.min(len - from, next() % 4) : 0;
+        const insert = next() % 4 === 0 ? "" : pieces[next() % pieces.length];
+        const at = Math.min(from + insert.length, len - cut + insert.length);
+        state = state.update({ changes: { from, to: from + cut, insert }, selection: { anchor: at } }).state;
+        const after = state.doc.length;
+        const places = [at, 0, after >> 2, after >> 1, (after * 3) >> 2];
+        const asked = [];
+        for (const pos of places) {
+          const n = nestingAt(state, pos);
+          asked.push([n.caret, n.caretDepth, n.depthAtLine(Math.max(1, state.doc.lineAt(pos).number))]);
+        }
+        clearScanCache();
+        const fresh = [];
+        for (const pos of places) {
+          const n = nestingAt(state, pos);
+          fresh.push([n.caret, n.caretDepth, n.depthAtLine(Math.max(1, state.doc.lineAt(pos).number))]);
+        }
+        if (JSON.stringify(asked) !== JSON.stringify(fresh)) wrong = { seed, step, asked, fresh };
+      }
     }
-    ok("the new scan's frames are read, to find the tags in them", frames.seen.reads > 0);
-    atMost("and at most twice over", frames.seen.reads / frames.length, 2, "passes");
+    check("the carried tag nesting answers the same after random edits as a fresh build", wrong, null);
   }
 
   // ------------------------------------------------ what the counts cannot see

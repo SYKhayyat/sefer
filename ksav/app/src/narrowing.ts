@@ -49,7 +49,7 @@ import { EditorState, Prec, StateEffect, StateField, type ChangeSet, type Extens
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
 import { headings, sectionAt, sectionEnd, type HeadingInfo } from "./headings";
 import type { LineWindow } from "./preview";
-import { docTextOf } from "./spans";
+import { changedTextOf, docTextOf } from "./spans";
 import * as runtime from "./runtime";
 import { forget, remembered, shelfState } from "./edits";
 import { indexGeneration } from "./notes";
@@ -620,6 +620,10 @@ export const hiding = StateField.define<Hiding>({
     // is no edit and moves nothing: the span it answers with is the change.
     const answered = tr.effects.some((e) => e.is(narrowAnswered));
     if (!tr.docChanged && !told && !landed && !answered) return prev;
+    // This field runs before `proseMode`, and `narrowedTo` asks for the text:
+    // hold it from the edit so the whole document is not flattened out of
+    // CodeMirror's tree before the prose drawing has carried it.
+    if (tr.docChanged) changedTextOf(tr);
     const span = narrowedTo(state);
     const pads = state.field(alignPads);
     // A caret the list is told and does not hang on leaves it the list it was.

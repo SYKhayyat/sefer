@@ -1,11 +1,11 @@
 import { check, ok } from "./harness.mjs";
 import { atMost, countedIn, meter } from "./costs.mjs";
 import { readFileSync } from "node:fs";
-import { ksavFold } from "../.tmp-test/ksav-lang.mjs";
+import { ksavFold, wholeLineHeadCount } from "../.tmp-test/ksav-lang.mjs";
 import { scanDoc } from "../.tmp-test/spans.mjs";
 import { bracketAnalysis } from "../.tmp-test/edits.mjs";
 import { stubEdits, settledEdits } from "./fakeedits.mjs";
-import { SEFER_810 } from "../tools/seferfixture.mjs";
+import { SEFER_810, sefer as seferDoc } from "../tools/seferfixture.mjs";
 import { EditorState } from "@codemirror/state";
 import { foldService } from "@codemirror/language";
 
@@ -255,6 +255,37 @@ export async function run() {
     }
     check("a block comment folds from its opener to its closer", text.slice(range.from, range.to), " הערה ארוכה\nעל פני שורות\n");
     check("without copying the rest of the document to find it", m.tally.chars, 0);
+  }
+
+  // A keystroke carries the headings-by-line list instead of reading every node
+  // of the sefer again. Counted: building it from every node is a whole-document
+  // pass, and the fold gutter asks on every edit.
+  {
+    let state = EditorState.create({ doc: seferDoc(30), extensions: [ksavFold] });
+    const service = state.facet(foldService)[0];
+    const ask = (s, pos) => {
+      const line = s.doc.lineAt(pos);
+      return service(s, line.from, line.to);
+    };
+    ok("a heading folds before any edit", !!ask(state, state.doc.toString().lastIndexOf("#כותרת1[פרק ")));
+    const built = wholeLineHeadCount();
+    const at = state.doc.toString().indexOf("דברי הפוסקים", state.doc.length >> 1) + 3;
+    state = state.update({ changes: { from: at, insert: "א" } }).state;
+    const fromEdit = ask(state, state.doc.toString().lastIndexOf("#כותרת1[פרק "));
+    check("a prose edit does not rebuild the heading list from every node", wholeLineHeadCount() - built, 0);
+    ok("and the last heading still folds to the end of its section", !!fromEdit);
+    // The carried list answers the same as one drawn from nothing.
+    const fresh = EditorState.create({ doc: state.doc, extensions: [ksavFold] });
+    const freshService = fresh.facet(foldService)[0];
+    let wrong = null;
+    for (const needle of ["#כותרת1[פרק 0", "#כותרת2[סימן 3", "#כותרת1[פרק 20", "#כותרת2[סימן 29"]) {
+      const p = state.doc.toString().indexOf(needle);
+      const a = ask(state, p);
+      const fl = fresh.doc.lineAt(p);
+      const b = freshService(fresh, fl.from, fl.to);
+      if (JSON.stringify(a) !== JSON.stringify(b)) wrong = { needle, a, b };
+    }
+    check("and the same as a list made from nothing", wrong, null);
   }
 }
 
