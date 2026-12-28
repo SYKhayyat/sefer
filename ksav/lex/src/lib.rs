@@ -1265,10 +1265,7 @@ mod tests {
         let live = r#"\\#foo("x")"#;
         let facts = scan_pass(live, false);
         assert_eq!(facts.strings.len(), 1);
-        assert_eq!(
-            &live[facts.strings[0].from as usize..facts.strings[0].to as usize],
-            "x"
-        );
+        assert_eq!(&live[facts.strings[0].from..facts.strings[0].to], "x");
     }
 
     /// `#f{...}` after a command name is a brace in prose, not a code block:

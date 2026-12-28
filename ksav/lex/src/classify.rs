@@ -136,12 +136,10 @@ fn slice_string(units: &[u16], from: usize, to: usize) -> String {
 }
 
 fn starts_with(units: &[u16], at: usize, needle: &str) -> bool {
-    let mut i = at;
-    for ch in needle.encode_utf16() {
+    for (i, ch) in (at..).zip(needle.encode_utf16()) {
         if units.get(i) != Some(&ch) {
             return false;
         }
-        i += 1;
     }
     true
 }
@@ -576,10 +574,7 @@ fn read_columns(
     }
     let slice = &units[value_at.min(units.len())..];
     let mut digits = 0usize;
-    while digits < slice.len()
-        && (slice[digits] as u32) >= 0x30
-        && (slice[digits] as u32) <= 0x39
-    {
+    while digits < slice.len() && (slice[digits] as u32) >= 0x30 && (slice[digits] as u32) <= 0x39 {
         digits += 1;
     }
     if digits > 0 {
