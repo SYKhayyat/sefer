@@ -1275,23 +1275,21 @@ pub fn font_files(assets: &Assets) -> Vec<(String, &[u8])> {
         // and could overwrite it on unpack, while `ksav-fonts.tex` would bury
         // the font map. Give such a face the same content-addressed name as an
         // unsafe one.
-        let name =
-            if plain(original) && !GENERATED_FILES.contains(&original) && !taken.contains(original)
-            {
-                original.to_owned()
-            } else {
-                // FNV-1a, not the std hasher: the name must be the same in
-                // every build of Ksav, so one document exports to the same bytes.
-                let hash = font.bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
-                    (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-                });
-                let ext = Path::new(original)
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .filter(|e| plain(e))
-                    .unwrap_or("otf");
-                format!("font-{hash:016x}.{ext}")
-            };
+        let name = if plain(original) && !generated(original) && !taken.contains(original) {
+            original.to_owned()
+        } else {
+            // FNV-1a, not the std hasher: the name must be the same in
+            // every build of Ksav, so one document exports to the same bytes.
+            let hash = font.bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, &b| {
+                (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+            });
+            let ext = Path::new(original)
+                .extension()
+                .and_then(|e| e.to_str())
+                .filter(|e| plain(e))
+                .unwrap_or("otf");
+            format!("font-{hash:016x}.{ext}")
+        };
         taken.insert(name.clone());
         files.push((name, font.bytes.as_slice()));
     }
@@ -1436,6 +1434,14 @@ fn is_svg(name: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
+/// Whether `name` is one of the files the build writes itself. Compared
+/// without regard to case: on Windows `DOCUMENT.TEX` and `document.tex` are
+/// the same file, so a document image called `DOCUMENT.TEX` must not take
+/// the generated source's place.
+fn generated(name: &str) -> bool {
+    GENERATED_FILES.iter().any(|g| g.eq_ignore_ascii_case(name))
+}
+
 /// Names the build writes itself, which an image must never take (#294).
 const GENERATED_FILES: &[&str] = &[
     "document.tex",
@@ -1468,7 +1474,6 @@ pub fn image_file(asset: &str) -> String {
         return String::new();
     };
     let plain = plain_name;
-    let simple = !asset.contains(['/', '\\']) && plain(name) && !GENERATED_FILES.contains(&name);
     let ext = if is_svg(name) {
         "pdf".to_owned()
     } else {
@@ -1479,6 +1484,14 @@ pub fn image_file(asset: &str) -> String {
             .unwrap_or("bin")
             .to_owned()
     };
+    // A PDF named `a.pdf` would collide with an SVG named `a.svg`, which
+    // graphicx cannot include and is handed over as `a.pdf`; both would
+    // become the same file in the job directory and one would overwrite the
+    // other. Every other plain name keeps its own, and a PDF never does.
+    let simple = !asset.contains(['/', '\\'])
+        && plain(name)
+        && !generated(name)
+        && (is_svg(name) || !ext.eq_ignore_ascii_case("pdf"));
     if simple {
         Path::new(name)
             .with_extension(ext)

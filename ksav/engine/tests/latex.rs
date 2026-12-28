@@ -1514,6 +1514,58 @@ fn image_names_are_plain_unique_and_never_a_generated_file() {
     );
 }
 
+/// #120: an SVG named `a.svg` is handed over as `a.pdf`, so a PDF named
+/// `a.pdf` must not share its name; on Windows a generated file's name is
+/// taken whatever its case.
+#[test]
+fn an_svg_and_a_pdf_do_not_share_a_name_and_generated_names_ignore_case() {
+    let names = ["a.svg", "a.pdf", "DOCUMENT.TEX", "KSAV.STY"];
+    let assets = Assets {
+        files: names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ksav_engine::assets::Asset {
+                name: (*name).to_owned(),
+                bytes: std::sync::Arc::new(vec![b'a' + i as u8; 8]),
+            })
+            .collect(),
+        fonts: Vec::new(),
+    };
+    let files = latex::source_files(
+        &Document::read(
+            "שלום
+",
+            &DocConfig::default(),
+            &assets,
+        ),
+        &assets,
+    );
+    let mut image_names: Vec<String> = names.iter().map(|n| latex::image_file(n)).collect();
+    image_names.sort();
+    image_names.dedup();
+    assert_eq!(
+        image_names.len(),
+        names.len(),
+        "four distinct names: {image_names:?}"
+    );
+    assert_eq!(
+        files.iter().filter(|(n, _)| n == "document.tex").count(),
+        1,
+        "DOCUMENT.TEX did not take the generated document.tex"
+    );
+    assert_eq!(
+        files.iter().filter(|(n, _)| n == "ksav.sty").count(),
+        1,
+        "KSAV.STY did not take the generated ksav.sty"
+    );
+    for name in &image_names {
+        assert!(
+            files.iter().any(|(n, _)| n == name),
+            "{name} is handed to TeX"
+        );
+    }
+}
+
 /// The Lua sandbox script is a generated build file too: an image or a font
 /// called `ksav-sandbox.lua` must not be written over it under that name.
 #[test]
