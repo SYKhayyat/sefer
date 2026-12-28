@@ -15,6 +15,7 @@ import * as runtime from "../.tmp-test/runtime.mjs";
 import * as docs from "../.tmp-test/docs.mjs";
 import * as save from "../.tmp-test/save.mjs";
 import * as docswitch from "../.tmp-test/docswitch.mjs";
+import * as opendocs from "../.tmp-test/opendocs.mjs";
 
 const viewOf = (text) => ({
   state: EditorState.create({ doc: text }),
@@ -27,7 +28,7 @@ const viewOf = (text) => ({
 });
 
 export async function run() {
-  const chrome = installChrome();
+  const chrome = installChrome({ document: { head: { append() {} } } });
   try {
     await docs.init("start", "untitled");
     const a = await docs.createDoc("א", "שלום");
@@ -60,6 +61,48 @@ export async function run() {
     const saved = await save.saveNow();
     check("a save after a failed switch still lands", (await docs.getDoc(a.id)).body, "מה שכתבתי עכשיו");
     ok("…and answers the truth rather than a silent true", saved === true);
+
+    // ------------------------------------------------ typing during a switch
+    //
+    // `openDoc` stashes the view, then awaits the layout write before it
+    // replaces the view with the arriving document (#104). A keystroke that
+    // lands inside that await is in the live view and not in the stash, and
+    // saving is switched off while the switch is in flight. The text was then
+    // gone: neither in the open set nor on screen.
+    {
+      runtime.setSwitching(false);
+      runtime.setCurrentDoc(a);
+      opendocs.reset();
+      opendocs.put({ id: a.id, state: null, scrollTop: 0 });
+      opendocs.put({ id: b.id, state: null, scrollTop: 0 });
+      opendocs.focus(a.id);
+      const view = viewOf("שלום");
+      runtime.setView(view);
+      docswitch.wireDocswitch({
+        makeState: (body) => EditorState.create({ doc: body }),
+        syncGlobals: () => {},
+      });
+      const switching = docswitch.openDoc(b.id);
+      // Wait until the switch has set its flag — after `stashFocused`, while it
+      // is awaiting `docs.rememberLayout`.
+      while (!runtime.switching) await new Promise((r) => setImmediate(r));
+      // The keystroke, as the editor's update listener delivers it: the view
+      // holds the new text and asks for a save, which stands down because the
+      // switch is in flight.
+      view.setState(EditorState.create({ doc: "שלום!" }));
+      save.scheduleSave();
+      await switching;
+      const left = opendocs.opened(a.id);
+      check(
+        "text typed during the switch stays in the document it was typed in",
+        left?.state?.doc.toString(),
+        "שלום!",
+      );
+      // …and it reaches storage, not only the open set: the keystroke could
+      // not schedule its own save while the switch was in flight.
+      await save.flushSaves();
+      check("…and is written to that document's record", (await docs.getDoc(a.id)).body, "שלום!");
+    }
   } finally {
     runtime.setSwitching(false);
     chrome.restore();

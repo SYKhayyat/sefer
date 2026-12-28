@@ -18,7 +18,7 @@ import * as runtime from "./runtime";
 import { setStatus, closeMenus, rerenderChrome } from "./runtime";
 import type { EditorState } from "@codemirror/state";
 import { isolateHistory } from "@codemirror/commands";
-import { flushSaves, saveBeforeLeaving, saveNow, hasUnsavedFileChanges } from "./save";
+import { flushSaves, saveBeforeLeaving, saveNow, hasUnsavedFileChanges, saveSnapshot } from "./save";
 import * as files from "./files";
 import * as watch from "./watch";
 import { spellCheckFromScratch } from "./spellcheck";
@@ -121,6 +121,9 @@ export async function openDoc(id: string, opts: { handedOver?: boolean } = {}) {
   // stopped reaching storage with no banner and no dot. The flag says how long
   // a switch is in flight, and a switch that failed is not in flight.
   let leaving: string | null = null;
+  // Text typed while the layout write below was in flight (#104): captured so
+  // it can be written against the document it belongs to once saving resumes.
+  let typedDuringSwitch: { doc: docs.KsavDoc; body: string; binding: typeof runtime.currentBinding } | null = null;
   runtime.setSwitching(true);
   try {
     stashFocused();
@@ -131,6 +134,16 @@ export async function openDoc(id: string, opts: { handedOver?: boolean } = {}) {
       const kept = layouts.portable(panestate.paneTree);
       runtime.currentDoc.layout = kept;
       await docs.rememberLayout(leaving, kept);
+      // A keystroke may have landed while that layout write was in flight
+      // (#104). Saving is suspended for the length of the switch, so the
+      // keystroke scheduled no save, and the stash above is older than it is:
+      // the view is about to be replaced by the arriving document's state, so
+      // what is on screen now has to be put away again or it goes with it.
+      stashFocused();
+      const live = runtime.currentDoc ? runtime.docText() : null;
+      if (live !== null && runtime.currentDoc && live !== runtime.currentDoc.body) {
+        typedDuringSwitch = { doc: runtime.currentDoc, body: live, binding: runtime.currentBinding };
+      }
       if (stale()) return;
     }
     // Where each pane is standing, before the document is taken out from under
@@ -207,6 +220,12 @@ export async function openDoc(id: string, opts: { handedOver?: boolean } = {}) {
     updateCounts();
   } finally {
     runtime.setSwitching(false);
+  }
+  // A keystroke during the switch could not schedule its own save; write it to
+  // the document it was typed in now that saving is back on (#104).
+  if (typedDuringSwitch) {
+    void saveSnapshot(typedDuringSwitch.doc, typedDuringSwitch.body, typedDuringSwitch.binding);
+    typedDuringSwitch = null;
   }
   // The binding and the "as we found it" mtime stamp have no bearing on what is
   // drawn — `markInSync` in particular is a real filesystem stat, over IPC on

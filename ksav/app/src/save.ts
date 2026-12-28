@@ -218,6 +218,18 @@ function saveLeavingNow(): Promise<boolean> {
   });
 }
 
+/**
+ * Write a snapshot of a document that is no longer the one on screen.
+ *
+ * `openDoc` suspends saving for the length of a switch, so a keystroke that
+ * lands during its layout await cannot schedule its own save (#104). The switch
+ * puts that text back into the open set; this puts it into storage too, against
+ * the document it was typed in rather than the one arriving.
+ */
+export function saveSnapshot(doc: docs.KsavDoc, body: string, binding: files.FileBinding | null): Promise<boolean> {
+  return queueSave({}, { doc, body, binding });
+}
+
 /** A save captured synchronously for the leaving hooks while a switch is in flight. */
 interface SaveTarget {
   doc: docs.KsavDoc;
