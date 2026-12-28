@@ -59,6 +59,13 @@ export const docKeyField = StateField.define<string>({
 
 export let layerContext: ((v: EditorView | null | undefined) => LayerContext) | null = null;
 
+/** Undo and redo for whichever pane holds the history; `paneview` provides it. */
+export let historyKeys: { undo(v: EditorView): void; redo(v: EditorView): void } | null = null;
+
+export function setHistoryKeys(keys: NonNullable<typeof historyKeys>): void {
+  historyKeys = keys;
+}
+
 export function setLayerContext(f: (v: EditorView | null | undefined) => LayerContext): void {
   layerContext = f;
 }

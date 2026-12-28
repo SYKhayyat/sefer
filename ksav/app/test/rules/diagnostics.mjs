@@ -68,13 +68,26 @@ const WRITE = ([n, text, away]) => {
   v.dispatch(away ? { changes: { from, to: from + text.length } } : { changes: { from, insert: text } });
 };
 
+// Where a row's text sits in the document. The same note can be quoted twice, so
+// of all the places holding that text, the one nearest the position in the row's
+// id (`note:<marker>:<from>`) is the row's own.
+const ROW_START = `window.rowStart = (text, row, id) => {
+  const want = Number(id.split(":").pop());
+  let best = -1;
+  for (let at = text.indexOf(row); at >= 0; at = text.indexOf(row, at + 1)) {
+    if (best < 0 || Math.abs(at - want) < Math.abs(best - want)) best = at;
+  }
+  return best;
+};`;
+
 /**
  * The error rows, and the lines carrying the error mark. A mark is read off
  * the editor's DOM after scrolling each line in, so a line counts only if the
  * writer could see it marked. Run in the page.
  */
 const SEEN = async (lines) => {
-  const views = [...document.querySelectorAll("[data-pane] .cm-content")].map((el) => el.cmView?.rootView?.view).filter(Boolean);
+  // Rows of a notes list number their own lines; they are searched apart, below.
+  const views = [...document.querySelectorAll("[data-pane] .cm-content")].filter((el) => !el.closest(".nl-row")).map((el) => el.cmView?.rootView?.view).filter(Boolean);
   const rows = [...document.querySelectorAll("#diagnostics .problem[data-severity=error]")].map((row) => {
     const r = row.getBoundingClientRect();
     const hit = document.elementFromPoint(r.left + Math.min(r.width / 2, 40), r.top + r.height / 2);
@@ -102,10 +115,41 @@ const SEEN = async (lines) => {
           break look;
         }
       }
+      if (await inNotesRows(n)) {
+        marked.push(n);
+        break;
+      }
       await new Promise((r) => setTimeout(r, 100));
     }
   }
   return { rows, marked };
+  // Is line `n` of the document marked in a notes list? The list builds only the
+  // rows in sight, so it is scrolled through and put back.
+  async function inNotesRows(n) {
+    for (const pane of document.querySelectorAll("[data-pane]")) {
+      const list = pane.querySelector(".nl-scroller");
+      const head = pane.querySelector(".nl-head .cm-content")?.cmView?.rootView?.view;
+      if (!list || !head) continue;
+      const doc = head.state.doc;
+      const text = doc.toString();
+      const before = list.scrollTop;
+      let found = false;
+      for (let top = 0; !found; top += list.clientHeight * 0.8) {
+        list.scrollTop = top;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        for (const el of list.querySelectorAll(".nl-row .cm-content")) {
+          const v = el.cmView?.rootView?.view;
+          const at = v ? window.rowStart(text, v.state.doc.toString(), el.closest(".nl-row").dataset.row) : -1;
+          if (at < 0) continue;
+          for (const line of v.contentDOM.querySelectorAll(".cm-line.cm-error-line")) found ||= doc.lineAt(at + v.posAtDOM(line)).number === n;
+        }
+        if (top >= list.scrollHeight - list.clientHeight) break;
+      }
+      list.scrollTop = before;
+      if (found) return true;
+    }
+    return false;
+  }
   function EditorViewScroll(view, line) {
     return view.constructor.scrollIntoView(view.state.doc.line(line).from, { y: "center" });
   }
@@ -113,22 +157,47 @@ const SEEN = async (lines) => {
 
 /** Every line the editor marks now, by walking the document a screen at a time. Run in the page. */
 const ALL_MARKED = async () => {
-  const views = [...document.querySelectorAll("[data-pane] .cm-content")].map((el) => el.cmView?.rootView?.view).filter(Boolean);
+  const viewOf = (el) => el.cmView?.rootView?.view;
+  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const marked = new Set();
-  for (const v of views) {
-    const s = v.scrollDOM;
-    // A view the writer cannot see has no marks to read. The notes pane keeps its
-    // own editor under the note list, 1px tall, and stepping through it by its
-    // height took hours (#115).
-    if (s.clientHeight < v.defaultLineHeight) continue;
-    const before = s.scrollTop;
-    for (let top = 0; ; top += s.clientHeight * 0.8) {
-      s.scrollTop = top;
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      for (const el of v.contentDOM.querySelectorAll(".cm-line.cm-error-line")) marked.add(v.state.doc.lineAt(v.posAtDOM(el)).number);
-      if (top >= s.scrollHeight - s.clientHeight) break;
+  // Scroll `scroller` from top to bottom, reading at each stop, and put it back.
+  const sweep = async (scroller, read) => {
+    const before = scroller.scrollTop;
+    for (let top = 0; ; top += scroller.clientHeight * 0.8) {
+      scroller.scrollTop = top;
+      await frame();
+      read();
+      if (top >= scroller.scrollHeight - scroller.clientHeight) break;
     }
-    s.scrollTop = before;
+    scroller.scrollTop = before;
+  };
+  for (const pane of document.querySelectorAll("[data-pane]")) {
+    for (const el of pane.querySelectorAll(".cm-content")) {
+      const v = viewOf(el);
+      // Rows of a notes list are read below. A view the writer cannot see has no
+      // marks: the notes pane keeps its own editor under the list, 1px tall, and
+      // stepping through it by its height took hours (#115).
+      if (!v || el.closest(".nl-row") || v.scrollDOM.clientHeight < v.defaultLineHeight) continue;
+      await sweep(v.scrollDOM, () => {
+        for (const line of v.contentDOM.querySelectorAll(".cm-line.cm-error-line")) marked.add(v.state.doc.lineAt(v.posAtDOM(line)).number);
+      });
+    }
+    const list = pane.querySelector(".nl-scroller");
+    const headEl = pane.querySelector(".nl-head .cm-content");
+    if (!list || !headEl) continue;
+    // Each row is an editor of one note, numbering its lines from 1, so a mark is
+    // carried back to the document's line. The list only builds the rows in
+    // sight, so it is swept too.
+    const doc = viewOf(headEl).state.doc;
+    const text = doc.toString();
+    await sweep(list, () => {
+      for (const el of list.querySelectorAll(".nl-row .cm-content")) {
+        const v = viewOf(el);
+        const at = v ? window.rowStart(text, v.state.doc.toString(), el.closest(".nl-row").dataset.row) : -1;
+        if (at < 0) continue;
+        for (const line of v.contentDOM.querySelectorAll(".cm-line.cm-error-line")) marked.add(doc.lineAt(at + v.posAtDOM(line)).number);
+      }
+    });
   }
   return [...marked].sort((a, b) => a - b);
 };
@@ -168,6 +237,7 @@ try {
       record(`${N} · imports`, failed === null, failed ?? "");
       if (failed !== null) continue;
       about(N, "looking for a paragraph to put a mistake in");
+      await page.evaluate(ROW_START);
       const starts = await page.evaluate(STARTS);
       if (!starts?.length) {
         record(`${N} · has a paragraph to put a mistake in`, false, starts ? "no line starts a paragraph" : "no editor");

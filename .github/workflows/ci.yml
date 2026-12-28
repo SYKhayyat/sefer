@@ -353,13 +353,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version-file: .nvmrc
-      # The two small crates the editor compiles into its own wasm module. The
-      # engine depends on them, but depending on a crate does not run its tests.
-      - name: Test the lexer and note crates
-        run: |
-          for crate in lex note; do
-            cargo test --locked --manifest-path "ksav/$crate/Cargo.toml"
-          done
       # cargo-nextest, pinned. `engine-tests` runs the unit and integration
       # binaries through it (doc tests stay with `cargo test --doc` in
       # `engine-doctests`). The restore above brings ~/.cargo/bin, so once the

@@ -475,7 +475,7 @@ const FIXED_HEADINGS: Record<string, number> = withAliases({ "סימן": 1 });
  *
  * Named rather than merely omitted, because "not a heading" is the finding.
  */
-export const NOT_HEADINGS = new Set([...bothSpellings("שער"), ...bothSpellings("תת_שער")]);
+const NOT_HEADINGS = new Set([...bothSpellings("שער"), ...bothSpellings("תת_שער")]);
 
 /** Every command the scanner will call a heading — the fence reads this table
  * rather than re-deriving "produces a heading" from prelude text. */

@@ -18,7 +18,7 @@ import { narrowedTo, narrowAnchor, sameNarrow, changeReachesOut, spanAt, insideS
 import { notesList, onePinned, type Scope } from "./views";
 import { docTextOf, holdsTextOf } from "./spans";
 import { t, tf } from "./i18n";
-import { setStatus } from "./runtime";
+import { setHistoryKeys, setStatus } from "./runtime";
 import { revealNoteAt } from "./notenav";
 import { headingsNow } from "./headings";
 import { shelfState } from "./edits";
@@ -90,6 +90,7 @@ function inHistory(command: StateCommand, v: EditorView): boolean {
 }
 export const undoHere = (v: EditorView): boolean => inHistory(undo, v);
 export const redoHere = (v: EditorView): boolean => inHistory(redo, v);
+setHistoryKeys({ undo: undoHere, redo: redoHere });
 
 /** One source pane's editor. */
 /**

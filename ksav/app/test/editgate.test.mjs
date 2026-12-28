@@ -15,6 +15,8 @@ import { EditorState } from "@codemirror/state";
 import { defaultKeymap } from "@codemirror/commands";
 import * as panes from "../.tmp-test/panes.mjs";
 import * as panestate from "../.tmp-test/panestate.mjs";
+// The app loads this at boot; it is what gives the gate the pane's undo.
+import "../.tmp-test/paneview.mjs";
 
 const EDIT_SERVICES = new Set([
   "/insertedit",

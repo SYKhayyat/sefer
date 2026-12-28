@@ -594,6 +594,24 @@ export const CHECKS = [
       "(#336) and a document that lost its arrangement (#352) were on paths nobody had.",
   },
   {
+    id: "lex-tests",
+    group: "engine",
+    tree: "engine",
+    name: "lexer crate tests",
+    cwd: "lex",
+    command: ["cargo", "test", "--locked"],
+    why: "The engine depends on this crate, and depending on a crate does not run its tests.",
+  },
+  {
+    id: "note-tests",
+    group: "engine",
+    tree: "engine",
+    name: "note crate tests",
+    cwd: "note",
+    command: ["cargo", "test", "--locked"],
+    why: "The engine depends on this crate, and depending on a crate does not run its tests.",
+  },
+  {
     id: "engine-clippy",
     group: "engine",
     tree: "engine",
@@ -1285,6 +1303,8 @@ export const CHECK_LIMITS = {
   "engine-clippy": 360, // 124.7s
   "engine-tests": 1860, // 734.8s
   "engine-doctests": 120, // 4.0s
+  "lex-tests": 300,
+  "note-tests": 300,
   "engine-latex": 1080, // 427.2s
   "editor-roundtrip": 120, // 2.8s
   "editor-uatlive": 120, // 1.9s
