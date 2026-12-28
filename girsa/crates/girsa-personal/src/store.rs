@@ -109,29 +109,23 @@ pub trait Store: Sized {
     /// can offer it as a public operation — `girsa-fix` compacts on demand
     /// after a merge — without six copies of one line.
     ///
-    /// # Warning: this discards anything another process appended
+    /// # Lines another process appended are carried forward
     ///
-    /// *Exactly what the index holds* is the whole hazard. The index was built
-    /// when the store was opened; a second Girsa on the same layer that has
-    /// appended since is not in it, and this rewrites the file without those
-    /// lines. They are not recoverable — the file was the only copy.
-    ///
-    /// The automatic compaction in [`open`] does not have this problem: it
-    /// re-reads from the offset it last read to and carries forward whatever it
-    /// finds, with a test that fails without it. Closing the same gap **here**
-    /// means a read offset threaded through this trait and all six stores that
-    /// implement it, which is a wider change than the finding that fixed
-    /// [`open`] called for and is deliberately not smuggled into it.
-    ///
-    /// Until then: call this only from a tool that owns the layer for the
-    /// duration. `girsa-fix` is such a tool by convention and not by
-    /// enforcement, which is the honest statement of where this stands.
+    /// The index was built when the store was opened; a second Girsa on the
+    /// same layer (the MCP server, `girsa-suspects`) may have appended since.
+    /// [`open`] records where the replay stopped on the store's [`Log`], and
+    /// this rewrites from [`Log::rewrite_after`], which copies everything past
+    /// that offset verbatim after the compacted body. Last-one-wins over the
+    /// whole file keeps carried-forward lines winning over the stale copy in
+    /// the body, so the other process's change survives instead of being
+    /// renamed away.
     ///
     /// # Errors
     ///
     /// If a record will not serialize, or the file will not write or rename.
     fn compact(&self) -> Result<(), LogError> {
-        self.log().rewrite(self.records())
+        self.log()
+            .rewrite_after(self.records(), self.log().read_from())
     }
 
     /// The file, as it goes to disk: one record a line, so it is greppable and
@@ -279,6 +273,9 @@ pub trait Store: Sized {
 #[must_use]
 pub fn open<S: Store>(mut store: S) -> (S, Vec<String>) {
     let live = store.log().live::<S::Record>(S::WHAT, S::key_of);
+    // Where this replay stopped, kept on the log so a later `Store::compact`
+    // carries forward any line another process appends after it.
+    store.log().note_read(live.bytes);
     // A line that would not parse is still a line somebody wrote. Compacting
     // the file from the index it replays to would rewrite the file as the
     // records that could be read — and when nothing parsed, that is an empty
@@ -448,6 +445,106 @@ mod tests {
             std::fs::read_to_string(&path).expect("reads"),
             body,
             "a compaction destroyed the unreadable lines"
+        );
+    }
+
+    /// A plain, writable record and store for the carry-forward test.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    struct Plain {
+        id: String,
+        value: String,
+    }
+
+    #[derive(Debug, Clone)]
+    struct Plains {
+        log: Log,
+        held: BTreeMap<String, Plain>,
+    }
+
+    impl Plains {
+        fn at(path: PathBuf) -> (Self, Vec<String>) {
+            crate::open(Self {
+                log: Log::at(path),
+                held: BTreeMap::new(),
+            })
+        }
+    }
+
+    impl Store for Plains {
+        type Record = Plain;
+
+        const WHAT: &'static str = "a plain thing";
+
+        fn key_of(record: &Self::Record) -> String {
+            record.id.clone()
+        }
+
+        fn log(&self) -> &Log {
+            &self.log
+        }
+
+        fn hold(&mut self, record: Self::Record) {
+            self.held.insert(record.id.clone(), record);
+        }
+
+        fn count(&self) -> usize {
+            self.held.len()
+        }
+
+        fn records(&self) -> Vec<&Self::Record> {
+            self.held.values().collect()
+        }
+    }
+
+    #[test]
+    fn compaction_keeps_lines_another_process_appended_after_the_store_opened() {
+        // `Store::compact` was `log.rewrite(records)`: the file was replaced
+        // with exactly the index built at open, so a second process's append
+        // landed in the file the rename threw away. Here one store opens, then
+        // another writer adds a new record and updates an existing one; the
+        // compaction must carry both lines forward.
+        let path = scratch("compact-carry");
+        let log = Log::at(path.clone());
+        log.append(&Plain {
+            id: "a".into(),
+            value: "one".into(),
+        })
+        .expect("writes");
+
+        let (store, trouble) = Plains::at(path.clone());
+        assert!(trouble.is_empty(), "{trouble:?}");
+
+        // A second process appends after this store was opened.
+        let other = Log::at(path.clone());
+        other
+            .append(&Plain {
+                id: "b".into(),
+                value: "the other writer's record".into(),
+            })
+            .expect("writes");
+        other
+            .append(&Plain {
+                id: "a".into(),
+                value: "the other writer's update".into(),
+            })
+            .expect("writes");
+
+        store.compact().expect("compacts");
+
+        let body = std::fs::read_to_string(&path).expect("reads");
+        assert!(
+            body.contains("the other writer's record"),
+            "a line another process appended was renamed away: {body}"
+        );
+        let (reopened, trouble) = Plains::at(path);
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(
+            reopened.held.get("b").map(|p| p.value.as_str()),
+            Some("the other writer's record")
+        );
+        assert_eq!(
+            reopened.held.get("a").map(|p| p.value.as_str()),
+            Some("the other writer's update")
         );
     }
 

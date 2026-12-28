@@ -36,6 +36,7 @@
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -309,13 +310,32 @@ pub fn replay<T: DeserializeOwned>(
     live
 }
 
+/// The mark [`Log`] uses for *this log has not been replayed by a store*.
+const NOT_READ: u64 = u64::MAX;
+
 /// A file's worth of records under the reader's own layer.
 ///
 /// Cheap to clone and holds no file handle, so a store that derives `Clone`
 /// still can. Every write opens the file, appends, and closes.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct Log {
     path: PathBuf,
+    /// Where the store's replay of this file stopped, in bytes.
+    ///
+    /// [`crate::open`] records [`Live::bytes`] here, and [`crate::Store::compact`]
+    /// reads it so a compaction carries forward whatever another process
+    /// appended between the replay and the rewrite. `NOT_READ` until a store
+    /// has replayed it.
+    read_from: AtomicU64,
+}
+
+impl Clone for Log {
+    fn clone(&self) -> Self {
+        Self {
+            path: self.path.clone(),
+            read_from: AtomicU64::new(self.read_from.load(Ordering::Relaxed)),
+        }
+    }
 }
 
 /// Below this many lines, rewriting the file is not worth the syscalls — a
@@ -327,7 +347,10 @@ impl Log {
     /// The log at a path.
     #[must_use]
     pub const fn at(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            read_from: AtomicU64::new(NOT_READ),
+        }
     }
 
     /// A log that is never written, for a caller that only wants to apply what
@@ -336,6 +359,25 @@ impl Log {
     pub fn nowhere() -> Self {
         Self {
             path: PathBuf::new(),
+            read_from: AtomicU64::new(NOT_READ),
+        }
+    }
+
+    /// Record where a store's replay of this log stopped, in bytes.
+    ///
+    /// A compaction replaces the whole file; this is the offset from which
+    /// [`Log::rewrite_after`] carries forward lines another process appended
+    /// after that replay.
+    pub fn note_read(&self, bytes: u64) {
+        self.read_from.store(bytes, Ordering::Relaxed);
+    }
+
+    /// Where the store's replay of this log stopped, if it has happened.
+    #[must_use]
+    pub fn read_from(&self) -> Option<u64> {
+        match self.read_from.load(Ordering::Relaxed) {
+            NOT_READ => None,
+            bytes => Some(bytes),
         }
     }
 
@@ -618,7 +660,15 @@ impl Log {
         // through leaves the layer it had rather than half of it. That argument
         // lives in `beside` now, which is where the three files that needed it
         // and did not have it were sent.
-        crate::beside::write(&self.path, body).map_err(|e| self.io(e))
+        let written = body.len() as u64;
+        crate::beside::write(&self.path, body).map_err(|e| self.io(e))?;
+        // The file now holds exactly what this rewrite wrote (plus whatever a
+        // concurrent append slipped in before the rename, the acknowledged
+        // sliver). The replay offset moves to the end of what was written, so
+        // the next compaction carries forward from there instead of replaying
+        // the same tail a second time.
+        self.note_read(written);
+        Ok(())
     }
 
     fn push(&self, lines: impl IntoIterator<Item = String>) -> Result<(), LogError> {
