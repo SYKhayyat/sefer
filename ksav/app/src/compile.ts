@@ -12,7 +12,8 @@ import { jobStarted } from "./enginejob";
 import { isPanelOpen } from "./panels";
 import * as commands from "./commands";
 import { troubleSaid } from "./diagnostics";
-import { drawDiagnostics, preambleLines, shown } from "./diagview";
+import { drawDiagnostics, oneLanguage, preambleLines, shown } from "./diagview";
+import { writerViewOn } from "./writerview";
 import * as docs from "./docs";
 import * as parts from "./parts";
 import { scan } from "./deferred";
@@ -506,7 +507,7 @@ export async function runCompile() {
     // the hover, and the whole thing is clickable so it can put the cursor on the
     // line it names. Nothing here rephrases anything: the engine already did,
     // once, for every backend (`engine/src/diagnostics.rs`).
-    drawDiagnostics(diag, shown(worst, offset));
+    drawDiagnostics(diag, shown(worst, offset, writerViewOn()));
     afterCompile();
     scheduleQuiet();
   } catch (e) {
@@ -514,7 +515,7 @@ export async function runCompile() {
     const bad = troubleSaid(e, "compile");
     status.textContent = `✗ ${t("networkError")}`;
     status.className = "err";
-    diag.textContent = bad.said;
+    diag.textContent = writerViewOn() ? oneLanguage(bad.said) : bad.said;
     diag.title = bad.detail; // the machine's own string, one hover away
   }
 }
