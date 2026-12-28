@@ -65,16 +65,16 @@ export function parsePages(spec: string): PageSpec {
     const dash = part.indexOf("-");
     if (dash < 0) {
       const n = num(part);
-      if (n === null) bad.push(part);
+      if (n === "bad") bad.push(part);
       else spans.push({ from: n, to: n });
       continue;
     }
-    const from = num(part.slice(0, dash));
-    const to = num(part.slice(dash + 1));
+    const from = bound(part.slice(0, dash));
+    const to = bound(part.slice(dash + 1));
     // A bare `-` names nothing. Left alone it would read as "every page" and
     // quietly swallow the rest of the spec, which is the engine's own note on
     // the same line of its parser.
-    if (from === null && to === null) bad.push(part);
+    if (from === "bad" || to === "bad" || (from === null && to === null)) bad.push(part);
     // A backwards range is empty rather than an error in the engine — it simply
     // matches no page — so it is worth naming here, where somebody can fix it.
     else if (from !== null && to !== null && to < from) bad.push(part);
@@ -83,11 +83,23 @@ export function parsePages(spec: string): PageSpec {
   return { spans: spans.length ? spans : null, bad };
 }
 
-function num(s: string): number | null {
+/**
+ * One end of a range: `null` for an open end, `"bad"` for a piece that names
+ * nothing. The two used to be the same `null`, which read `0-5` as `-5`: the
+ * app printed pages 1–5 while the engine refused the token and exported
+ * nothing. `0`, `00` and `+5` are rubbish on both sides now.
+ */
+function bound(s: string): number | null | "bad" {
   const t = s.trim();
-  if (!/^\d+$/.test(t)) return null;
+  if (!t) return null;
+  return num(t);
+}
+
+function num(s: string): number | "bad" {
+  const t = s.trim();
+  if (!/^\d+$/.test(t)) return "bad";
   const n = Number(t);
-  return n > 0 ? n : null;
+  return n > 0 && Number.isSafeInteger(n) ? n : "bad";
 }
 
 /** Is this page (1-based) in the spec? */

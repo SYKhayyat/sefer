@@ -59,6 +59,15 @@ export async function run() {
   check("a bare dash names nothing", pr.parsePages("-").bad, ["-"]);
   check("a backwards range names nothing", pr.parsePages("9-2").bad, ["9-2"]);
   check("nor does page zero", pr.parsePages("0").bad, ["0"]);
+  // A zero at one end of a range is rubbish, not an open end. It used to read
+  // as `-5`, printing pages 1–5 while the engine refused the token and printed
+  // nothing — the preview and the PDF disagreeing about one page range.
+  check("a zero start is rubbish, not an open start", pr.parsePages("0-5").bad, ["0-5"]);
+  check("and names no pages", pr.parsePages("0-5").spans, null);
+  check("nor is a zero end an open end", pr.parsePages("5-0").bad, ["5-0"]);
+  check("padding a zero is still zero", pr.parsePages("00-5").bad, ["00-5"]);
+  check("and a plus sign is not a page", pr.parsePages("+5").bad, ["+5"]);
+  check("leading zeros on a real page are fine", spans("01-4"), [{ from: 1, to: 4 }]);
   check("a clean spec has no offcuts", pr.parsePages("1-4").bad, []);
 }
 
