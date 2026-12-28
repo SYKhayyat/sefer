@@ -47,6 +47,7 @@ pub fn export(doc: &Document, assets: &Assets) -> Exported {
         anchor_chapter: HashMap::new(),
         next_bookmark: 0,
         note_count: 0,
+        series_counts: HashMap::new(),
         warnings: Vec::new(),
         warned: HashSet::new(),
         current_line: None,
@@ -110,7 +111,10 @@ struct Exporter<'a> {
     /// reference is written before its anchor's chapter is known.
     anchor_chapter: HashMap<u32, usize>,
     next_bookmark: u32,
+    /// Unique ids for the note anchors, document-wide.
     note_count: u32,
+    /// The visible mark is counted per note series so each series starts at 1.
+    series_counts: HashMap<String, u32>,
     warnings: Vec<Warning>,
     warned: HashSet<String>,
     current_line: Option<usize>,
@@ -772,14 +776,24 @@ impl Exporter<'_> {
         self.warn_note_destination(note);
         self.note_count += 1;
         let id = self.note_count;
+        // EPUB's note marks are text we write, so each series keeps its own
+        // counter: two series never share one numbering.
+        let channel = note
+            .channel
+            .clone()
+            .or_else(|| note.tier.and_then(super::tier_channel_name))
+            .unwrap_or_else(|| "הערה".to_string());
+        let count = self.series_counts.entry(channel).or_insert(0);
+        *count += 1;
+        let label = *count;
         self.out.push_str(&format!(
-            "<a epub:type=\"noteref\" id=\"fnref{id}\" href=\"#fn{id}\">[{id}]</a>"
+            "<a epub:type=\"noteref\" id=\"fnref{id}\" href=\"#fn{id}\">[{label}]</a>"
         ));
         let outer = std::mem::take(&mut self.out);
         // The asides of the notes inside this one go after it, not before.
         let at = self.notes.len();
         self.out.push_str(&format!(
-            "<aside epub:type=\"footnote\" id=\"fn{id}\"><p><a href=\"#fnref{id}\">[{id}]</a> "
+            "<aside epub:type=\"footnote\" id=\"fn{id}\"><p><a href=\"#fnref{id}\">[{label}]</a> "
         ));
         let body = &note.body;
         let mut rest = 0usize;
@@ -1816,5 +1830,29 @@ mod tests {
         let chapter = text_of(&files, "OEBPS/text/chapter1.xhtml");
         assert!(chapter.contains("ברכות ל״ה ע״א"), "{chapter}");
         assert!(chapter.contains("שבת ג."), "{chapter}");
+    }
+
+    /// #122: EPUB writes the note mark itself, so each series can keep its
+    /// own numbering instead of sharing one counter.
+    #[test]
+    fn two_footnote_series_number_separately() {
+        let body = "#ערוץ(\"ביאור\", מיקום: \"רגל\")
+
+טקסט#הערה[ראשונה]#הערה(ערוץ: \"ביאור\")[שנייה] ועוד#הערה[שלישית].
+";
+        let (exported, files) = package(body, &rtl_setup(), &Assets::default());
+        let chapter = text_of(&files, "OEBPS/text/chapter1.xhtml");
+        // The default series is 1 then 2; the second series starts again at 1.
+        assert!(chapter.contains("href=\"#fn1\">[1]</a>"), "{chapter}");
+        assert!(chapter.contains("href=\"#fn2\">[1]</a>"), "{chapter}");
+        assert!(chapter.contains("href=\"#fn3\">[2]</a>"), "{chapter}");
+        assert!(
+            !exported
+                .warnings
+                .iter()
+                .any(|w| w.feature == "footnote series"),
+            "EPUB carries the series separately: {:?}",
+            exported.warnings
+        );
     }
 }
