@@ -260,9 +260,12 @@ fn preamble(setup: &DocConfig, channels: &Channels, has_index: bool) -> Out {
         p.own_tex(source.trim_matches('\n'));
         p.lit("\n");
     }
+    // Empty `lang` follows `dir`, exactly as the preview's effective language
+    // does. Handing `setup.lang` straight through chose Hebrew for every
+    // left-to-right document that never set an explicit tag.
     p.put(&tex![
         "\\ksavsetup{lang=",
-        text(&setup.lang),
+        text(crate::config::effective_lang(setup)),
         ",font={",
         text(&setup.font),
         "},size=",

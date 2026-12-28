@@ -239,13 +239,16 @@ fn setup(setup: &DocConfig, channels: &Channels) -> Out {
         "location={footer,middle}]\n"
     ]);
 
-    // Language and direction.
-    if setup.lang == "en" {
+    // Language and direction. Empty `lang` follows `dir`, as it does in
+    // Typst and the preview: an LTR document with no explicit tag must not
+    // print as a right-to-left Hebrew one.
+    let lang = crate::config::effective_lang(setup);
+    if lang == "en" {
         p.lit("\\mainlanguage[en]\n");
     } else {
         p.lit("\\mainlanguage[he]\n\\setupdirections[bidi=global,method=three]\n");
     }
-    let align = match (setup.lang == "en", setup.justify) {
+    let align = match (lang == "en", setup.justify) {
         (true, true) => "",
         (true, false) => "raggedright",
         (false, true) => "r2l",
@@ -286,7 +289,7 @@ fn setup(setup: &DocConfig, channels: &Channels) -> Out {
 
     // A note series per channel; set right to left before they are defined,
     // as each series takes its rule when it is made.
-    if setup.lang != "en" {
+    if lang != "en" {
         p.lit("\\ksavrighttoleftnotes\n");
     }
     for letter in channels.letters() {

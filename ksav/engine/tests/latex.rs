@@ -2282,3 +2282,17 @@ fn a_font_named_like_a_generated_file_is_handed_over_under_a_plain_one() {
         );
     }
 }
+
+/// An LTR document with no explicit language tag prints as English, the way
+/// the preview's effective language does. It used to reach `\ksavsetup` with
+/// an empty `lang`, which `ksav.sty` maps to Hebrew and right-to-left.
+#[test]
+fn a_left_to_right_document_without_a_language_tag_sets_english() {
+    let cfg = DocConfig {
+        dir: "ltr".to_string(),
+        ..DocConfig::default()
+    };
+    let doc = Document::read("Hello world.\n", &cfg, &Assets::default());
+    let out = latex::emit(&doc);
+    assert!(out.contains(r"\ksavsetup{lang=en,"), "{out}");
+}

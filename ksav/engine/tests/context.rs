@@ -713,3 +713,16 @@ fn a_note_four_deep_keeps_every_level_once_and_in_order() {
     }
     builds(&doc, &Assets::default());
 }
+
+/// The same rule in ConTeXt: empty `lang` follows the document direction.
+#[test]
+fn a_left_to_right_context_document_is_english() {
+    let cfg = DocConfig {
+        dir: "ltr".to_string(),
+        ..DocConfig::default()
+    };
+    let doc = Document::read("Hello world.\n", &cfg, &Assets::default());
+    let out = context::emit(&doc);
+    assert!(out.contains(r"\mainlanguage[en]"), "{out}");
+    assert!(!out.contains(r"\setupdirections[bidi=global"), "{out}");
+}
