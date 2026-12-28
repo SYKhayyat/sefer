@@ -575,6 +575,12 @@ export async function putDoc(
       // the transaction is what stops a late save from resurrecting the
       // deleted document's record after the delete transaction has committed.
       if (deletedDocs.has(saved.id)) return undefined;
+      // The tombstone above is per window. A document this window read or
+      // created and that is no longer in the store was deleted by another
+      // window: a late save must not write it back (#126). Refuse loudly so the
+      // writer still has the text in the editor and the rescue rather than a
+      // silent resurrection of a document somebody deleted on purpose.
+      if (!cur && seenRev.has(saved.id)) throw new StorageConflictError();
       const curRev = cur?.rev ?? 0;
       if (cur && cur.writer !== WRITER && curRev !== expected) throw new StorageConflictError();
       nextRev = curRev + 1;
@@ -627,6 +633,9 @@ async function putFileMetadata(doc: KsavDoc, when = Date.now()): Promise<void> {
   // was gone, though the text in the file was unaffected (#125).
   await store.updateMany<KsavDoc>(DOCS, doc.id, (cur) => {
     if (deletedDocs.has(doc.id)) return undefined;
+    // Same cross-window deletion rule as `putDoc` (#126): metadata for a
+    // document deleted in another window must not recreate it.
+    if (!cur && seenRev.has(doc.id)) throw new StorageConflictError();
     const curRev = cur?.rev ?? 0;
     if (cur && cur.writer !== WRITER && curRev !== expected) throw new StorageConflictError();
     nextRev = curRev + 1;
