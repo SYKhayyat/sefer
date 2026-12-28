@@ -24,6 +24,7 @@ import type { ChipId, ExportId, FileItemId } from "./header";
 import type { KsavDoc } from "./docs";
 import type { FileBinding } from "./files";
 import type { LayerContext } from "./views";
+import { trackCaretInView } from "./keepcaret";
 
 // ---------------------------------------------------------------- the editor
 
@@ -31,6 +32,7 @@ export let view: EditorView;
 
 export function setView(v: EditorView) {
   view = v;
+  trackCaretInView(v);
 }
 
 /**
