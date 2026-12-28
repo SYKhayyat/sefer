@@ -506,7 +506,11 @@ export async function exportTypstCompact() {
     runtime.setStatus(t("typstCompactNoPrelude"), "err");
     return;
   }
-  const name = runtime.fileStem() + ".typ";
+  // A document whose stem is the prelude's own name (`ksav`) must not write
+  // the body over the prelude it imports. The same rule keeps the multi-export
+  // panel's compact pair from overwriting the self-contained `.typ` chosen
+  // beside it (`prepareTypst`).
+  const name = compactTypstName(runtime.fileStem(), preludeName, false);
   await handOverPair(
     { name: preludeName, text: prelude },
     { name, text: res.typst_source },
@@ -1152,13 +1156,33 @@ async function prepareDialect(
   };
 }
 
+/**
+ * The document file name for a compact pair.
+ *
+ * The prelude keeps the name the engine gives it (`ksav.typ`) and the document
+ * imports it by that name, so the document must never take it. In the
+ * multi-export panel the compact document also needs its own name so ticking
+ * both Typst formats writes both instead of the second overwriting the first.
+ */
+function compactTypstName(stem: string, preludeName: string, multi: boolean): string {
+  const wanted = `${stem}${multi ? "-compact" : ""}.typ`;
+  return wanted === preludeName ? `${stem}${multi ? "-compact" : ""}-doc.typ` : wanted;
+}
+
 /** Self-contained or compact Typst source. */
 async function prepareTypst(compact: boolean): Promise<ProducedFormat> {
   const res = await sourceForExport(compact);
   if (!res) throw new Error(t("networkError"));
   const why = res.diagnostics?.find((d) => d.severity === "error")?.message;
   if (why) throw new Error(`${t("compileError")} — ${why}`);
-  const name = runtime.fileStem() + ".typ";
+  const stem = runtime.fileStem();
+  const preludeName = res.prelude_name ?? "";
+  const wanted = `${stem}.typ`;
+  const name = compact
+    ? compactTypstName(stem, preludeName, true)
+    : wanted === preludeName
+      ? `${stem}-doc.typ`
+      : wanted;
   if (!compact) {
     return {
       files: [{ name, bytes: utf8Bytes(res.typst_source), mime: "text/plain" }],
@@ -1167,7 +1191,6 @@ async function prepareTypst(compact: boolean): Promise<ProducedFormat> {
     };
   }
   const prelude = res.prelude ?? "";
-  const preludeName = res.prelude_name ?? "";
   if (!prelude || !preludeName) {
     throw new Error(t("typstCompactNoPrelude"));
   }
