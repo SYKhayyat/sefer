@@ -192,7 +192,7 @@ pub(crate) fn set_shemos(shared: tauri::State<'_, Shared>, shemos: String) -> Re
     };
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.shemos = shemos;
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -218,6 +218,6 @@ pub(crate) fn set_day_turns_at(shared: tauri::State<'_, Shared>, hour: u8) -> Re
     }
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.day_turns_at = hour;
-    state.save();
+    state.try_save()?;
     Ok(())
 }

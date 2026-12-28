@@ -123,7 +123,7 @@ pub(crate) fn pair_alongside(
 ) -> Result<Mefarshim, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.pair(&slug, &work, on);
-    state.save();
+    state.try_save()?;
     mefarshim_of(&mut state, &slug)
 }
 
@@ -147,7 +147,7 @@ pub(crate) fn choose_mefaresh(
 ) -> Result<Mefarshim, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.choose(&slug, &work, on);
-    state.save();
+    state.try_save()?;
     mefarshim_of(&mut state, &slug)
 }
 
@@ -185,7 +185,7 @@ pub(crate) fn choose_the_usual(
     for work in usual {
         state.session.choose(&slug, &work, true);
     }
-    state.save();
+    state.try_save()?;
     mefarshim_of(&mut state, &slug)
 }
 

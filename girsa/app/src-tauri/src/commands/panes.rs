@@ -59,7 +59,7 @@ pub(crate) fn open_tab(
         again.unwrap_or(false),
     );
     drop(shelf);
-    state.save();
+    state.try_save()?;
     Ok(pane)
 }
 
@@ -139,7 +139,7 @@ pub(crate) fn keep_mefarshim(
         .map_err(|_| State::poisoned())?;
     girsa_app::gedolah::keep(&mut session.workspace, &held, kept, &shelf)?;
     drop(held);
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -166,7 +166,7 @@ pub(crate) fn forget_mefarshim(
         ..
     } = &mut *state;
     let had = girsa_app::gedolah::forget(&mut session.workspace, personal, kept, &shelf)?;
-    state.save();
+    state.try_save()?;
     Ok(had)
 }
 
@@ -255,7 +255,7 @@ pub(crate) fn choose_mefarshim(
         .map_err(|_| State::poisoned())?;
     let chosen = girsa_app::gedolah::choose(&mut session.workspace, &held, kept, &shelf, &classes)?;
     drop(held);
-    state.save();
+    state.try_save()?;
     Ok(chosen)
 }
 
@@ -341,7 +341,7 @@ pub(crate) fn split(
         Axis::Vertical
     };
     let new = state.session.workspace.split(pane, axis, slug, follow);
-    state.save();
+    state.try_save()?;
     Ok(new)
 }
 
@@ -368,7 +368,7 @@ pub(crate) fn move_pane(
 ) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let moved = state.session.workspace.move_pane(pane, into);
-    state.save();
+    state.try_save()?;
     Ok(moved)
 }
 
@@ -383,7 +383,7 @@ service! {
 pub(crate) fn close_pane(shared: tauri::State<'_, Shared>, pane: PaneId) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.close(pane);
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -399,7 +399,7 @@ service! {
 pub(crate) fn close_tab(shared: tauri::State<'_, Shared>, index: usize) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.close_tab(index);
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -414,7 +414,7 @@ service! {
 pub(crate) fn focus(shared: tauri::State<'_, Shared>, pane: PaneId) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.focus(pane);
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -433,7 +433,7 @@ pub(crate) fn set_follows(
 ) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.set_follows(pane, leader);
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -452,7 +452,7 @@ pub(crate) fn set_ratio(
 ) -> Result<(), String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.workspace.set_ratio(split, ratio);
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
@@ -475,7 +475,7 @@ service! {
 pub(crate) fn turn_split(shared: tauri::State<'_, Shared>, split: usize) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let turned = state.session.workspace.turn_split(split).is_some();
-    state.save();
+    state.try_save()?;
     Ok(turned)
 }
 
@@ -491,7 +491,7 @@ service! {
 pub(crate) fn swap_split(shared: tauri::State<'_, Shared>, split: usize) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let swapped = state.session.workspace.swap_split(split);
-    state.save();
+    state.try_save()?;
     Ok(swapped)
 }
 
@@ -511,7 +511,7 @@ pub(crate) fn move_tab(
 ) -> Result<bool, String> {
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let moved = state.session.workspace.move_tab(from, to);
-    state.save();
+    state.try_save()?;
     Ok(moved)
 }
 
@@ -539,6 +539,6 @@ pub(crate) fn set_pointing(
     };
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     state.session.pointing = pointing;
-    state.save();
+    state.try_save()?;
     Ok(())
 }

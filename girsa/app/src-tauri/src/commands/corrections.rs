@@ -177,7 +177,7 @@ pub(crate) fn set_showing(shared: tauri::State<'_, Shared>, showing: String) -> 
     state.session.showing = showing;
     state.shelf_mut()?.set_showing(showing);
     state.reread_everything();
-    state.save();
+    state.try_save()?;
     Ok(())
 }
 
