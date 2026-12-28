@@ -1292,18 +1292,38 @@ export class TauriBackend extends SourcesClient implements Backend, Sources, Dic
  */
 const UNREACHABLE_WAIT_MS = 2000;
 
+/**
+ * A service path as this build should request it (#109).
+ *
+ * `SERVICE_PATH` holds paths from the engine's own root — `/commands` — and the
+ * knock asked for exactly that, at the domain root, from a site published under
+ * `/sefer/`. The path is joined to the base this build is served from instead:
+ * Vite sets it to `/sefer/` for the Pages build and `/` for the desktop and dev
+ * builds. `import.meta.env` does not exist when the test runner bundles this
+ * file outside Vite, so the read is guarded and falls back to `/`.
+ */
+export function serviceUrl(path: string, base?: string): string {
+  const env = typeof import.meta.env === "object" && import.meta.env ? import.meta.env.BASE_URL : undefined;
+  const root = (base ?? env ?? "/").replace(/\/*$/, "/");
+  return root + path.replace(/^\/*/, "");
+}
+
 export async function createBackend(): Promise<Backend & Partial<Sources>> {
   if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
     return new TauriBackend();
   }
+  // A build carrying its own engine does not knock on a server (#109). The
+  // static web build (`VITE_WASM=1`) is served as files under a base, where the
+  // knock could only 404 — a console error on every load — and the answer to a
+  // knock that got no answer was this same backend anyway.
+  if (__WASM__) return new WasmBackend();
   try {
     // Any service would do as a knock; the command registry is the cheapest.
-    const res = await fetch(SERVICE_PATH.commands, { signal: AbortSignal.timeout(800) });
+    const res = await fetch(serviceUrl(SERVICE_PATH.commands), { signal: AbortSignal.timeout(800) });
     if (res.ok) return new HttpBackend();
   } catch {
-    /* silent: no server — fall through to wasm if this build includes it */
+    /* silent: no server — this build has none */
   }
-  if (__WASM__) return new WasmBackend();
   // The knock got no engine: this build has none (a static host), and asking
   // again per keystroke only encodes the whole document for nobody.
   return new HttpBackend("", UNREACHABLE_WAIT_MS);
