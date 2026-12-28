@@ -1272,6 +1272,11 @@ pub(crate) fn read_bound(s: &str) -> Bound {
     if t.is_empty() {
         return Bound::Open;
     }
+    // Digits only: `usize::from_str` also accepts a leading `+`, which the
+    // comment below rightly calls rubbish, and which the app's parser rejects.
+    if !t.bytes().all(|b| b.is_ascii_digit()) {
+        return Bound::Rubbish;
+    }
     match t.parse::<usize>() {
         // `0` parses, so `NonZeroUsize::new` is the check that says no — and it
         // says no *here*, where a caller can act on it, rather than by returning

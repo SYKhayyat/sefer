@@ -1953,6 +1953,10 @@ mod tests {
         );
         assert_eq!(offcuts("-"), vec!["-"], "a bare dash was not named");
         assert_eq!(offcuts("x"), vec!["x"], "garbage was not named");
+        // `usize::from_str` accepts a leading `+`; the grammar does not. `+5`
+        // is rubbish in the same way `0` is.
+        assert_eq!(offcuts("+5"), vec!["+5"], "a signed page was not named");
+        assert_eq!(ranges("+5"), vec![]);
         // A clean spec names nothing.
         assert_eq!(offcuts("1-4"), Vec::<String>::new());
         // And the good tokens in a partly-bad spec still come through — this is
