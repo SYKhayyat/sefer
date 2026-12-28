@@ -44,6 +44,7 @@ import {
   scanMark,
   forEachScanNode,
   nodesAcross,
+  framesBetween,
   nodesBetween,
   ownCopy,
   rangesAcross,
@@ -306,6 +307,32 @@ const SELF_CLOSING: Record<string, { cls: string; text: string }> = {
   הערות_בסוף_צד: { cls: "pm-apparatus", text: "▤ הערות" },
   endnotes_side: { cls: "pm-apparatus", text: "▤ notes" },
 };
+
+// ---- setup: what configures the document and prints nothing where it stands ----
+// The writer view shows no source, and these are source with no words in them:
+// the styles panel's `#הגדרות_…(…)` calls, a `#let`/`#set`/`#show`/`#import` line,
+// and the `#מסמך(…)[` head around a whole document. Each draws as one small chip,
+// so it is still seen (and not deleted unawares by a Backspace beside it).
+const SETUP_CHIP = "\u2699";
+const SETUP_CALL = /^הגדרות(_|$)|_config$/u;
+const DOCUMENT_WRAPPER = withAliases<boolean>({ מסמך: true });
+const SETUP_STATEMENT = /^#(let|set|show|import)\b/u;
+
+const STYLE_NAMES = new WeakMap<Scan, ReadonlySet<string>>();
+
+/** The names the document defines as its own styles (`#let x(body) = עיצוב(…)`). */
+function customStyleNames(doc: Scan): ReadonlySet<string> {
+  let got = STYLE_NAMES.get(doc);
+  if (got) return got;
+  const names = new Set<string>();
+  if (doc.text.includes("#let ")) {
+    const call = bothSpellings("עיצוב").join("|");
+    const def = new RegExp(`^[ \\t]*#let[ \\t]+([^\\s()=\\[\\]]+)\\([^)\\n]*\\)[ \\t]*=[ \\t]*(?:${call})\\(`, "gmu");
+    for (const m of doc.text.matchAll(def)) names.add(m[1]);
+  }
+  STYLE_NAMES.set(doc, (got = names));
+  return got;
+}
 
 /** A small inline stand-in for a body-less command. */
 class MarkWidget extends WidgetType {
@@ -1366,6 +1393,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
   const text = doc.text;
   const ranges: Drawing[] = [];
   const allCmds = w.nodes;
+  const styles = customStyleNames(doc);
   if (!around.whole && allCmds.some(isDeferred)) return null;
   // The masks cover the stretch and nothing else: a position is looked up
   // `base` back from where it stands in the document.
@@ -1651,6 +1679,19 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
       continue;
     }
 
+    // configuration: nothing to read, so one chip in place of the whole call
+    if (SETUP_CALL.test(s.name) && s.args && s.bodies.length === 0) {
+      ranges.push({ from: s.from, to: s.to, deco: Decoration.replace({ widget: new MarkWidget("pm-setup", SETUP_CHIP) }), side: 0 });
+      continue;
+    }
+    // the document wrapper: its head is a chip, its closing bracket is hidden
+    if (DOCUMENT_WRAPPER[s.name] && s.bodies.length === 1) {
+      const whole = s.bodies[0];
+      ranges.push({ from: s.from, to: whole.from, deco: Decoration.replace({ widget: new MarkWidget("pm-setup", SETUP_CHIP) }), side: -1 });
+      if (text[whole.to] === "]") ranges.push({ from: whole.to, to: whole.to + 1, deco: hide, side: 1 });
+      continue;
+    }
+
     // a deferred marker -> the same chip an inline note gets, numbered in the
     // same sequence, with the prose from the end of the file on hover
     if (DEFER_REF_NAMES.has(s.name)) {
@@ -1704,7 +1745,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
       continue;
     }
     const body = s.bodies[0];
-    let cls = proseClass(s);
+    let cls = proseClass(s) ?? (body && styles.has(s.name) ? "pm-custom" : null);
     if (cls == null) continue;
     // A heading written inside a note is rendered as a heading in the notes box
     // too; the box's rule that keeps a body heading mark off a note's text holds
@@ -1785,6 +1826,21 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
       ranges.push({ from: d.s.from, to: d.body.from, deco: hide, side: -1 });
       if (d.closed) ranges.push({ from: d.body.to, to: d.body.to + 1, deco: hide, side: 1 });
     }
+  }
+
+  // ---- `#let` / `#set` / `#show` / `#import` lines: one chip each ----
+  // Only a statement that stands on one line and draws no call of its own; a
+  // longer one is left as it is rather than half covered.
+  for (const f of framesBetween(doc, w.from, w.to)) {
+    if (text[f.open] !== "#" || !SETUP_STATEMENT.test(text.slice(f.open, f.open + 8))) continue;
+    if (insideFootnote(f.open) || insideTable(f.open)) continue;
+    const comment = comments.find((c) => c.from > f.open && c.from <= f.close);
+    let end = Math.min(f.close, text.length);
+    if (comment) end = Math.min(end, comment.from);
+    end = f.open + text.slice(f.open, end).trimEnd().length;
+    if (text.slice(f.open, end).includes("\n")) continue;
+    if (nodesBetween(doc, f.open + 1, end).some((n) => n.hash)) continue;
+    ranges.push({ from: f.open, to: end, deco: Decoration.replace({ widget: new MarkWidget("pm-setup", SETUP_CHIP) }), side: 0 });
   }
 
   // ---- escapes: the backslash is markup, the character is the writer's ----
@@ -1958,6 +2014,10 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
   const oldTail = edit.tail;
   const tail = oldTail + delta;
   for (const n of nodesBetween(was.scan, head, oldTail)) if (isDeferred(n)) return null;
+  // A style defined or removed changes how its uses draw, wherever they are.
+  const stylesWere = customStyleNames(was.scan);
+  const stylesNow = customStyleNames(doc);
+  if (stylesWere.size !== stylesNow.size || [...stylesNow].some((n) => !stylesWere.has(n))) return null;
 
   const narrowed = narrowedTo(state);
   const shown = shownIn(narrowed);
