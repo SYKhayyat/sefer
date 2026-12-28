@@ -728,12 +728,18 @@ impl Widened {
                     // and `letters` already reach inside longer words, so
                     // adding it would be a chip that changes nothing, and an
                     // inert chip is a lie about what the engine can do.
-                    if *kind == VariantKind::GershayimDropped
-                        && matching == Match::Word
-                        && !word.contains('"')
-                        && !word.contains('\'')
-                    {
-                        push(Alternative::single(Form::punctuated(word)));
+                    //
+                    // Built from the bare letters, and built for a word that
+                    // carries a mark too. The rule this form stands for is
+                    // `bare(indexed) == bare(typed)`, so a word typed with a
+                    // *geresh* where the page has a *gershayim* (`שו'ע` for
+                    // `שו"ע`) is one bare word away from the page — and the
+                    // guard that skipped a word carrying either mark made that
+                    // search return nothing under Smart, with the rung
+                    // applied. A literal mark inside the pattern would also
+                    // demand that same mark back from the page.
+                    if *kind == VariantKind::GershayimDropped && matching == Match::Word {
+                        push(Alternative::single(Form::punctuated(&bare(word))));
                     }
                 }
                 Rung::Endings => {
