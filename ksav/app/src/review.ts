@@ -93,7 +93,7 @@ export function decide(doc: string, mark: ReviewMark, decision: Decision): strin
   return doc.slice(0, mark.from) + replacement + doc.slice(mark.to);
 }
 
-/** Marks that no other mark encloses — the ones it is safe to rewrite at once. */
+/** Marks that no other mark in the list encloses — safe to rewrite at once. */
 function outermost(marks: ReviewMark[]): ReviewMark[] {
   return marks.filter((m) => !marks.some((o) => o !== m && o.from <= m.from && o.to >= m.to));
 }
@@ -112,11 +112,13 @@ export function decideAll(doc: string, decision: Decision, kinds?: MarkKind[]): 
   for (let pass = 0; pass < 64; pass++) {
     const all = scanMarks(text).filter((m) => !kinds || kinds.includes(m.kind));
     if (!all.length) return text;
-    // Only the outermost of the *matching* marks, but nesting is judged against
-    // every mark: an insertion inside a deletion must wait for the deletion.
-    const everything = scanMarks(text);
-    const ready = outermost(everything).filter((m) => all.some((a) => a.from === m.from && a.to === m.to));
-    if (!ready.length) return text; // all remaining are nested in unmatched marks
+    // Only the outermost of the *matching* marks: an insertion inside a
+    // deletion must wait for the deletion when both are being decided, but a
+    // matching mark enclosed by a kind this call leaves alone is still safe to
+    // rewrite on its own. Judging nesting against every mark left a comment or
+    // change nested inside an untouched mark forever unresolved.
+    const ready = outermost(all);
+    if (!ready.length) return text;
     for (const m of [...ready].sort((a, b) => b.from - a.from)) {
       text = decide(text, m, decision);
     }
