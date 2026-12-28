@@ -83,7 +83,16 @@ function replaceDoc(next: string) {
 }
 
 function decideMark(mark: review.ReviewMark, decision: review.Decision) {
-  replaceDoc(review.decide(docTextOf(runtime.view.state.doc), mark, decision));
+  const doc = docTextOf(runtime.view.state.doc);
+  // The row's offsets were read when the panel was drawn, which is a debounce
+  // behind an edit. If the mark is no longer at that range, decide nothing and
+  // redraw the list against the text that is there now.
+  const live = review.stillAt(doc, mark);
+  if (!live) {
+    void renderReviewPanel();
+    return;
+  }
+  replaceDoc(review.decide(doc, live, decision));
 }
 
 async function decideEverything(decision: review.Decision) {

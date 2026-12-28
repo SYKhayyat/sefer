@@ -70,6 +70,23 @@ function keepsText(kind: MarkKind, decision: Decision): boolean {
   return (kind === "insert") === (decision === "accept");
 }
 
+/**
+ * The same mark in the document as it stands now, or null when it moved.
+ *
+ * A panel row carries offsets from the scan that drew it, and the panel redraws
+ * a beat after typing. Clicking a row in that beat would otherwise apply the
+ * old offsets to text that has shifted, deciding something the writer did not
+ * point at. The live mark is the one still occupying exactly that range with
+ * the same kind and body.
+ */
+export function stillAt(doc: string, mark: ReviewMark): ReviewMark | null {
+  return (
+    scanMarks(doc).find(
+      (m) => m.from === mark.from && m.to === mark.to && m.kind === mark.kind && m.body === mark.body,
+    ) ?? null
+  );
+}
+
 /** Apply one decision, returning the new document text. */
 export function decide(doc: string, mark: ReviewMark, decision: Decision): string {
   const replacement = keepsText(mark.kind, decision) ? mark.body : "";
