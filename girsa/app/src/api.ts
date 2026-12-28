@@ -696,6 +696,8 @@ export interface Mefarshim {
    * rule, beside a Rust module with twenty-five tests about this same list.
    */
   listed: Listed[];
+  /** Slugs of rows that look like one sefer drawn twice — a label, not a merge. */
+  twice: string[];
   /** Why the list is empty, when it is empty because the link graph has never
    * been walked here. `null` when there is a cache and it holds nothing —
    * which is a different statement, and used to be the same silence. */
@@ -3489,7 +3491,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "choose_mefaresh":
     case "pair_alongside":
       return json<Mefarshim>(`/dev/mefarshim-${flatten(slug!)}.json`).catch(() => ({
-        works: [], alongside: [], folders: [], listed: [], marked: {},
+        works: [], alongside: [], folders: [], listed: [], twice: [], marked: {},
         link_counts: {}, touched: 0, unbuilt: null,
       })) as Promise<T>;
     case "mefarshim_at":

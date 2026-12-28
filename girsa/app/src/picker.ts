@@ -9,7 +9,7 @@
 import { api, type Card, type Mefarshim, type MefarshimChoice, type OpenSefer, type Related } from "./api.ts";
 import { field, glyph } from "./controls.ts";
 import { Latest } from "./latest.ts";
-import { sameSeferTwice, sefer } from "./names.ts";
+import { sefer } from "./names.ts";
 import { say } from "./say.ts";
 import { trouble } from "./trouble.ts";
 import { cssEscape } from "./pane.ts";
@@ -63,8 +63,8 @@ export class Picker {
   private chosen: Chosen = () => {};
   private beside: string | null = null;
   private mefarshim: Mefarshim = {
-    works: [], alongside: [], folders: [], listed: [], marked: {}, touched: 0, usual: [],
-    unbuilt: null,
+    works: [], alongside: [], folders: [], listed: [], twice: [], marked: {}, touched: 0,
+    usual: [], unbuilt: null,
   };
   private tick: (work: string, on: boolean) => void = () => {};
   /** Say that a sefer keeps this one's order, or take it back (A6). */
@@ -319,14 +319,10 @@ export class Picker {
       // no-sefer-twice rule, in 277 lines of TypeScript beside a Rust module
       // with twenty-five tests about this same list. It is
       // `girsa_app::mefarshim::listed` now; this draws it.
-      // Which rows are one sefer drawn twice, worked out over the **whole**
-      // list before any of it is drawn: a duplicate is a fact about a pair, so
-      // neither row can see it alone.
-      const twice = sameSeferTwice(
-        this.mefarshim.listed.flatMap((e) =>
-          e.kind === "sefer" ? [{ slug: e.choice.slug, title: sefer(e.choice) }] : [],
-        ),
-      );
+      // Which rows are one sefer drawn twice, worked out over the whole list
+      // in Rust (`girsa_app::mefarshim::twice_in`): a duplicate is a fact about
+      // a pair, so neither row can see it alone.
+      const twice = new Set(this.mefarshim.twice);
       this.fill(
         this.mefarshim.listed.map((entry) => listedRow(entry, twice)),
         say("nothingBeside"),

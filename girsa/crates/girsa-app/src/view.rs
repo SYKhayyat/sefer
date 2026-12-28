@@ -755,6 +755,10 @@ pub struct Mefarshim {
     /// lines of TypeScript beside a module carrying twenty-five Rust tests
     /// about this same list.
     pub listed: Vec<crate::mefarshim::Listed>,
+    /// Slugs of rows that look like one sefer drawn twice, worked out once over
+    /// the whole woven list by [`crate::mefarshim::twice_in`]. A label for the
+    /// row's source, never a merge.
+    pub twice: Vec<String>,
     /// The mefarshim printed **on the page** with this sefer — Rashi and Tosfos
     /// on a daf, Onkelos beside a Chumash, the Bartenura under a Mishnah.
     ///
@@ -854,6 +858,7 @@ impl Mefarshim {
             shelf,
             language,
         );
+        let twice = crate::mefarshim::twice_in(&listed, language);
         let usual = crate::mefarshim::the_usual(&commentators);
         let link_counts = if count_links {
             let mut counts = marks.link_counts();
@@ -873,6 +878,7 @@ impl Mefarshim {
             alongside: alongside.into_iter().map(&named).collect(),
             folders: folders.tree,
             listed,
+            twice,
             // The third answer. Nothing here and no cache are not the same.
             unbuilt: (!girsa_link::inbound::built(shelf.root())).then(|| {
                 "the link graph has not been walked yet — run girsa-link-types".to_string()
