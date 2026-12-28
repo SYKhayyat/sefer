@@ -493,6 +493,10 @@ export class SearchView {
     this.open = true;
     this.element.hidden = false;
     this.element.classList.remove("is-small");
+    // A folder changes where the search looks, so it is a new search: a rung
+    // applied to the previous answer must not carry over under the new scope.
+    this.page = 1;
+    this.rung = null;
     try {
       await api.findScopeFolder(name, true);
     } catch (e) {
