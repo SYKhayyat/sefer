@@ -241,3 +241,5 @@ pub mod repo {
             .to_string()
     }
 }
+
+pub mod fuzz_corpus;
