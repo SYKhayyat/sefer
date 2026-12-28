@@ -6,6 +6,7 @@
 // checked when it was not read, or an edition disappearing from the beside
 // header.
 
+import { readFileSync } from "node:fs";
 import { check, ok } from "./harness.mjs";
 import {
   provenanceFacts,
@@ -60,5 +61,19 @@ export function run() {
   ok(
     "a printing kind is called something else",
     witnessKindSaid("printing") !== witnessKindSaid("manuscript"),
+  );
+
+  // --- a tab switch keeps keyboard focus on the tab ------------------------
+  //
+  // The tab strip is rebuilt by replaceChildren on every switch. A reader who
+  // pressed Enter on a tab button used to lose the keyboard to the page.
+  const source = readFileSync(new URL("../src/apparatusview.ts", import.meta.url), "utf8");
+  ok("each apparatus tab carries its key for focus to find it again", /control\.dataset\.tab = tab;/.test(source));
+  const at = source.indexOf("private drawTabs(): void {");
+  const body = at >= 0 ? source.slice(at, source.indexOf("\n  }", at)) : "";
+  ok("the tab redraw remembers which tab had focus", body.includes("const which ="));
+  ok(
+    "and returns focus to that tab after rebuilding the strip",
+    body.includes('[data-tab="${which}"]') && body.includes(".focus({ preventScroll: true })"),
   );
 }
