@@ -25,6 +25,7 @@ import { seriesOf } from "./channels";
 import { alignPads, narrowedTo, currentNote, type Piece, type Span } from "./narrowing";
 import { forwardedEdit, noteRowField } from "./ksav-lang";
 import { docTextOf, scan as scanSpans } from "./spans";
+import { errorLines, setErrorLines } from "./errorlines";
 import * as panestate from "./panestate";
 
 /**
@@ -371,6 +372,7 @@ export class NotesListView {
       },
     };
     this.handles.set(row.id, handle);
+    this.syncRowErrorLines(handle);
     if (this.pads[index]) headEl.style.paddingTop = `${this.pads[index]}px`;
     queueMicrotask(() => {
       if (this.destroyed || !wrap.isConnected) return;
@@ -451,6 +453,7 @@ export class NotesListView {
       // row being typed in.
       if (!(effective?.pending && !effective.pieces?.length)) this.rebuild(effective);
     }
+    this.syncErrorLines();
     this.refreshHighlight();
   }
 
@@ -560,6 +563,37 @@ export class NotesListView {
       // move it into the row that now holds the caret.
       this.focusPosition(head.state.selection.main.head);
     }
+  }
+
+  /**
+   * The compile's error marks, in the row editors that draw the marked lines.
+   *
+   * The diagnostic names a line in the pane's own document (the hidden head),
+   * and the marks are dispatched to the source panes' views — the head is one
+   * of them, but it draws nothing. The rows are what the writer sees, so the
+   * head's marked lines are intersected with each row's range and handed to its
+   * editor in the row's own line numbers.
+   */
+  private syncErrorLines(): void {
+    for (const h of this.handles.values()) this.syncRowErrorLines(h);
+  }
+
+  private syncRowErrorLines(h: RowHandle): void {
+    const headDoc = this.opts.head.state.doc;
+    const marked = this.opts.head.state.field(errorLines, false) ?? [];
+    const local: number[] = [];
+    for (const n of marked) {
+      if (n < 1 || n > headDoc.lines) continue;
+      const line = headDoc.line(n);
+      if (line.from > h.row.range.to || line.to < h.row.range.from) continue;
+      const at = Math.max(line.from, h.row.range.from) - h.row.range.from;
+      const rowDoc = h.view.state.doc;
+      local.push(rowDoc.lineAt(Math.max(0, Math.min(at, rowDoc.length))).number);
+    }
+    const want = [...new Set(local)].sort((a, b) => a - b);
+    const now = h.view.state.field(errorLines, false) ?? [];
+    if (now.length === want.length && now.every((v, i) => v === want[i])) return;
+    h.view.dispatch({ effects: setErrorLines.of(want) });
   }
 
   private refreshHighlight(): void {
