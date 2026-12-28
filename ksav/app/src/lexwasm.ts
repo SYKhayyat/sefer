@@ -320,3 +320,45 @@ export function classifyWithWasm<T>(text: string, facts: ClassifyFacts, read: (i
     throw err instanceof Error ? err : new Error(String(err));
   }
 }
+
+/** One call into the module's argument walker. */
+function withArgsText<T>(text: string, from: number, to: number, mode: number, read: (words: Int32Array) => T): T {
+  try {
+    const ex = installed ?? installEmbedded();
+    const encoded = encoder.encode(text);
+    const ptr = ex.ksav_reserve(encoded.length || 1);
+    if (!ptr) throw new Error("lexwasm: reservation failed");
+    if (encoded.length > 0) new Uint8Array(ex.memory.buffer, ptr, encoded.length).set(encoded);
+    const length = ex.ksav_args(encoded.length, from, to, mode);
+    if (length < 0) throw new Error("lexwasm: argument walk refused the input");
+    const base = ex.ksav_result_ptr();
+    const buffer = ex.memory.buffer;
+    if ((base & 3) !== 0 || (length & 3) !== 0 || base + length > buffer.byteLength) {
+      throw new Error("lexwasm: answer outside module memory");
+    }
+    return read(new Int32Array(buffer, base, length >> 2));
+  } catch (err) {
+    failures++;
+    lastError = err instanceof Error ? err.message : String(err);
+    throw err instanceof Error ? err : new Error(String(err));
+  }
+}
+
+/** `spans.ts::splitArgs` / `splitArgsRaw` from the engine's lexer rules. */
+export function wasmSplitArgs(text: string, from: number, to: number, raw: boolean): { from: number; to: number }[] {
+  return withArgsText(text, from, to, raw ? 1 : 0, (words) => {
+    const count = words[0];
+    if (count < 0 || words.length < 1 + count * 2) throw new Error("lexwasm: argument answer too short");
+    const out = new Array<{ from: number; to: number }>(count);
+    for (let i = 0; i < count; i++) out[i] = { from: words[1 + i * 2], to: words[2 + i * 2] };
+    return out;
+  });
+}
+
+/** `spans.ts::topLevelColon` from the engine's lexer rules. */
+export function wasmTopLevelColon(text: string, from: number, to: number): number {
+  return withArgsText(text, from, to, 2, (words) => {
+    if (words.length < 1) throw new Error("lexwasm: argument answer too short");
+    return words[0] - 1;
+  });
+}
