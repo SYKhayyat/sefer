@@ -37,6 +37,9 @@ const record = (id, ok, detail) => {
   console.log(`  ${ok ? "✓" : "✗"} diagnostics · ${id}${ok || !detail ? "" : `  — ${detail}`}`);
 };
 
+/** Say what this run is about to do, so a hang names the document and the step. */
+const about = (doc, step) => console.log(`  … diagnostics · ${doc} · ${step}`);
+
 /** A small stable hash, so the line picked for a document is the same each run. */
 const seed = (s) => [...s].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
 
@@ -143,6 +146,7 @@ async function rowFor(page, name, limit = ROW_LIMIT) {
   return row.waitFor({ state: "attached", timeout: limit }).then(() => row, () => null);
 }
 
+about("app", "opening");
 const app = await openApp({ wait: 1500 });
 if (app.skip) {
   console.log(`✗ diagnostics: no app to open: ${app.skip}`);
@@ -152,11 +156,14 @@ if (app.skip) {
 try {
   for (const doc of DOCS) {
     const N = doc.name;
+    about(N, "opening a window");
     const { page, close } = await openWindow(app);
     try {
+      about(N, "importing the document");
       const failed = await importFile(page, doc.org, "importOrg").catch((e) => String(e?.message ?? e).split("\n")[0]);
       record(`${N} · imports`, failed === null, failed ?? "");
       if (failed !== null) continue;
+      about(N, "looking for a paragraph to put a mistake in");
       const starts = await page.evaluate(STARTS);
       if (!starts?.length) {
         record(`${N} · has a paragraph to put a mistake in`, false, starts ? "no line starts a paragraph" : "no editor");
@@ -164,40 +171,52 @@ try {
       }
       // What the document marks before any mistake is put in: the rule asks
       // only that the mistake adds its own line, not that the corpus is clean.
+      about(N, "reading the lines marked before any mistake");
       await page.waitForTimeout(3000);
       const before = new Set(await page.evaluate(ALL_MARKED));
       for (const [i, m] of MISTAKES.entries()) {
         const line = starts[(seed(N) + i * 7919) % starts.length];
         const text = `#${m.name} `;
         const at = `${N} · ${m.script} at line ${line}`;
+        about(N, `${m.script} at line ${line}: writing the mistake`);
         await page.evaluate(WRITE, [line, text, false]);
+        about(N, `${m.script} at line ${line}: waiting for the error row`);
         const row = await rowFor(page, m.name);
         record(`${at} · a row names it`, !!row, `no error row named the mistake within ${ROW_LIMIT / 1000} s`);
         if (!row) {
+          about(N, `${m.script} at line ${line}: taking the mistake away`);
           await page.evaluate(WRITE, [line, text, true]);
           continue;
         }
+        about(N, `${m.script} at line ${line}: checking the row is on screen`);
         await row.scrollIntoViewIfNeeded().catch(() => {});
+        about(N, `${m.script} at line ${line}: reading the row and the marked line`);
         const seen = await page.evaluate(SEEN, [line]);
         const mine = seen.rows.find((r) => r.text.includes(m.name));
         record(`${at} · its row is on screen and not covered`, mine?.onScreen && !mine.covered, mine ? `on screen ${mine.onScreen}, covered ${mine.covered}` : "the row went away");
         const said = /שורה (\d+)/u.exec(mine?.text ?? "")?.[1];
         record(`${at} · its row says the line`, Number(said) === line, said ? `says line ${said}` : `names no line: ${(mine?.text ?? "").slice(0, 80)}`);
+        about(N, `${m.script} at line ${line}: reading every marked line`);
         const extra = (await page.evaluate(ALL_MARKED)).filter((n) => n !== line && !before.has(n));
         record(`${at} · the line is marked, and only it`, seen.marked.includes(line) && !extra.length, `${seen.marked.includes(line) ? "" : "it is not marked; "}also marked: ${extra.join(", ") || "nothing"}`);
         const go = row.locator(".diag-go").first();
         if (await go.count()) {
+          about(N, `${m.script} at line ${line}: clicking the row's go button`);
           await go.click({ timeout: 10_000 });
           await page.waitForTimeout(300);
+          about(N, `${m.script} at line ${line}: reading the caret line`);
           const caret = await page.evaluate(CARET_LINE);
           record(`${at} · clicking it puts the caret there`, caret === line, `caret on line ${caret}`);
         } else record(`${at} · clicking it puts the caret there`, false, "the row has no go button");
+        about(N, `${m.script} at line ${line}: taking the mistake away`);
         await page.evaluate(WRITE, [line, text, true]);
+        about(N, `${m.script} at line ${line}: waiting for the error row to go`);
         await row.waitFor({ state: "detached", timeout: ROW_LIMIT }).catch(() => {});
       }
     } catch (e) {
       record(`${N} · the walk finished`, false, String(e.message ?? e).split("\n")[0]);
     } finally {
+      about(N, "closing the window");
       await close();
     }
   }
