@@ -398,17 +398,19 @@ fn import_all(root: &Path, works: &[Work], threads: usize) -> Imported {
                 let Some((at, work)) = queue.lock().ok().and_then(|mut q| q.pop()) else {
                     return;
                 };
-                // `read_over`, not `read`: the work may already be on the shelf,
-                // and a name it was given then is inside links, corrections and
-                // Ksav documents that this pass does not get to see. spec.md §3.
-                match import::read_over(root, &work).and_then(|imported| {
+                // `reimport`, not `read_over` + `write`: the work may already
+                // be on the shelf, and a name it was given then is inside links,
+                // corrections and Ksav documents that this pass does not get to
+                // see (spec.md §3). The read, the alignment and the write hold
+                // one work lock, so two imports of the same work in flight do
+                // not both align against the same stale previous shelf.
+                match import::reimport(root, &work).map(|imported| {
                     let c = imported.counts();
                     let big = imported.oversized.clone();
                     let kept = imported.continuity.clone();
-                    import::write(root, &imported)?;
                     // `imported.work`, not `work`: this is the one that has
                     // been told which edition it was read out of.
-                    Ok((c, big, kept, imported.work))
+                    (c, big, kept, imported.work)
                 }) {
                     Ok((c, big, kept, as_written)) => {
                         if let Ok(mut total) = counts.lock() {
