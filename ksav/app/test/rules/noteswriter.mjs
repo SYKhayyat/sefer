@@ -1194,7 +1194,9 @@ try {
         const p = [...document.querySelectorAll("[data-pane]")].find(
           (x) => !!x.querySelector(".notes-box-head") || !!x.querySelector(".cm-notes-list"),
         );
-        const w = document.createTreeWalker(p.querySelector(".cm-content"), NodeFilter.SHOW_TEXT);
+        // The row editors, not the hidden head behind them.
+        const row = [...p.querySelectorAll(".cm-content")].find((c) => !c.closest(".nl-head"));
+        const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
         for (let n; (n = w.nextNode()); ) {
           if (n.data.includes("הערה בתוך הדגשה")) return getComputedStyle(n.parentElement).fontWeight;
         }

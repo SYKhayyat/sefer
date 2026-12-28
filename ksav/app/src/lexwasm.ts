@@ -36,6 +36,12 @@ interface LexExports {
   ksav_scan(len: number): number;
   ksav_result_ptr(): number;
   ksav_classify(len: number): number;
+  ksav_args(len: number, from: number, to: number, mode: number): number;
+  ksav_is_name_start(c: number): number;
+  ksav_is_name_ch(c: number): number;
+  ksav_lang_en(c: number): number;
+  ksav_name_end(len: number, at: number): number;
+  ksav_name_start_before(len: number, end: number): number;
   ksav_lex_abi(): number;
   ksav_note_dest(cmd_len: number, args_len: number): number;
   ksav_note_destination(text_len: number, from: number, cmd_len: number): number;

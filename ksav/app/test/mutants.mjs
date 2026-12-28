@@ -197,8 +197,9 @@ export const MUTANTS = [
     steps: [
       {
         replace: "test/boundary.test.mjs",
-        from: '    file: "spans",\n    service: "scan",',
-        to: '    file: "spans",\n    service: null,',
+        // The debt list is empty, so the mutant writes its own entry.
+        from: "const MODEL = [",
+        to: 'const MODEL = [{ file: "spans", service: "nosuch", issue: 1, why: "mutant" },',
       },
     ],
   },

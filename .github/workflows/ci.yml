@@ -357,6 +357,13 @@ jobs:
       # binaries through it (doc tests stay with `cargo test --doc` in
       # `engine-doctests`). The restore above brings ~/.cargo/bin, so once the
       # cache is warm this step is a version check rather than a compile.
+      # The two small crates the editor compiles into its own wasm module. The
+      # engine depends on them, but depending on a crate does not run its tests.
+      - name: Test the lexer and note crates
+        run: |
+          for crate in lex note; do
+            cargo test --locked --manifest-path "ksav/$crate/Cargo.toml"
+          done
       - name: Install cargo-nextest
         run: |
           if ! cargo nextest --version 2>/dev/null | grep -q '^cargo-nextest 0\.9\.154 '; then

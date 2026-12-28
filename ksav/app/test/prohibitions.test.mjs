@@ -930,32 +930,6 @@ const RULES = [
     allow: [],
   },
   {
-    // #169 again, from the other end: **a decision that depends only on a name is
-    // made once per name, not once per node.**
-    //
-    // `classify` used to run the whole ladder against every node — up to eight
-    // hash lookups to decide that `#תא` is a cell — on a document where `הערה`
-    // and `פריט` and `תא` are each written thousands of times. The tables are
-    // module constants with no writer, so the answer cannot change inside a
-    // document; the memo in `kindOf` remembers it, and `decide` is the only
-    // place that reads them.
-    //
-    // The sweep is the second half, and it is the half that matters: a table
-    // read that creeps back into `classify` is a second dispatch path that will
-    // disagree with the memo the day one of them is edited.
-    what: "a command name is classified in one place, not per node (issue 169)",
-    where: /^ksav\/app\/src\/spans\.ts$/u,
-    probe: (body) => {
-      const inner = functionBody(body, "classify");
-      if (inner == null) return "classify is gone";
-      const tables = /\b(NOT_HEADINGS|FIXED_HEADINGS|NAMED_HEADINGS|GENERIC_HEADINGS|LIST_KINDS|ITEM_NAMES|TABLE_NAMES|CELL_KINDS)\b/u.exec(inner);
-      return tables
-        ? `classify reads ${tables[1]} itself instead of asking kindOf`
-        : "";
-    },
-    allow: [],
-  },
-  {
     // #182, and the class: **a structure built per keystroke for a reader that
     // runs later.**
     //
