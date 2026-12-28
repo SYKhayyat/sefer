@@ -3183,6 +3183,25 @@ export function editBetween(was: Scan, now: Scan): ScanEdit | null {
 }
 
 /**
+ * The stable identity of a scan: the mark an edit made from it carries.
+ *
+ * For an index kept with a scan (the tag nesting, the headings by line) to be
+ * found again from the next scan without holding the old scan or its text.
+ */
+export function scanMark(scan: Scan): object {
+  return markOfScan(scan);
+}
+
+/**
+ * The edit `now` was made by, and the mark of the scan it was made from, or
+ * null when it was scanned whole or from a scan nothing here holds.
+ */
+export function editOfScan(now: Scan): (ScanEdit & { was: object }) | null {
+  const edit = EDIT_OF.get(now);
+  return edit ? { head: edit.head, tail: edit.tail, delta: edit.delta, was: edit.was } : null;
+}
+
+/**
  * A string with its own characters, cut loose from the string it was sliced
  * out of.
  *

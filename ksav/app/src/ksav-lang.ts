@@ -39,6 +39,8 @@ import {
   type Scan,
   docTextOf,
   editBetween,
+  editOfScan,
+  scanMark,
   forEachScanNode,
   nodesAcross,
   nodesBetween,
@@ -2024,10 +2026,19 @@ interface LineHead {
 }
 
 const LINE_HEADS = new WeakMap<object, LineHead[]>();
+/** The same list, by the mark an edit carries from the scan it was made of. */
+const LINE_HEADS_BY_MARK = new WeakMap<object, LineHead[]>();
 
-function lineHeads(s: Scan): LineHead[] {
-  const hit = LINE_HEADS.get(s);
-  if (hit) return hit;
+let WHOLE_LINE_HEADS = 0;
+
+/** How many times the headings-by-line list was built from every node. */
+export function wholeLineHeadCount(): number {
+  return WHOLE_LINE_HEADS;
+}
+
+/** The heading opening each line, built whole from a scan's nodes. */
+function allLineHeads(s: Scan): LineHead[] {
+  WHOLE_LINE_HEADS += 1;
   const out: LineHead[] = [];
   forEachScanNode(s, (n, shift) => {
     if (n.role !== "heading") return;
@@ -2040,7 +2051,45 @@ function lineHeads(s: Scan): LineHead[] {
     if (out.length && out[out.length - 1].lineFrom === lineFrom) return;
     out.push({ from, lineFrom, level: n.level ?? 1 });
   });
+  return out;
+}
+
+/**
+ * The heading list after an edit: the headings before the stretch are the same,
+ * the stretch's are read from the new scan, and the ones after it moved by the
+ * length change. Null when the old list cannot say what the new one is.
+ */
+function carriedLineHeads(s: Scan, edit: { head: number; tail: number; delta: number }, old: readonly LineHead[]): LineHead[] | null {
+  const { head, tail, delta } = edit;
+  const before = firstAtLeast(old, head, (h) => h.from);
+  const keptTail = firstAtLeast(old, tail, (h) => h.from);
+  const out = old.slice(0, before);
+  for (const n of nodesBetween(s, head, tail + delta)) {
+    if (n.role !== "heading") continue;
+    const from = n.from;
+    const lineFrom = s.text.lastIndexOf("\n", from - 1) + 1;
+    if (s.text.slice(lineFrom, from).trim() !== "") continue;
+    if (out.length && out[out.length - 1].lineFrom === lineFrom) continue;
+    out.push({ from, lineFrom, level: n.level ?? 1 });
+  }
+  for (let i = keptTail; i < old.length; i++) {
+    const h = old[i];
+    // A heading on the line the edit was on: what stands before it on that
+    // line may have changed, so the list cannot be carried.
+    if (h.lineFrom <= head) return null;
+    out.push({ from: h.from + delta, lineFrom: h.lineFrom + delta, level: h.level });
+  }
+  return out;
+}
+
+function lineHeads(s: Scan): LineHead[] {
+  const hit = LINE_HEADS.get(s);
+  if (hit) return hit;
+  const edit = editOfScan(s);
+  const old = edit ? LINE_HEADS_BY_MARK.get(edit.was) : undefined;
+  const out = (old && edit && carriedLineHeads(s, edit, old)) || allLineHeads(s);
   LINE_HEADS.set(s, out);
+  LINE_HEADS_BY_MARK.set(scanMark(s), out);
   return out;
 }
 
