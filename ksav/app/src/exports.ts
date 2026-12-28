@@ -353,7 +353,7 @@ export async function exportPdf() {
  * writer who chose `omit` still learns what was left out of the file.
  */
 async function exportByEngine() {
-  const res = await buildForExport("pdf", undefined, exportConfig());
+  const res = await buildForExport("pdf", undefined, exportConfig(rangeText ? { pdf_pages: rangeText } : {}));
   if (!res) return;
   const refused = res.report.filter((g) => g.kind === "refused");
   const approximate = res.report.filter((g) => g.kind === "approximate");
@@ -983,7 +983,7 @@ async function preparePdf(): Promise<ProducedFormat> {
   const engine = docConfig().engine ?? "typst";
   const name = runtime.fileStem() + ".pdf";
   if (engine !== "typst") {
-    const res = await buildForExport("pdf", undefined, exportConfig());
+    const res = await buildForExport("pdf", undefined, exportConfig(rangeText ? { pdf_pages: rangeText } : {}));
     if (!res) throw new Error(t("networkError"));
     const refused = res.report.filter((g) => g.kind === "refused");
     const approximate = res.report.filter((g) => g.kind === "approximate");
