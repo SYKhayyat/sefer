@@ -169,6 +169,18 @@ fn read_descending(s: &str) -> Option<u32> {
         said.push(value);
     }
 
+    // Above 999 the canonical spelling is the thousands notation — a count of
+    // thousands, a geresh, then the remainder (`א'ר` for 1,200). A geresh-less
+    // form such as `תתת` is three letters of 400, which `to_bare_letters`
+    // happens to write back the same way because it greedily stacks four
+    // hundreds; accepting it would let a non-canonical spelling through the
+    // very rule that says a numeral is the canonical spelling of its value.
+    // The geresh splits the two halves in `parse_hebrew` before this runs, so
+    // each half on its own is always below a thousand.
+    if total >= THOUSAND {
+        return None;
+    }
+
     let canonical: Vec<u32> = to_bare_letters(total)
         .chars()
         .filter_map(value_of)
@@ -376,6 +388,26 @@ mod tests {
     fn a_word_written_exactly_as_its_own_number_is_read_as_the_number() {
         assert_eq!(parse("נח"), Some(58));
         assert_eq!(to_hebrew(58), "נ\"ח");
+    }
+
+    #[test]
+    fn a_number_above_999_must_use_the_gersh_notation() {
+        // #135: `תתת` sums to 1,200 and `to_bare_letters` wrote 1,200 back as
+        // `תתת`, so the canonical-spelling rule passed it through. The
+        // canonical spelling of 1,200 is `א'ר`; without the geresh it is not a
+        // numeral.
+        assert_eq!(parse("תתת"), None);
+        assert_eq!(parse_hebrew("תתת"), None);
+        assert_eq!(parse("תתתת"), None);
+        assert_eq!(parse("א'תתת"), None);
+        // The canonical form with a geresh still reads, and both halves stay
+        // below a thousand.
+        assert_eq!(parse("א'ר"), Some(1200));
+        assert_eq!(parse_hebrew("א'ר"), Some(1200));
+        assert_eq!(parse("ב'תתקצ\"ט"), Some(2999));
+        // And the boundary on either side is untouched.
+        assert_eq!(parse("תתקצט"), Some(999));
+        assert_eq!(parse("תת"), Some(800));
     }
 
     #[test]
