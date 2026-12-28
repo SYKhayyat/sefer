@@ -584,7 +584,7 @@ export class NotesListView {
     const ranges = this.list.rows.map((r) => r.range).filter((r) => r.to > r.from);
     if (!ranges.length) return false;
     const off = ranges.every((r) => isWrapped(doc.slice(r.from, r.to), open, close));
-    const changes = ranges.flatMap((r) =>
+    const changes = ranges.flatMap((r): { from: number; to?: number; insert?: string }[] =>
       off
         ? [
             { from: r.from, to: r.from + open.length },
