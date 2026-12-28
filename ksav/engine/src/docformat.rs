@@ -257,12 +257,33 @@ impl Dialect {
             (_, "number") => format!("{index}. "),
             _ => "- ".to_string(),
         };
-        let pad = " ".repeat(marker.chars().count());
-        let body = text
-            .split('\n')
-            .map(|line| line.trim())
-            .collect::<Vec<_>>()
-            .join(&format!("\n{pad}"));
+        // The padding is written as a stand-in that `trim` does not count as
+        // white space. An enclosing list trims every line of this item again
+        // (to lose the source file's own indentation), and padding written as
+        // spaces was lost there: a third level came out beside the second.
+        // `render` turns the stand-ins into spaces once every list is built.
+        let pad = NEST_PAD.to_string().repeat(marker.chars().count());
+        let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
+        let mut body = String::new();
+        for (k, line) in lines.iter().enumerate() {
+            if line.is_empty() {
+                // A blank line before a nested item only loosens the list.
+                let next = lines[k + 1..].iter().find(|l| !l.is_empty());
+                if next.is_some_and(|l| {
+                    let l = l.trim_start_matches(NEST_PAD);
+                    l.starts_with("• ") || list_item_of(l).is_some()
+                }) {
+                    continue;
+                }
+            }
+            if k > 0 {
+                body.push('\n');
+                if !line.is_empty() {
+                    body.push_str(&pad);
+                }
+            }
+            body.push_str(line);
+        }
         format!("{marker}{body}\n")
     }
 
@@ -1803,6 +1824,9 @@ fn plain_arg(raw: &str) -> String {
     }
 }
 
+/// Stands for one column of list nesting until the whole export is written.
+const NEST_PAD: char = '\u{F0000}';
+
 fn tidy(text: &str) -> String {
     let mut lines: Vec<String> = text
         .split('\n')
@@ -1855,7 +1879,7 @@ fn render(source: &str, dialect: Dialect) -> (String, Vec<Warning>) {
     if !walk.collected.is_empty() {
         text.push_str(&dialect.notes(&walk.collected));
     }
-    let tidy = tidy(&text);
+    let tidy = tidy(&text).replace(NEST_PAD, " ");
     let out = if dialect == Dialect::Org {
         // A forced break at the end of a source line must not become a blank line.
         tidy.replace("\\\\\n\n", "\\\\\n")
@@ -2310,7 +2334,6 @@ impl OrgCtx {
                 continue;
             }
             if let Some((indent, ord, text, number)) = list_item_of(line) {
-                let _ = indent;
                 flush_para(&mut para, &mut blocks, self);
                 if !items.is_empty() && ordered != ord {
                     flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
@@ -2319,9 +2342,10 @@ impl OrgCtx {
                     start = number;
                 }
                 ordered = ord;
-                let converted = self.raw_ksav(&text);
+                let (children, next) = item_children(lines, i + 1, indent);
+                let converted = self.list_item_body(&text, &children);
                 items.push(converted);
-                i += 1;
+                i = next;
                 continue;
             }
             flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
@@ -2331,6 +2355,79 @@ impl OrgCtx {
         flush_para(&mut para, &mut blocks, self);
         flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
         blocks.join("\n\n")
+    }
+
+    /// One list item with everything indented under it: the words on the
+    /// marker's line, their continuation lines, then whatever blocks and nested
+    /// lists follow. Only the marker's line used to be read, so a nested list
+    /// became a sibling of its parent and a wrapped item lost its second half
+    /// to a paragraph after the list.
+    fn list_item_body(&mut self, text: &str, children: &[String]) -> String {
+        let mut first = vec![text.to_string()];
+        let mut k = 0usize;
+        while k < children.len() {
+            let l = &children[k];
+            if l.trim().is_empty()
+                || list_item_of(l).is_some()
+                || begin_block(l).is_some()
+                || table_row(l).is_some()
+                || keyword_line(l).is_some()
+                || is_rule(l)
+            {
+                break;
+            }
+            first.push(l.trim_start().to_string());
+            k += 1;
+        }
+        let head = self.paragraph_to_ksav(&first);
+        // Keyword and comment lines say nothing on the page, indented or not.
+        let mut rest: Vec<&String> = Vec::new();
+        for l in &children[k..] {
+            let t = l.trim_start();
+            if keyword_line(l).is_some() {
+                self.drop_(DROPPED_KEYWORD_LINES);
+            } else if t != "#" && !t.starts_with("# ") {
+                rest.push(l);
+            }
+        }
+        if rest.iter().all(|l| l.trim().is_empty()) {
+            return head;
+        }
+        if self.depth >= MAX_ORG_NOTE_DEPTH {
+            self.drop_(DROPPED_NESTED_LIST_LEVELS);
+            let flat: Vec<String> = rest.iter().map(|l| l.trim().to_string()).collect();
+            return format!("{head} {}", flat.join(" "));
+        }
+        // A blank line before a further paragraph is a paragraph break; before
+        // a nested list it is only spacing.
+        let next = rest.iter().find(|l| !l.trim().is_empty());
+        let gap = if rest[0].trim().is_empty() && next.is_some_and(|l| list_item_of(l).is_none()) {
+            "\n\n"
+        } else {
+            "\n"
+        };
+        // Children are read as a document of their own, at column zero.
+        let margin = rest
+            .iter()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| l.len() - l.trim_start().len())
+            .min()
+            .unwrap_or(0);
+        let inner: Vec<String> = rest
+            .iter()
+            .map(|l| {
+                let cut = l.get(margin..).unwrap_or(l.trim_start());
+                // An indented `*` is a bullet; at column zero it is a heading.
+                match cut.strip_prefix("* ") {
+                    Some(item) if margin > 0 => format!("- {item}"),
+                    _ => cut.to_string(),
+                }
+            })
+            .collect();
+        self.depth += 1;
+        let blocks = self.definition_body(&inner);
+        self.depth -= 1;
+        format!("{head}{gap}{blocks}")
     }
 
     fn paragraph_to_ksav(&mut self, lines: &[String]) -> String {
@@ -2634,6 +2731,44 @@ fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
     None
 }
 
+/// The lines that belong under a list item whose marker stands at `indent`:
+/// those indented further, across single blank lines. A block opened among them
+/// is kept whole whatever its own lines are indented by. Returns them with the
+/// index of the first line that is not the item's.
+fn item_children(lines: &[String], from: usize, indent: usize) -> (Vec<String>, usize) {
+    let deeper = |l: &str| !l.trim().is_empty() && l.len() - l.trim_start().len() > indent;
+    let mut out: Vec<String> = Vec::new();
+    let mut j = from;
+    while j < lines.len() {
+        let line = lines[j].trim_end();
+        if line.is_empty() {
+            if !lines.get(j + 1).is_some_and(|l| deeper(l)) {
+                break;
+            }
+            out.push(String::new());
+            j += 1;
+            continue;
+        }
+        if !deeper(line) {
+            break;
+        }
+        out.push(line.to_string());
+        j += 1;
+        if let Some(begin) = begin_block(line) {
+            let end_pat = format!("#+end_{begin}");
+            while j < lines.len() {
+                let l = lines[j].trim_end();
+                out.push(l.to_string());
+                j += 1;
+                if l.to_lowercase().trim_start().starts_with(&end_pat) {
+                    break;
+                }
+            }
+        }
+    }
+    (out, j)
+}
+
 fn from_org(text: &str) -> Value {
     // A UTF-8 byte-order mark is what many Windows editors write at the front
     // of an Org file. Left in, it stood before the first heading or keyword
@@ -2724,8 +2859,8 @@ fn from_org(text: &str) -> Value {
     ctx.footnotes = footnotes;
 
     let mut out: Vec<String> = Vec::new();
-    let mut list: (Vec<String>, bool, usize, Option<usize>) = (Vec::new(), false, 0, None);
-    let flush_list = |list: &mut (Vec<String>, bool, usize, Option<usize>),
+    let mut list: (Vec<String>, bool, Option<usize>) = (Vec::new(), false, None);
+    let flush_list = |list: &mut (Vec<String>, bool, Option<usize>),
                       out: &mut Vec<String>| {
         if list.0.is_empty() {
             return;
@@ -2738,13 +2873,13 @@ fn from_org(text: &str) -> Value {
         // A numbered list keeps the number it started at: exporting `3.`, then
         // reading the file back as a fresh list starting at 1 was a silent
         // renumber.
-        let start = match (list.1, list.3) {
+        let start = match (list.1, list.2) {
             (true, Some(n)) if n > 1 => format!("  התחלה: {n},\n"),
             _ => String::new(),
         };
         let body: Vec<String> = list.0.iter().map(|it| format!("  פריט[{it}],")).collect();
         out.push(format!("#{command}(\n{start}{}\n)", body.join("\n")));
-        *list = (Vec::new(), false, 0, None);
+        *list = (Vec::new(), false, None);
     };
     let mut table: (Vec<Vec<String>>, bool) = (Vec::new(), false);
     let flush_table = |table: &mut (Vec<Vec<String>>, bool), out: &mut Vec<String>| {
@@ -2955,20 +3090,17 @@ fn from_org(text: &str) -> Value {
             if !list.0.is_empty() && list.1 != ordered {
                 flush_list(&mut list, &mut out);
             }
-            if !list.0.is_empty() && indent > list.2 {
-                ctx.drop_(DROPPED_NESTED_LIST_LEVELS);
-            }
             if list.0.is_empty() {
-                list.2 = indent;
-                list.3 = number;
+                list.2 = number;
             }
             list.1 = ordered;
             if text.contains(" :: ") {
                 ctx.drop_(DROPPED_DEFINITION_LISTS);
             }
-            let raw = ctx.raw_ksav(&text);
+            let (children, next) = item_children(&lines, i + 1, indent);
+            let raw = ctx.list_item_body(&text, &children);
             list.0.push(escape_marked(&raw));
-            i += 1;
+            i = next;
             continue;
         }
         if trimmed.starts_with("#+") {
@@ -4049,6 +4181,20 @@ mod tests {
     /// A nested list arrived as its parent item's text with a newline in it,
     /// and was written out flush left: every nested item became a sibling.
     #[test]
+    fn a_third_list_level_stays_under_the_second() {
+        let text = "#רשימה(פריט[אחת #רשימה(פריט[שתים #רשימה(פריט[שלוש],)],)],)\n";
+        for to in ["markdown", "org"] {
+            let out = convert("ksav", to, text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(out.contains("\n  - שתים"), "{to}: {out}");
+            assert!(out.contains("\n    - שלוש"), "{to}: {out}");
+            assert!(!out.contains('\u{F0000}'), "{to}: {out}");
+        }
+    }
+
+    #[test]
     fn a_nested_list_keeps_its_indentation() {
         let text = "#רשימה(פריט[חיצוני #רשימה(פריט[פנימי],)], פריט[שני],)\n";
         for to in ["markdown", "org"] {
@@ -4186,6 +4332,35 @@ mod tests {
     /// A list inside a footnote definition is wrapped with the note and then
     /// escaped; its own item markup was not marked as markup, so `פריט[` came
     /// back as `פריט\[` and the list was lost.
+    #[test]
+    fn org_import_nests_an_indented_list_and_keeps_wrapped_item_lines() {
+        let org = "+ ראשון\n  המשך\n  + שני\n    * שלישי\n+ אחרון\n";
+        let reply = convert("org", "ksav", org);
+        let body = reply["body"].as_str().unwrap().to_string();
+        assert_eq!(body.matches("#רשימה(").count(), 3, "{body}");
+        assert!(body.contains("פריט[ראשון המשך\n#רשימה("), "{body}");
+        assert!(body.contains("פריט[שני\n#רשימה("), "{body}");
+        assert!(body.contains("פריט[שלישי]"), "{body}");
+        assert!(body.contains("פריט[אחרון]"), "{body}");
+        let back = convert("ksav", "org", &body)["text"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(back.contains("\n  - שני"), "{back}");
+        assert!(back.contains("\n    - שלישי"), "{back}");
+    }
+
+    #[test]
+    fn org_import_keeps_a_nested_list_inside_a_footnote() {
+        let org = "טקסט[fn:1]\n\n[fn:1] הערה\n    + פריט\n      + פנימי\n";
+        let body = convert("org", "ksav", org)["body"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(body.matches("#רשימה(").count(), 2, "{body}");
+        assert!(body.contains("פריט[פנימי]"), "{body}");
+    }
+
     #[test]
     fn a_list_inside_an_org_footnote_keeps_its_item_markup() {
         let org = "* ראשון\n\nטקסט[fn:1]\n\n[fn:1] פסקה ראשונה\n\n- אחד\n- שניים\n";

@@ -1285,12 +1285,7 @@ fn collect_footnotes(
             }
         }
         let mut parts: Vec<String> = Vec::new();
-        let mut list = ListState {
-            num_id: None,
-            items: Vec::new(),
-            kind: ListKind::Bullet,
-            start: None,
-        };
+        let mut list = ListState::new();
         // A note may hold more than paragraphs: a table inside a footnote is
         // written by our own Word export (and by Word itself), and reading
         // only the direct `w:p` children of the note dropped every cell of it
@@ -1314,21 +1309,9 @@ fn collect_footnotes(
                         // list, as in the body reader: keeping the first list's
                         // kind merged a bulleted list and a numbered list in a
                         // footnote into whichever came first.
-                        if list.num_id.is_some() && list.num_id.as_deref() != Some(num_id.as_str())
-                        {
-                            flush_list(&mut list, &mut parts);
-                        }
-                        if list.num_id.is_none() {
-                            list.num_id = Some(num_id.clone());
-                            if let Some(entry) = numbering.get(&num_id) {
-                                list.kind = entry.kind;
-                                list.start = entry.start;
-                            }
-                        }
                         let text = paragraph_text(n, out, styles);
-                        if !text.is_empty() {
-                            list.items.push(text);
-                        }
+                        let level = level_of(num_pr);
+                        list_item(&mut list, &mut parts, numbering, &num_id, level, text);
                         continue;
                     }
                 }
@@ -1341,7 +1324,7 @@ fn collect_footnotes(
             }
             flush_list(&mut list, &mut parts);
             if n.tag == "w:tbl" {
-                let text = convert_table(n, out, styles);
+                let text = convert_table(n, out, styles, numbering);
                 if !text.trim().is_empty() {
                     parts.push(text);
                 }
@@ -1380,8 +1363,28 @@ enum ListKind {
 }
 
 struct NumberingEntry {
-    kind: ListKind,
-    start: Option<u32>,
+    /// Kind and start of each `w:ilvl`, level 0 first.
+    levels: Vec<(ListKind, Option<u32>)>,
+}
+
+impl NumberingEntry {
+    fn level(&self, level: usize) -> (ListKind, Option<u32>) {
+        self.levels
+            .get(level)
+            .or(self.levels.first())
+            .copied()
+            .unwrap_or((ListKind::Bullet, None))
+    }
+}
+
+/// Word has nine list levels, `w:ilvl` 0 to 8.
+const WORD_LIST_LEVELS: usize = 9;
+
+fn level_of(num_pr: &Node) -> usize {
+    val(kids(num_pr, "w:ilvl").into_iter().next())
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(WORD_LIST_LEVELS - 1)
 }
 
 /// What `numbering.xml` says about each `w:numId`: whether it is bulleted,
@@ -1399,46 +1402,51 @@ fn read_numbering(xml: &str) -> Result<HashMap<String, NumberingEntry>, String> 
         return Ok(out);
     }
     let root = parse_xml(xml)?;
-    let mut abstracts: HashMap<String, (ListKind, Option<u32>)> = HashMap::new();
+    let mut abstracts: HashMap<String, Vec<(ListKind, Option<u32>)>> = HashMap::new();
     for abs in find_all(&root, "w:abstractNum") {
         let id = abs.attr("w:abstractNumId").unwrap_or("").to_string();
-        let lvl = kids(abs, "w:lvl")
-            .into_iter()
-            .find(|l| l.attr("w:ilvl").unwrap_or("0") == "0");
-        let fmt = lvl
-            .and_then(|l| val(kids(l, "w:numFmt").into_iter().next()))
-            .unwrap_or_default();
-        let kind = if fmt.is_empty() || fmt == "bullet" || fmt == "none" {
-            ListKind::Bullet
-        } else if fmt.starts_with("hebrew") {
-            ListKind::HebrewNumbered
-        } else {
-            ListKind::Numbered
-        };
-        let start = lvl
-            .and_then(|l| val(kids(l, "w:start").into_iter().next()))
-            .and_then(|v| v.parse::<u32>().ok());
-        abstracts.insert(id, (kind, start));
+        let levels = (0..WORD_LIST_LEVELS)
+            .map(|ilvl| {
+                let ilvl = ilvl.to_string();
+                let lvl = kids(abs, "w:lvl")
+                    .into_iter()
+                    .find(|l| l.attr("w:ilvl").unwrap_or("0") == ilvl);
+                let fmt = lvl
+                    .and_then(|l| val(kids(l, "w:numFmt").into_iter().next()))
+                    .unwrap_or_default();
+                let kind = if fmt.is_empty() || fmt == "bullet" || fmt == "none" {
+                    ListKind::Bullet
+                } else if fmt.starts_with("hebrew") {
+                    ListKind::HebrewNumbered
+                } else {
+                    ListKind::Numbered
+                };
+                let start = lvl
+                    .and_then(|l| val(kids(l, "w:start").into_iter().next()))
+                    .and_then(|v| v.parse::<u32>().ok());
+                (kind, start)
+            })
+            .collect();
+        abstracts.insert(id, levels);
     }
     for num in find_all(&root, "w:num") {
         let num_id = num.attr("w:numId").unwrap_or("").to_string();
         let abs_id = val(kids(num, "w:abstractNumId").into_iter().next()).unwrap_or_default();
-        let Some(&(kind, start)) = abstracts.get(&abs_id) else {
+        let Some(mut levels) = abstracts.get(&abs_id).cloned() else {
             continue;
         };
-        let override_start = kids(num, "w:lvlOverride")
-            .into_iter()
-            .find(|lo| lo.attr("w:ilvl").unwrap_or("0") == "0")
-            .and_then(|lo| kids(lo, "w:startOverride").into_iter().next())
-            .and_then(|n| n.attr("w:val"))
-            .and_then(|v| v.parse::<u32>().ok());
-        out.insert(
-            num_id,
-            NumberingEntry {
-                kind,
-                start: override_start.or(start),
-            },
-        );
+        for over in kids(num, "w:lvlOverride") {
+            let ilvl = over.attr("w:ilvl").unwrap_or("0").parse::<usize>().ok();
+            let start = kids(over, "w:startOverride")
+                .into_iter()
+                .next()
+                .and_then(|n| n.attr("w:val"))
+                .and_then(|v| v.parse::<u32>().ok());
+            if let (Some(level), Some(start)) = (ilvl.and_then(|i| levels.get_mut(i)), start) {
+                level.1 = Some(start);
+            }
+        }
+        out.insert(num_id, NumberingEntry { levels });
     }
     Ok(out)
 }
@@ -1453,7 +1461,12 @@ fn cell_is_header(tc: &Node) -> bool {
     })
 }
 
-fn convert_table(tbl: &Node, notes: &Notes, styles: &Styles) -> String {
+fn convert_table(
+    tbl: &Node,
+    notes: &Notes,
+    styles: &Styles,
+    numbering: &HashMap<String, NumberingEntry>,
+) -> String {
     let rows = kids(tbl, "w:tr");
     if rows.is_empty() {
         return String::new();
@@ -1504,23 +1517,42 @@ fn convert_table(tbl: &Node, notes: &Notes, styles: &Styles) -> String {
         for tc in &tcs {
             let span = span_of(tc).min(columns.saturating_sub(placed).max(1));
             let header = row_header || cell_is_header(tc);
-            // A cell may hold paragraphs and a nested table. Only the
+            // A cell may hold paragraphs, lists and a nested table. Only the
             // direct `w:p` children were read, so a nested table's
-            // text vanished without a word in `dropped`.
+            // text vanished without a word in `dropped`; and a list's
+            // paragraphs, read as prose, ran together into one line.
             let mut pieces: Vec<String> = Vec::new();
+            let mut list = ListState::new();
             for child in &tc.children {
                 let Child::Node(n) = child else { continue };
-                let piece = if n.tag == "w:p" {
-                    paragraph_text(n, notes, styles)
+                if n.tag == "w:p" {
+                    let text = paragraph_text(n, notes, styles);
+                    let num_pr = kids(n, "w:pPr")
+                        .into_iter()
+                        .next()
+                        .and_then(|p| kids(p, "w:numPr").into_iter().next());
+                    if let Some(num_pr) = num_pr {
+                        let num_id =
+                            val(kids(num_pr, "w:numId").into_iter().next()).unwrap_or_default();
+                        if !num_id.is_empty() && num_id != "0" {
+                            let level = level_of(num_pr);
+                            list_item(&mut list, &mut pieces, numbering, &num_id, level, text);
+                            continue;
+                        }
+                    }
+                    flush_list(&mut list, &mut pieces);
+                    if !text.trim().is_empty() {
+                        pieces.push(text);
+                    }
                 } else if n.tag == "w:tbl" {
-                    convert_table(n, notes, styles)
-                } else {
-                    String::new()
-                };
-                if !piece.trim().is_empty() {
-                    pieces.push(piece);
+                    flush_list(&mut list, &mut pieces);
+                    let table = convert_table(n, notes, styles, numbering);
+                    if !table.trim().is_empty() {
+                        pieces.push(table);
+                    }
                 }
             }
+            flush_list(&mut list, &mut pieces);
             let text = pieces.join(" ");
             let command = if header { "כותרת_תא" } else { "תא" };
             cells.push(format!("{command}[{text}]"));
@@ -1612,37 +1644,130 @@ struct ListState {
     items: Vec<String>,
     kind: ListKind,
     start: Option<u32>,
+    /// Sub-lists still open under the last item, outermost first.
+    subs: Vec<SubList>,
 }
 
-fn flush_list(list: &mut ListState, out: &mut Vec<String>) {
-    if list.items.is_empty() {
+struct SubList {
+    level: usize,
+    num_id: String,
+    items: Vec<String>,
+    kind: ListKind,
+    start: Option<u32>,
+}
+
+impl ListState {
+    fn new() -> Self {
+        ListState {
+            num_id: None,
+            items: Vec::new(),
+            kind: ListKind::Bullet,
+            start: None,
+            subs: Vec::new(),
+        }
+    }
+
+    /// Write the innermost sub-list into the item it stands under.
+    fn close_sub(&mut self) {
+        let Some(sub) = self.subs.pop() else { return };
+        let text = list_markup(sub.kind, sub.start, &sub.items).replace('\n', "\n    ");
+        let parent = match self.subs.last_mut() {
+            Some(parent) => &mut parent.items,
+            None => &mut self.items,
+        };
+        if let Some(item) = parent.last_mut() {
+            item.push_str("\n    ");
+            item.push_str(&text);
+        }
+    }
+}
+
+/// Put one list paragraph where its `w:numId` and `w:ilvl` say it goes.
+///
+/// A deeper item belongs to the item above it — a change of `w:numId` there is
+/// how Word writes a sub-list, not a new list (#419).
+fn list_item(
+    list: &mut ListState,
+    out: &mut Vec<String>,
+    numbering: &HashMap<String, NumberingEntry>,
+    num_id: &str,
+    level: usize,
+    text: String,
+) {
+    // A run that opens below level 0 has no item to hang from.
+    let level = if list.items.is_empty() { 0 } else { level };
+    while list.subs.last().is_some_and(|sub| sub.level > level) {
+        list.close_sub();
+    }
+    let entry = numbering.get(num_id).map(|entry| entry.level(level));
+    let (kind, start) = entry.unwrap_or((ListKind::Bullet, None));
+    if level == 0 {
+        if list.num_id.as_deref().is_some_and(|open| open != num_id) {
+            flush_list(list, out);
+        }
+        if list.num_id.is_none() {
+            list.num_id = Some(num_id.to_string());
+            list.kind = kind;
+            list.start = start;
+        }
+        if !text.is_empty() {
+            list.items.push(text);
+        }
         return;
     }
-    let command = match list.kind {
+    if text.is_empty() {
+        return;
+    }
+    // Another list at the same depth and of another kind ends the open one.
+    if list
+        .subs
+        .last()
+        .is_some_and(|sub| sub.level == level && sub.num_id != num_id && sub.kind != kind)
+    {
+        list.close_sub();
+    }
+    match list.subs.last_mut() {
+        Some(sub) if sub.level == level => sub.items.push(text),
+        _ => list.subs.push(SubList {
+            level,
+            num_id: num_id.to_string(),
+            items: vec![text],
+            kind,
+            start,
+        }),
+    }
+}
+
+fn list_markup(kind: ListKind, start: Option<u32>, items: &[String]) -> String {
+    let command = match kind {
         ListKind::Bullet => "רשימה",
         ListKind::Numbered => "ממוספרת",
         ListKind::HebrewNumbered => "ממוספרת_עברית",
     };
-    let start = match list.kind {
+    let start = match kind {
         ListKind::Bullet => String::new(),
-        _ => match list.start {
+        _ => match start {
             Some(n) if n > 1 => format!("  התחלה: {n},\n"),
             _ => String::new(),
         },
     };
-    let items = list
-        .items
+    let items = items
         .iter()
         .map(|i| format!("  פריט[{i}],"))
         .collect::<Vec<_>>()
         .join("\n");
-    out.push(format!("#{command}(\n{start}{items}\n)"));
-    *list = ListState {
-        num_id: None,
-        items: Vec::new(),
-        kind: ListKind::Bullet,
-        start: None,
-    };
+    format!("#{command}(\n{start}{items}\n)")
+}
+
+fn flush_list(list: &mut ListState, out: &mut Vec<String>) {
+    while !list.subs.is_empty() {
+        list.close_sub();
+    }
+    if list.items.is_empty() {
+        return;
+    }
+    out.push(list_markup(list.kind, list.start, &list.items));
+    *list = ListState::new();
 }
 
 /// Turn `word/document.xml` into Ksav markup.
@@ -1677,18 +1802,13 @@ pub(crate) fn convert_document(
     let body_el = find(document, "w:body").unwrap_or(document);
 
     let mut out: Vec<String> = Vec::new();
-    let mut list = ListState {
-        num_id: None,
-        items: Vec::new(),
-        kind: ListKind::Bullet,
-        start: None,
-    };
+    let mut list = ListState::new();
 
     for block in &body_el.children {
         let Child::Node(block) = block else { continue };
         if block.tag == "w:tbl" {
             flush_list(&mut list, &mut out);
-            out.push(convert_table(block, &notes, &styles));
+            out.push(convert_table(block, &notes, &styles, &numbering));
             continue;
         }
         if block.tag != "w:p" {
@@ -1707,33 +1827,8 @@ pub(crate) fn convert_document(
             // paragraph inside a list. It is not a list item, and treating the
             // empty id as one put an ordinary paragraph into a bullet.
             if !num_id.is_empty() && num_id != "0" {
-                let level: i64 = val(kids(num_pr, "w:ilvl").into_iter().next())
-                    .unwrap_or_else(|| "0".to_string())
-                    .parse()
-                    .unwrap_or(0);
-                // A sub-item belongs to the list it is indented under: a change of
-                // `w:numId` at a deeper level is how Word writes a sub-list, not a
-                // new list (#419). Ksav's lists are one level, so the depth flattens
-                // and the report says so, in the words the Org reader uses.
-                if level > 0 {
-                    note_dropped(&mut dropped, DROPPED_NESTED_LIST_LEVELS);
-                }
-                if level == 0
-                    && list.num_id.is_some()
-                    && list.num_id.as_deref() != Some(num_id.as_str())
-                {
-                    flush_list(&mut list, &mut out);
-                }
-                if list.num_id.is_none() {
-                    list.num_id = Some(num_id.clone());
-                    if let Some(entry) = numbering.get(&num_id) {
-                        list.kind = entry.kind;
-                        list.start = entry.start;
-                    }
-                }
-                if !text.is_empty() {
-                    list.items.push(text);
-                }
+                let level = level_of(num_pr);
+                list_item(&mut list, &mut out, &numbering, &num_id, level, text);
                 continue;
             }
         }
@@ -2336,7 +2431,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_nested_list_item_stays_in_its_list_and_the_depth_is_reported() {
+    fn a_nested_list_item_stays_in_its_list_and_stays_nested() {
         // #419: a change of w:numId at a deeper level is how Word writes a
         // sub-list, not a new list.
         let p = |t: &str, level: &str, id: &str| {
@@ -2346,15 +2441,32 @@ pub(crate) mod tests {
         };
         let inner = p("א", "0", "1") + &p("ב", "1", "2") + &p("ג", "0", "1");
         let out = convert(&doc(&inner));
-        assert_eq!(out.body.matches("#רשימה(").count(), 1, "{}", out.body);
+        assert_eq!(out.body.matches("#רשימה(").count(), 2, "{}", out.body);
         assert!(
-            out.dropped.iter().any(|d| d == "nested list levels"),
-            "{:?}",
-            out.dropped
+            out.body.contains("פריט[א\n    #רשימה(\n      פריט[ב],\n    )],\n  פריט[ג]"),
+            "{}",
+            out.body
         );
+        assert!(out.dropped.is_empty(), "{:?}", out.dropped);
     }
 
     // -------------------------------------------------------------- footnotes
+
+    #[test]
+    fn a_list_inside_a_table_cell_stays_a_list() {
+        let item = |t: &str| {
+            format!(
+                "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"
+            )
+        };
+        let table = format!("<w:tbl><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>", item("א"), item("ב"));
+        let out = convert(&doc(&table));
+        assert!(
+            out.body.contains("תא[#רשימה(\n  פריט[א],\n  פריט[ב],\n)]"),
+            "{}",
+            out.body
+        );
+    }
 
     #[test]
     fn footnotes_come_across_and_word_separators_do_not() {

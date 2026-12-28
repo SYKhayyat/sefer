@@ -31,8 +31,8 @@
 //      from Org, and not as one more level-1 heading;
 //   6. a nested list is one list: an item one level in does not close the list
 //      it is in and open another;
-//   7. a level it flattens is said: ksav has no nested list, and the reader
-//      reports "nested list levels" in the import line (engine/src/docx.rs).
+//   7. a level one in stays one in: it comes back as a list inside its parent's
+//      item (engine/src/docx.rs).
 //
 // Words are compared as letters, marks and digits only, after ksav's own markup
 // (`#command`, `פריט[`, `תא[`) is taken off, so a bracket or a comma the
@@ -256,10 +256,10 @@ export const RULES = [
     },
   },
   {
-    name: "a flattened list level is reported",
-    test: (d, _body, result) => {
-      const said = result.dropped.some((x) => /nest|level/u.test(x));
-      return { ok: d.nested === 0 || said, detail: `${d.nested} nested items, dropped: ${JSON.stringify(result.dropped)}` };
+    name: "a nested list stays nested",
+    test: (d, body) => {
+      const inner = /^\s+#(?:רשימה|ממוספרת)/mu.test(body);
+      return { ok: d.nested === 0 || inner, detail: `${d.nested} nested items, inner list: ${inner}` };
     },
   },
   {
