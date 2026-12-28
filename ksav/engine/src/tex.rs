@@ -8,6 +8,8 @@
 //! an unchanged document is the PDF already there. A build can be cancelled:
 //! the engine is a child process, and cancelling kills it.
 
+mod pdfpages;
+
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -454,7 +456,7 @@ pub fn build_with_deadline(
     limit: Duration,
 ) -> Result<Built, BuildError> {
     let started = Instant::now();
-    let selection = crate::pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
+    let selection = pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
         .map_err(|m| range_refused("LuaLaTeX", m))?;
     let files = latex::source_files(doc, assets);
     let line_map = latex::emit_mapped(doc).1;
@@ -590,7 +592,7 @@ pub fn build_context_with_deadline(
 ) -> Result<Built, BuildError> {
     let started = Instant::now();
     let context = context_binary(install).ok_or(BuildError::NoEngine("ConTeXt"))?;
-    let selection = crate::pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
+    let selection = pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
         .map_err(|m| range_refused("ConTeXt", m))?;
     let files = crate::model::context::source_files(doc, assets);
     let line_map = crate::model::context::emit_mapped(doc).1;
@@ -729,9 +731,9 @@ fn range_refused(engine: &'static str, message: String) -> BuildError {
 fn trim_pages(
     engine: &'static str,
     pdf: &[u8],
-    selection: &crate::pdfpages::PageSelection,
+    selection: &pdfpages::PageSelection,
 ) -> Result<Vec<u8>, BuildError> {
-    crate::pdfpages::trim(pdf, selection).map_err(|message| range_refused(engine, message))
+    pdfpages::trim(pdf, selection).map_err(|message| range_refused(engine, message))
 }
 
 /// What a ConTeXt log says was lost because the face asked for was not found:

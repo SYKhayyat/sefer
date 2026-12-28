@@ -956,7 +956,7 @@ pub fn twice_in(listed: &[Listed], language: crate::session::Language) -> Vec<St
     let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for entry in listed {
         if let Listed::Sefer { choice } = entry {
-            let title = language.title_of(&choice.he_title, &choice.en_title);
+            let title = crate::naming::drawn(language, &choice.he_title, &choice.en_title);
             let key = looks_like(title);
             if !key.is_empty() {
                 seen.entry(key).or_default().push(choice.slug.clone());

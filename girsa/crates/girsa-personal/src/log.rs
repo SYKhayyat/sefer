@@ -1234,7 +1234,7 @@ three
         log.append(&thing("b", &"two ".repeat(40))).unwrap();
 
         let live = log.live::<Thing>("a thing", |t| t.id.clone());
-        let before = std::fs::read(&log.path()).unwrap().len();
+        let before = std::fs::read(log.path()).unwrap().len();
         assert_eq!(live.bytes as usize, before);
 
         // Another writer's newer compaction, shorter than where this reading

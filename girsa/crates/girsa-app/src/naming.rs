@@ -292,6 +292,12 @@ impl<'a> Names<'a> {
     }
 }
 
+/// The one of a sefer's two titles a list in `language` draws, for a caller that
+/// holds both and needs to know what the reader will see.
+pub(crate) fn drawn<'a>(language: crate::session::Language, he: &'a str, en: &'a str) -> &'a str {
+    language.title_of(he, en)
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used)]
