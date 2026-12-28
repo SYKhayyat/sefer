@@ -103,6 +103,39 @@ export async function run() {
       await save.flushSaves();
       check("…and is written to that document's record", (await docs.getDoc(a.id)).body, "שלום!");
     }
+
+    // ------------------------------------------- the store moved under a tab
+    //
+    // A note filed into an open companion (or a save in a second window) writes
+    // the record while the tab still holds the older state. Switching to it
+    // showed the old text, and the next save wrote it over the newer one.
+    {
+      runtime.setSwitching(false);
+      const c = await docs.createDoc("ג", "ישן");
+      const d = await docs.createDoc("ד", "אחר");
+      runtime.setCurrentDoc(d);
+      opendocs.reset();
+      opendocs.put({ id: c.id, state: EditorState.create({ doc: "ישן" }), scrollTop: 0 });
+      opendocs.put({ id: d.id, state: null, scrollTop: 0 });
+      opendocs.focus(d.id);
+      runtime.setView(viewOf("אחר"));
+      await docs.appendToBody(c.id, "הערה");
+      try {
+        await docswitch.openDoc(c.id);
+      } catch {
+        // The chrome after the switch is not wired here; the state is what is asked.
+      }
+      check(
+        "the tab shows what the store holds",
+        opendocs.opened(c.id)?.state?.doc.toString(),
+        "ישן\nהערה\n",
+      );
+      check(
+        "…and the replaced text is in the history",
+        (await docs.latestSnapshot(c.id))?.body,
+        "ישן",
+      );
+    }
   } finally {
     runtime.setSwitching(false);
     chrome.restore();

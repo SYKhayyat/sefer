@@ -62,6 +62,46 @@ export const wireDocswitch = W.wire;
 export const docswitchWiring = W.get;
 
 /**
+ * Bring an open tab's kept state up to the stored text.
+ *
+ * The change is an ordinary edit on the kept state, so Undo gives the old text
+ * back, and the old text goes into the document's history first. A file-backed
+ * document is left to the file watcher, which already asks before overwriting.
+ */
+async function adoptStoredText(doc: docs.KsavDoc): Promise<void> {
+  const kept = opendocs.opened(doc.id)?.state;
+  if (!kept || doc.fileBacked) return;
+  const before = kept.doc.toString();
+  const after = doc.body.replace(/\r\n?/g, "\n");
+  if (before === after) return;
+  try {
+    await docs.pushSnapshot(doc.id, before);
+  } catch {
+    // silent: the history store is unavailable; Undo on the adopted state still
+    // holds the old text.
+  }
+  const entry = opendocs.opened(doc.id);
+  if (!entry?.state) return;
+  // The smallest span that differs, so the caret and any narrowing stay put.
+  const from = commonPrefix(before, after);
+  let tail = 0;
+  const room = Math.min(before.length, after.length) - from;
+  while (tail < room && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1;
+  entry.state = entry.state.update({
+    changes: { from, to: before.length - tail, insert: after.slice(from, after.length - tail) },
+    annotations: isolateHistory.of("full"),
+    filter: false,
+  }).state;
+}
+
+/** How many leading UTF-16 units two strings share. */
+function commonPrefix(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i += 1;
+  return i;
+}
+
+/**
  * How many document switches have been asked for.
  *
  * `openDoc` awaits three times and mutates global state after each of them, and
@@ -87,6 +127,12 @@ let switchGeneration = 0;
 export async function openDoc(id: string, opts: { handedOver?: boolean } = {}) {
   const mine = ++switchGeneration;
   const stale = () => mine !== switchGeneration;
+  // Already on screen — and *fully* so. Both halves are checked because closing
+  // a document moves the open set's focus before this runs, so the set can name
+  // a document the view is not yet showing. Asked before the read: reading a
+  // record counts as this window having seen it (`docs.getDoc`), and a row
+  // clicked for the document already open shows nothing new.
+  if (opendocs.focusedId() === id && runtime.currentDoc?.id === id) return;
   let next: docs.KsavDoc | null;
   try {
     next = await docs.getDoc(id);
@@ -100,14 +146,14 @@ export async function openDoc(id: string, opts: { handedOver?: boolean } = {}) {
     return;
   }
   if (!next || stale()) return;
-  // Already on screen — and *fully* so. Both halves are checked because closing
-  // a document moves the open set's focus before this runs, so the set can name
-  // a document the view is not yet showing.
-  if (opendocs.focusedId() === id && runtime.currentDoc?.id === id) return;
   // Leaving a document whose changes cannot be saved would put another sefer
   // over the one whose text never reached storage. Stay where the writer is;
   // the failed save has already put its reason in the failure banner.
   if (!(await saveBeforeLeaving())) return;
+  // An open tab holds the text as this window left it, and the store may have
+  // moved on since: a note filed into it, or a save in another window. Showing
+  // the old state would write it back over the newer text on the next save.
+  await adoptStoredText(next);
   // The last await before the synchronous run of mutations below. Everything
   // from here to `refreshBaseline` happens in one turn, so a newer switch can
   // only overtake at this line and at the one after it.
