@@ -149,7 +149,18 @@ impl Words {
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => trouble.push(format!("{}: {e}", fixes_path.display())),
+            // A file that exists and will not be read — a permission, a
+            // directory in its place, a torn byte sequence — is the same
+            // class as one that will not parse: the next correction rewrites
+            // this whole file from memory, so leaving it in place would let a
+            // save replace it. Kept aside where it can still be opened.
+            Err(e) => {
+                let where_it_went = girsa_personal::beside::keep_aside(&fixes_path);
+                trouble.push(format!(
+                    "{}: {e} — {where_it_went}",
+                    fixes_path.display()
+                ));
+            }
         }
 
         (
@@ -710,9 +721,10 @@ not json at all
         let dir = scratch("fix-refused");
         let path = Words::dir_in(&dir, "user/x");
         std::fs::create_dir_all(&path).expect("a directory");
-        // A directory where the fixes file should be: reading it fails, and so
-        // does renaming the beside file over it.
-        std::fs::create_dir_all(path.join("fixes.json")).expect("a directory in its place");
+        // A directory where the beside file should be: writing it fails, and
+        // the rename over the real file does too.
+        std::fs::create_dir_all(path.join("fixes.json.writing"))
+            .expect("a directory in the beside file's place");
         let (mut words, _) = Words::open(&dir, "user/x");
 
         let admitted = words.fix(7, one_fix());
@@ -764,6 +776,35 @@ not json at all
         assert!(
             path.join("fixes.json.unreadable").is_file(),
             "the damaged file is kept where it can still be opened"
+        );
+        assert!(
+            !path.join("fixes.json").exists(),
+            "and it is out of the way"
+        );
+
+        words.fix(7, one_fix()).expect("writes");
+        assert!(
+            path.join("fixes.json").is_file(),
+            "the next correction lands"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_fixes_file_is_moved_aside_rather_than_overwritten() {
+        // A fixes file that fails to *read* — here a directory in its place —
+        // was reported and left where the next correction rewrote the whole
+        // file over it. The report was the last mention of corrections the
+        // reader had made.
+        let dir = scratch("fixes-unreadable-not-parse");
+        let path = Words::dir_in(&dir, "user/x");
+        std::fs::create_dir_all(path.join("fixes.json")).expect("a directory in its place");
+
+        let (mut words, trouble) = Words::open(&dir, "user/x");
+        assert_eq!(trouble.len(), 1, "{trouble:?}");
+        assert!(trouble[0].contains("fixes.json"), "{trouble:?}");
+        assert!(
+            path.join("fixes.json.unreadable").exists(),
+            "the unreadable file is kept where it can still be found"
         );
         assert!(
             !path.join("fixes.json").exists(),
