@@ -18,7 +18,13 @@ import * as fonts from "./fonts";
 import { ALIGN_ORDER, BUNDLED_FONTS, settings } from "./settings";
 import { edgeAt } from "./alignment";
 import { onEditAnswer } from "./edits";
-import { type Wrapper, pointsArg, quotedArg, wrappersIn } from "./pressed";
+import { type Wrapper, wrappersIn } from "./pressed";
+import {
+  fontValueAt,
+  rememberInsertedEmptyStyle,
+  sizeValueAt,
+  styleWordAt,
+} from "./styleapply";
 import { scanDoc } from "./spans";
 import { getLang, t, tf, hasKey } from "./i18n";
 import { el, iconBtn, noticeHost } from "./dom";
@@ -693,8 +699,8 @@ export function fontBoxes(): HTMLElement {
   const assets = runtime.currentDoc?.assets ?? [];
   for (const f of fonts.fontOptions(BUNDLED_FONTS, assets)) font.append(el("option", { value: f.name }, [f.name]));
   font.addEventListener("change", () => {
-    if (font.value) void insertSnippet(`#גופן_שונה(${typstString(font.value)})[|]`);
-    runtime.view?.focus();
+    if (font.value) applyStyleChoice("font", font.value, `#גופן_שונה(${typstString(font.value)})[|]`);
+    else runtime.view?.focus();
   });
   const size = el("input", {
     id: "font-size-box",
@@ -711,10 +717,60 @@ export function fontBoxes(): HTMLElement {
   const sizes = el("datalist", { id: "font-sizes" }, [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72].map((n) => el("option", { value: String(n) })));
   size.addEventListener("change", () => {
     const n = Number(size.value);
-    if (Number.isFinite(n) && n > 0) void insertSnippet(`#גודל_גופן(${n}pt)[|]`);
-    runtime.view?.focus();
+    if (Number.isFinite(n) && n > 0) applyStyleChoice("size", n, `#גודל_גופן(${n}pt)[|]`);
+    else runtime.view?.focus();
   });
   return el("span", { class: "font-boxes" }, [font, size, sizes]);
+}
+
+/**
+ * Apply a choice from the font or size box at the caret.
+ *
+ * A selection is wrapped as before. A bare caret inside or at the edge of a
+ * word wraps that whole word; choosing the value already in force does nothing;
+ * on empty space the empty command is still inserted so the next keystroke is
+ * typed in the chosen style, and `styleapply.ts` removes it if the writer moves
+ * away without typing.
+ */
+function applyStyleChoice(kind: "font" | "size", value: string | number, snippet: string): void {
+  const v = runtime.view;
+  if (!v) return;
+  const sel = v.state.selection.main;
+  if (!sel.empty) {
+    void insertSnippet(snippet);
+    v.focus();
+    return;
+  }
+  const scan = scanDoc(v.state.doc);
+  const calls = wrappersIn(scan, sel.head);
+  const same = kind === "font" ? fontValueAt(calls) === value : sizeValueAt(calls) === value;
+  if (same) {
+    v.focus();
+    return;
+  }
+  const word = styleWordAt(scan, sel.head);
+  if (word) {
+    const text = v.state.sliceDoc(word.from, word.to);
+    const offset = sel.head - word.from;
+    // The insertion plan wraps a selection, so hand it the word as one and put
+    // the caret back where it was inside the command afterwards.
+    v.dispatch({ selection: { anchor: word.from, head: word.to } });
+    void insertSnippet(snippet).then((went) => {
+      const cur = v.state.selection.main;
+      if (!cur.empty && v.state.sliceDoc(cur.from, cur.to) === text) {
+        const at = went ? cur.from + Math.min(offset, text.length) : word.from + offset;
+        v.dispatch({ selection: { anchor: at } });
+      }
+    });
+    v.focus();
+    return;
+  }
+  const beforeLength = v.state.doc.length;
+  const at = sel.from;
+  void insertSnippet(snippet).then((went) => {
+    if (went) rememberInsertedEmptyStyle(v, at, beforeLength);
+  });
+  v.focus();
 }
 
 /** The font and size boxes follow the caret, as the alignment buttons do. */
@@ -722,13 +778,8 @@ function refreshFontBoxes(calls: readonly Wrapper[]): void {
   const font = document.querySelector<HTMLSelectElement>("#font-face-box");
   const size = document.querySelector<HTMLInputElement>("#font-size-box");
   if (!font && !size) return;
-  const named = (he: string) => {
-    const c = runtime.commandsReg.find((r) => r.he === he);
-    return calls.find((w) => w.name === he || w.name === c?.en);
-  };
   if (font && document.activeElement !== font) {
-    const f = named("גופן_שונה");
-    const v = f ? quotedArg(f.args) ?? "" : "";
+    const v = fontValueAt(calls);
     // A font the document names but this build does not bundle is still what the
     // caret is set in, so the box gains one row for it rather than showing the
     // document's own font and lying about the caret.
@@ -739,8 +790,7 @@ function refreshFontBoxes(calls: readonly Wrapper[]): void {
     font.value = v;
   }
   if (size && document.activeElement !== size) {
-    const z = named("גודל_גופן");
-    const n = z ? pointsArg(z.args) : null;
+    const n = sizeValueAt(calls);
     size.value = n === null ? "" : String(n);
   }
 }
