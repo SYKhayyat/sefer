@@ -836,6 +836,45 @@ export async function run() {
 }
 
 {
+  // A restore must not outlive the document it was asked for. The confirmation
+  // is awaited, and the document can be switched behind it; loading then puts
+  // one sefer's old text into the other one.
+  await resetStorage();
+  const a = await docs.createDoc("A", "A current");
+  const b = await docs.createDoc("B", "B current");
+  await docs.pushSnapshot(a.id, "A old");
+  const wasView = runtime.view;
+  runtime.setCurrentDoc(a);
+  runtime.setView({
+    state: { doc: "A current" },
+    dispatch() {},
+    focus() {},
+  });
+  let loaded = null;
+  wireSnapshots({
+    confirm: async () => {
+      // The switch happens while the writer is still looking at the dialog.
+      runtime.setCurrentDoc(b);
+      runtime.setView({
+        state: { doc: "B current" },
+        dispatch() {},
+        focus() {},
+      });
+      return true;
+    },
+    refreshBaseline: async () => {},
+    loadBody: (body) => {
+      loaded = body;
+    },
+  });
+  await restoreSnapshot({ t: 1, body: "A old" });
+  check("a switch during the restore question loads nothing", loaded, null);
+  check("…and the arriving document keeps its text", runtime.docText(), "B current");
+  check("…and its history does not gain the departed document's text", (await docs.snapshots(b.id)).length, 0);
+  runtime.setView(wasView);
+}
+
+{
   // The version-control wiring: the modal question and the body swap of a
   // commit restore arrive registered; the handback is the same object, and the
   // wired halves are guarded with voidAction in the drawer's own calls.
