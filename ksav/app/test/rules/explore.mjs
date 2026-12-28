@@ -159,6 +159,9 @@ const SAME = {
 /** Every pane to its top, then two frames for CodeMirror to draw there. */
 const TO_TOP = async () => {
   const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  // The problems panel takes its height from the panes, and is there or not
+  // by whether a compile has answered yet: hidden for both looks.
+  document.getElementById("diagnostics")?.style.setProperty("display", "none");
   // Zoom is not restored by a reload, on purpose (panehost.ts, zoomPane), and a
   // zoomed window hides the other panes' text: both looks are taken unzoomed.
   const zoomed = document.querySelector(".has-zoom");
@@ -410,6 +413,7 @@ async function walk(app, reg, { rand, exportRand, length, steps, stopAt, start =
       }
       if (step === "@reload") await page.evaluate(TO_TOP).catch(() => {});
       const after = await page.evaluate(SNAPSHOT).catch(() => before);
+      await page.evaluate(() => document.getElementById("diagnostics")?.style.removeProperty("display")).catch(() => {});
       for (const rule of RULES) {
         const got = rule.check({ step, before, after, errors, handed, door, walk: state });
         if (!got.reached) continue;
