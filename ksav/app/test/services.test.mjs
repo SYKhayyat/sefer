@@ -22,7 +22,7 @@
 
 import { check, ok, notOk } from "./harness.mjs";
 import { sourcesOf } from "../.tmp-test/api.mjs";
-import { HttpBackend, TauriBackend, WasmBackend } from "../.tmp-test/transports.mjs";
+import { HttpBackend, TauriBackend, WasmBackend, createBackend, serviceUrl } from "../.tmp-test/transports.mjs";
 import { scanFromScratch } from "../.tmp-test/spans.mjs";
 import { serviceOf } from "../tools/scanwire.mjs";
 
@@ -1000,6 +1000,50 @@ export async function run() {
       [],
     );
     ok("the interfaces were really read", declared.size > 10);
+  }
+
+  // -------------------------- the static build does not knock at the domain root
+  //
+  // #109: on https://sykhayyat.github.io/sefer/ the page requested
+  // https://sykhayyat.github.io/commands — outside the base — and logged a 404
+  // on every load. The offline bundle carries its own engine, so it does not
+  // need to knock at all; a wire build served under a base asks under that base.
+  {
+    const realFetch = globalThis.fetch;
+    const realWasm = globalThis.__WASM__;
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      asked.push(String(url));
+      return new Response("{}", { status: 200 });
+    };
+    try {
+      globalThis.__WASM__ = true;
+      const offline = await createBackend();
+      check("the static web build answers with its own engine", offline.kind, "wasm");
+      check("and never knocks on a server", asked, []);
+
+      globalThis.__WASM__ = false;
+      const wire = await createBackend();
+      check("a wire build knocks on the registry", asked, [SERVICE_PATH.commands]);
+      check("and takes the HTTP backend when it answers", wire.kind, "server");
+
+      check(
+        "a build served under a base asks under that base",
+        serviceUrl(SERVICE_PATH.commands, "/sefer/"),
+        "/sefer/commands",
+      );
+      check(
+        "…putting back a base's missing trailing slash",
+        serviceUrl(SERVICE_PATH.commands, "/sefer"),
+        "/sefer/commands",
+      );
+      check("and a root build is unchanged", serviceUrl(SERVICE_PATH.commands, "/"), "/commands");
+      check("the test bundler's own base falls back to the root", serviceUrl(SERVICE_PATH.commands), "/commands");
+    } finally {
+      globalThis.fetch = realFetch;
+      if (realWasm === undefined) delete globalThis.__WASM__;
+      else globalThis.__WASM__ = realWasm;
+    }
   }
 
   // ------------------------------------------------- the other direction
