@@ -14,7 +14,7 @@
 //   ksav_reserve(len) -> ptr        room for the UTF-8 input text
 //   ksav_scan(len) -> out_len       scan the first len bytes of that buffer
 //   ksav_result_ptr() -> ptr        the last answer's bytes
-//   ksav_lex_abi() -> 3             refuse a stale artifact
+//   ksav_lex_abi() -> 5             refuse a stale artifact
 //
 // The answer is the aligned word layout documented in `ksav/lexwasm/src/lib.rs`
 // (not the engine's JSON: on the 634 KB sefer the engine's JSON tree cost 527 ms
@@ -35,6 +35,7 @@ interface LexExports {
   ksav_reserve(len: number): number;
   ksav_scan(len: number): number;
   ksav_result_ptr(): number;
+  ksav_classify(len: number): number;
   ksav_lex_abi(): number;
   ksav_note_dest(cmd_len: number, args_len: number): number;
   ksav_note_destination(text_len: number, from: number, cmd_len: number): number;
@@ -95,10 +96,18 @@ export const LEX_HEADER = {
   nameBlobLength: 21,
   nameBlobOffset: 22,
   passes: 23,
+  nodeCount: 24,
+  nodeOffset: 25,
+  nodeGroupCount: 26,
+  nodeGroupOffset: 27,
+  cellRefCount: 28,
+  cellRefOffset: 29,
+  valueCount: 30,
+  valueOffset: 31,
 } as const;
 
 /** The fixed header's length in words. */
-const LEX_HEADER_WORDS = 24;
+const LEX_HEADER_WORDS = 32;
 
 let installed: LexExports | null = null;
 let calls = 0;
@@ -127,7 +136,9 @@ function exportsOf(instance: WebAssembly.Instance): LexExports {
       !(ex.memory instanceof WebAssembly.Memory)) {
     throw new Error("lexwasm: the module does not export the ksav_lex ABI");
   }
-  if (ex.ksav_lex_abi?.() !== 4) throw new Error("lexwasm: unexpected lexer ABI version");
+  if (ex.ksav_lex_abi?.() !== 5 || typeof ex.ksav_classify !== "function") {
+    throw new Error("lexwasm: unexpected lexer ABI version");
+  }
   return ex as LexExports;
 }
 
@@ -380,4 +391,93 @@ export function lexFileNewBody(
     definitionFrom: definitionFrom === missing ? undefined : definitionFrom,
     errand: hasErrand ? { file, entry } : undefined,
   };
+}
+
+/** The facts a node classification needs, as `ksav_classify` reads them. */
+export interface ClassifyFacts {
+  heads: readonly { from: number; nameFrom: number; nameTo: number; hash: boolean; ctx: "content" | "code" }[];
+  closes: readonly (readonly [number, number])[];
+  comments: readonly { from: number; to: number; unterminated?: boolean }[];
+  raws: readonly { from: number; to: number; unterminated?: boolean }[];
+  strings: readonly { from: number; to: number }[];
+}
+
+/**
+ * Ask the module to classify calls from facts a caller already has.
+ *
+ * Used by the engine scan wire (hydration and the changed-window splice): the
+ * engine supplied the lexical facts, so the module must not lex the text
+ * again, only decide what each call is. The packed request is the layout the
+ * Rust `ksav_classify` reads: six u32 header words (text bytes, head, close,
+ * comment, raw, string counts), the UTF-8 text padded to a word, then heads
+ * (stride 4), closes (2), comments (2), raws (2) and strings (2), all u32
+ * little-endian. The answer has the ABI-4 header with only the node, group,
+ * cell-reference, value and name sections filled.
+ */
+export function classifyWithWasm<T>(text: string, facts: ClassifyFacts, read: (image: LexImage) => T): T {
+  try {
+    const ex = installed ?? installEmbedded();
+    const encoded = encoder.encode(text);
+    const textBytes = encoded.length;
+    const pad = (4 - (textBytes & 3)) & 3;
+    const total =
+      24 +
+      textBytes +
+      pad +
+      facts.heads.length * 16 +
+      facts.closes.length * 8 +
+      facts.comments.length * 8 +
+      facts.raws.length * 8 +
+      facts.strings.length * 8;
+    const ptr = ex.ksav_reserve(total);
+    if (!ptr) throw new Error("lexwasm: reservation failed");
+    const bytes = new Uint8Array(ex.memory.buffer, ptr, total);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, total);
+    view.setUint32(0, textBytes, true);
+    view.setUint32(4, facts.heads.length, true);
+    view.setUint32(8, facts.closes.length, true);
+    view.setUint32(12, facts.comments.length, true);
+    view.setUint32(16, facts.raws.length, true);
+    view.setUint32(20, facts.strings.length, true);
+    bytes.set(encoded, 24);
+    let at = 24 + textBytes + pad;
+    for (const h of facts.heads) {
+      view.setUint32(at, h.from, true);
+      view.setUint32(at + 4, h.nameFrom, true);
+      view.setUint32(at + 8, h.nameTo, true);
+      view.setUint32(at + 12, (h.hash ? 1 : 0) | (h.ctx === "code" ? 2 : 0), true);
+      at += 16;
+    }
+    for (const [open, close] of facts.closes) {
+      view.setUint32(at, open, true);
+      view.setUint32(at + 4, close, true);
+      at += 8;
+    }
+    const writeRange = (r: { from: number; to: number; unterminated?: boolean }): void => {
+      view.setUint32(at, r.from, true);
+      view.setUint32(at + 4, (r.to | (r.unterminated ? 0x80000000 : 0)) >>> 0, true);
+      at += 8;
+    };
+    for (const c of facts.comments) writeRange(c);
+    for (const r of facts.raws) writeRange(r);
+    for (const s of facts.strings) writeRange(s);
+    const length = ex.ksav_classify(total);
+    if (length < 0) throw new Error("lexwasm: classification refused the input");
+    const base = ex.ksav_result_ptr();
+    const buffer = ex.memory.buffer;
+    if ((base & 3) !== 0 || (length & 3) !== 0 || base + length > buffer.byteLength) {
+      throw new Error("lexwasm: answer outside module memory");
+    }
+    const words = new Int32Array(buffer, base, length >> 2);
+    if (words.length < LEX_HEADER_WORDS) throw new Error("lexwasm: answer shorter than its header");
+    const answer = read({ words });
+    inputPtr = ptr;
+    inputCapacity = total;
+    inputView = null;
+    return answer;
+  } catch (err) {
+    failures++;
+    lastError = err instanceof Error ? err.message : String(err);
+    throw err instanceof Error ? err : new Error(String(err));
+  }
 }

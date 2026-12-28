@@ -12,13 +12,16 @@
 //! carried as a UTF-16 offset as the scan advances, the form the service wire
 //! and the editor use.
 
+mod classify;
+pub use classify::{classify_nodes, Group, ListKind, NodeFacts, Role};
+
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "json")]
 use serde_json::{json, Value};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Context {
     Content,
     Code,

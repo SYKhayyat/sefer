@@ -118,7 +118,7 @@
 
 import { bothSpellings, withAliases } from "./engine.gen";
 import { delimsOf, demandDelims, type RecordedBrackets } from "./delimits";
-import { LEX_HEADER, lexWasmError, readLexWasm, type LexImage } from "./lexwasm";
+import { classifyWithWasm, LEX_HEADER, lexWasmError, readLexWasm, type LexImage } from "./lexwasm";
 
 // ---------------------------------------------------------------- characters
 
@@ -491,15 +491,6 @@ export const HEADINGS: string[] = [
  * writing them out is the whole point — the four regexes below used to spell
  * both languages by hand, which is the same list a fourth and fifth time.
  */
-const alt = (names: Iterable<string>) =>
-  [...names].sort((a, b) => b.length - a.length).join("|");
-
-/** Parameter names, which the prelude translates through `_en` rather than `#let`. */
-const PARAM = { level: "רמה|level", cols: "עמודות|columns" };
-
-/** The argument that carries a generic heading's level. */
-const LEVEL_ARG = new RegExp(`(?:^|,)\\s*(?:${PARAM.level})\\s*:\\s*(\\d+)`, "u");
-
 const LIST_KINDS: Record<string, ListKind> = withAliases<ListKind>({
   "רשימה": "bullets",
   "ממוספרת": "numbered",
@@ -520,11 +511,6 @@ const CELL_KINDS: Record<string, { header: boolean; merge: boolean }> = withAlia
 });
 
 /** The declared column count or track list. */
-const COLS_ARG = new RegExp(`(?:^|,)\\s*(?:${PARAM.cols})\\s*:\\s*`, "u");
-/** An argument that is a cell rather than a setting. */
-const CELL_ARG = new RegExp(`^(?:${alt(Object.keys(CELL_KINDS))})\\s*[([]`, "u");
-const COLS_ARG_HEAD = new RegExp(`^(?:${PARAM.cols})\\s*:`, "u");
-
 /** Every name the table knows, for the fence that checks it against the engine. */
 export const STRUCTURAL_NAMES: string[] = [
   ...Object.keys(NAMED_HEADINGS),
@@ -761,8 +747,29 @@ export function hydrateScan(text: string, value: unknown): Scan {
   for (const g of v.contentGroups) {
     if (text[g.from - 1] !== "[" || closes.get(g.from - 1) !== g.to) return bad();
   }
-  const scan = assembleScan(text, { comments: v.strictComments, raws: v.raws,
-    strings: v.strings, contentGroups: v.contentGroups, closes, heads: v.heads, frames: v.frames }, v.comments, true, v.delims);
+  const { nodes, roots } = nodesFromFacts(text, {
+    heads: v.heads,
+    closes: v.closes,
+    comments: v.strictComments,
+    raws: v.raws,
+    strings: v.strings,
+  });
+  const byStart = new Map<number, Node>();
+  for (const n of nodes) byStart.set(n.from, n);
+  const scan: Scan = {
+    nodes,
+    roots,
+    comments: v.strictComments,
+    recoveryComments: v.comments,
+    delims: v.delims,
+    raws: v.raws,
+    strings: v.strings,
+    contentGroups: v.contentGroups,
+    byStart,
+    closes,
+    frames: v.frames,
+    text,
+  };
   WIRE_OF.set(scan, copyWire(text, v));
   return scan;
 }
@@ -1572,13 +1579,10 @@ function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | nul
   // the window's facts in its place, and the arrays are built only if somebody
   // reads them (#238).
   const newWire = spliceWire(oldWire, win, head, tail, shift, newText.length);
-  // The window's own close pairs are all a window node can close against: the
-  // window was widened until no fact of the old scan crossed its edges.
-  const winCloses = new Map<number, number>();
-  for (const [o, c] of win.closes) winCloses.set(o + head, c + head);
-
   // Nodes: none crosses a window boundary the engine called safe, so the three
-  // runs are three forests and the window's heads are the only new nodes.
+  // runs are three forests and the window's calls are the only new nodes. The
+  // window's facts are classified in Rust against the window's own text — the
+  // engine already answered the facts, so no lex runs here.
   //
   // The tail is kept as pieces with a shared offset, not copied node by node:
   // a prose keystroke in the middle of the sefer shifts about 7,700 calls, and
@@ -1587,9 +1591,15 @@ function spliceScan(old: Scan, answer: ScanChanged, newText: string): Scan | nul
   // needs a window (the drawing's stretch, the fold gutter, syntax colouring,
   // bidi) gets the few nodes it asks for; a reader that asks for `scan.nodes`
   // still gets the whole moved forest, materialized once.
-  const mid = win.heads.map((h) => buildNode(newText, h.from + head, h.nameFrom + head, h.nameTo + head, h.hash, h.ctx, winCloses));
-  contain(mid, []);
-  tableParts(newText, mid);
+  const winText = newText.slice(head, head + win.text_length);
+  const mid = nodesFromFacts(winText, {
+    heads: win.heads,
+    closes: win.closes,
+    comments: win.strictComments,
+    raws: win.raws,
+    strings: win.strings,
+  }).nodes;
+  for (const node of mid) shiftNodeInPlace(node, head);
   const pieces = spliceNodePieces(basePieces(old), head, tail, shift, mid);
   const fresh: Scan = {
     nodes: [],
@@ -1867,225 +1877,6 @@ function walkArgs(
       if (visit(i, c)) return;
     }
   }
-}
-
-/** Trim a range down to the text inside it, whitespace excluded. */
-function trimmed(text: string, g: Group): Group {
-  let { from, to } = g;
-  while (from < to && /\s/.test(text[from])) from++;
-  while (to > from && /\s/.test(text[to - 1])) to--;
-  return { from, to };
-}
-
-interface AssemblyLex {
-  comments: Comment[];
-  raws: Comment[];
-  strings: Group[];
-  contentGroups: Group[];
-  closes: Map<number, number>;
-  heads: Head[];
-  frames: Frame[];
-}
-
-/** What assembly asks of the close pairs: opener position to closer position. */
-interface Closes {
-  get(open: number): number | undefined;
-}
-
-interface ArgFacts {
-  closes: Closes;
-  ignored: Map<number, number>;
-}
-
-/** Prepared once for all calls; a nested body is one lookup, not another walk. */
-function argumentFacts(
-  facts: { comments: Comment[]; raws: Comment[]; strings: Group[]; closes: Closes },
-  length: number,
-): ArgFacts {
-  const ignored = new Map<number, number>();
-  for (const g of facts.comments) ignored.set(g.from, g.to);
-  for (const g of facts.raws) ignored.set(g.from, g.to);
-  for (const g of facts.strings) ignored.set(g.from - 1, Math.min(length, g.to + 1));
-  return { closes: facts.closes, ignored };
-}
-
-function splitArgsFromFacts(text: string, from: number, to: number, facts: ArgFacts): Group[] {
-  const out: Group[] = [];
-  let depth = 0;
-  let start = from;
-  for (let i = from; i < to; i++) {
-    const ignoredEnd = facts.ignored.get(i);
-    if (ignoredEnd !== undefined) {
-      i = Math.min(to, ignoredEnd) - 1;
-      continue;
-    }
-    const close = facts.closes.get(i);
-    if (close !== undefined && close < to) { i = close; continue; }
-    // Unpaired groups can occur inside a call with balanced outer delimiters.
-    // Keep the argument walk's pop-on-any-closer behavior for those groups.
-    if ("[({".includes(text[i])) depth++;
-    else if ("])}".includes(text[i])) depth = Math.max(0, depth - 1);
-    else if (depth === 0 && text[i] === ",") {
-      out.push({ from: start, to: i });
-      start = i + 1;
-    }
-  }
-  out.push({ from: start, to });
-  return out.filter((g) => text.slice(g.from, g.to).trim() !== "");
-}
-
-/**
- * What a name *is*, decided once per distinct name rather than once per node.
- *
- * The ladder below used to run against the node: `NOT_HEADINGS.has`, then three
- * `Record` reads, then three `Set.has` calls, then `CELL_KINDS` — up to eight
- * hash lookups for a single `#תא`, on a document where `הערה` and `פריט` and
- * `תא` are each written thousands of times. A sefer has a vocabulary of dozens
- * of command names and 15,390 nodes, so the answer for a name cannot change
- * inside a document, and it cannot change between documents either: every table
- * this reads is a module constant with no writer. Profiling at 1,000 pages put
- * the ladder at **4.5% of the whole scan**, most of it in those lookups.
- *
- * The tables stay exactly where they were, exported and documented; this only
- * remembers what they said. `role: "other"` is the memo of "nothing here
- * matches", which is the common case for a span or a `#ברכה`.
- */
-interface Kind {
-  role: Role;
-  /** Heading level, for a heading whose level is fixed or implied by the name. */
-  level?: number;
-  levelFixed?: boolean;
-  listKind?: ListKind;
-  header?: boolean;
-  merge?: boolean;
-}
-
-const KINDS = new Map<string, Kind>();
-
-function kindOf(name: string): Kind {
-  const hit = KINDS.get(name);
-  if (hit) return hit;
-  const kind = decide(name);
-  KINDS.set(name, kind);
-  return kind;
-}
-
-function decide(name: string): Kind {
-  // `#שער` is not a heading, and that is a decision rather than an omission.
-  if (NOT_HEADINGS.has(name)) return { role: "other" };
-
-  const fixed = FIXED_HEADINGS[name];
-  if (fixed != null) return { role: "heading", level: fixed, levelFixed: true };
-
-  const named = NAMED_HEADINGS[name];
-  if (named != null) return { role: "heading", level: named, levelFixed: false };
-
-  if (GENERIC_HEADINGS.has(name)) return { role: "heading", levelFixed: false };
-
-  const listKind = LIST_KINDS[name];
-  if (listKind) return { role: "list", listKind };
-
-  if (ITEM_NAMES.has(name)) return { role: "item" };
-  if (TABLE_NAMES.has(name)) return { role: "table" };
-
-  const cell = CELL_KINDS[name];
-  if (cell) return { role: "cell", header: cell.header, merge: cell.merge };
-
-  return { role: "other" };
-}
-
-function classify(text: string, node: Node, closes: Closes, facts?: ArgFacts): void {
-  const kind = kindOf(node.name);
-
-  if (kind.role === "other") return;
-
-  if (kind.role === "heading" && kind.level != null && kind.levelFixed) {
-    node.role = "heading";
-    node.level = kind.level;
-    node.levelFixed = true;
-    // `#סימן("א", [דיני תפילה])` — the words are in the content argument, not in
-    // a body, which is why an outline built from `[…]` groups on the line found
-    // the title and an editing model built from `#name[…]` found nothing at all.
-    node.titleGroups = node.args
-      ? (facts ? splitArgsFromFacts(text, node.args.from, node.args.to, facts) : splitArgs(text, node.args.from, node.args.to))
-          .map((g) => trimmed(text, g))
-          .filter((g) => text[g.from] === "[")
-          .map((g) => ({ from: g.from + 1, to: g.to - 1 }))
-      : [];
-    if (node.titleGroups.length === 0 && node.bodies.length) node.titleGroups = node.bodies;
-    return;
-  }
-
-  if (kind.role === "heading") {
-    node.role = "heading";
-    // A generic `#כותרת(רמה: 2)[…]` carries its level in the argument; a named
-    // one carries it in the table. Both are the heading the writer asked for.
-    const m = kind.level == null && node.args ? LEVEL_ARG.exec(text.slice(node.args.from, node.args.to)) : null;
-    node.level = kind.level ?? (m ? Math.max(1, parseInt(m[1], 10)) : 1);
-    node.levelFixed = false;
-    node.titleGroups = node.bodies.slice(0, 1);
-    return;
-  }
-
-  if (kind.role === "list") {
-    node.role = "list";
-    node.listKind = kind.listKind;
-    return;
-  }
-
-  if (kind.role === "item") {
-    node.role = "item";
-    return;
-  }
-
-  if (kind.role === "table") {
-    node.role = "table";
-    readColumns(text, node, closes, facts);
-    return;
-  }
-
-  // `#מיזוג(2)[…]` — the span is the one positional argument.
-  node.role = "cell";
-  node.header = kind.header ?? false;
-  let span = 1;
-  if (kind.merge && node.args) {
-    const m = /^\s*(\d+)\s*$/.exec(text.slice(node.args.from, node.args.to));
-    if (m) span = Math.max(1, parseInt(m[1], 10));
-  }
-  node.span = span;
-}
-
-/**
- * A table's declared width, in either of the two forms Typst accepts.
- *
- * `columns:` takes a count *or* a list of track sizes, and the engine passes the
- * argument straight through — so `#טבלה(עמודות: (2fr, 1fr, 1fr))` has always
- * rendered as three columns. Two readers only understood `\d+`: prose mode drew
- * it as a two-column grid, and one ribbon click on `table.widerColumn` — which
- * is the control that *produces* a track list — rewrote a three-column table as
- * `עמודות: 2` with the cells reflowed into the wrong rows.
- */
-function readColumns(text: string, node: Node, closes: Closes, facts?: ArgFacts): void {
-  node.cols = 2;
-  node.widths = null;
-  if (!node.args) return;
-  const args = text.slice(node.args.from, node.args.to);
-  const m = COLS_ARG.exec(args);
-  if (!m) return;
-  const valueAt = node.args.from + m.index + m[0].length;
-  node.colsArg = { from: node.args.from + m.index + (m[0].length - m[0].trimStart().length), to: valueAt };
-  if (text[valueAt] === "(") {
-    const shut = closes.get(valueAt);
-    if (shut == null) return;
-     const widths = (facts ? splitArgsFromFacts(text, valueAt + 1, shut, facts) : splitArgs(text, valueAt + 1, shut)).filter((g) => text.slice(g.from, g.to).trim() !== "").map((g) => text.slice(g.from, g.to).trim());
-    if (widths.length) {
-      node.widths = widths;
-      node.cols = widths.length;
-    }
-    return;
-  }
-  const digits = /^\d+/.exec(text.slice(valueAt));
-  if (digits) node.cols = Math.max(1, parseInt(digits[0], 10));
 }
 
 /**
@@ -2451,125 +2242,6 @@ export function clearScanCache(): void {
   resetScanInstrumentation();
 }
 
-/** One call, from its head and the delimiters that close. */
-function buildNode(
-  text: string,
-  from: number,
-  nameFrom: number,
-  nameTo: number,
-  hash: boolean,
-  ctx: Ctx,
-  closes: Closes,
-  preparedArgs?: ArgFacts,
-): Node {
-  const name = text.slice(nameFrom, nameTo);
-  let at = skipSpaceTab(text, nameTo);
-  let args: Group | null = null;
-  if (text[at] === "(") {
-    const close = closes.get(at);
-    // An argument list that never closes leaves the call head-only rather than
-    // swallowing the document — the same choice every matcher here made, kept.
-    if (close != null) {
-      args = { from: at + 1, to: close };
-      at = skipSpaceTab(text, close + 1);
-    }
-  }
-  const bodies: Group[] = [];
-  while (text[at] === "[") {
-    const close = closes.get(at);
-    if (close == null) break;
-    bodies.push({ from: at + 1, to: close });
-    at = skipSpaceTab(text, close + 1);
-  }
-  const to =
-    bodies.length > 0
-      ? bodies[bodies.length - 1].to + 1
-      : args != null
-        ? args.to + 1
-        : nameTo;
-
-  const node: Node = {
-    from,
-    to,
-    name,
-    hash,
-    lang: langOf(name),
-    nameFrom,
-    nameTo,
-    args,
-    bodies,
-    ctx,
-    depth: 0,
-    parent: null,
-    children: [],
-    role: "other",
-  };
-  classify(text, node, closes, preparedArgs);
-  return node;
-}
-
-/**
- * Containment, from the flat list. `heads` is already in document order, so a
- * stack of still-open ancestors is enough and no sorting is needed.
- */
-function contain(nodes: Node[], roots: Node[]): void {
-  const open: Node[] = [];
-  for (const node of nodes) {
-    while (open.length && open[open.length - 1].to <= node.from) open.pop();
-    const parent = open[open.length - 1] ?? null;
-    node.parent = parent;
-    node.depth = parent ? parent.depth + 1 : 0;
-    if (parent) parent.children.push(node);
-    else roots.push(node);
-    open.push(node);
-  }
-}
-
-/**
- * A table's cells and its non-cell arguments, once per scan. This needs the
- * containment tree, so it cannot happen in `classify`.
- */
-function tableParts(text: string, nodes: Node[], preparedArgs?: ArgFacts): void {
-  for (const node of nodes) {
-    if (node.role !== "table" || !node.args) continue;
-    node.cells = node.children.filter((c) => c.role === "cell");
-    node.options = (preparedArgs ? splitArgsFromFacts(text, node.args.from, node.args.to, preparedArgs) : splitArgs(text, node.args.from, node.args.to))
-      .map((g) => text.slice(g.from, g.to).trim())
-      .filter((a) => !CELL_ARG.test(a) && !COLS_ARG_HEAD.test(a));
-  }
-}
-
-function assembleScan(
-  text: string,
-  lex: AssemblyLex,
-  recoveryComments: Comment[],
-  suppliedFacts = false,
-  suppliedDelims?: Delimiter[],
-): Scan {
-  const { comments, raws, strings, contentGroups, closes, heads, frames } = lex;
-  const nodes: Node[] = [];
-  const byStart = new Map<number, Node>();
-  const preparedArgs = suppliedFacts ? argumentFacts(lex, text.length) : undefined;
-
-  for (const h of heads) {
-    const node = buildNode(text, h.from, h.nameFrom, h.nameTo, h.hash, h.ctx, closes, preparedArgs);
-    nodes.push(node);
-    byStart.set(node.from, node);
-  }
-
-  const roots: Node[] = [];
-  contain(nodes, roots);
-  tableParts(text, nodes, preparedArgs);
-
-  const scan: Scan = {
-    nodes, roots, comments, recoveryComments,
-    // Filled below, one way or the other: whole, or on demand.
-    delims: suppliedDelims ?? [],
-    raws, strings, contentGroups, byStart, closes, frames, text,
-  };
-  return scan;
-}
-
 // ------------------------------------------------- the wasm lexer's answer
 
 /** The first word of a section, checked to lie inside the module's answer. */
@@ -2649,12 +2321,208 @@ function nameFromUtf8(blob: Int32Array, base: number, from: number, to: number):
   return out;
 }
 
+/** The words of one classified node record (ABI 4). */
+const NODE_STRIDE = 25;
+
+const ROLES: readonly Role[] = ["other", "heading", "list", "item", "table", "cell"];
+const ROLE_LIST_KINDS: readonly ListKind[] = ["bullets", "numbered", "hebrew"];
+
 /**
- * The scan assembled straight from the wasm lexer's ABI-3 answer (#443).
+ * The classified calls out of an ABI-4 answer: the wasm lexer's node section
+ * (or the same header written by `ksav_classify` for a supplied fact set).
+ *
+ * This is transport over the module's records, not a second decision: role,
+ * heading level, list kind, table columns and cells were all decided in
+ * `ksav-lex` (`classify.rs`) and are only copied into the view's `Node` here.
+ */
+function readImageNodes(words: Int32Array, text: string): { nodes: Node[]; roots: Node[] } {
+  const nodeCount = words[LEX_HEADER.nodeCount];
+  const nodeAt = sectionAt(words, LEX_HEADER.nodeCount, NODE_STRIDE);
+  const groupCount = words[LEX_HEADER.nodeGroupCount];
+  const groupAt = sectionAt(words, LEX_HEADER.nodeGroupCount, 2);
+  const cellRefCount = words[LEX_HEADER.cellRefCount];
+  const cellRefAt = sectionAt(words, LEX_HEADER.cellRefCount, 1);
+  const valueCount = words[LEX_HEADER.valueCount];
+  const valueAt = sectionAt(words, LEX_HEADER.valueCount, 1);
+  const nameCount = words[LEX_HEADER.nameCount];
+  const nameOffsetsAt = words[LEX_HEADER.nameOffsetOffset];
+  const blobLength = words[LEX_HEADER.nameBlobLength];
+  const blobAt = words[LEX_HEADER.nameBlobOffset];
+  if (nameCount < 0 || blobLength < 0 || nameOffsetsAt < 0 || blobAt < 0 ||
+      nameOffsetsAt + nameCount + 1 > words.length || blobAt * 4 + blobLength > words.length * 4) {
+    throw new Error("lexwasm: name table outside the answer");
+  }
+  const groups: Group[] = new Array<Group>(groupCount);
+  for (let i = 0; i < groupCount; i++) {
+    groups[i] = { from: words[groupAt + i * 2], to: words[groupAt + i * 2 + 1] };
+  }
+  const groupSlice = (start: number, count: number): Group[] => {
+    if (start < 0 || count < 0 || start + count > groupCount) {
+      throw new Error("lexwasm: node group out of bounds");
+    }
+    const out = new Array<Group>(count);
+    for (let i = 0; i < count; i++) {
+      const g = groups[start + i];
+      out[i] = { from: g.from, to: g.to };
+    }
+    return out;
+  };
+  const valueString = (index: number): string => {
+    if (index < 0 || index >= valueCount) throw new Error("lexwasm: node value out of bounds");
+    const slot = words[valueAt + index];
+    if (slot < 0 || slot >= nameCount) throw new Error("lexwasm: node string out of bounds");
+    const from = words[nameOffsetsAt + slot];
+    const to = words[nameOffsetsAt + slot + 1];
+    if (from < 0 || to < from || to > blobLength) throw new Error("lexwasm: name slice out of bounds");
+    return to === from ? "" : nameFromUtf8(words, blobAt, from, to);
+  };
+  const valueSlice = (start: number, count: number): string[] => {
+    if (start < 0 || count < 0 || start + count > valueCount) {
+      throw new Error("lexwasm: node value slice out of bounds");
+    }
+    const out = new Array<string>(count);
+    for (let i = 0; i < count; i++) out[i] = valueString(start + i);
+    return out;
+  };
+  const nodes: Node[] = new Array<Node>(nodeCount);
+  const parents = new Array<number>(nodeCount);
+  const cellStarts = new Array<number>(nodeCount).fill(-1);
+  const cellCounts = new Array<number>(nodeCount).fill(0);
+  for (let i = 0; i < nodeCount; i++) {
+    const base = nodeAt + i * NODE_STRIDE;
+    const from = words[base];
+    const to = words[base + 1];
+    const nameFrom = words[base + 2];
+    const nameTo = words[base + 3];
+    const meta = words[base + 4];
+    const argsFrom = words[base + 5];
+    const argsTo = words[base + 6];
+    const bodiesStart = words[base + 7];
+    const bodiesCount = words[base + 8];
+    const titlesStart = words[base + 9];
+    const titlesCount = words[base + 10];
+    const cellsStart = words[base + 11];
+    const cellsCount = words[base + 12];
+    const optionsStart = words[base + 13];
+    const optionsCount = words[base + 14];
+    const widthsStart = words[base + 15];
+    const widthsCount = words[base + 16];
+    const cols = words[base + 17];
+    const colsArgFrom = words[base + 18];
+    const colsArgTo = words[base + 19];
+    const level = words[base + 20];
+    const flags2 = words[base + 21];
+    const span = words[base + 22];
+    const depth = words[base + 23];
+    const parent = words[base + 24];
+    if (from < 0 || to < from || nameFrom < from || nameTo < nameFrom || nameTo > text.length) {
+      throw new Error("lexwasm: node offsets out of bounds");
+    }
+    const name = text.slice(nameFrom, nameTo);
+    const role = ROLES[(meta >> 4) & 0xf] ?? "other";
+    const args = argsFrom > 0 ? { from: argsFrom - 1, to: argsTo } : null;
+    const node: Node = {
+      from,
+      to,
+      name,
+      hash: (meta & 1) === 1,
+      lang: langOf(name),
+      nameFrom,
+      nameTo,
+      args,
+      bodies: groupSlice(bodiesStart, bodiesCount),
+      ctx: (meta & 2) === 2 ? "code" : "content",
+      depth,
+      parent: null,
+      children: [],
+      role,
+    };
+    if (role === "heading") {
+      node.titleGroups = groupSlice(titlesStart, titlesCount);
+      node.level = level > 0 ? level - 1 : 1;
+      node.levelFixed = (flags2 & 1) === 1;
+    }
+    const listCode = (flags2 >> 1) & 3;
+    if (listCode > 0) node.listKind = ROLE_LIST_KINDS[listCode - 1];
+    if (cols > 0) node.cols = cols - 1;
+    if (widthsCount > 0) node.widths = valueSlice(widthsStart, widthsCount);
+    else if (role === "table") node.widths = null;
+    if (colsArgFrom > 0) node.colsArg = { from: colsArgFrom - 1, to: colsArgTo };
+    if (role === "cell") {
+      node.header = (flags2 & 8) === 8;
+      if (span > 0) node.span = span - 1;
+    }
+    if (role === "table" && args !== null) {
+      node.cells = [];
+      cellStarts[i] = cellsStart;
+      cellCounts[i] = cellsCount;
+      node.options = valueSlice(optionsStart, optionsCount);
+    }
+    nodes[i] = node;
+    parents[i] = parent > 0 ? parent - 1 : -1;
+  }
+  for (let i = 0; i < nodeCount; i++) {
+    const p = parents[i];
+    if (p >= 0 && p < nodeCount) {
+      nodes[i].parent = nodes[p];
+      nodes[p].children.push(nodes[i]);
+    }
+  }
+  for (let i = 0; i < nodeCount; i++) {
+    if (cellStarts[i] < 0 || !nodes[i].cells) continue;
+    const start = cellStarts[i];
+    const count = cellCounts[i];
+    if (start < 0 || start + count > cellRefCount) throw new Error("lexwasm: cell reference out of bounds");
+    for (let k = 0; k < count; k++) {
+      const ref = words[cellRefAt + start + k];
+      if (ref < 0 || ref >= nodeCount) throw new Error("lexwasm: cell reference out of bounds");
+      nodes[i].cells!.push(nodes[ref]);
+    }
+  }
+  return { nodes, roots: nodes.filter((n) => n.parent === null) };
+}
+
+/** Classify calls from facts the engine supplied, without re-lexing. */
+function nodesFromFacts(
+  text: string,
+  facts: { heads: Head[]; closes: [number, number][]; comments: Comment[]; raws: Comment[]; strings: Group[] },
+): { nodes: Node[]; roots: Node[] } {
+  return classifyWithWasm(text, facts, (image) => readImageNodes(image.words, text));
+}
+
+/** Move a freshly classified window node by the window start. */
+function shiftNodeInPlace(n: Node, by: number): void {
+  if (by === 0) return;
+  n.from += by;
+  n.to += by;
+  n.nameFrom += by;
+  n.nameTo += by;
+  if (n.args) {
+    n.args.from += by;
+    n.args.to += by;
+  }
+  for (const g of n.bodies) {
+    g.from += by;
+    g.to += by;
+  }
+  if (n.titleGroups) {
+    for (const g of n.titleGroups) {
+      g.from += by;
+      g.to += by;
+    }
+  }
+  if (n.colsArg) {
+    n.colsArg.from += by;
+    n.colsArg.to += by;
+  }
+}
+
+/**
+ * The scan assembled straight from the wasm lexer's ABI-4 answer (#443).
  *
  * No intermediate wire objects and no second validating/copying pass: the
  * typed arrays the module wrote are read once into the scan's own facts, and
- * the node tree is built from the head records directly. The facts nobody
+ * the node tree is read from the classified node records directly. The facts nobody
  * reads on the keystroke path -- the delimiter list, the frame list, the close
  * map, the node-start index, and the wire a splice splices -- are built on
  * first read out of small copied arrays, the way the TypeScript scanner built
@@ -2683,7 +2551,6 @@ function scanFromImage(text: string, image: LexImage): Scan {
   const closeCount = words[LEX_HEADER.closeCount];
   const closeAt = sectionAt(words, LEX_HEADER.closeCount, 2);
   const headCount = words[LEX_HEADER.headCount];
-  const headAt = sectionAt(words, LEX_HEADER.headCount, 4);
   const nameCount = words[LEX_HEADER.nameCount];
   const nameOffsetsAt = words[LEX_HEADER.nameOffsetOffset];
   const blobLength = words[LEX_HEADER.nameBlobLength];
@@ -2704,10 +2571,9 @@ function scanFromImage(text: string, image: LexImage): Scan {
   // a handful of facts (#443).
   const small = frameCount <= 256 && closeCount <= 256 && headCount <= 256 && closerCount <= 256;
 
-  // The close pairs: a Map for a small document, a dense lookup for assembling
-  // a big one (the Map is built only if somebody reads `scan.closes`).
+  // The close pairs: a Map for a small document, a dense lookup for a big one
+  // (the Map is built only if somebody reads `scan.closes`).
   let closesMap: Map<number, number> | null = null;
-  let closeLookup: Closes;
   let closeData: Int32Array | null = null;
   if (small) {
     closesMap = new Map<number, number>();
@@ -2719,24 +2585,15 @@ function scanFromImage(text: string, image: LexImage): Scan {
       }
       closesMap.set(open, close);
     }
-    closeLookup = closesMap;
   } else {
     closeData = words.slice(closeAt, closeAt + closeCount * 2);
-    const closeTable = new Int32Array(length + 1);
     for (let i = 0; i < closeData.length; i += 2) {
       const open = closeData[i];
       const close = closeData[i + 1];
       if (open < 0 || close <= open || close > length) {
         throw new Error("lexwasm: close pair out of bounds");
       }
-      closeTable[open] = close;
     }
-    closeLookup = {
-      get(open: number): number | undefined {
-        const close = closeTable[open];
-        return close === 0 ? undefined : close;
-      },
-    };
   }
 
   let previousOpen = -1;
@@ -2753,38 +2610,9 @@ function scanFromImage(text: string, image: LexImage): Scan {
     if (packed < 0 || packed >> 1 >= length) throw new Error("lexwasm: closer out of bounds");
   }
 
-  const argFacts: ArgFacts | undefined = small
-    ? undefined
-    : argumentFacts({ comments: strictComments, raws, strings, closes: closeLookup }, length);
-  const nodes: Node[] = new Array<Node>(headCount);
+  const { nodes, roots } = readImageNodes(words, text);
   const byStart = small ? new Map<number, Node>() : null;
-  let previousFrom = -1;
-  for (let i = 0; i < headCount; i++) {
-    const at = headAt + i * 4;
-    const from = words[at];
-    const nameFrom = words[at + 1];
-    const nameTo = words[at + 2];
-    const flags = words[at + 3];
-    if (from <= previousFrom || nameFrom < from || nameTo <= nameFrom || nameTo > length) {
-      throw new Error("lexwasm: head out of bounds");
-    }
-    previousFrom = from;
-    const node = buildNode(
-      text,
-      from,
-      nameFrom,
-      nameTo,
-      (flags & 1) === 1,
-      (flags & 2) === 2 ? "code" : "content",
-      closeLookup,
-      argFacts,
-    );
-    nodes[i] = node;
-    if (byStart !== null) byStart.set(node.from, node);
-  }
-  const roots: Node[] = [];
-  contain(nodes, roots);
-  tableParts(text, nodes, argFacts);
+  if (byStart !== null) for (const node of nodes) byStart.set(node.from, node);
 
   if (small) {
     const frames = framesFromLex(
