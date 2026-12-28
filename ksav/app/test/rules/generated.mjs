@@ -70,7 +70,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { judge } from "./expected.mjs";
 import { corpus } from "./corpus.mjs";
-import { APP, engineServer } from "./engine.mjs";
+import { APP, engineBinary, engineServer } from "./engine.mjs";
 import { formatsFor } from "./formats.mjs";
 
 const REQUIRED = !!process.env.KSAV_REQUIRE_ENGINE;
@@ -275,8 +275,16 @@ function generate(docs, budget, source = (doc) => readFileSync(doc.org, "utf8"))
 
 const engine = await engineServer();
 if (!engine) {
-  console.log("✗ generated: no ksav release binary (cargo build --release in ksav/engine)");
-  process.exit(REQUIRED ? 1 : 0);
+  // A machine without the engine skips; one that has the binary and could not
+  // get it to answer has a broken engine, and that is a red fence rather than a
+  // silent green one (#107).
+  const built = !!engineBinary();
+  console.log(
+    built
+      ? "✗ generated: the ksav release binary is there but did not answer"
+      : "✗ generated: no ksav release binary (cargo build --release in ksav/engine)",
+  );
+  process.exit(REQUIRED || built ? 1 : 0);
 }
 // The Org reader and the three text exports are the engine's `format` service
 // (#442): `src/org.ts` and `src/markdown.ts` are deleted.
