@@ -130,6 +130,14 @@ export class ApparatusView {
   }
 
   private drawTabs(): void {
+    // The buttons are rebuilt on every tab switch, so a reader on the keyboard
+    // would lose the tab they just pressed Enter on. Remember it and put focus
+    // back on the same tab — now the selected one — after the redraw.
+    const focused = document.activeElement;
+    const which =
+      focused instanceof HTMLElement && this.tabs.contains(focused)
+        ? focused.dataset.tab ?? null
+        : null;
     this.tabs.replaceChildren();
     const tabs: [Tab, string, string][] = [
       ["variants", say("apparatusVariants"), say("apparatusVariantsWhy")],
@@ -146,8 +154,13 @@ export class ApparatusView {
       });
       control.classList.add("apparatus-tab");
       control.classList.toggle("is-on", this.tab === tab);
+      control.dataset.tab = tab;
       this.tabs.append(control);
     }
+    if (!which) return;
+    this.tabs
+      .querySelector<HTMLButtonElement>(`[data-tab="${which}"]`)
+      ?.focus({ preventScroll: true });
   }
 
   private async draw(): Promise<void> {
