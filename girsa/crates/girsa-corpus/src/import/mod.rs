@@ -238,11 +238,15 @@ impl Previous {
     #[must_use]
     pub fn on_the_shelf(root: &Path, slug: &str) -> Self {
         match read_back(root, slug) {
-            Ok(previous) => Self {
-                places: continuity::places_of(&previous.segments, &previous.redirects),
-                redirects: previous.redirects,
-            },
+            Ok(previous) => Self::of(&previous),
             Err(_) => Self::none(),
+        }
+    }
+
+    fn of(previous: &ImportedWork) -> Self {
+        Self {
+            places: continuity::places_of(&previous.segments, &previous.redirects),
+            redirects: previous.redirects.clone(),
         }
     }
 
@@ -869,6 +873,34 @@ pub fn read_over(root: &Path, work: &Work) -> Result<ImportedWork, ImportError> 
     read_with(work, &Previous::on_the_shelf(root, &work.slug))
 }
 
+/// Read one work over the shelf at `root` and write it, under one work lock.
+///
+/// [`read_over`] followed by [`write`] is two critical sections, and two
+/// ingests of the same work can both read the same old shelf before either
+/// writes. The second then aligns against names the first has already replaced
+/// and overwrites its redirect table and newly minted names with answers to a
+/// question that is no longer the state of the shelf. Holding the lock across
+/// the read, the alignment and the write makes the second ingest see what the
+/// first wrote.
+///
+/// # Errors
+///
+/// If the directory cannot be made, the source file cannot be read or does not
+/// hold what its schema says, or the work cannot be written. A shelf that will
+/// not read back is not an error: it is a work with no names worth keeping.
+pub fn reimport(root: &Path, work: &Work) -> Result<ImportedWork, ImportError> {
+    let dir = work_dir(root, &work.slug);
+    fs::create_dir_all(&dir).map_err(ImportError::io(&dir))?;
+    let _held = crate::beside::hold(&dir.join("segments.jsonl"));
+    let previous = match read_back_locked(root, &work.slug) {
+        Ok(previous) => Previous::of(&previous),
+        Err(_) => Previous::none(),
+    };
+    let imported = read_with(work, &previous)?;
+    write_locked(root, &imported)?;
+    Ok(imported)
+}
+
 fn read_with(work: &Work, previous: &Previous) -> Result<ImportedWork, ImportError> {
     let mut work = work.clone();
     let raw = match work.source {
@@ -1005,7 +1037,13 @@ pub fn write(root: &Path, imported: &ImportedWork) -> Result<(), ImportError> {
     // work.json from one with segments.jsonl from the other. Held for the whole
     // set, across the redirects write or removal below.
     let _held = crate::beside::hold(&segments_path);
+    write_locked(root, imported)
+}
 
+/// [`write`] with the work lock already held by the caller.
+fn write_locked(root: &Path, imported: &ImportedWork) -> Result<(), ImportError> {
+    let dir = work_dir(root, &imported.work.slug);
+    let segments_path = dir.join("segments.jsonl");
     let meta_path = dir.join("work.json");
     let meta = serde_json::to_vec_pretty(&imported.work)
         .map_err(|e| ImportError::malformed(&meta_path, e.to_string()))?;
@@ -1225,6 +1263,12 @@ pub fn read_back(root: &Path, slug: &str) -> Result<ImportedWork, ImportError> {
     // that does not take it can see one file from before the write and the
     // next from after it — a work whose metadata and text disagree.
     let _held = crate::beside::hold(&dir.join("segments.jsonl"));
+    read_back_locked(root, slug)
+}
+
+/// [`read_back`] with the work lock already held by the caller.
+fn read_back_locked(root: &Path, slug: &str) -> Result<ImportedWork, ImportError> {
+    let dir = work_dir(root, slug);
     let meta_path = dir.join("work.json");
     let meta = fs::read_to_string(&meta_path).map_err(ImportError::io(&meta_path))?;
     let work: Work = serde_json::from_str(&meta)
@@ -1420,6 +1464,48 @@ mod tests {
         assert!(
             !lock.exists(),
             "the lock is released when the write finishes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reimport_holds_the_work_lock_across_reading_and_writing() {
+        // `read_over` and `write` each take the lock, and release it in between.
+        // Two ingests of the same work could then both read the old shelf before
+        // either wrote. `reimport` keeps the lock for the whole read, alignment
+        // and write; this is the lock's lifecycle observed from outside.
+        let dir = std::env::temp_dir().join("girsa-import-test-reimport-lock");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("a directory");
+        let source = dir.join("merged.json");
+        fs::write(&source, r#"{"text":["ראשון"]}"#).expect("a source");
+        let mut work = work();
+        work.origin = source;
+        let slug = work.slug.clone();
+        reimport(&dir, &work).expect("first import writes");
+        let lock = crate::beside::lock_path(&work_dir(&dir, &slug).join("segments.jsonl"));
+        fs::write(&lock, "").expect("another writer holds the lock");
+        let released = lock.clone();
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            let _ = fs::remove_file(&released);
+        });
+        let started = std::time::Instant::now();
+        let imported = reimport(&dir, &work).expect("writes after the lock is free");
+        let waited = started.elapsed();
+        releaser.join().expect("the releaser finishes");
+        assert!(
+            waited >= std::time::Duration::from_millis(100),
+            "reimport did not wait for the work lock: {waited:?}"
+        );
+        assert_eq!(imported.segments.len(), 1);
+        assert!(
+            !lock.exists(),
+            "the lock is released when reimport finishes"
+        );
+        assert_eq!(
+            read_back(&dir, &slug).expect("reads back").segments[0].text,
+            "ראשון"
         );
         let _ = fs::remove_dir_all(&dir);
     }
