@@ -268,6 +268,56 @@ fn an_outline_of_headings_breaks_between_them_with_no_overfull_page() {
     let _ = std::fs::remove_dir_all(&cache);
 }
 
+/// #121: a page range on the LaTeX engine writes a fresh PDF with only the
+/// selected pages, not the whole document with a narrowed page tree.
+#[test]
+fn a_page_range_exports_only_the_selected_lualatex_pages() {
+    let Some(install) = install() else { return };
+    let cache = cache("a_page_range_exports_only_the_selected_lualatex_pages");
+    let source = "עמוד ראשון
+
+#מעבר_עמוד
+
+עמוד שני
+
+#מעבר_עמוד
+
+עמוד שלישי
+";
+    let full = Document::read(source, &DocConfig::default(), &Assets::default());
+    let full_built = tex::build(
+        &full,
+        &Assets::default(),
+        &install,
+        &cache,
+        &AtomicBool::new(false),
+    )
+    .unwrap_or_else(|e| panic!("LuaLaTeX stopped: {e}"));
+    let full_pdf = hayro_svg::hayro_syntax::Pdf::new(full_built.pdf.clone()).unwrap();
+    assert!(
+        full_pdf.pages().len() >= 2,
+        "the document must have more than one page"
+    );
+
+    let cfg = DocConfig {
+        pdf_pages: "1".into(),
+        ..DocConfig::default()
+    };
+    let one = Document::read(source, &cfg, &Assets::default());
+    let one_built = tex::build(
+        &one,
+        &Assets::default(),
+        &install,
+        &cache,
+        &AtomicBool::new(false),
+    )
+    .unwrap_or_else(|e| panic!("LuaLaTeX stopped: {e}"));
+    let one_pdf = hayro_svg::hayro_syntax::Pdf::new(one_built.pdf.clone()).unwrap();
+    assert_eq!(one_pdf.pages().len(), 1);
+    assert!(one_built.pdf.starts_with(b"%PDF"));
+    let _ = std::fs::remove_dir_all(&cache);
+}
+
 #[test]
 fn a_cancelled_build_stops_and_leaves_no_pdf() {
     let Some(install) = install() else { return };

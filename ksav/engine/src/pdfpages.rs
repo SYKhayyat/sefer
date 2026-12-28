@@ -476,7 +476,7 @@ fn write_fresh(
     let mut offsets: Vec<Option<(usize, i32)>> = vec![None; (max + 1) as usize];
     for (num, (gen, body)) in &objects {
         let offset = out.len();
-        let _ = write!(out, "{num} {gen} obj\n");
+        let _ = writeln!(out, "{num} {gen} obj");
         out.extend_from_slice(body);
         out.extend_from_slice(b"\nendobj\n");
         offsets[*num as usize] = Some((offset, *gen));
@@ -718,7 +718,7 @@ mod tests {
 
     fn write_obj(out: &mut Vec<u8>, offsets: &mut HashMap<i32, usize>, num: i32, body: &[u8]) {
         let off = out.len();
-        let _ = write!(out, "{num} 0 obj\n");
+        let _ = writeln!(out, "{num} 0 obj");
         out.extend_from_slice(body);
         out.extend_from_slice(b"\nendobj\n");
         offsets.insert(num, off);
@@ -915,5 +915,117 @@ mod tests {
             trim(&source, &PageSelection::parse("").unwrap()).unwrap(),
             source
         );
+    }
+
+    /// A two-page PDF with a classic cross-reference table.
+    fn classic_pdf(link_to_second: bool) -> Vec<u8> {
+        let contents = [(5, "CLASSIC-ONE-VISIBLE"), (6, "CLASSIC-TWO-SECRET")];
+        let mut out = Vec::new();
+        out.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+        let mut offsets = HashMap::new();
+        let mut add = |out: &mut Vec<u8>, num: i32, body: &[u8]| {
+            offsets.insert(num, out.len());
+            let _ = writeln!(out, "{num} 0 obj");
+            out.extend_from_slice(body);
+            out.extend_from_slice(
+                b"
+endobj
+",
+            );
+        };
+        add(&mut out, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
+        add(
+            &mut out,
+            2,
+            b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        );
+        let annots = if link_to_second {
+            b" /Annots [7 0 R]".as_slice()
+        } else {
+            b"".as_slice()
+        };
+        let mut page1 =
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R".to_vec();
+        page1.extend_from_slice(annots);
+        page1.extend_from_slice(b" >>");
+        add(&mut out, 3, &page1);
+        add(
+            &mut out,
+            4,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 6 0 R >>",
+        );
+        for (num, marker) in contents {
+            let text = format!("BT /F1 12 Tf ({marker}) Tj ET");
+            let body = format!(
+                "<< /Filter /FlateDecode /Length {} >>
+stream
+",
+                deflate(text.as_bytes()).len()
+            );
+            let mut whole = body.into_bytes();
+            whole.extend_from_slice(&deflate(text.as_bytes()));
+            whole.extend_from_slice(
+                b"
+endstream",
+            );
+            add(&mut out, num, &whole);
+        }
+        if link_to_second {
+            add(
+                &mut out,
+                7,
+                b"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /Dest [4 0 R /Fit] >>",
+            );
+        }
+        let xref = out.len();
+        let max = if link_to_second { 7 } else { 6 };
+        let _ = write!(
+            out,
+            "xref
+0 {}
+0000000000 65535 f 
+",
+            max + 1
+        );
+        for num in 1..=max {
+            let _ = writeln!(out, "{:010} 00000 n ", offsets[&num]);
+        }
+        let _ = write!(
+            out,
+            "trailer
+<< /Size {} /Root 1 0 R >>
+startxref
+{xref}
+%%EOF
+",
+            max + 1
+        );
+        out
+    }
+
+    #[test]
+    fn a_classic_xref_table_is_rewritten_fresh_too() {
+        let source = classic_pdf(false);
+        let out = trim(&source, &PageSelection::parse("1").unwrap()).unwrap();
+        assert!(!contains(&out, b"CLASSIC-TWO-SECRET"));
+        for data in streams(&out) {
+            assert!(!contains(&data, b"CLASSIC-TWO-SECRET"));
+        }
+        let mut found = false;
+        for data in streams(&out) {
+            if contains(&data, b"CLASSIC-ONE-VISIBLE") {
+                found = true;
+            }
+        }
+        assert!(found);
+        let doc = Pdf::new(out).expect("fresh PDF reads");
+        assert_eq!(doc.pages().len(), 1);
+    }
+
+    #[test]
+    fn a_kept_page_linking_to_an_excluded_page_is_refused() {
+        let source = classic_pdf(true);
+        let err = trim(&source, &PageSelection::parse("1").unwrap()).unwrap_err();
+        assert!(err.contains("links to a page outside the range"), "{err}");
     }
 }
