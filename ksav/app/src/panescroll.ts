@@ -776,8 +776,13 @@ const goneToNote = Annotation.define<boolean>();
  */
 function goToNoteInLeader(list: EditorView): void {
   const id = [...panestate.paneViewEntries()].find(([, v]) => v === list)?.[0];
-  if (!id || panestate.paneNarrow(id)?.kind !== "notes") return;
-  const piece = currentNote(list.state);
+  if (!id) return;
+  // A notes-list head has its current rows on hand: read the note at the caret
+  // from them rather than asking narrowedTo, which on every caret report put
+  // the whole document in a narrowing request from inside the keystroke.
+  const view = notesListViewOf(id);
+  if (!view && panestate.paneNarrow(id)?.kind !== "notes") return;
+  const piece = view ? view.pieceNear(list.state.selection.main.head) : currentNote(list.state);
   const lead = panes.leaderOf(panestate.paneTree, id);
   const leader = lead && panestate.paneViewOf(lead.id);
   if (!piece || !leader) return;

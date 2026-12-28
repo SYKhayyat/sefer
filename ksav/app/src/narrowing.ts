@@ -474,19 +474,13 @@ function hiddenBy(state: EditorState, span: Span | null, pads: readonly number[]
       : Decoration.none;
   if (quiet) {
     // The hidden state view of a notes list draws no box of its own — the
-    // virtualized rows are the box. It still keeps its state and is focusable
-    // as the fallback, but its DOM must not show the raw document: hide the
-    // whole text when there is no list yet, and the gaps between note bodies
-    // otherwise. No headers here: those are the visible rows' own.
-    if (!span || !span.pieces || (span.pending && !span.pieces.length) || span.gone || span.empty) return quietDoc();
-    const out: Range<Decoration>[] = [];
-    let at = 0;
-    span.pieces.forEach((p) => {
-      gap(state, at, p.from, null, out);
-      at = p.to;
-    });
-    if (!span.pending) gap(state, at, state.doc.length, null, out);
-    return Decoration.set(out);
+    // virtualized rows are the box. It keeps its state and is focusable as the
+    // fallback, but its DOM must not show the text at all: every note body
+    // left visible here is laid out, wrapped to the 1px box and measured on
+    // every keystroke, which cost more than the whole list. One block replace
+    // over the document keeps that DOM empty whether or not the note list has
+    // answered yet.
+    return quietDoc();
   }
   if (!span) return Decoration.none;
   // Pending with no pieces: the engine has not described this edit yet and
@@ -606,6 +600,22 @@ export const hiding = StateField.define<Hiding>({
   update(prev, tr) {
     const before = tr.startState;
     const state = tr.state;
+    // A notes-list head draws nothing of its own (the virtualized rows are the
+    // box): its whole document stays hidden behind one block replace, and no
+    // narrowing, gap or header is worked out here. Recomputing that decoration
+    // on every keystroke walked the whole document for a view that never shows
+    // it — the largest part of typing in a row.
+    if (state.field(quiet, false)) {
+      // Quiet already, and only the caret moved (or a decoration effect with
+      // no text behind it): the one block replace is the same set it was.
+      if (before.field(quiet, false) && !tr.docChanged) return prev;
+      const len = state.doc.length;
+      const deco =
+        len > 0
+          ? Decoration.set([Decoration.replace({ block: true }).range(0, len)])
+          : Decoration.none;
+      return { span: null, pads: prev.pads, deco, index: indexGeneration() };
+    }
     const quietChanged = before.field(quiet) !== state.field(quiet);
     const told =
       quietChanged ||

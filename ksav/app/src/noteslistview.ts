@@ -22,7 +22,8 @@ import type { Scope } from "./views";
 import { canonicalName } from "./mode";
 import { opensNoteBody } from "./note-commands";
 import { seriesOf } from "./channels";
-import { alignPads, narrowedTo, currentNote, type Piece, type Span } from "./narrowing";
+import { alignPads, leaderCaret, narrowedTo, narrowAnswered, ownPick, type Piece, type Span } from "./narrowing";
+import { noteIndexLanded } from "./notes";
 import { forwardedEdit, noteRowField } from "./ksav-lang";
 import { docTextOf, scan as scanSpans } from "./spans";
 import { errorLines, setErrorLines } from "./errorlines";
@@ -247,6 +248,7 @@ export class NotesListView {
       id: `note:${p.marker}:${p.from}`,
       range: { from: p.from, to: p.to },
       marker: p.marker,
+      markerTo: p.markerTo,
       label: p.label || String(i + 1),
       series: "",
       depth: 0,
@@ -423,8 +425,12 @@ export class NotesListView {
     const top = this.pieceTop(index);
     const bottom = top + (this.list.heights[index] ?? 48);
     const view = this.scrollDOM;
+    // Already wholly in view: nothing to scroll and nothing to recompute. A
+    // row reports its caret on every keystroke, and laying the window out
+    // again for a row that is already on screen forced a layout per letter.
+    if (top >= view.scrollTop && bottom <= view.scrollTop + view.clientHeight) return;
     if (top < view.scrollTop) view.scrollTop = top;
-    else if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
+    else view.scrollTop = bottom - view.clientHeight;
     this.follow();
   }
 
@@ -441,17 +447,33 @@ export class NotesListView {
     // The aligned pads are the box's own state; the list is what draws them.
     const pads = this.opts.head.state.field(alignPads, false) ?? [];
     if (pads.length !== this.pads.length || pads.some((v, i) => v !== this.pads[i])) this.applyPads(pads);
-    const span = narrowedTo(this.opts.head.state);
-    const effective = this.effectiveSpan(span, docTextOf(this.opts.head.state.doc));
-    const sig = NotesListView.sigFor(span, effective);
-    if (sig !== this.spanSig) {
-      this.spanSig = sig;
-      // Pending with no pieces is the conservative answer while the engine's
-      // note index catches up with this keystroke. Not even a provisional
-      // piece: keep the rows we have, and the primary change has already
-      // carried them. Clearing the list here would take the caret out of the
-      // row being typed in.
-      if (!(effective?.pending && !effective.pieces?.length)) this.rebuild(effective);
+
+    // The span -- which notes the list holds -- only changes when the text
+    // does, or when the engine answers the note index or a narrowing question.
+    // A plain caret transaction (a row reporting where its selection is) or a
+    // decoration effect leaves it exactly as it was, and recomputing it on a
+    // 600 KB document cost most of a keystroke.
+    const answered = tr.effects.some((e) => e.is(narrowAnswered) || e.is(noteIndexLanded));
+    // A change that came from one of this list's own rows is already in that
+    // row's editor, in its own coordinates, and the rows have just followed it
+    // through `primaryChanged`. The engine's answer for the new text rebuilds
+    // the list if the membership really changed; asking for the whole
+    // document's provisional notes and rebuilding here would undo the work of
+    // every keystroke.
+    const rowEdit = tr.docChanged && this.forwardingRow !== null;
+    if ((tr.docChanged && !rowEdit) || answered) {
+      const span = narrowedTo(this.opts.head.state);
+      const effective = this.effectiveSpan(span, docTextOf(this.opts.head.state.doc));
+      const sig = NotesListView.sigFor(span, effective);
+      if (sig !== this.spanSig) {
+        this.spanSig = sig;
+        // Pending with no pieces is the conservative answer while the engine's
+        // note index catches up with this keystroke. Not even a provisional
+        // piece: keep the rows we have, and the primary change has already
+        // carried them. Clearing the list here would take the caret out of the
+        // row being typed in.
+        if (!(effective?.pending && !effective.pieces?.length)) this.rebuild(effective);
+      }
     }
     this.syncErrorLines();
     this.refreshHighlight();
@@ -596,9 +618,19 @@ export class NotesListView {
     h.view.dispatch({ effects: setErrorLines.of(want) });
   }
 
+  /**
+   * Light the row the box's last pick is in.
+   *
+   * The pick (`ownPick`, or the leader's caret) is a primary position, and the
+   * rows already hold the current note ranges: the piece is the row whose
+   * range contains it. The old reading went through `currentNote`, which asks
+   * for the notes span of the text as it is now — and on every edit that put a
+   * whole-document narrowing question on the wire from inside the keystroke.
+   */
   private refreshHighlight(): void {
-    const head = this.opts.head;
-    const piece = currentNote(head.state);
+    const state = this.opts.head.state;
+    const pick = state.field(ownPick, false) ?? state.field(leaderCaret, false) ?? null;
+    const piece = pick !== null ? this.pieceNear(pick) : null;
     for (const h of this.handles.values()) {
       let local: { from: number; to: number } | null = null;
       if (piece && piece.to > piece.from) {
@@ -617,11 +649,20 @@ export class NotesListView {
     const head = this.opts.head;
     const main = tr.state.selection.main;
     const from = row.range.from;
-    head.dispatch({
-      selection: { anchor: from + main.anchor, head: from + main.head },
-      userEvent: "select",
-      annotations: Transaction.addToHistory.of(false),
-    });
+    // The selection is this row's own, already in primary coordinates: mark it
+    // a forward so the box's guard does not re-ask for the list of notes to
+    // clamp it (that question carries the whole document to the engine, and it
+    // was on every keystroke's path).
+    panestate.setForwarding(true);
+    try {
+      head.dispatch({
+        selection: { anchor: from + main.anchor, head: from + main.head },
+        userEvent: "select",
+        annotations: Transaction.addToHistory.of(false),
+      });
+    } finally {
+      panestate.setForwarding(false);
+    }
     // A caret put inside a row (a programmatic selection, or a row scrolled
     // into view) makes the list follow it, just as a caret in the body scrolls
     // the list to the note under it.
@@ -684,6 +725,49 @@ export class NotesListView {
   }
 
   // ------------------------------------------------------------ panescroll
+
+  /**
+   * The note at a primary position, read off the rows the list already holds.
+   *
+   * This is `narrowing.currentNote` without its question to the engine: the
+   * rows carry the current body ranges and markers, so the box's follower link
+   * (caret in the list -> leader's caret beside the note's chip) does not put a
+   * whole-document narrowing request on the wire for every caret report.
+   */
+  pieceNear(pos: number): Piece | null {
+    const rows = this.list.rows;
+    if (!rows.length) return null;
+    const piece = (r: NoteRow): Piece => ({
+      from: r.range.from,
+      to: r.range.to,
+      label: r.label,
+      marker: r.marker,
+      markerTo: r.markerTo ?? r.marker,
+    });
+    for (const r of rows) if (pos >= r.range.from && pos <= r.range.to) return piece(r);
+    const doc = this.opts.head.state.doc;
+    if (pos < 0 || pos > doc.length) return null;
+    const line = doc.lineAt(pos);
+    let before: NoteRow | null = null;
+    let after: NoteRow | null = null;
+    let beforeAt = -Infinity;
+    let afterAt = Infinity;
+    for (const r of rows) {
+      const at = r.marker;
+      if (at < line.from || at > line.to) continue;
+      if (at <= pos) {
+        if (at > beforeAt) {
+          before = r;
+          beforeAt = at;
+        }
+      } else if (at < afterAt) {
+        after = r;
+        afterAt = at;
+      }
+    }
+    const near = before ?? after;
+    return near ? piece(near) : null;
+  }
 
   /** The piece whose body holds this primary position, or the row after it. */
   pieceIndexOf(pos: number): number {

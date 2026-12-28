@@ -15,7 +15,7 @@ import { EditorView } from "@codemirror/view";
 import { EditorState } from "@codemirror/state";
 import * as panestate from "./panestate";
 import { updateContextBar } from "./contextbar";
-import { proseCompartment, proseOrRaw } from "./compartments";
+import { autoCompartment, autoExtension, proseCompartment, proseOrRaw } from "./compartments";
 import * as paneview from "./paneview";
 import * as panedrag from "./panedrag";
 import * as panescroll from "./panescroll";
@@ -40,6 +40,7 @@ import { compileNow, bodyOnScreen } from "./compile";
 import { voidAction, action } from "./asyncaction";
 import { notesList as isNotesListScope } from "./views";
 import { quiet, quietDrawing } from "./narrowing";
+import { drawingExtensions, headDrawing } from "./editorstate";
 import { mountNotesListView, forgetNotesListView, notesListViewOf } from "./noteslistview";
 
 /**
@@ -317,9 +318,24 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
               undefined,
             ));
     const noteList = isNotesListScope(pane.view.scope);
+    // A notes-list box's head is its state, not its drawing: the rows are what
+    // draws the notes. Strip the view-side extension stack (drawing, gutters,
+    // highlighting, spell marks) from the head's state so its updates cost
+    // nothing on a large document; the state fields the box needs (history,
+    // narrowing, the note and scan mirrors, the marks) stay.
+    const headState = noteList
+      ? state.update({
+          effects: [
+            headDrawing.reconfigure([]),
+            proseCompartment.reconfigure([]),
+            autoCompartment.reconfigure([]),
+            quietDrawing.of(true),
+          ],
+        }).state
+      : state;
     const view = paneview.makePaneView(
       host,
-      state,
+      headState,
       noteList ? (_v, tr) => notesListViewOf(pane.id)?.onHeadTransaction(tr) : undefined,
     );
     // Before the narrowing: a list anchored on the caret needs its leader's
@@ -330,15 +346,22 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
     if (noteList) {
       // The head view is the box's state, not its drawing: the virtualized list
       // of row editors is what draws the notes.
-      view.dispatch({ effects: quietDrawing.of(true) });
       view.dom.classList.add("nl-head");
       mountNotesListView({ paneId: pane.id, host, head: view, writer, scope: pane.view.scope });
     } else if (view.state.field(quiet, false)) {
       // A pane re-scoped away from a notes list carries the state it had, and
       // with it the quiet flag that clipped it to the 1px head view. Left on,
       // the new source box is invisible and accepts no pointer: the note
-      // right-click menu has nowhere to be opened from.
-      view.dispatch({ effects: quietDrawing.of(false) });
+      // right-click menu has nowhere to be opened from. Give it its drawing
+      // back as well: the head carried no view-side extensions.
+      view.dispatch({
+        effects: [
+          quietDrawing.of(false),
+          headDrawing.reconfigure(drawingExtensions()),
+          proseCompartment.reconfigure(proseOrRaw(writer)),
+          autoCompartment.reconfigure(autoExtension()),
+        ],
+      });
     }
     host.addEventListener("focusin", () => {
       panestate.setFocusedPane(pane.id);

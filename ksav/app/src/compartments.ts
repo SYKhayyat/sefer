@@ -39,6 +39,7 @@ import { t, tf, getLang } from "./i18n";
 import * as whitespace from "./whitespace";
 import { nikudKeymap } from "./nikud";
 import { proseMode, proseReveal, writerAtomic, writerLastLine } from "./ksav-lang";
+import { quiet } from "./narrowing";
 import * as sefarim from "./sefarim";
 import { dirLang, docLang, insertSnippet, snippetTab } from "./insertion";
 import { insertEdit } from "./edits";
@@ -130,7 +131,26 @@ export function syncGlobals() {
   // with. Reconfiguring only the focused one left the pane beside it on the
   // outgoing document's direction — a Hebrew sefer's panes rendering an English
   // one right-to-left, in the half of the window nobody was looking at.
-  for (const v of sourceViews()) v.dispatch({ effects });
+  for (const v of sourceViews()) {
+    if (v.state.field(quiet, false)) {
+      // A notes-list head is the box's state and draws nothing (its rows do):
+      // do not put the view-side plugins — autocompletion, the focus dimming —
+      // back into it on a sync, or every keystroke pays for them again.
+      v.dispatch({
+        effects: [
+          themeCompartment.reconfigure(editorTheme(settings.theme === "dark")),
+          focusCompartment.reconfigure([]),
+          shortcutCompartment.reconfigure(Prec.highest(keymap.of(buildShortcutKeymap()))),
+          autoCompartment.reconfigure([]),
+          structureCompartment.reconfigure(Prec.high(keymap.of(compartmentsWiring().structureKeymap()))),
+          motionCompartment.reconfigure([]),
+          dirCompartment.reconfigure(EditorView.contentAttributes.of({ dir: docConfig().dir })),
+        ],
+      });
+      continue;
+    }
+    v.dispatch({ effects });
+  }
   fitDrawings();
   // The editing mode is loaded asynchronously, so it is applied rather than
   // reconfigured inline — `applyMode` awaits the import and dispatches itself.
@@ -693,7 +713,13 @@ export function proseOrRaw(writer: boolean) {
 export function fitDrawings(): void {
   for (const l of panes.leaves(paneTree)) {
     if (panes.drawn(l) !== "source") continue;
-    paneViewOf(l.id)?.dispatch({ effects: proseCompartment.reconfigure(proseOrRaw(l.view.mode === "writer")) });
+    const v = paneViewOf(l.id);
+    if (!v) continue;
+    v.dispatch({
+      effects: proseCompartment.reconfigure(
+        v.state.field(quiet, false) ? [] : proseOrRaw(l.view.mode === "writer"),
+      ),
+    });
   }
 }
 
