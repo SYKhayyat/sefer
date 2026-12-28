@@ -40,8 +40,6 @@ interface LexExports {
   ksav_is_name_start(c: number): number;
   ksav_is_name_ch(c: number): number;
   ksav_lang_en(c: number): number;
-  ksav_name_end(len: number, at: number): number;
-  ksav_name_start_before(len: number, end: number): number;
   ksav_lex_abi(): number;
   ksav_note_dest(cmd_len: number, args_len: number): number;
   ksav_note_destination(text_len: number, from: number, cmd_len: number): number;
@@ -511,22 +509,34 @@ function withArgsText<T>(text: string, from: number, to: number, mode: number, r
   }
 }
 
-/** `spans.ts::splitArgs` / `splitArgsRaw` from the engine's lexer rules. */
+/**
+ * `spans.ts::splitArgs` / `splitArgsRaw` from the engine's lexer rules.
+ *
+ * Only the stretch asked about crosses into the module. The walk reads nothing
+ * outside it, and a drawing asks this once per command: sending the document
+ * each time made the cost of a sefer quadratic.
+ */
 export function wasmSplitArgs(text: string, from: number, to: number, raw: boolean): { from: number; to: number }[] {
-  return withArgsText(text, from, to, raw ? 1 : 0, (words) => {
+  const end = Math.min(to, text.length);
+  const start = Math.min(from, end);
+  const part = text.slice(start, end);
+  return withArgsText(part, 0, part.length, raw ? 1 : 0, (words) => {
     const count = words[0];
     if (count < 0 || words.length < 1 + count * 2) throw new Error("lexwasm: argument answer too short");
     const out = new Array<{ from: number; to: number }>(count);
-    for (let i = 0; i < count; i++) out[i] = { from: words[1 + i * 2], to: words[2 + i * 2] };
+    for (let i = 0; i < count; i++) out[i] = { from: start + words[1 + i * 2], to: start + words[2 + i * 2] };
     return out;
   });
 }
 
 /** `spans.ts::topLevelColon` from the engine's lexer rules. */
 export function wasmTopLevelColon(text: string, from: number, to: number): number {
-  return withArgsText(text, from, to, 2, (words) => {
+  const end = Math.min(to, text.length);
+  const start = Math.min(from, end);
+  const part = text.slice(start, end);
+  return withArgsText(part, 0, part.length, 2, (words) => {
     if (words.length < 1) throw new Error("lexwasm: argument answer too short");
-    return words[0] - 1;
+    return words[0] === 0 ? -1 : start + words[0] - 1;
   });
 }
 
@@ -545,22 +555,18 @@ export function wasmLangEn(c: number): boolean {
   return (installed ?? installEmbedded()).ksav_lang_en(c) === 1;
 }
 
-/** Run a text-taking name query through the module's input buffer. */
-function withNameText<T>(text: string, call: (ex: LexExports, bytes: number) => T): T {
-  const ex = installed ?? installEmbedded();
-  const encoded = encoder.encode(text);
-  const ptr = ex.ksav_reserve(encoded.length || 1);
-  if (!ptr) throw new Error("lexwasm: reservation failed");
-  if (encoded.length > 0) new Uint8Array(ex.memory.buffer, ptr, encoded.length).set(encoded);
-  return call(ex, encoded.length);
-}
-
 /** One past the name that begins at `at`, or `at` itself. */
 export function wasmNameEnd(text: string, at: number): number {
-  return withNameText(text, (ex, bytes) => ex.ksav_name_end(bytes, at));
+  if (at >= text.length || !wasmIsNameStart(text.charCodeAt(at))) return at;
+  let end = at + 1;
+  while (end < text.length && wasmIsNameCh(text.charCodeAt(end))) end++;
+  return end;
 }
 
 /** The start of the name ending at `end`, or `end` itself. */
 export function wasmNameStartBefore(text: string, end: number): number {
-  return withNameText(text, (ex, bytes) => ex.ksav_name_start_before(bytes, end));
+  const stop = Math.min(end, text.length);
+  let i = stop;
+  while (i > 0 && wasmIsNameCh(text.charCodeAt(i - 1))) i--;
+  return i < stop && wasmIsNameStart(text.charCodeAt(i)) ? i : stop;
 }

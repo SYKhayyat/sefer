@@ -114,7 +114,7 @@ that is known by running it and not by reading the tree.
 | A record whose archive has disappeared is refused, not quietly fetched again | `tools/build-a-shelf.mjs` — `if (!existsSync(zip) && !existsSync(settled))` | `an_archive_that_has_disappeared_from_under_its_record_is_refused_and_not_replaced` |
 | An archive with no record beside it is refused and left where it is | `tools/build-a-shelf.mjs` — `if (!existsSync(marker)) return { lacks: … }` | `an_archive_with_no_record_beside_it_is_refused_and_left_where_it_is` |
 | A list that reaches the caches reaches the companions step | `docs/the-libraries.md` — the fourth line of the shelf block | `a_list_that_reaches_the_caches_reaches_companions` |
-| The lexicon the link importer needs is written by the import | `crates/girsa-corpus/src/bin/girsa-import.rs` — `beside::write(&root.join("lexicon.tsv"), built.tsv)?` | `the_work_index_is_written_beside_and_renamed` |
+| The lexicon the link importer needs is written by the import | `crates/girsa-corpus/src/bin/girsa-import.rs` — `(lex_path, built.tsv.into_bytes())` | `the_work_index_is_written_beside_and_renamed` |
 | The OCR harness makes words the way the crate does | `tools/degraded-ocr.mjs` — `FINAL[character]` | `the_agreed_listing_has_the_nikud_off_and_the_final_forms_folded` |
 | A word inside another word is not that word | `crates/girsa-app/src/inside.rs` — `if word != form` | `a_word_inside_another_word_is_not_that_word` |
 | A concordance row holds the word it is listed under | `crates/girsa-app/src/enough.rs` — `at.saturating_sub(width / 4)` | `a_long_line_is_cut_around_the_word_and_not_from_its_opening` |

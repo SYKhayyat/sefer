@@ -1233,8 +1233,12 @@ fn mefarshim_commands_tick_the_list_answer_a_line_and_say_which_are_usual() {
 
     let contents = crate::commands::mefarshim::sefer_contents(shared.clone(), slug.clone(), None)
         .expect("the table of contents is built from addresses");
-    assert!(!contents.is_empty(), "a non-empty sefer has contents");
+    assert!(
+        !contents.entries.is_empty(),
+        "a non-empty sefer has contents"
+    );
     let some = contents
+        .entries
         .first()
         .map(|entry| {
             entry
@@ -1249,7 +1253,7 @@ fn mefarshim_commands_tick_the_list_answer_a_line_and_say_which_are_usual() {
         crate::commands::mefarshim::sefer_contents(shared.clone(), slug.clone(), Some(some))
             .expect("a typed filter narrows the contents");
     assert!(
-        !filtered.is_empty() && filtered.len() <= contents.len(),
+        !filtered.entries.is_empty() && filtered.entries.len() <= contents.entries.len(),
         "the typed filter kept nothing or more than there was"
     );
     let indices = crate::commands::mefarshim::sefer_indices_of(
