@@ -16,8 +16,14 @@ import { dock, undock, wideAs } from "./dock.ts";
 import { Latest } from "./latest.ts";
 import { sefer } from "./names.ts";
 import { proofMarks, proofSaid } from "./proof.ts";
-import { say } from "./say.ts";
+import { fill, say } from "./say.ts";
 import { clearTrouble, sayTrouble } from "./trouble.ts";
+
+/** The author's place with its provenance, which travels with every answer. */
+export function placeSaid(place: Book["place"]): string | null {
+  if (!place) return null;
+  return fill("bookPlaceSaid", { place: place.place, source: place.source, version: place.version });
+}
 
 /** What a credit line is called, in the window's language. */
 export function creditLabel(of: string): string {
@@ -211,6 +217,7 @@ export class BookView {
       row(say("bookAuthor"), book.work.author),
       row(say("bookEra"), book.work.era),
       row(say("bookDate"), book.comp_date),
+      row(say("bookPlace"), placeSaid(book.place)),
       row(say("bookCategories"), book.work.categories.join(" · ")),
       row(say("bookKind"), book.work.scan ? say("bookScan") : say("bookText")),
       row(say("bookEdition"), book.edition),

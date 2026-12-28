@@ -2255,6 +2255,8 @@ const WORDS = {
   bookAuthor: ["מחבר", "Author"] as Both,
   bookEra: ["תקופה", "Era"] as Both,
   bookDate: ["תאריך חיבור", "Composed"] as Both,
+  bookPlace: ["מקום המחבר", "Author's place"] as Both,
+  bookPlaceSaid: ["{place} (מקור: {source}, {version})", "{place} (source: {source}, {version})"] as Both,
   bookCategories: ["נושאים", "Topics"] as Both,
   bookShelf: ["מדף", "Shelf"] as Both,
   bookFile: ["הקובץ", "File"] as Both,

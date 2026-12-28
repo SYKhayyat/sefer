@@ -1775,6 +1775,8 @@ export interface BookView {
   path: string;
   shelves: string[];
   comp_date: string | null;
+  /** The author's place and who says so, from `places.json`; null when unsaid. */
+  place: { place: string; source: string; version: string } | null;
   sections: string[];
   edition: string | null;
   provenance: string | null;
@@ -3622,6 +3624,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
         path: "",
         shelves: [],
         comp_date: null,
+        place: null,
         sections: [],
         edition: null,
         representations: [],
