@@ -477,6 +477,7 @@ impl Bar {
         let query = torat_emet::Query::new(text)
             .matching(chips.matching)
             .together(chips.together);
+        asked_something(&query)?;
         // Built once, and asked twice — the hits and the facet counts. This
         // used to build one here for the facets and let `search_in` build a
         // second, private one for the hits, against a doc comment on `Prepared`
@@ -519,6 +520,7 @@ impl Bar {
         let query = torat_emet::Query::new(text)
             .matching(chips.matching)
             .together(chips.together);
+        asked_something(&query)?;
         let answered = Smart::new(query).run_in(&self.index, &chips.scope, paging)?;
         // The query that ran, not one built afterwards to look like it — see
         // `Answered::prepared`. This was `prepare_widened(&answered.widened)`,
@@ -547,6 +549,7 @@ impl Bar {
     /// mode is for one that is not.
     fn forgivingly(&self, text: &str, chips: &Chips, paging: Paging) -> Result<Answer, Refusal> {
         let query = torat_emet::Query::new(text).together(chips.together);
+        asked_something(&query)?;
         let forgiven = Mistyped::new(query)
             .run_in(&self.index, &chips.scope, paging)
             .map_err(mistakes)?;
@@ -854,6 +857,24 @@ impl Bar {
 /// The chip decides, not the text. A box that guessed *this looks like a
 /// gematria* from what was typed into it would be the one thing spec.md §9.5
 /// forbids: a control with no visible state.
+/// Refuse a word-mode query that asks for no word at all.
+///
+/// `text.trim().is_empty()` catches an empty box and nothing else that is
+/// empty. A query can be all whitespace only after normalization too: a lone
+/// sof pasuq `׃`, a maqaf, a single nikud point, a pasted control character,
+/// the bidi marks off a clipboard. `Query::plan().words` is then empty — and
+/// the index was handed a phrase (or order-free proximity) query with no
+/// terms in it. Tantivy asserts on fewer than two terms in a phrase query,
+/// which took the window down; the proximity path with no positions never
+/// returned at all. "Nothing to search for" is the answer a box with nothing
+/// in it already gets, and it is the honest one here.
+fn asked_something(query: &torat_emet::Query) -> Result<(), Refusal> {
+    if query.plan().is_empty() {
+        return Err(Refusal::new(Why::NothingAsked, "nothing to search for"));
+    }
+    Ok(())
+}
+
 fn read_instrument(text: &str, chips: &Chips) -> Result<Instrument, InstrumentError> {
     match chips.sounding {
         Sounding::Gematria => Instrument::gematria(text, Counting::Standard),
