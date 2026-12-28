@@ -47,7 +47,7 @@ import { Latest } from "./latest.ts";
 import { sefer } from "./names.ts";
 import { cssEscape } from "./pane.ts";
 import { fill, say } from "./say.ts";
-import { trouble } from "./trouble.ts";
+import { sayTrouble, trouble } from "./trouble.ts";
 
 /** What a box on one row reads. */
 type Tick = "in" | "out" | "off";
@@ -489,10 +489,18 @@ export class ScopePanel {
       focused instanceof HTMLElement && this.element.contains(focused)
         ? focused.dataset.scopeTick ?? null
         : null;
-    await this.draws.run(change, (scope) => {
-      this.draw(scope);
-      this.changed();
-    });
+    await this.draws.attempt(
+      change,
+      (scope) => {
+        this.draw(scope);
+        this.changed();
+      },
+      // A refused edit must say so in the panel rather than reject out of a
+      // `void`-ed change handler as an unhandled rejection in the console.
+      (e) => {
+        if (this.isOpen) sayTrouble(this.said, e, "general");
+      },
+    );
     if (!tick) return;
     this.element
       .querySelector<HTMLElement>(`[data-scope-tick="${cssEscape(tick)}"]`)

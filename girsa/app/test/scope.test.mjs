@@ -127,4 +127,10 @@ export async function run() {
     "and the redraw returns focus to the ticked box",
     editBody.includes("data-scope-tick") && editBody.includes(".focus({ preventScroll: true })"),
   );
+  // --- a refused scope edit is shown, not thrown out of a change handler -----
+  ok("an edit catches a refusal instead of rejecting out of the handler", editBody.includes("this.draws.attempt("));
+  ok(
+    "and says it in the panel",
+    editBody.includes("sayTrouble(this.said, e, \"general\")"),
+  );
 }
