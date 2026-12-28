@@ -33,6 +33,7 @@ import * as exports_ from "../.tmp-test/exports.mjs";
 import * as runtime from "../.tmp-test/runtime.mjs";
 import { drawPages } from "../.tmp-test/preview.mjs";
 import { DICTS } from "../.tmp-test/i18n.mjs";
+import { MULTI_FORMATS } from "../.tmp-test/exportmany.mjs";
 import { bracketAnalysis } from "../.tmp-test/edits.mjs";
 import { stubEdits, settledEdits } from "./fakeedits.mjs";
 
@@ -1269,6 +1270,67 @@ export async function run() {
       check("the granular rules and replace table reach the engine", sent[0]?.config.shemos, rules);
       check("and the document in the editor is untouched", runtime.docText(), "יהוה אלהים\n");
       exports_.setCleanOptions({ shemosRules: undefined });
+    }
+
+    {
+      // Every checkbox combination of the multi-export panel: one format's
+      // preparation must not break another's, and no two files in a run may
+      // share a name (the second write would overwrite the first).
+      withDoc(BALANCED);
+      exports_.setPages("");
+      exports_.setCleanOptions({ stripNikud: false, stripTaamim: false, shemos: "", shemosRules: undefined });
+      runtime.setBackend({
+        async format(text) {
+          return { ok: true, text };
+        },
+        async compile(_body, _config, opts) {
+          if (opts?.format === "html") {
+            return { ok: true, html: "<html><body><p>שלום</p></body></html>", pages_svg: [], diagnostics: [] };
+          }
+          return { ok: true, pages_svg: ["<svg/>"], pages_hash: ["h"], diagnostics: [], pdf_base64: "AA==", typst_source: "src" };
+        },
+        async assemble(_body, _config, _assets, opts) {
+          return {
+            ok: true,
+            typst_source: opts?.compact ? '#import "ksav.typ": *\nפתיחה\n' : "#let ...\nפתיחה\n",
+            prelude: opts?.compact ? "#let מסמך(..) = none\n" : "",
+            prelude_name: "ksav.typ",
+            diagnostics: [],
+          };
+        },
+        async build(_body, _config) {
+          return {
+            ok: true,
+            files: [{ name: "document.tex", text: "\\documentclass{article}" }, { name: "ksav.sty", text: "%sty" }],
+            report: [],
+            errors: [],
+          };
+        },
+        async docx() {
+          return { ok: true, mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx_base64: ZIP64, warnings: [] };
+        },
+        async odt() {
+          return { ok: true, mime: "application/vnd.oasis.opendocument.text", odt_base64: ZIP64, warnings: [] };
+        },
+        async epub() {
+          return { ok: true, mime: "application/epub+zip", epub_base64: ZIP64, warnings: [] };
+        },
+      });
+      const total = 1 << MULTI_FORMATS.length;
+      let collisions = 0;
+      let empty = 0;
+      for (let mask = 1; mask < total; mask++) {
+        const picked = MULTI_FORMATS.filter((_, i) => mask & (1 << i));
+        const names = [];
+        for (const format of picked) {
+          const made = await exports_.prepareExport(format);
+          if (!made.files.length) empty++;
+          for (const f of made.files) names.push(f.name);
+        }
+        if (names.length !== new Set(names).size) collisions++;
+      }
+      check("no format in any checkbox combination prepares no file", empty, 0);
+      check("no two files in any checkbox combination share a name", collisions, 0);
     }
   } finally {
     restore();
