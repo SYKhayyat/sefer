@@ -400,10 +400,24 @@ fn paragraph(text: &str, heading: bool, quiet: bool) -> String {
     }
     run_properties.push_str("<w:rtl/></w:rPr>");
 
+    let escaped = girsa_app::markup::text(text);
+    let safe: String = escaped.chars().filter(|c| is_xml_char(*c)).collect();
     format!(
-        "<w:p>{properties}<w:r>{run_properties}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p>",
-        girsa_app::markup::text(text)
+        "<w:p>{properties}<w:r>{run_properties}<w:t xml:space=\"preserve\">{safe}</w:t></w:r></w:p>"
     )
+}
+
+/// Whether XML 1.0 allows this character at all.
+///
+/// A text from a file somebody dropped in can carry a control character — a
+/// vertical tab, a form feed, the `\u{1}` of a broken export — and `markup::
+/// text` escapes only `&`, `<` and `>`. A raw control character is not legal
+/// in an XML 1.0 document, so `document.xml` carrying one is a file Word says
+/// it cannot open rather than one it lays out. Everything outside XML's
+/// `Char` production is dropped here; tab, newline and carriage return are
+/// legal and kept.
+fn is_xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}')
 }
 
 /// A file name for a sefer, for the window's save dialog to start from.
@@ -544,5 +558,20 @@ mod tests {
         // the run element and produce a file Word refuses to open.
         let escaped = paragraph("שווה < משהו & עוד", false, false);
         assert!(escaped.contains("שווה &lt; משהו &amp; עוד"), "{escaped}");
+    }
+
+    #[test]
+    fn a_control_character_never_reaches_the_word_file() {
+        // XML 1.0 does not allow U+0001 or a vertical tab in character data,
+        // and `markup::text` escapes only `&`, `<` and `>`. A segment from a
+        // file somebody dropped in can carry one.
+        let dirty = paragraph("א\u{0001}ב\u{000B}ג\u{0008}", false, false);
+        for bad in ['\u{0001}', '\u{0008}', '\u{000B}'] {
+            assert!(!dirty.contains(bad), "{bad:?} is in {dirty}");
+        }
+        assert!(dirty.contains("אבג"), "the letters survive: {dirty}");
+        // What XML does allow is still there: a tab and a line break.
+        let legal = paragraph("א\tב\nג", false, false);
+        assert!(legal.contains("א\tב\nג"), "{legal}");
     }
 }
