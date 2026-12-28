@@ -24,6 +24,7 @@ import { docTextOf } from "./spans";
 import { alignPads, caretPiece, currentNote, headerAt, leaderCaret, notePieceNear, ownPick, setAlignPads, setLeaderCaret, setLitNote, type Span } from "./narrowing";
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import { Annotation } from "@codemirror/state";
+import { notesListViewOf } from "./noteslistview";
 
 /**
  * Scroll, remembered per pane and optionally tied to a sibling's.
@@ -133,8 +134,11 @@ const scrollBooked = new Map<string, {
 let scrollFrame = 0;
 
 export function wirePaneScroll(pane: panes.Leaf, host: HTMLElement) {
-  const scroller = () =>
-    panes.drawn(pane) === "source" ? (panestate.paneViewOf(pane.id)?.scrollDOM ?? host) : host;
+  const scroller = () => {
+    if (panes.drawn(pane) !== "source") return host;
+    // A notes-list box scrolls its list, not the hidden state view behind it.
+    return notesListViewOf(pane.id)?.scrollDOM ?? panestate.paneViewOf(pane.id)?.scrollDOM ?? host;
+  };
   host.addEventListener(
     "scroll",
     () => {
@@ -225,7 +229,10 @@ export function bookLinkedScroll(from: panes.Leaf, to: panes.Leaf, top: number, 
       if (!live || !panes.find(panestate.paneTree, job.from.id)) continue;
       if (exactHeld(live.id)) continue;
       if (!panes.followers(panestate.paneTree, job.from.id).some((p) => p.id === live.id)) continue;
-      const target = panes.drawn(live) === "source" ? panestate.paneViewOf(live.id)?.scrollDOM : panestate.paneHostOf(live.id);
+      const target =
+        panes.drawn(live) === "source"
+          ? (notesListViewOf(live.id)?.scrollDOM ?? panestate.paneViewOf(live.id)?.scrollDOM)
+          : panestate.paneHostOf(live.id);
       if (!target) continue;
       syncLinkedScroll(job.from, live, job.top, target, job.dir ?? 0);
       // Estimate now, exact when the hand stops. See `settleExactly`.
@@ -471,13 +478,19 @@ export function syncLinkedScroll(
       i = 0;
       for (let k = 1; k < pieces.length; k++) if (pieces[k].marker > pieces[i].marker) i = k;
     }
-    target.scrollTop = clampScroll(pieceTop(view, listTo, i) - matchFraction(dir) * target.clientHeight, target);
+    target.scrollTop = clampScroll(
+      listPieceTop(to.id, view, listTo, i) - matchFraction(dir) * target.clientHeight,
+      target,
+    );
     return;
   }
   if (listFrom && !listTo) {
     const view = panestate.paneViewOf(from.id)!;
     const mp = matchFraction(dir);
-    const at = view.lineBlockAtHeight(top + mp * view.scrollDOM.clientHeight).from;
+    const lv = notesListViewOf(from.id);
+    const at = lv
+      ? (lv.list.rows[lv.pieceIndexOfHeight(top + mp * lv.scrollDOM.clientHeight)]?.range.from ?? 0)
+      : view.lineBlockAtHeight(top + mp * view.scrollDOM.clientHeight).from;
     const piece = caretPiece(listFrom, at) ?? listFrom.pieces!.find((p) => p.to >= at) ?? listFrom.pieces![listFrom.pieces!.length - 1];
     if (panes.drawn(to) === "source") {
       const toView = panestate.paneViewOf(to.id)!;
@@ -701,11 +714,14 @@ function realignNotes(boxId: string): void {
   const list = notesListOf(boxId);
   if (!box || box.link.mode !== "aligned" || !view || !lead || !list) return;
   const now = view.state.field(alignPads, false) ?? [];
+  const lv = notesListViewOf(boxId);
   const next: number[] = [];
   let before = 0;
   let extra = 0;
   list.pieces!.forEach((p, i) => {
-    const natural = pieceTop(view, list, i) - before;
+    // A virtualized list measures its own rows; `pieceTop` would ask the hidden
+    // state view for geometry it does not have.
+    const natural = lv ? lv.pieceTop(i) : pieceTop(view, list, i) - before;
     before += now[i] ?? 0;
     const pad = Math.max(0, Math.round(lead.lineBlockAt(Math.min(p.marker, lead.state.doc.length)).top - (natural + extra)));
     next.push(pad);
@@ -718,6 +734,8 @@ function realignNotes(boxId: string): void {
 /** The document position at the match point of a leader scrolled to `top`. */
 function leaderPos(from: panes.Leaf, top: number, mp: number, doc: { lines: number; line(n: number): { from: number } }): number {
   if (panes.drawn(from) === "source") {
+    const lv = notesListViewOf(from.id);
+    if (lv) return lv.positionAtHeight(top + mp * lv.scrollDOM.clientHeight);
     const view = panestate.paneViewOf(from.id)!;
     return view.lineBlockAtHeight(top + mp * view.scrollDOM.clientHeight).from;
   }
@@ -730,6 +748,17 @@ function leaderPos(from: panes.Leaf, top: number, mp: number, doc: { lines: numb
 function pieceTop(view: EditorView, list: Span, i: number): number {
   const pieces = list.pieces!;
   return view.lineBlockAt(headerAt(view.state.doc, i ? pieces[i - 1].to : 0, pieces[i].from)).top;
+}
+
+/** Where piece `i` begins: the live list's own rows, or the single editor's lines. */
+function listPieceTop(id: string, view: EditorView, list: Span, i: number): number {
+  const lv = notesListViewOf(id);
+  return lv ? lv.pieceTop(i) : pieceTop(view, list, i);
+}
+
+/** The scroller a source box reads and writes: its list, or its own editor. */
+function sourceScroller(id: string, view: EditorView | undefined): HTMLElement | null {
+  return notesListViewOf(id)?.scrollDOM ?? view?.scrollDOM ?? null;
 }
 
 /** Marks a caret move in a leader that a click in one of its lists of notes made. */
@@ -795,10 +824,15 @@ function followCaretInNotes(leader: EditorView, scroll: boolean): void {
     // An aligned list is already level with the leader; scrolling it to the
     // caret would be the one thing that breaks that.
     if (!piece || settings.followCaret === false || f.link.mode === "aligned") continue;
-    const y = clampScroll(pieceTop(view, list!, list!.pieces!.indexOf(piece)) - matchFraction() * view.scrollDOM.clientHeight, view.scrollDOM);
+    const lv = notesListViewOf(f.id);
+    const scroller = sourceScroller(f.id, view)!;
+    const top = lv
+      ? lv.pieceTop(list!.pieces!.indexOf(piece))
+      : pieceTop(view, list!, list!.pieces!.indexOf(piece));
+    const y = clampScroll(top - matchFraction() * scroller.clientHeight, scroller);
     scrollFloor = { pane: "caret", until: performance.now() + SCROLL_FLOOR_MS, wrote: [f.id] };
     scrollWritten.set(f.id, y);
-    view.scrollDOM.scrollTop = y;
+    scroller.scrollTop = y;
   }
 }
 

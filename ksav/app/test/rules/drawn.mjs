@@ -147,9 +147,15 @@ const DRAWN = async () => {
   const classes = {};
   let text = "";
   for (const content of document.querySelectorAll("[data-pane] .cm-content")) {
+    // A notes list virtualizes its rows: scrolling this box's neighbour makes
+    // the list follow, and a row that leaves the window is destroyed, detaching
+    // the node this static NodeList captured. It is no longer drawn in any box.
+    if (!content.isConnected) continue;
+    const paneEl = content.closest("[data-pane]");
+    if (!paneEl) continue;
     const view = content.cmView?.rootView?.view;
     if (!view) continue;
-    const pane = content.closest("[data-pane]").dataset.pane;
+    const pane = paneEl.dataset.pane;
     text ||= view.state.doc.toString();
     const caret = view.state.doc.lineAt(view.state.selection.main.head).number;
     const seen = new Map();

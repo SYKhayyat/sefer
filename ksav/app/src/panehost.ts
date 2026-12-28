@@ -38,6 +38,9 @@ import { lineInDocument } from "./diagview";
 import { offsetOf } from "./errorlines";
 import { compileNow, bodyOnScreen } from "./compile";
 import { voidAction, action } from "./asyncaction";
+import { notesList as isNotesListScope } from "./views";
+import { quiet, quietDrawing } from "./narrowing";
+import { mountNotesListView, forgetNotesListView, notesListViewOf } from "./noteslistview";
 
 /**
  * Every pane's strip, rebuilt.
@@ -104,7 +107,9 @@ export function renderPanes() {
   // to page 1. Read here, before the views are destroyed, and asked for again
   // once the new tree is on screen.
   const wasAt = new Map<string, number>();
-  for (const [id, v] of panestate.paneViewEntries()) wasAt.set(id, v.scrollDOM.scrollTop);
+  for (const [id, v] of panestate.paneViewEntries()) {
+    wasAt.set(id, (notesListViewOf(id)?.scrollDOM ?? v.scrollDOM).scrollTop);
+  }
   // A preview's place is a page, not an offset: the rebuild is usually a pane
   // opening or closing beside it, which changes its width and so the height of
   // every page in it. See `pagePlace`.
@@ -118,6 +123,7 @@ export function renderPanes() {
     const on = drawn === "preview" || drawn === "printed" ? pagePlace(host) : null;
     if (on) wasOn.set(pane.id, on);
   }
+  for (const pane of panes.leaves(panestate.paneTree)) forgetNotesListView(pane.id);
   for (const v of panestate.paneViewsAll()) v.destroy();
   panestate.forgetPaneViews();
 
@@ -140,6 +146,8 @@ export function renderPanes() {
     const at = wasAt.get(pane.id);
     if (at === undefined || panes.drawn(pane) !== "source") continue;
     const view = panestate.paneViewOf(pane.id);
+    const scroller = notesListViewOf(pane.id)?.scrollDOM ?? view?.scrollDOM;
+    if (scroller) scroller.scrollTop = at;
     if (view) view.scrollDOM.scrollTop = at;
   }
 
@@ -308,12 +316,30 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
               writer,
               undefined,
             ));
-    const view = paneview.makePaneView(host, state);
+    const noteList = isNotesListScope(pane.view.scope);
+    const view = paneview.makePaneView(
+      host,
+      state,
+      noteList ? (_v, tr) => notesListViewOf(pane.id)?.onHeadTransaction(tr) : undefined,
+    );
     // Before the narrowing: a list anchored on the caret needs its leader's
     // caret to know which notes it shows, and so where its own caret belongs.
     panescroll.linkChanged(pane.id, view);
     paneview.narrowToScope(view, pane.view.scope);
     panestate.registerPaneView(pane.id, view);
+    if (noteList) {
+      // The head view is the box's state, not its drawing: the virtualized list
+      // of row editors is what draws the notes.
+      view.dispatch({ effects: quietDrawing.of(true) });
+      view.dom.classList.add("nl-head");
+      mountNotesListView({ paneId: pane.id, host, head: view, writer });
+    } else if (view.state.field(quiet, false)) {
+      // A pane re-scoped away from a notes list carries the state it had, and
+      // with it the quiet flag that clipped it to the 1px head view. Left on,
+      // the new source box is invisible and accepts no pointer: the note
+      // right-click menu has nowhere to be opened from.
+      view.dispatch({ effects: quietDrawing.of(false) });
+    }
     host.addEventListener("focusin", () => {
       panestate.setFocusedPane(pane.id);
       panestate.setActivePane(pane.id);

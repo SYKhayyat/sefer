@@ -39,7 +39,10 @@ const TOP = () => {
  */
 const DRAWN = (n) =>
   [...document.querySelectorAll("[data-pane]")].map((pane) =>
-    [...pane.querySelectorAll(".cm-line")].slice(0, n).map((line) => {
+    // The lines a writer sees. A notes-list box keeps its pane editor hidden
+    // as the box's state (`.nl-head`, 1px and clipped): its viewport is not
+    // laid out to be read, and it draws the notes as the virtualized rows.
+    [...pane.querySelectorAll(".cm-line")].filter((l) => !l.closest(".nl-head")).slice(0, n).map((line) => {
       const pm = new Set();
       for (const e of [line, ...line.querySelectorAll("*")])
         for (const c of e.classList) if (c.startsWith("pm-") && c !== "pm-fn") pm.add(c);
