@@ -189,9 +189,17 @@ export async function boot() {
   }
   if (durable) {
     // A binding lives in the store, so there is nothing to recall without one.
-    void files.bindingFor(runtime.currentDoc.id).then((b) => {
+    // The watch stamp has to be taken here, once the binding has arrived: the
+    // boot path does not go through `openDoc`, and the stat at the foot of this
+    // function runs with `runtime.currentBinding` still null — it deleted the
+    // entry instead of setting one, so the first autosave after a restart saw
+    // `unknown` and overwrote any change made to the file while Ksav was shut.
+    const bootDocId = runtime.currentDoc.id;
+    void files.bindingFor(bootDocId).then((b) => {
+      if (runtime.currentDoc?.id !== bootDocId) return;
       runtime.setCurrentBinding(b);
       updateTitleBar();
+      return watch.markOpened(bootDocId, b);
     });
   }
   // Preferences that could not be read are preferences the writer has silently
@@ -326,9 +334,9 @@ export async function boot() {
   );
   voidAction("save_file", () => offerRecovery());
   voidAction("general", () => maybeCheckForUpdate());
-  // A filesystem stat that nothing before the first compile reads, so it does
-  // not gate the first page — void-fired like the other watch bookkeeping.
-  void watch.markInSync(runtime.currentDoc.id, runtime.currentBinding);
+  // The opening stamp is taken when the binding is recalled above: this line
+  // used to run here, while `runtime.currentBinding` was still null, and the
+  // stamp it recorded was none at all.
   // Notice when the file changes underneath us — Dropbox pulling an older copy
   // down, a second window, a `git checkout`. On focus above all, because
   // alt-tabbing back from whatever touched it is the overwhelmingly common case.

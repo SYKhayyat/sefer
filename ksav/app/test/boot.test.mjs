@@ -87,6 +87,19 @@ export async function run() {
     at("wireUnloadGuard()") < at("await createBackend()"),
   );
 
+  // A file-backed document opened by boot must have its stamp recorded, or
+  // the first autosave treats the file as unknown and overwrites a change that
+  // happened while Ksav was closed. The binding arrives asynchronously, after
+  // boot has passed the point where the old synchronous stamp was taken.
+  ok(
+    "boot records the file stamp once the binding has arrived",
+    at("watch.markOpened(") > at("files.bindingFor(") && at("watch.markOpened(") > 0,
+  );
+  notOk(
+    "boot no longer stamps the file while the binding is still null",
+    /watch\.markInSync\([^)]*currentBinding/.test(body),
+  );
+
   // A browser that refuses storage throws from `localStorage` itself, and the
   // English-starter test ran before the in-memory fallback below it — so the one
   // build that needs that fallback never reached it.
