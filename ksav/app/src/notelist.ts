@@ -28,6 +28,8 @@ export interface NoteRow {
   range: Range;
   /** Where the note's marker is, for jump-to-go and the leader's scroll link. */
   marker: number;
+  /** One past the note's marker call, when the row was made from a piece. */
+  markerTo?: number;
   /** The running number in the note's own series: the row header. */
   label: string;
   series: string;
@@ -67,6 +69,7 @@ export function rowsOf(doc: string, scope: Scope, ctx: ScopeContext = {}): NoteR
       id: `note:${n.series}:${n.from}`,
       range: { from: n.bodyFrom, to: n.bodyTo },
       marker: n.from,
+      markerTo: n.to,
       label: String(ordinal),
       series: n.series,
       depth: n.depth,
@@ -128,6 +131,8 @@ export interface RowFollow {
   id: string;
   range?: Range;
   text?: string;
+  /** The row's own text changed inside its range, without a reset. */
+  local?: true;
   gone?: true;
 }
 
@@ -143,7 +148,11 @@ export function followPrimary(rows: readonly NoteRow[], changes: ChangeSet, afte
     const f = follow(r.range, changes, after);
     if (f.kind === "gone") return { id: r.id, gone: true as const };
     if (f.kind === "reset") return { id: r.id, range: f.range, text: f.text };
-    return { id: r.id, range: f.range };
+    // A pure move (the common case: an edit in another row, or before this
+    // one) leaves the row's text exactly as it was. Only a change inside its
+    // own range rewrites it; re-slicing every row from the document each
+    // keystroke copied the whole sefer once per letter.
+    return f.changes.empty ? { id: r.id, range: f.range } : { id: r.id, range: f.range, local: true as const };
   });
 }
 
@@ -277,7 +286,13 @@ export class NoteList {
       // per-row handle, and replacing it here would leave that handle pointing
       // at a stale range after the first edit.
       row.range = f.range;
-      row.text = f.text ?? after.sliceString(f.range.from, f.range.to);
+      // The marker is a position in the same document: an edit before it
+      // moves it, so a reader asking for the note at the caret (the leader
+      // link) still finds the right one without re-asking the engine.
+      row.marker = changes.mapPos(row.marker, 1);
+      if (row.markerTo !== undefined) row.markerTo = changes.mapPos(row.markerTo, 1);
+      if (f.text !== undefined) row.text = f.text;
+      else if (f.local) row.text = after.sliceString(f.range.from, f.range.to);
       next.push(row);
       nextHeights.push(this.heights[i]);
       changed.push(row);

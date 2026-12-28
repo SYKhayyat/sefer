@@ -101,6 +101,54 @@ export interface StateDeps {
  * state, and nothing outside this file reconfigures it (`reconfigureShortcuts`
  * goes through `compartments.ts`).
  */
+/**
+ * The drawing extensions a box needs to show its text, in one compartment so a
+ * notes-list pane's hidden head can be reconfigured to carry none of them: the
+ * box's state gives the list its undo history, narrowing, mirrors and marks,
+ * while the visible row editors do the drawing.
+ */
+export const headDrawing = new Compartment();
+
+/** The view-side extensions: everything that draws and nothing the state needs. */
+export function drawingExtensions(): Extension[] {
+  return [
+    drawSelection(),
+    highlightActiveLine(),
+    foldGutter(),
+    bracketMatching(),
+    tagSelectExtension(() => settings.clickSelectsTag ?? "whole"),
+    tagDim(() => (settings.dimOutsideTag ?? 0) / 100),
+    minimapExtension(() => ({
+      on: !!settings.minimap,
+      colors: !!settings.minimapColors,
+    })),
+    indentView(() => ({
+      ...DEFAULT_INDENT,
+      on: !!settings.indentView,
+      amount: settings.indentAmount ?? DEFAULT_INDENT.amount,
+      minWords: settings.indentMinWords ?? DEFAULT_INDENT.minWords,
+      percent: settings.indentPercent ?? DEFAULT_INDENT.percent,
+    })),
+    closeBrackets(),
+    ksavHighlighter,
+    bracketLint,
+    apparatusLint,
+    sourceNoteMarks,
+    numberingMarks,
+    deferredNotes,
+    bidiSupport(() => (docConfig().dir === "ltr" ? "ltr" : "rtl")),
+    spell.spellDecorations,
+    spell.spellTooltip((m) => {
+      const which = m.lang === "en" ? t("spellLexEn") : t("spellLexHe");
+      return tf("spellTip", which, hintFor("spellSuggest"));
+    }),
+    errorLineDecorations,
+    changeGutter,
+    changeHighlight,
+    overviewRuler,
+  ];
+}
+
 export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
   const structureCompartment = new Compartment();
   const extensions: Extension[] = [
@@ -110,34 +158,7 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
     // Exceptions inside CodeMirror (key-bound commands, update listeners) reach
     // the crash panel instead of only the console (#409).
     EditorView.exceptionSink.of((e) => report(e)),
-    drawSelection(),
-    highlightActiveLine(),
     ksavFolding,
-    foldGutter(),
-    bracketMatching(),
-    // #86 — click an opening `[` and the tag selects. `Alt`+click gives the other
-    // answer, so the setting below is about what a bare click means and not about
-    // which of the two is reachable.
-    tagSelectExtension(() => settings.clickSelectsTag ?? "whole"),
-    // #85 — dim every line outside the tag the caret is in, with the fade
-    // graded by nesting. `0` means off, and off is free.
-    tagDim(() => (settings.dimOutsideTag ?? 0) / 100),
-    // #89 — the minimap. It lives in *this* editor and draws on a canvas, so
-    // there is no second copy of the document; `null` is a closed panel.
-    minimapExtension(() => ({
-      on: !!settings.minimap,
-      colors: !!settings.minimapColors,
-    })),
-    // #84 — the indent view. Every dial is the writer's own number, read per
-    // rebuild so the toggle and the settings reconfigure rather than being
-    // captured once at construction.
-    indentView(() => ({
-      ...DEFAULT_INDENT,
-      on: !!settings.indentView,
-      amount: settings.indentAmount ?? DEFAULT_INDENT.amount,
-      minWords: settings.indentMinWords ?? DEFAULT_INDENT.minWords,
-      percent: settings.indentPercent ?? DEFAULT_INDENT.percent,
-    })),
     // The answer to "three characters is too many to type all day". A fold's
     // marks have to be comments or the page would print them, Typst's comment
     // is `//`, and one brace after it is the shortest brace-like thing that
@@ -194,7 +215,7 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
         .finally(end);
       return true;
     }),
-    closeBrackets(),
+    headDrawing.of(drawingExtensions()),
     // What it is allowed to close: two switches, in a compartment because they
     // are settings. Typst's `$…$` pairs with the brackets — typstify's
     // `editor/typst.go` does the same, and `$…$` works in a Ksav body because
@@ -246,59 +267,25 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
     // does not claim (#430): see `builtinKeymaps`.
     builtinsCompartment.of(keymap.of(builtinKeymaps())),
     EditorView.lineWrapping,
-    ksavHighlighter,
     ksavFold,
-    bracketLint,
-    // Notes collected and never rendered: valid source, finished-looking page,
-    // and the prose missing from it.
-    apparatusLint,
-    // A source note that is not in the source index says so, on its own line.
-    // See `sourcenote-lint.ts`: the whole value of the command is the half
-    // that does not print, and nothing on screen said which kind you had.
-    sourceNoteMarks,
-    // A siman or a se'if whose number no longer says where it is. The
-    // insertion path resequences on insert; this is the half that catches a
-    // delete and a move, neither of which asks this application anything.
-    numberingMarks,
-    deferredNotes,
     // A pane locked to one section. Per state and therefore per pane, which is
     // the whole feature: the point of narrowing is that the pane beside it is
     // still showing the whole sefer. See `narrowing.ts` for why the anchor
     // lives here rather than on the `Leaf` in `panes.ts`.
     narrowing,
     dirCompartment.of(EditorView.contentAttributes.of({ dir: docConfig().dir })),
-    // The document's direction above is the *fallback*; every line that has a
-    // letter in it answers for itself, and the syntax is held apart from the
-    // prose so a command stops migrating through the sentence it is in.
-    bidiSupport(() => (docConfig().dir === "ltr" ? "ltr" : "rtl")),
     // The parameter, not the focused box's mode: a state may be built for a
     // box that is not the focused one, and it is that box's answer.
     proseCompartment.of(proseOrRaw(writer)),
     themeCompartment.of(editorTheme(settings.theme === "dark")),
     spell.misspellings,
-    spell.spellDecorations,
-    // What the squiggle means, and both ways to act on it. The left button
-    // used to be the only route to the suggestions, and it cost the caret;
-    // this is the route that costs nothing. The key it names is read live off
-    // the bindings, so rebinding `spellSuggest` moves the sentence with it.
-    spell.spellTooltip((m) => {
-      const which = m.lang === "en" ? t("spellLexEn") : t("spellLexHe");
-      return tf("spellTip", which, hintFor("spellSuggest"));
-    }),
     errorLines,
-    errorLineDecorations,
     // An empty font/size command left behind by a writer who chose a style on
     // empty space and then moved away without typing is taken out again.
     emptyStyleCleanup(),
     // What has moved since the last snapshot: the gutter, the faint line
     // highlight, and the ticks the overview ruler reads off the same field.
     changes,
-    changeGutter,
-    changeHighlight,
-    // Everything wrong with the document, on one strip beside the scrollbar.
-    // Purely a view over the four fields above it — it computes no marks of
-    // its own, which is why it can be added last and removed with one line.
-    overviewRuler,
     // A squiggle answers to a plain click, not only a right-click: on a
     // touchscreen there is no right-click at all.
     EditorView.domEventHandlers({
