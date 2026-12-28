@@ -572,6 +572,25 @@ impl Log {
         // module note in `lock`.
         let _held = crate::lock::hold(&self.path);
         if let Some(from) = read_from {
+            // A file shorter than where the caller's replay stopped was
+            // replaced by another writer's compaction between that read and
+            // this lock. There is no offset to carry a tail from, and writing
+            // the stale records over the replaced file would drop every record
+            // the other compaction kept and this reading never saw. Leave the
+            // file alone and report it; a longer file is the safe failure.
+            match std::fs::metadata(&self.path) {
+                Ok(meta) if meta.len() < from => {
+                    return Err(self.io(std::io::Error::other(
+                        "the log was replaced by another writer while it was being compacted;                          it was left as it is",
+                    )));
+                }
+                Ok(_) => {}
+                // A missing file is the one case with no tail to carry and
+                // nothing left for the rename to overwrite; `tail_from` below
+                // treats it the same way.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(self.io(e)),
+            }
             // Seek and stream, not read-the-whole-file-and-slice. The offset
             // is where the caller's own replay stopped; everything from there
             // to EOF is the tail, and reading a whole layer to reach its last
@@ -1195,6 +1214,45 @@ three
             b"two
 three
 "
+        );
+    }
+
+    /// A compaction that happens while this one is waiting must not be
+    /// overwritten from the older reading.
+    ///
+    /// The caller replayed a two-record file and got a byte offset. Another
+    /// process then compacted that file to a shorter one (keeping a record the
+    /// caller's reading did not have). The old `tail_from` sought past the new
+    /// end, read nothing, and renamed the stale records over the new file —
+    /// losing the other writer's work with no error on either side.
+    #[test]
+    fn a_compaction_replaced_by_a_shorter_one_is_left_alone() {
+        let dir = std::env::temp_dir().join("girsa-log-compaction-shrunk");
+        let _ = std::fs::remove_dir_all(&dir);
+        let log = Log::at(dir.join("things.jsonl"));
+        log.append(&thing("a", &"one ".repeat(40))).unwrap();
+        log.append(&thing("b", &"two ".repeat(40))).unwrap();
+
+        let live = log.live::<Thing>("a thing", |t| t.id.clone());
+        let before = std::fs::read(&log.path()).unwrap().len();
+        assert_eq!(live.bytes as usize, before);
+
+        // Another writer's newer compaction, shorter than where this reading
+        // stopped, and holding a record this reading never saw.
+        log.rewrite([&thing("c", "the other writer's record")])
+            .unwrap();
+        let after_other = std::fs::read_to_string(log.path()).unwrap();
+        assert!(after_other.len() < before, "the premise: the file shrank");
+
+        let refused = log.rewrite_after(live.records.iter(), Some(live.bytes));
+        assert!(
+            refused.is_err(),
+            "a compaction over a shorter file proceeded"
+        );
+        assert_eq!(
+            std::fs::read_to_string(log.path()).unwrap(),
+            after_other,
+            "the other writer's compaction was overwritten from a stale reading"
         );
     }
 
