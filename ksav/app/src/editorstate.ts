@@ -86,6 +86,7 @@ import { tagDim } from "./tagdim";
 import { tagSelectExtension } from "./tagselect";
 import { motionCompartment } from "./compartments";
 import { motionExtension } from "./sourcemotion";
+import { emptyStyleCleanup } from "./styleapply";
 
 /** The one `main.ts` member an extension stack cannot import. */
 export interface StateDeps {
@@ -286,6 +287,9 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
     }),
     errorLines,
     errorLineDecorations,
+    // An empty font/size command left behind by a writer who chose a style on
+    // empty space and then moved away without typing is taken out again.
+    emptyStyleCleanup(),
     // What has moved since the last snapshot: the gutter, the faint line
     // highlight, and the ticks the overview ruler reads off the same field.
     changes,
