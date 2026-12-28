@@ -368,6 +368,50 @@ impl Reader<'_> {
         c
     }
 
+    /// If a Typst comment opens at the current character, consume it and say
+    /// so. `//` runs to the end of its line and leaves the newline for the
+    /// caller; `/* … */` runs to its matching ``*/`` and nests as Typst nests
+    /// them. A comment left in the text was read as words, and a command
+    /// inside one was turned into a block.
+    fn skip_comment(&mut self) -> bool {
+        if self.peek() != Some('/') {
+            return false;
+        }
+        match self.chars.get(self.at + 1).map(|(_, c)| *c) {
+            Some('/') => {
+                self.at += 2;
+                while let Some(c) = self.peek() {
+                    if c == '\n' {
+                        break;
+                    }
+                    self.at += 1;
+                }
+                true
+            }
+            Some('*') => {
+                self.at += 2;
+                let mut depth = 1usize;
+                while let Some(c) = self.peek() {
+                    let next = self.chars.get(self.at + 1).map(|(_, c)| *c);
+                    if c == '/' && next == Some('*') {
+                        depth += 1;
+                        self.at += 2;
+                    } else if c == '*' && next == Some('/') {
+                        depth -= 1;
+                        self.at += 2;
+                        if depth == 0 {
+                            break;
+                        }
+                    } else {
+                        self.at += 1;
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Finish a paragraph, and let its notes out behind it.
     fn flush(&mut self, text: String) {
         let text = tidy(&text);
@@ -388,6 +432,11 @@ impl Reader<'_> {
             if Some(c) == close {
                 self.at += 1;
                 return text;
+            }
+            // A Typst comment is layout, not words. Left in the text it came
+            // out as prose and a command written inside one made a block.
+            if self.skip_comment() {
+                continue;
             }
             match c {
                 // An escape: the character after it is one somebody wrote.
@@ -704,6 +753,9 @@ impl Reader<'_> {
         let mut out = Args::default();
         let mut word = String::new();
         while let Some(c) = self.peek() {
+            if self.skip_comment() {
+                continue;
+            }
             match c {
                 ')' => {
                     self.at += 1;
@@ -779,6 +831,9 @@ impl Reader<'_> {
         let mut out = String::new();
         let mut depth = 0usize;
         while let Some(c) = self.peek() {
+            if self.skip_comment() {
+                continue;
+            }
             match c {
                 '"' => {
                     out.push(c);
@@ -833,6 +888,12 @@ impl Reader<'_> {
         let mut depth = 0usize;
         let mut to = from;
         while let Some(c) = self.peek() {
+            // A bracket inside a comment in a content body does not open or
+            // close a block, so it cannot be counted as one here either.
+            if close == ']' && self.skip_comment() {
+                to = self.chars.get(self.at).map_or(self.src.len(), |(i, _)| *i);
+                continue;
+            }
             if c == '\\' {
                 self.at += 2;
                 to = self.chars.get(self.at).map_or(self.src.len(), |(i, _)| *i);
@@ -1297,6 +1358,37 @@ mod tests {
         assert_eq!(
             read(r"\#לא פקודה \[ולא סוגר\]"),
             vec![Block::Paragraph("#לא פקודה [ולא סוגר]".into())]
+        );
+    }
+
+    #[test]
+    fn a_comment_is_not_words_and_does_not_make_a_block() {
+        // A Typst comment is layout, not text. Its words were read as prose,
+        // and a command written inside one turned into a heading or a list
+        // item in the reading.
+        assert_eq!(
+            read("שלום // הערה\nעולם"),
+            vec![Block::Paragraph("שלום\nעולם".into())]
+        );
+        assert_eq!(
+            read("א /* #כותרת1[כותרת] */ ג"),
+            vec![Block::Paragraph("א ג".into())]
+        );
+        // Nested block comments close at their own matching `*/`.
+        assert_eq!(
+            read("א /* outer /* inner */ still outer */ ג #כותרת1[ב]"),
+            vec![
+                Block::Paragraph("א ג".into()),
+                Block::Heading {
+                    level: 1,
+                    text: "ב".into()
+                }
+            ]
+        );
+        // A bracket inside a comment in a body does not end the body.
+        assert_eq!(
+            read("#ציטוט[אחד /* ] */שניים]"),
+            vec![Block::Quote("אחד שניים".into())]
         );
     }
 
