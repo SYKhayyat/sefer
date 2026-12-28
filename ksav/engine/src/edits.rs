@@ -4717,7 +4717,7 @@ fn structural_pairs<'a>(
     doc: &'a str,
     facts: &'a crate::scan::Facts,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
-    facts.closes.iter().copied().filter(|&(open, _)| {
+    facts.closes.iter().copied().filter(move |&(open, _)| {
         match doc.as_bytes().get(open) {
             Some(b'[') => true,
             Some(b'(') => doc[..open]
