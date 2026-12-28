@@ -944,6 +944,67 @@ pub fn listed(
     out
 }
 
+/// The rows in `listed` whose drawn title a reader would take for another
+/// row's.
+///
+/// This is a label, not a merge: two catalogue entries remain two seforim.
+/// It answers only *would a reader read these two rows as the same sefer*.
+/// The comparison is on the title **as drawn**, in the language the list is
+/// being read in, because that is the title the reader is looking at.
+#[must_use]
+pub fn twice_in(listed: &[Listed], language: crate::session::Language) -> Vec<String> {
+    let mut seen: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for entry in listed {
+        if let Listed::Sefer { choice } = entry {
+            let title = language.title_of(&choice.he_title, &choice.en_title);
+            let key = looks_like(title);
+            if !key.is_empty() {
+                seen.entry(key).or_default().push(choice.slug.clone());
+            }
+        }
+    }
+    let mut twice = BTreeSet::new();
+    for slugs in seen.values() {
+        if slugs.len() > 1 {
+            twice.extend(slugs.iter().cloned());
+        }
+    }
+    twice.into_iter().collect()
+}
+
+/// A title flattened to what a reader would take it for.
+///
+/// Nikud and te'amim off, gershayim and quotation marks off, the honorifics
+/// the two corpora spell differently off, case folded, whitespace collapsed.
+fn looks_like(title: &str) -> String {
+    const HONORIFIC: &[&str] = &[
+        "רבי",
+        "רבינו",
+        "רבנו",
+        "ר",
+        "רב",
+        "הרב",
+        "מרן",
+        "rabbeinu",
+        "rabbenu",
+        "rabbi",
+        "rav",
+        "r",
+        "rn",
+    ];
+    title
+        .chars()
+        .filter(|c| !matches!(c, '\u{0591}'..='\u{05C7}' | '"' | '\'' | '׳' | '״'))
+        .flat_map(char::to_lowercase)
+        .collect::<String>()
+        .split_whitespace()
+        .filter(|word| !HONORIFIC.contains(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
 /// One heading and the seforim under it, or nothing at all.
 fn section(
     title: &str,
@@ -2467,5 +2528,88 @@ mod tests {
             )),
             "a tick-box with no graph behind it"
         );
+    }
+}
+
+#[cfg(test)]
+mod twice_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    fn row(slug: &str, title: &str) -> Listed {
+        Listed::Sefer {
+            choice: Box::new(Choice {
+                slug: slug.to_string(),
+                he_title: title.to_string(),
+                en_title: title.to_string(),
+                source: girsa_corpus::work::Source::Sefaria,
+                stands: None,
+                links: 0,
+                tickable: false,
+                chosen: false,
+                shelf: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn the_two_spellings_of_rabbeinu_chananel_are_found() {
+        let mut found = twice_in(
+            &[
+                row(
+                    "sefaria/rabbeinu-chananel-on-genesis",
+                    "רבינו חננאל על בראשית",
+                ),
+                row("otzaria/r-chananel-bereishis", "ר חננאל על בראשית"),
+                row("sefaria/rashi-on-genesis", "רש\"י על בראשית"),
+            ],
+            crate::session::Language::Hebrew,
+        );
+        found.sort();
+        assert_eq!(
+            found,
+            vec![
+                "otzaria/r-chananel-bereishis".to_string(),
+                "sefaria/rabbeinu-chananel-on-genesis".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn two_seforim_that_are_two_seforim_are_left_alone() {
+        assert!(twice_in(
+            &[row("a", "רש\"י על בראשית"), row("b", "רמב\"ן על בראשית")],
+            crate::session::Language::Hebrew
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn pointing_and_gershayim_are_not_a_difference() {
+        let mut found = twice_in(
+            &[row("a", "רַשִׁ\"י עַל בְּרֵאשִׁית"), row("b", "רשי על בראשית")],
+            crate::session::Language::Hebrew,
+        );
+        found.sort();
+        assert_eq!(found, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[test]
+    fn an_english_window_finds_the_same_pair() {
+        let mut found = twice_in(
+            &[
+                row("a", "Rabbeinu Chananel on Genesis"),
+                row("b", "R Chananel on Genesis"),
+            ],
+            crate::session::Language::English,
+        );
+        found.sort();
+        assert_eq!(found, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    #[test]
+    fn one_row_is_not_a_pair_and_nothing_is_nothing() {
+        assert!(twice_in(&[row("a", "רש\"י")], crate::session::Language::Hebrew).is_empty());
+        assert!(twice_in(&[], crate::session::Language::Hebrew).is_empty());
     }
 }

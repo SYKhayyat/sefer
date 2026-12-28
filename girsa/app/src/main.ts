@@ -1735,6 +1735,7 @@ async function mefarshimFor(slug: string): Promise<Mefarshim> {
       alongside: [],
       folders: [],
       listed: [],
+      twice: [],
       marked: {},
       touched: 0,
       usual: [],
