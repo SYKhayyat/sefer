@@ -190,6 +190,7 @@ import { commandOf, insertSnippet } from "./insertion";
 import { scheduleCompile } from "./compile";
 import { voidAction } from "./asyncaction";
 import { actionName } from "./actions";
+import { rememberCommand, rememberSnippet } from "./recent";
 
 export interface MacrosWiring {
   /** Any action by id — built-in, structural, or a previously saved macro. */
@@ -258,6 +259,7 @@ export function currentRecording(): Step[] | null {
 
 /** Note an action for the recorder. Called by `runAction`, and by nothing else. */
 export function noteAction(id: string) {
+  rememberCommand(id);
   if (recording && !replaying) recording.push({ kind: "action", id });
 }
 
@@ -268,6 +270,7 @@ export function noteTyped(text: string) {
 
 /** Note a command inserted with no action behind it — the toolbar, the palette. */
 export function noteSnippet(snippet: string) {
+  rememberSnippet(snippet);
   if (recording && !replaying && snippet) recording.push({ kind: "snippet", snippet });
 }
 

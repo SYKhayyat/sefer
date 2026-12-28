@@ -379,7 +379,7 @@ claim. If you add a page that says how many of something there are, either the
 number is measured in `app/test/docfacts.mjs` or the sentence has to go.
 
 A measured count in prose carries its fact in an invisible marker —
-`112<!--=bindings-->` — so the number is **generated**, not hand-edited. When
+`113<!--=bindings-->` — so the number is **generated**, not hand-edited. When
 the tree moves, run `cd ksav/app && node tools/doc-counts.mjs --write`: it
 rewrites every marked number from what measures it, and the documentation test
 refuses a page that is not already what it returns.
