@@ -12,7 +12,7 @@ import { jobStarted } from "./enginejob";
 import { isPanelOpen } from "./panels";
 import * as commands from "./commands";
 import { troubleSaid } from "./diagnostics";
-import { drawDiagnostics, preambleLines, shown } from "./diagview";
+import { clearWarningCount, drawDiagnostics, preambleLines, shown } from "./diagview";
 import * as docs from "./docs";
 import * as parts from "./parts";
 import { scan } from "./deferred";
@@ -516,6 +516,7 @@ export async function runCompile() {
     status.className = "err";
     diag.textContent = bad.said;
     diag.title = bad.detail; // the machine's own string, one hover away
+    clearWarningCount();
   }
 }
 

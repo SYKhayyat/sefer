@@ -1326,6 +1326,8 @@ export const HE: Dict = {
   // The problems region: a diagnostic is a sentence and gets a line of its own.
   problems: "בעיות",
   dismiss: "התעלמות מזה",
+  warningOne: "אזהרה אחת",
+  warningsCount: "{0} אזהרות",
   rendering: "מרנדר…",
   pages: "עמ׳",
   compileError: "שגיאת קומפילציה",

@@ -749,6 +749,14 @@ body.dragging-pane * { cursor: grabbing !important; }
   color: var(--danger); font-family: var(--mono); font-size: 12px; line-height: 1.45;
 }
 .diagnostics:empty { display: none; }
+/* The warnings' count in the status bar (#149); short enough not to grow it. */
+.diag-badge {
+  flex: none; white-space: nowrap; font: inherit; font-size: 12px; line-height: 1.4;
+  padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer;
+  background: transparent; color: color-mix(in srgb, var(--danger) 55%, var(--muted));
+}
+.diag-badge:hover, .diag-badge[aria-expanded="true"] { border-color: currentColor; }
+.diag-badge[hidden] { display: none; }
 .problem { display: flex; gap: 8px; align-items: start; min-width: 0; }
 .problem-dismiss { justify-content: flex-end; }
 /* Wrapped, not clipped: the whole message is the point, and #124 was the clip. */
