@@ -579,24 +579,32 @@ fn parse_address(
     // one address with a space inside it, so tokenising first tore it into two
     // numbers (`2:1`) before the daf reader was ever asked. Ask it about the
     // whole address first.
-    if let Some(daf) = crate::daf::parse(rest.trim()) {
-        return Some(Address::new(vec![Level::canonical(daf)]));
-    }
     // A daf at the head of an address followed by another level: `ב, א:1` is
     // daf 2a, segment 1, and `ב.:א` is daf 2a, se'if 1. The comma form was
     // known to the daf reader only as the whole address, so anything after it
     // made the daf reader refuse the whole and the token splitter tear the
     // amud off into a level of its own.
-    if let Some((daf, rest)) = daf_prefix(rest) {
-        let mut levels = vec![Level::canonical(daf)];
-        let rest = rest.trim_start_matches([':', ' ', '\t']);
-        if !rest.is_empty() {
-            let tail = parse_address(rest, reading, known, level_words)?;
-            levels.extend(tail.levels().iter().cloned());
-        }
-        return Some(Address::new(levels));
-    }
+    //
+    // A chain of these used to be one recursive call per daf. A citation a
+    // person writes has one or two; a string from a file or a script can be
+    // thousands of levels long, and an overflow aborts the process. The loop
+    // consumes the chain without stack.
     let mut levels: Vec<Level> = Vec::new();
+    let mut rest = rest;
+    loop {
+        if let Some(daf) = crate::daf::parse(rest.trim()) {
+            levels.push(Level::canonical(daf));
+            return Some(Address::new(levels));
+        }
+        let Some((daf, after)) = daf_prefix(rest) else {
+            break;
+        };
+        levels.push(Level::canonical(daf));
+        rest = after.trim_start_matches([':', ' ', '\t']);
+        if rest.is_empty() {
+            return Some(Address::new(levels));
+        }
+    }
     // A section name is usually several words — `שער ייחוד המעשה` is one
     // level, not three. Words accumulate here and become a single level when a
     // numbered one arrives after them.
@@ -1367,6 +1375,19 @@ mod tests {
             assert_eq!(resolved(written), "girsa:bavli/berakhot/2a", "{written}");
         }
         assert_eq!(resolved("ברכות ב:"), "girsa:bavli/berakhot/2b");
+    }
+
+    #[test]
+    fn a_long_chain_of_daf_prefixes_reads_without_recursing() {
+        // Each `ב.:` is a daf and a level. A citation a person writes has one
+        // or two of them; a string from anywhere else can be thousands long,
+        // and one recursive call per daf overflowed the stack and aborted the
+        // process instead of yielding a (nonsensical) ref.
+        let levels = 96;
+        let citation = format!("ברכות {}", "ב.:".repeat(levels));
+        let r = resolve(&lexicon(), &citation);
+        let exact = r.exact().expect("a chain of dafs is one address");
+        assert_eq!(exact.from().depth(), levels);
     }
 
     #[test]
