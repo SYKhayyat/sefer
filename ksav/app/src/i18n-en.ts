@@ -1306,6 +1306,8 @@ export const EN: Dict = {
   // The problems region: a diagnostic is a sentence and gets a line of its own.
   problems: "Problems",
   dismiss: "Dismiss this one",
+  warningOne: "1 warning",
+  warningsCount: "{0} warnings",
   rendering: "Rendering…",
   pages: "pp.",
   compileError: "Compilation error",

@@ -41,7 +41,7 @@ import { retargetPanes, buildTabStrip, refreshTabStrip } from "./tabstrip";
 import { applyPageView } from "./layoutpicker";
 import { nameMarks } from "./changes";
 import { offsetOf, setErrorLines } from "./errorlines";
-import { onGoToLine, onMarkLines } from "./diagview";
+import { onGoToLine, onMarkLines, toggleWarnings } from "./diagview";
 import { buildNikudBar } from "./nikud";
 import { buildHelpPanel } from "./help";
 import { renderFindPane } from "./rowlists";
@@ -145,6 +145,17 @@ export function render() {
         class: "engine-badge",
         title: t("computeEngineTitle"),
         "data-i18n-title": "computeEngineTitle",
+      }),
+      // How many warnings there are (#149). `drawDiagnostics` fills it and
+      // hides it at none; pressing it opens the list above this bar.
+      el("button", {
+        id: "diag-badge",
+        class: "diag-badge",
+        type: "button",
+        hidden: "",
+        "aria-controls": "diagnostics",
+        "aria-expanded": "false",
+        onClick: () => toggleWarnings(),
       }),
       el("span", { class: "spacer" }),
       // The controls that show a state — language, surface, recorder, nikud,

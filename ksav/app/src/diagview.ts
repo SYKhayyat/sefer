@@ -251,11 +251,61 @@ function canDismiss(s: Shown): boolean {
  */
 export function forgetDismissed(): void {
   dismissed.clear();
+  // Opening the warnings was a look at this document's warnings, not the next's.
+  warningsOpen = false;
+}
+
+/**
+ * Whether the writer has asked to see the warnings (#149).
+ *
+ * Closed until the status bar's badge is pressed. It outlives a redraw: a
+ * compile answers after every pause in typing, and a list that shut itself then
+ * could not be read while fixing what it says.
+ */
+let warningsOpen = false;
+
+/** What was last drawn, so the badge can draw it again, opened or closed. */
+let drawn: { into: HTMLElement; list: Shown[] } | null = null;
+
+/** The badge was pressed: open the warnings, or put them away. */
+export function toggleWarnings(): void {
+  warningsOpen = !warningsOpen;
+  if (drawn) drawDiagnostics(drawn.into, drawn.list);
+}
+
+/**
+ * The status bar's count of warnings (`#diag-badge`), hidden at none.
+ *
+ * The key and its argument are recorded on the element so a change of interface
+ * language rewrites it (`localise`).
+ */
+function drawBadge(count: number): void {
+  const badge = document.getElementById("diag-badge");
+  if (!badge) return;
+  badge.hidden = count === 0;
+  badge.setAttribute("aria-expanded", String(warningsOpen && count > 0));
+  const key = count === 1 ? "warningOne" : "warningsCount";
+  badge.setAttribute("data-i18n", key);
+  badge.setAttribute("data-i18n-args", JSON.stringify([count]));
+  badge.textContent = count === 1 ? t("warningOne") : tf("warningsCount", count);
+}
+
+/**
+ * Take the badge down, for a compile that never answered: what it counted is no
+ * longer a claim about anything.
+ */
+export function clearWarningCount(): void {
+  drawn = null;
+  drawBadge(0);
 }
 
 /**
  * Draw the diagnostics into the problems region (`#diagnostics`), and mark
  * their lines.
+ *
+ * Errors are always listed. Warnings are counted on the status bar's badge and
+ * listed only once it has been pressed (#149): a document with five of them
+ * gave a fifth of a laptop window to the list on every compile.
  *
  * Each one is a row that names a line, so it should go there. The message shown
  * is the whole thing (`detail`), not the strip form (`said`) — the strip was
@@ -269,6 +319,9 @@ export function forgetDismissed(): void {
  */
 export function drawDiagnostics(into: HTMLElement, list: Shown[]) {
   into.replaceChildren();
+  // A failed request leaves its own string on the hover; it is not about this.
+  into.removeAttribute("title");
+  drawn = { into, list };
   // Per diagnostic, not per set. Dismissal used to be one signature over the
   // whole list, so fixing an unrelated error changed the set and brought every
   // waved-away warning back with it — which is the same defect as the line
@@ -281,9 +334,12 @@ export function drawDiagnostics(into: HTMLElement, list: Shown[]) {
   // shown must not leave its line coloured, or the banner is quiet and the
   // document still looks wrong with no way to ask why.
   markLines(markedLines(shown));
-  if (!shown.length) return;
+  const warnings = shown.filter(canDismiss);
+  drawBadge(warnings.length);
+  const listed = warningsOpen ? shown : shown.filter((s) => !canDismiss(s));
+  if (!listed.length) return;
 
-  if (shown.some(canDismiss)) {
+  if (listed.some(canDismiss)) {
     const row = document.createElement("div");
     row.className = "problem problem-dismiss";
     const close = document.createElement("button");
@@ -299,14 +355,16 @@ export function drawDiagnostics(into: HTMLElement, list: Shown[]) {
       // Only what it is entitled to silence. With an error and a warning both
       // up, the × takes the warning and leaves the error standing, rather than
       // clearing the bar and hiding a document that does not compile.
-      for (const s of shown) if (canDismiss(s)) dismissed.add(keyOf(s));
+      for (const s of warnings) dismissed.add(keyOf(s));
+      // Nothing is left to be open: a new warning arrives as a count again.
+      warningsOpen = false;
       drawDiagnostics(into, list);
     });
     row.append(close);
     into.append(row);
   }
 
-  for (const s of shown) {
+  for (const s of listed) {
     const row = document.createElement("div");
     row.className = "problem";
     row.dataset.severity = s.d.severity;

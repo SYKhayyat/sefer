@@ -13,9 +13,21 @@
 // editrules.mjs`, `brackets · analyze · healing moves no line`, over the same
 // corpus this file used to sweep.
 
-import { check, ok, notOk } from "./harness.mjs";
+import { check, ok, notOk, installChrome } from "./harness.mjs";
 import { getLang, setLang } from "../.tmp-test/i18n.mjs";
-import { preambleLines, lineInDocument, show, shown, markedLines, shorten, MAX_MESSAGE_CHARS } from "../.tmp-test/diagview.mjs";
+import {
+  preambleLines,
+  lineInDocument,
+  show,
+  shown,
+  markedLines,
+  shorten,
+  MAX_MESSAGE_CHARS,
+  drawDiagnostics,
+  forgetDismissed,
+  toggleWarnings,
+  clearWarningCount,
+} from "../.tmp-test/diagview.mjs";
 
 const err = (over) => ({ severity: "error", message: "m", raw: "r", line: null, column: null, ...over });
 
@@ -105,6 +117,71 @@ export async function run() {
   const long = shorten("z".repeat(500));
   check("a long one is capped", long.length, MAX_MESSAGE_CHARS);
   ok("and the truncation is visible", long.endsWith("…"));
+
+  // ------------------------------------------- warnings wait behind a badge (#149)
+
+  {
+    const node = () => ({
+      children: [],
+      dataset: {},
+      attrs: {},
+      listeners: {},
+      hidden: false,
+      textContent: "",
+      className: "",
+      title: "",
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      removeAttribute(k) { delete this.attrs[k]; if (k === "title") this.title = ""; },
+      addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+      append(...c) { this.children.push(...c); },
+      replaceChildren(...c) { this.children = c; },
+      click() { for (const fn of this.listeners.click ?? []) fn({ target: this }); },
+    });
+    const badge = node();
+    const chrome = installChrome({
+      document: { createElement: node, getElementById: (id) => (id === "diag-badge" ? badge : null) },
+    });
+    try {
+      forgetDismissed();
+      const box = node();
+      const rows = () => box.children.map((r) => r.dataset.severity).filter(Boolean);
+      const warn = (message) => ({ severity: "warning", message, raw: "r", line: null, column: null });
+
+      drawDiagnostics(box, shown([warn("one"), warn("two")], 0));
+      check("warnings are not listed until asked for", box.children.length, 0);
+      check("…they are counted", [badge.hidden, badge.attrs["data-i18n"], badge.attrs["data-i18n-args"]], [false, "warningsCount", "[2]"]);
+      check("…and the badge says it is closed", badge.attrs["aria-expanded"], "false");
+
+      toggleWarnings();
+      check("pressing the badge lists them", rows(), ["warning", "warning"]);
+      check("…and the badge says it is open", badge.attrs["aria-expanded"], "true");
+
+      drawDiagnostics(box, shown([warn("one")], 0));
+      check("the next compile leaves the list open", rows(), ["warning"]);
+      check("one warning is counted as one", badge.attrs["data-i18n"], "warningOne");
+
+      toggleWarnings();
+      check("pressing again puts them away", box.children.length, 0);
+
+      drawDiagnostics(box, shown([err({ message: "broken" })], 0));
+      check("an error is listed without a press", rows(), ["error"]);
+      check("…and is not counted as a warning", badge.hidden, true);
+
+      toggleWarnings();
+      drawDiagnostics(box, shown([warn("three")], 0));
+      box.children[0].children[0].click(); // the dismiss button
+      check("dismissing empties the list", box.children.length, 0);
+      check("…and takes the badge down", badge.hidden, true);
+      drawDiagnostics(box, shown([warn("four")], 0));
+      check("a new warning arrives as a count, not a list", [box.children.length, badge.hidden], [0, false]);
+
+      clearWarningCount();
+      check("a compile that never answered has no count", badge.hidden, true);
+    } finally {
+      forgetDismissed();
+      chrome.restore();
+    }
+  }
 
   // ---------------------------------------------------------- healing keeps lines
   //
