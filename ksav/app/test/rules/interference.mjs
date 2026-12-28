@@ -60,8 +60,17 @@ const errors = [];
  * scenarios contaminate each other reports the previous scenario's document. Two
  * seconds of page load apiece is the cheap way to keep each claim about its own setup.
  */
+let open = null;
 async function fresh() {
+  // One window at a time. The page of the previous scenario stayed open and was
+  // a second window on the same sefer: it kept its own copy and its autosave could
+  // overwrite the next scenario's document, which is what the second-window check
+  // read back (a 3133-character document from scenario 1 instead of the 55 characters
+  // scenario 3 had just written). Each scenario gets a fresh window; close the old one
+  // before opening it.
+  if (open) await open.close().catch(() => {});
   const p = await context.newPage();
+  open = p;
   p.on("pageerror", (e) => errors.push(String(e.message ?? e).split("\n")[0]));
   p.on("dialog", (d) => void d.accept().catch(() => {}));
   await p.goto(app.origin, { waitUntil: "networkidle" });
@@ -223,17 +232,25 @@ const LONG = Array.from({ length: 24 }, (_, i) => `פסקה ${i + 1}: ${"מיל�
 // be true is that the *edit* is not lost: a window opened afterwards shows it.
 {
   page = await fresh();
-  await put(page, "שורה ראשונה של המסמך הזה\n");
+  const SETUP = "שורה ראשונה של המסמך הזה\n";
+  await put(page, SETUP);
   await settled(() => textOf(page));
   await page.evaluate(() => (document.querySelector(".cm-editor.cm-focused .cm-content") ?? document.querySelector("[data-pane] .cm-content")).cmView.rootView.view.focus());
   // `insertText` rather than `type`: one event, so a lost keystroke cannot be mistaken
   // for a lost document.
   const ADDED = "ועוד מילים שנכתבו בחלון הראשון";
+  // #105: the claim is the whole document the writer typed, and the detail says how
+  // much of it was read. The first version checked for a *different* substring
+  // ("החלון הראשון", with a ה where the document has the ב of "בחלון") and printed
+  // only `slice(0, 40)`, so a whole insert (30 of 30 characters, 55 with the setup)
+  // read as "15 of 33" — a truncation of the evidence, not of the insert.
+  const expected = SETUP + ADDED;
   await page.keyboard.insertText(ADDED);
-  const first = await until(() => textOf(page), (t) => String(t).includes(ADDED));
-  record("a second window · the edit lands in the first window", String(first).includes("החלון הראשון"), JSON.stringify(String(first).slice(0, 40)));
-  if (!String(first).includes("החלון הראשון")) {
-    record("a second window · a window opened afterwards shows the edit", false, "the edit never landed, so there is nothing to hand over");
+  const first = await until(() => textOf(page), (t) => String(t) === expected);
+  const landed = String(first) === expected;
+  record("a second window · the edit lands in the first window", landed, `${String(first).length} of ${expected.length} characters: ${JSON.stringify(String(first))}`);
+  if (!landed) {
+    record("a second window · a window opened afterwards shows the edit", false, `the document is ${JSON.stringify(String(first))}, so there is nothing to hand over`);
   } else {
     // Give the autosave its own chance to reach storage, then open a *new* page — a
     // second tab reads what is stored, not what the first tab remembers.
@@ -245,8 +262,8 @@ const LONG = Array.from({ length: 24 }, (_, i) => `פסקה ${i + 1}: ${"מיל�
     const other = await settled(() => textOf(second));
     record(
       "a second window · a window opened afterwards shows the edit",
-      String(other).includes("החלון הראשון"),
-      JSON.stringify(String(other).slice(0, 40)),
+      String(other) === expected,
+      `${String(other).length} of ${expected.length} characters: ${JSON.stringify(String(other))}`,
     );
     await second.close();
   }
