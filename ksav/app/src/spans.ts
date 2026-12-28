@@ -2168,6 +2168,7 @@ const INCREMENTAL_FROM = 16_384;
 const CACHE_SIZE = 4;
 const CACHE: Scan[] = [];
 let SCAN_MISSES = 0;
+let EDIT_FINDS = 0;
 
 /**
  * Number of whole-document scans since the last test reset: scans taken from
@@ -2183,9 +2184,22 @@ export function scanMissCount(): number {
   return SCAN_MISSES;
 }
 
+/**
+ * How many times the edit between two texts was found by comparing them over
+ * the document (`editOf`) since the last reset.
+ *
+ * A keystroke's change is already known to the transaction that made it
+ * (`ksav-lang.ts::proseMode` carries the scan from `tr.changes`), so the
+ * typing path should not have to find the edit in the text at all.
+ */
+export function editFindCount(): number {
+  return EDIT_FINDS;
+}
+
 /** Reset the scan counters, without evicting any scan. */
 export function resetScanInstrumentation(): void {
   SCAN_MISSES = 0;
+  EDIT_FINDS = 0;
   LEX_PASSES = 0;
   FACT_VISITS = 0;
 }
@@ -2998,6 +3012,7 @@ function windowWire(scan: Scan): ScanWire {
  * and a keystroke near the top walked the whole rest of the document.
  */
 function editOf(before: string, after: string): ScanChange | null {
+  EDIT_FINDS += 1;
   const room = Math.min(before.length, after.length);
   const delta = after.length - before.length;
   const CHUNK = 4096;

@@ -27,7 +27,10 @@ import { markerFields } from "./deferred";
 import { destinationForChannel, seriesOf } from "./channels";
 import { indexGeneration, unclosedBody } from "./notes";
 import {
+  cachedScan,
+  carryScan,
   scan,
+  type ScanChange,
   splitArgs,
   topLevelColon,
   type Group,
@@ -1933,9 +1936,12 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
   const moved = prev.deco.map(ChangeDesc.fromJSON(sections));
   // What is left of the stretch's own decorations goes, up to its last line
   // break and no further: the next line's first decoration begins right
-  // after it.
+  // after it. The stretch begins one past `head`: a decoration that ends
+  // exactly where the edit starts is wholly before it and unchanged (a
+  // deletion at the start of a line must not take the previous line's
+  // comment or chip with it).
   const deco = moved.update({
-    filterFrom: head,
+    filterFrom: head + 1,
     filterTo: Math.max(head, tail - 1),
     filter: () => false,
     add: inSight(drawn.ranges, narrowed).map((r) => r.deco.range(r.from, r.to)),
@@ -2417,7 +2423,23 @@ export const proseMode = StateField.define<ProseValue>({
     // with every decoration filtered out. The text did not change; the drawing
     // still has to be made again.
     if (prev.basis.index !== indexGeneration()) return proseDecorations(tr.state);
-    if (tr.docChanged) return redrawn(prev, tr.state) ?? proseDecorations(tr.state);
+    if (tr.docChanged) {
+      // The edit is in the transaction: carry the scan from it rather than
+      // finding it again by comparing the old and new 634 KB text in
+      // `spans.ts::scanBy` (`editOf`, 1.2 ms a keystroke at the budget's size).
+      const after = docTextOf(tr.state.doc);
+      if (!cachedScan(after)) {
+        const edits: ScanChange[] = [];
+        tr.changes.iterChanges((from, to, _fromB, _toB, inserted) =>
+          edits.push({ from, to, insert: inserted.toString() }),
+        );
+        // Front to back in the old text's coordinates: applying the later edit
+        // first leaves every earlier offset valid.
+        edits.reverse();
+        carryScan(docTextOf(tr.startState.doc), edits, after);
+      }
+      return redrawn(prev, tr.state) ?? proseDecorations(tr.state);
+    }
     // A box narrowed to other notes shows other bodies open.
     if (tr.effects.some((e) => e.is(drawProseReveal) || e.is(setNarrow) || e.is(narrowAnswered))) return proseDecorations(tr.state);
     // So does a list of the notes on the note the body's caret is in, when
