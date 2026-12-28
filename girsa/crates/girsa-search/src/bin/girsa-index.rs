@@ -37,7 +37,9 @@ use girsa_search::chips::{Chips, Skips, Sounding};
 use girsa_search::citation::{Landing, NearMiss};
 use girsa_search::corrected::Corrections;
 use girsa_search::facets::{Catalogue, Dimension, Facets, Links};
-use girsa_search::index::{BuildReport, Hit, Paging, SearchIndex, Stamp, CACHE_STAMP};
+use girsa_search::index::{
+    looks_like_an_index, BuildReport, Hit, Paging, SearchIndex, Stamp, CACHE_STAMP,
+};
 use girsa_search::ladder::{Offers, Rung, Standing, Widened};
 use girsa_search::torat_emet::{Match, Query, Together};
 use girsa_search::Mode;
@@ -479,10 +481,27 @@ fn build(index_dir: &Path, args: &Argv, roots: &[String]) -> std::process::ExitC
         }
     };
 
-    let mut index = match SearchIndex::rebuild(index_dir) {
+    // Refuse a target that is not an index before minutes of work rather than
+    // after it. The old index is not touched until the new one is complete.
+    if index_dir.exists() && !looks_like_an_index(index_dir) {
+        eprintln!(
+            "{} is not an index and will not be replaced — `girsa-index build` takes the \
+             index directory first and the corpus roots after it",
+            index_dir.display()
+        );
+        return std::process::ExitCode::FAILURE;
+    }
+
+    // Build beside the live index and publish it only after every work is in
+    // and the report is written. Rebuilding in place deleted the old index
+    // first and stamped the new one immediately, so a build that was killed or
+    // failed halfway left a partial index `SearchIndex::open` accepted: search
+    // answered from a prefix of the shelf with no sign anything was missing.
+    let staging = girsa_search::index::staging_dir(index_dir);
+    let mut index = match SearchIndex::rebuild(&staging) {
         Ok(index) => index,
         Err(e) => {
-            eprintln!("cannot create the index at {}: {e}", index_dir.display());
+            eprintln!("cannot create the index at {}: {e}", staging.display());
             return std::process::ExitCode::FAILURE;
         }
     };
@@ -577,6 +596,13 @@ fn build(index_dir: &Path, args: &Argv, roots: &[String]) -> std::process::ExitC
         eprintln!("cannot commit: {e}");
         return std::process::ExitCode::FAILURE;
     }
+    // Wait for tantivy's merge threads before the staging directory is renamed:
+    // they keep handles open into it, and Windows will not rename a directory
+    // with open handles inside it.
+    if let Err(e) = writer.finish() {
+        eprintln!("cannot finish the index writer: {e}");
+        return std::process::ExitCode::FAILURE;
+    }
     if let Err(e) = index.reload() {
         eprintln!("cannot reload: {e}");
         return std::process::ExitCode::FAILURE;
@@ -592,6 +618,40 @@ fn build(index_dir: &Path, args: &Argv, roots: &[String]) -> std::process::ExitC
         eprintln!("cannot write the build report: {e}");
         return std::process::ExitCode::FAILURE;
     }
+
+    // The count that matters: everything the shelf held is findable. A
+    // shortfall here looks, from the search box, exactly like a corpus that
+    // does not contain the passage — so it is checked before the new index is
+    // published, not after it has replaced the working one.
+    if index.count() != tally.segments {
+        eprintln!(
+            "\nMISMATCH: {} segments were read and {} are in the index — the old index is \
+             left as it was",
+            tally.segments,
+            index.count()
+        );
+        return std::process::ExitCode::FAILURE;
+    }
+
+    // Drop the reader's handles into the staging directory before renaming it.
+    drop(index);
+    if let Err(e) = girsa_search::index::publish(&staging, index_dir) {
+        eprintln!(
+            "cannot put the built index in place at {}: {e} — the old index is left as it was",
+            index_dir.display()
+        );
+        return std::process::ExitCode::FAILURE;
+    }
+    let index = match SearchIndex::open(index_dir) {
+        Ok(index) => index,
+        Err(e) => {
+            eprintln!(
+                "cannot open the published index at {}: {e}",
+                index_dir.display()
+            );
+            return std::process::ExitCode::FAILURE;
+        }
+    };
 
     let elapsed = started.elapsed();
     println!("\nindexed:");
@@ -666,17 +726,6 @@ fn build(index_dir: &Path, args: &Argv, roots: &[String]) -> std::process::ExitC
         println!("\n  Fix: cargo run --release -p girsa-link --bin girsa-link-types -- <corpus>");
     }
 
-    // The count that matters: everything the shelf held is findable. A
-    // shortfall here looks, from the search box, exactly like a corpus that
-    // does not contain the passage.
-    if index.count() != tally.segments {
-        eprintln!(
-            "\nMISMATCH: {} segments were read and {} are in the index",
-            tally.segments,
-            index.count()
-        );
-        return std::process::ExitCode::FAILURE;
-    }
     if !tally.unreadable.is_empty() {
         return std::process::ExitCode::FAILURE;
     }

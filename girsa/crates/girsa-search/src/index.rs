@@ -96,6 +96,66 @@ pub fn looks_like_an_index(dir: &Path) -> bool {
     std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none())
 }
 
+/// Where a build writes its new index before it replaces the one in use.
+///
+/// Beside the real directory, like every whole-file write in this project, so
+/// the move is a rename rather than a copy across a filesystem boundary.
+#[must_use]
+pub fn staging_dir(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_os_string();
+    name.push(".building");
+    PathBuf::from(name)
+}
+
+fn replaced_dir(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_os_string();
+    name.push(".replaced");
+    PathBuf::from(name)
+}
+
+/// Put a finished staging index in place of the one at `dir`.
+///
+/// The old index is moved aside, the finished one is renamed to `dir`, and the
+/// old one is removed only after that succeeds. A build that is interrupted
+/// while writing `staged` leaves the old index whole; and a failure at either
+/// rename restores the old one rather than leaving no index at all.
+///
+/// # Errors
+///
+/// [`IndexError::NotAnIndex`] if `dir` or the aside path holds something that is
+/// not an index (so a mistyped command cannot delete a corpus). Otherwise if
+/// either rename or the cleanup fails.
+pub fn publish(staged: &Path, dir: &Path) -> Result<(), IndexError> {
+    if dir.exists() && !looks_like_an_index(dir) {
+        return Err(IndexError::NotAnIndex {
+            path: dir.display().to_string(),
+        });
+    }
+    let aside = replaced_dir(dir);
+    if aside.exists() {
+        if !looks_like_an_index(&aside) {
+            return Err(IndexError::NotAnIndex {
+                path: aside.display().to_string(),
+            });
+        }
+        std::fs::remove_dir_all(&aside).map_err(IndexError::io(&aside))?;
+    }
+    let had_index = dir.exists();
+    if had_index {
+        std::fs::rename(dir, &aside).map_err(IndexError::io(dir))?;
+    }
+    if let Err(e) = std::fs::rename(staged, dir) {
+        if had_index {
+            let _ = std::fs::rename(&aside, dir);
+        }
+        return Err(IndexError::io(dir)(e));
+    }
+    if had_index {
+        let _ = std::fs::remove_dir_all(&aside);
+    }
+    Ok(())
+}
+
 /// Bumped when the *shape* of the index changes — a field added, a field
 /// indexed differently.
 ///
@@ -912,7 +972,7 @@ impl SearchIndex {
         let stamp = dir.join(CACHE_STAMP);
         let body = serde_json::to_string(&Stamp::current())
             .map_err(|e| IndexError::stale(dir, e.to_string()))?;
-        std::fs::write(&stamp, body).map_err(IndexError::io(&stamp))?;
+        girsa_corpus::beside::write(&stamp, body).map_err(IndexError::io(&stamp))?;
         Self::wrap(index, Some(dir.to_path_buf()))
     }
 
@@ -1031,7 +1091,7 @@ impl SearchIndex {
             let path = dir.join(BUILD_REPORT);
             let body = serde_json::to_string(&report)
                 .map_err(|e| IndexError::stale(dir, e.to_string()))?;
-            std::fs::write(&path, body).map_err(IndexError::io(&path))?;
+            girsa_corpus::beside::write(&path, body).map_err(IndexError::io(&path))?;
         }
         self.report = Some(report);
         Ok(())
@@ -2167,6 +2227,22 @@ impl Writer {
         self.writer.commit()?;
         Ok(())
     }
+
+    /// Stop the indexing threads and wait for every background merge to finish.
+    ///
+    /// [`Self::commit`] makes what was added visible; the writer's merge threads
+    /// still hold open handles into the directory after it returns. On Windows
+    /// that makes a directory rename fail with *Access is denied*, so a builder
+    /// that publishes its finished directory must call this first.
+    ///
+    /// # Errors
+    ///
+    /// If a worker or merge thread failed. Everything committed before the
+    /// call is already in the index.
+    pub fn finish(self) -> Result<(), IndexError> {
+        self.writer.wait_merging_threads()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2194,6 +2270,70 @@ mod tests {
         let body = serde_json::to_string(&Stamp::current()).expect("json");
         let read: Stamp = serde_json::from_str(&body).expect("json");
         assert_eq!(read, Stamp::current());
+    }
+
+    fn one_segment_index(dir: &Path, text: &str) {
+        use girsa_corpus::import::{Segment, SegmentKind};
+        use girsa_corpus::segment::{Ordinal, SegmentId};
+
+        let index = SearchIndex::rebuild(dir).expect("creates");
+        let mut writer = index.writer().expect("writer");
+        writer
+            .add(
+                &Segment {
+                    id: SegmentId::new("test/one", vec!["1".into()], Ordinal::root(1)),
+                    kind: SegmentKind::Text,
+                    text: text.to_string(),
+                    anchors: Vec::new(),
+                },
+                &[],
+            )
+            .expect("adds");
+        writer.commit().expect("commits");
+        writer.finish().expect("finishes");
+    }
+
+    #[test]
+    fn a_staged_index_replaces_the_live_one_only_when_published() {
+        let dir = std::env::temp_dir().join("girsa-search-publish-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let live = dir.join("index");
+        one_segment_index(&live, "הישן");
+
+        let staged = staging_dir(&live);
+        one_segment_index(&staged, "החדש");
+
+        // While the new index is still staged, the live one answers as before.
+        let old = SearchIndex::open(&live).expect("the old index is still whole");
+        assert_eq!(old.words("הישן").expect("searches").len(), 1);
+        assert_eq!(old.words("החדש").expect("searches").len(), 0);
+        drop(old);
+
+        publish(&staged, &live).expect("publishes");
+        assert!(
+            !staged.exists(),
+            "the staging directory is moved, not copied"
+        );
+        assert!(!replaced_dir(&live).exists(), "no old copy is left behind");
+        let now = SearchIndex::open(&live).expect("opens the published index");
+        assert_eq!(now.words("החדש").expect("searches").len(), 1);
+        assert_eq!(now.words("הישן").expect("searches").len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_publish_restores_the_index_that_was_there() {
+        let dir = std::env::temp_dir().join("girsa-search-publish-failure-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let live = dir.join("index");
+        one_segment_index(&live, "הישן");
+
+        let missing = dir.join("not-there");
+        assert!(publish(&missing, &live).is_err());
+        assert!(!replaced_dir(&live).exists(), "the old index was restored");
+        let still = SearchIndex::open(&live).expect("the old index is still there");
+        assert_eq!(still.words("הישן").expect("searches").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
