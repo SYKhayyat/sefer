@@ -40,6 +40,7 @@ import type { NotePick } from "./channels";
 import { insertEdit, remembered, rememberedNow } from "./edits";
 import { beginEdit } from "./editgate";
 import { inSeries, resequenceAt } from "./numbering";
+import { allNotesSelected } from "./allnotes";
 import * as runtime from "./runtime";
 import { editDoc, setStatus } from "./runtime";
 import { voidAction } from "./asyncaction";
@@ -298,6 +299,13 @@ async function insertSnippetNow(rawSnippet: string): Promise<boolean> {
   // event. The recorder and the replay counter stay main-held (the macros' own
   // region, wave 7), so the gate rides along with the wiring.
   insertWiring().noteSnippet(rawSnippet);
+  // Every note of a notes list selected (#152): a wrapping command goes round
+  // all of them; anything else is an ordinary insertion again.
+  const all = allNotesSelected();
+  if (all) {
+    if (!noteFor(rawSnippet) && !inSeries(rawSnippet) && all.format(translated(rawSnippet, dirLang()))) return true;
+    all.clear();
+  }
   const v = runtime.view;
   if (!v) return false;
   const first = v.state.selection.main;

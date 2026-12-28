@@ -784,6 +784,47 @@ function lineEndIfAlone(text: string, from: number, to: number): number {
   return end;
 }
 
+/**
+ * What to cut to delete every note whose marker starts at one of `markers`,
+ * as sorted, non-overlapping ranges for one change set.
+ *
+ * An inline note is its whole call. A deferred note is its marker and, once no
+ * marker outside the cut still names it, its definition: notes written inside
+ * a note that is going are going too.
+ */
+export function noteRemovalRanges(text: string, markers: readonly number[]): { from: number; to: number }[] {
+  const spans = scanSpans(text);
+  const { refs, defs } = scan(text, spans);
+  const cuts: { from: number; to: number }[] = [];
+  const gone = (at: number) => cuts.some((c) => at >= c.from && at < c.to);
+  for (const at of markers) {
+    const call = refs.find((r) => r.from === at) ?? spans.nodes.find((n) => n.hash && n.from === at);
+    if (call) cuts.push({ from: call.from, to: call.to });
+  }
+  const left = new Set(defs);
+  for (let more = true; more; ) {
+    more = false;
+    for (const def of left) {
+      const named = refs.filter((r) => r.name === def.name);
+      if (!named.length || !named.every((r) => gone(r.from))) continue;
+      cuts.push({
+        from: lineStartIfAlone(text, def.from, def.to),
+        to: lineEndIfAlone(text, def.from, def.to),
+      });
+      left.delete(def);
+      more = true;
+    }
+  }
+  cuts.sort((a, b) => a.from - b.from || b.to - a.to);
+  const merged: { from: number; to: number }[] = [];
+  for (const c of cuts) {
+    const last = merged[merged.length - 1];
+    if (last && c.from < last.to) last.to = Math.max(last.to, c.to);
+    else merged.push({ ...c });
+  }
+  return merged;
+}
+
 export function retargetRef(text: string, ref: Ref, command: string, rest = ref.rest): Change {
   const marker = referenceText(ref.name, command, rest, ref.lang, ref.hash);
   return {

@@ -2536,6 +2536,7 @@ header { position: relative; }
 .nl-rows { display: block; }
 .nl-spacer { width: 1px; pointer-events: none; }
 .nl-row { display: block; }
+.nl-rows.nl-all > .nl-row { background: var(--accent-soft); }
 .nl-editor { display: block; }
 .cm-editor.nl-row-editor { height: auto; }
 .nl-row-editor .cm-scroller { overflow: visible; }

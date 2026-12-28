@@ -307,4 +307,72 @@ export async function run() {
       await within(close(), 5000);
     }
   }
+
+  // #152: Ctrl+A twice selects every note; they copy together, and deleting
+  // them all is one undo step.
+  {
+    const start = "פתיחה #הערה[ראשונה] אמצע #הערה[שנייה] סוף.";
+    const app = await openNotes(start);
+    if (app.skip) return;
+    const { page, errors, close } = app;
+    const bodyDoc = () => page.evaluate((src) => new Function(`return (${src})()`)().state.doc.toString(), BODY_VIEW.toString());
+    const allOn = () => page.evaluate(() => !!document.querySelector(".nl-rows.nl-all"));
+    try {
+      await page.evaluate((src) => {
+        const v = new Function(`return (${src})()`)()[0];
+        v.focus();
+        v.dispatch({ selection: { anchor: 1 } });
+      }, ROW_VIEWS.toString());
+      await page.keyboard.press("Control+a");
+      check("the first Ctrl+A keeps to its note", await allOn(), false);
+      await page.keyboard.press("Control+a");
+      check("the second Ctrl+A selects all the notes", await allOn(), true);
+      const copied = await page.evaluate(() => {
+        const data = new DataTransfer();
+        document.activeElement.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+        return data.getData("text/plain");
+      });
+      check("copying takes every note's text", copied, "ראשונה\nשנייה");
+      await page.keyboard.press("Delete");
+      await page.waitForTimeout(500);
+      check("Delete removes every note, markers and all", await bodyDoc(), "פתיחה  אמצע  סוף.");
+      await page.keyboard.press("Control+z");
+      await page.waitForTimeout(800);
+      check("one undo brings all of them back", await bodyDoc(), start);
+      check("select-all of notes: nothing threw", errors, []);
+    } finally {
+      await within(close(), 5000);
+    }
+  }
+
+  // …and a formatting key goes round every note, once, and off again.
+  {
+    const app = await openNotes("פתיחה #הערה[ראשונה] אמצע #הערה[שנייה] סוף.");
+    if (app.skip) return;
+    const { page, errors, close } = app;
+    const bodyDoc = () => page.evaluate((src) => new Function(`return (${src})()`)().state.doc.toString(), BODY_VIEW.toString());
+    try {
+      await page.evaluate((src) => {
+        const v = new Function(`return (${src})()`)()[0];
+        v.focus();
+        v.dispatch({ selection: { anchor: 0, head: v.state.doc.length } });
+      }, ROW_VIEWS.toString());
+      await page.keyboard.press("Control+a");
+      await page.keyboard.press("Control+b");
+      await page.waitForTimeout(800);
+      check(
+        "bold wraps every note",
+        await bodyDoc(),
+        "פתיחה #הערה[#הדגשה[ראשונה]] אמצע #הערה[#הדגשה[שנייה]] סוף.",
+      );
+      await page.keyboard.press("Control+b");
+      await page.waitForTimeout(800);
+      check("…and a second press takes it off", await bodyDoc(), "פתיחה #הערה[ראשונה] אמצע #הערה[שנייה] סוף.");
+      check("formatting all notes: nothing threw", errors, []);
+    } finally {
+      await within(close(), 5000);
+    }
+  }
 }
