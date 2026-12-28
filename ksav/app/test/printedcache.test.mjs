@@ -50,6 +50,23 @@ export async function run() {
     const held = printed.printedCount();
     printed.forgetPrinted("d9");
     check("closing a document lets its pages go", printed.printedCount(), held - 1);
+
+    // The text is not the only thing that moves the pages. A page-setup change
+    // (font, margins, direction) reflows the document without touching a
+    // character, and the printed box used to keep the old layout on screen
+    // because it compared only text and engine.
+    runtime.setCurrentDoc({ id: "cfg", title: "cfg", body: "דף", config: { margin_cm: 2.5 }, assets: [], updated: 1 });
+    const before = builds;
+    printed.fillPrintedPanes();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    check("a fresh document is printed for its own setup", builds, before + 1);
+    printed.fillPrintedPanes();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    check("the same setup does not print it again", builds, before + 1);
+    runtime.setCurrentDoc({ id: "cfg", title: "cfg", body: "דף", config: { margin_cm: 4 }, assets: [], updated: 1 });
+    printed.fillPrintedPanes();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    check("changing the page setup prints it again", builds, before + 2);
   } finally {
     panestate.setPaneTree(wasTree);
     runtime.setCurrentDoc(wasDoc);
