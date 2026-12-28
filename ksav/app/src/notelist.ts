@@ -228,11 +228,19 @@ export class NoteList {
     return w;
   }
 
-  /** The line a row's editor takes, once it has been measured on screen. */
-  measure(id: string, height: number): void {
+  /**
+   * The height a row's editor takes, once it has been measured on screen.
+   * Answers whether that taught the list something: a row measured again at
+   * the height the list already holds changes nothing, and its caller need
+   * not work the window out again.
+   */
+  measure(id: string, height: number): boolean {
     const at = this.rows.findIndex((r) => r.id === id);
-    if (at < 0) return;
-    this.heights[at] = Math.max(1, height);
+    if (at < 0) return false;
+    const h = Math.max(1, height);
+    if (this.heights[at] === h) return false;
+    this.heights[at] = h;
+    return true;
   }
 
   /** A row's own change, as primary changes (the caller dispatches them). */

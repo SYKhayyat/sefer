@@ -7,9 +7,21 @@
 // in the document, that Ctrl+Z in a row undoes on the shared primary history,
 // and that ArrowUp/ArrowDown cross from one row to the next at an edge.
 
+import { fileURLToPath } from "node:url";
 import { check, ok, notOk } from "./harness.mjs";
 import * as noteslistview from "../.tmp-test/noteslistview.mjs";
 import { ONE_SOURCE, openApp } from "./pageserve.mjs";
+import { importFile, openWindow } from "./rules/window.mjs";
+
+/** A real sefer whose notes rows are tall enough to be far from the 48px estimate. */
+const TALL_NOTES = fileURLToPath(new URL("./rules/corpus/gittin-perek-1.org", import.meta.url));
+
+/** Run a page call, answering false when the page does not come back to the event loop in time. */
+const within = (promise, ms = 5000) =>
+  Promise.race([
+    promise.then(() => true, () => false),
+    new Promise((resolve) => setTimeout(() => resolve(false), ms)),
+  ]);
 
 const ROWS = () =>
   [...document.querySelectorAll(".nl-row .cm-content")].map((c) => c.cmView?.rootView?.view).filter(Boolean);
@@ -181,6 +193,44 @@ export async function run() {
       }));
       check("ArrowUp at a row's start moves into the previous row", up.row, pair.ids[0]);
       check("…at its end", up.head, up.len);
+    }
+
+    // The window recomputed after a measurement must settle. With tall rows,
+    // rebuilding the window rewrites the spacers above the viewport; the
+    // browser's scroll anchoring then shifts `scrollTop`, which changes the
+    // window again. If every measurement recomputes the window unconditionally
+    // — and every recompute makes fresh row editors whose microtask measures
+    // again — the list alternates between two windows and never yields a frame.
+    {
+      const { page: tall, errors: tallErrors, close: closeTall } = await openWindow(app);
+      try {
+        const failed = await importFile(tall, TALL_NOTES, "importOrg");
+        check("the tall-notes document imports", failed, null);
+        await tall.waitForTimeout(1500);
+        const scrolled = await within(
+          tall.evaluate(() => {
+            const s = document.querySelector(".nl-scroller");
+            s.scrollTop = s.scrollHeight;
+            s.dispatchEvent(new Event("scroll"));
+          }),
+        );
+        ok("the tall notes list scrolls to its end", scrolled);
+        const alive =
+          scrolled &&
+          (await within(
+            tall.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))),
+          ));
+        ok("the list settles after measuring tall rows (a frame still runs)", alive);
+        if (alive) {
+          const rows = await tall.evaluate(() => [...document.querySelectorAll(".nl-row")].map((r) => r.dataset.row));
+          await tall.waitForTimeout(300);
+          const later = await tall.evaluate(() => [...document.querySelectorAll(".nl-row")].map((r) => r.dataset.row));
+          check("…and the live rows stop churning", later, rows);
+        }
+        check("no page errors in the tall-notes window", tallErrors, []);
+      } finally {
+        await within(closeTall(), 5000);
+      }
     }
 
     check("no page errors on the way", errors, []);

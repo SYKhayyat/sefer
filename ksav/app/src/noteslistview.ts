@@ -51,6 +51,9 @@ const rowHighlight = StateField.define<{ from: number; to: number } | null>({
     ),
 });
 
+/** How many measurement-driven window recomputes run in a row before one waits for the next frame. */
+const MEASURE_FOLLOW_ROUNDS = 4;
+
 /** Do two note ranges describe the same (or a growing) note? */
 function overlaps(a: { from: number; to: number }, b: { from: number; to: number }): boolean {
   return a.from <= b.to && b.from <= a.to;
@@ -83,6 +86,9 @@ export class NotesListView {
   private readonly ro: ResizeObserver | undefined;
   private followFrame = 0;
   private destroyed = false;
+  /** A window recompute booked by measurements, and the rounds run since a real follow. */
+  private measureFollowQueued = false;
+  private measureRounds = 0;
 
   constructor(private readonly opts: NotesListOptions) {
     const { host, head, writer } = opts;
@@ -282,12 +288,17 @@ export class NotesListView {
     if (this.pads[index]) headEl.style.paddingTop = `${this.pads[index]}px`;
     queueMicrotask(() => {
       if (this.destroyed || !wrap.isConnected) return;
-      this.list.measure(row.id, wrap.offsetHeight);
       // The measured height can be far from the 48px estimate the virtual
       // window was widened with (a long note is hundreds of pixels tall).
       // Work the window out again from the heights that are now known, or the
       // rows it let in believing they fit stay live off screen.
-      this.follow();
+      //
+      // Only when the measurement is news: a row that comes back into the
+      // window has the height the list already holds for it, and recomputing
+      // the window then would only drop rows the next window wants back —
+      // destroy the editors, make them again, measure them again — without
+      // ever settling.
+      if (this.list.measure(row.id, wrap.offsetHeight)) this.bookMeasureFollow();
     });
     return handle.editor;
   }
@@ -469,10 +480,38 @@ export class NotesListView {
 
   // ------------------------------------------------------ the virtual window
 
-  private follow(): void {
+  private follow(fromMeasure = false): void {
     if (this.destroyed) return;
+    if (!fromMeasure) this.measureRounds = 0;
     const w = this.list.setViewport(this.scrollDOM.scrollTop, Math.max(0, this.scrollDOM.clientHeight));
     this.applySpacers(w.top, w.bottom);
+  }
+
+  /**
+   * Work the window out once after a batch of row measurements rather than
+   * once per measured row.
+   *
+   * A recompute can bring in more rows whose measurements change the heights
+   * again, so a few rounds in a row are expected; they are capped. Past the
+   * cap the recompute waits for the next frame, because a layout that keeps
+   * moving the window (scroll anchoring does when a spacer above the viewport
+   * changes height) must never be allowed to hold the microtask queue forever:
+   * no frame ever runs, and every round makes fresh row editors.
+   */
+  private bookMeasureFollow(): void {
+    if (this.destroyed || this.measureFollowQueued) return;
+    this.measureFollowQueued = true;
+    queueMicrotask(() => {
+      this.measureFollowQueued = false;
+      if (this.destroyed) return;
+      if (this.measureRounds >= MEASURE_FOLLOW_ROUNDS) {
+        this.measureRounds = 0;
+        this.bookFollow();
+        return;
+      }
+      this.measureRounds += 1;
+      this.follow(true);
+    });
   }
 
   private onResize = () => this.bookFollow();
