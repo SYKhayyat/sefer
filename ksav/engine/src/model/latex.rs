@@ -148,6 +148,7 @@ fn body_text_mapped(
         numbered,
         in_text: false,
         in_heading: false,
+        in_kept: false,
         heading_notes: Vec::new(),
         headings,
         small_caps: false,
@@ -398,6 +399,11 @@ struct Writer<'a> {
     /// Inside a heading's argument, where a literal blank line (`\par`) would
     /// end `\@sect` before the heading is finished.
     in_heading: bool,
+    /// Inside the body of a note kept for a region (`\ksavendnote`), which is
+    /// printed outside any numbered paragraph. Reledmac refuses a critical
+    /// lemma there, so a critical channel's note is set as a marked note of
+    /// its series instead.
+    in_kept: bool,
     /// Notes whose mark printed in a heading: their bodies go right after the
     /// heading, where a list or a paragraph cannot end `\@sect` early.
     heading_notes: Vec<Tex>,
@@ -1069,11 +1075,13 @@ impl Writer<'_> {
             let depth = std::mem::replace(&mut self.depth, 0);
             let hoisted = std::mem::take(&mut self.hoisted);
             let outer = std::mem::take(&mut self.out);
+            let kept = std::mem::replace(&mut self.in_kept, true);
             self.flow(&n.body);
             for text in std::mem::take(&mut self.hoisted) {
                 self.put(&text);
             }
             let body = std::mem::replace(&mut self.out, outer);
+            self.in_kept = kept;
             self.depth = depth;
             self.hoisted = hoisted;
             if self.channels.quotes_head(n) {
@@ -1108,9 +1116,18 @@ impl Writer<'_> {
             for text in std::mem::take(&mut self.hoisted) {
                 self.put(&text);
             }
-        } else if let Some(head) = self.channels.note_head(n) {
+        } else if let Some(head) = self
+            .channels
+            .note_head(n)
+            .filter(|_| !self.in_heading && !self.in_kept)
+        {
             // Critical: no mark, so nothing to split. Inside another note it
             // follows the outermost one, as a hoisted text does.
+            //
+            // A heading's argument and a kept note's body are not numbered
+            // paragraphs, and reledmac's `\edtext` outside one stops the
+            // second pass ("\edtext outside numbered paragraph"). There the
+            // note falls through to the familiar form of its own series.
             self.depth += 1;
             let outer = std::mem::take(&mut self.out);
             let slot = self.hoisted.len();
@@ -1626,3 +1643,60 @@ const FORMS: Forms = Forms {
     text,
     colour,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::assets::Assets;
+
+    fn emitted(source: &str, config: DocConfig) -> String {
+        emit(&Document::read(source, &config, &Assets::default()))
+    }
+
+    /// A critical lemma (`\edtext`) outside a numbered paragraph stops
+    /// reledmac on the second pass. A kept note prints after `\endnumbering`,
+    /// and a heading's argument is not a numbered paragraph, so a critical
+    /// channel's note written in either place is set as a marked note of its
+    /// series instead of an `\edtext`.
+    #[test]
+    fn a_critical_note_with_no_numbered_paragraph_to_hold_a_lemma_is_a_marked_note() {
+        let kept = emitted(
+            "#ערוץ(\"ביאור\", מיקום: \"סוף\")\n\
+             #ערוץ(\"נוסחאות\", ראש: (\"שורה\", \"ציטוט\"))\n\n\
+             מלים#הערה(ערוץ: \"ביאור\")[א#הערה(ערוץ: \"נוסחאות\", ציטוט: \"א\")[נוסח]].\n",
+            DocConfig::default(),
+        );
+        let after_end = kept.split(r"\endnumbering").nth(1).expect(&kept);
+        assert!(
+            !after_end.contains(r"\edtext"),
+            "a lemma was left outside the numbering:\n{kept}"
+        );
+        assert!(
+            kept.contains(r"\ksavendnote{B}{B0}{א\footnoteC{נוסח}}"),
+            "the kept note's inner critical note is not a marked note of its series:\n{kept}"
+        );
+        assert!(!kept.contains(r"\edtext"), "{kept}");
+
+        let heading = emitted(
+            "#ערוץ(\"נוסחאות\", ראש: (\"שורה\", \"ציטוט\"))\n\n\
+             #כותרת1[ראש#הערה(ערוץ: \"נוסחאות\", ציטוט: \"ראש\")[נוסח]]\n\nגוף.\n",
+            DocConfig {
+                line_numbers: 1,
+                ..DocConfig::default()
+            },
+        );
+        let head = heading.split(r"\eledsection").nth(1).expect(&heading);
+        assert!(
+            !head
+                .split("גוף")
+                .next()
+                .unwrap_or(head)
+                .contains(r"\edtext"),
+            "a lemma was written inside the heading argument:\n{heading}"
+        );
+        assert!(
+            head.contains(r"\footnoteBtext{נוסח}"),
+            "the heading's critical note is not set after the heading:\n{heading}"
+        );
+    }
+}
