@@ -75,7 +75,7 @@ export function showCrashPanel(detail: string) {
  * already has the text, and the offer a writer does get carries a way to say no.
  */
 export async function offerRecovery() {
-  const rescued = crash.recovery();
+  const rescued = crash.hold();
   if (!rescued) return;
   // The document it came from — a rescue with no id is from a build before the
   // id was stashed, and there is nothing to ask. The open document is checked
@@ -84,7 +84,7 @@ export async function offerRecovery() {
   // recovery offer's: without the text there is nothing to compare.
   const home = rescued.id ? await docs.getDoc(rescued.id).catch(() => null) : null;
   if (!crash.worthOffering(rescued, [runtime.docText(), home?.body])) {
-    crash.clearRecovery();
+    crash.settle(rescued);
     return;
   }
   showChromeNotice(
@@ -97,7 +97,7 @@ export async function offerRecovery() {
             (rescued.title || t("untitled")) + " ‏(" + t("recovered") + ")",
             rescued.body,
           );
-          crash.clearRecovery();
+          crash.settle(rescued);
           clearChromeNotice();
           await enterDoc(doc.id);
         })(),
@@ -107,7 +107,7 @@ export async function offerRecovery() {
       // being asked was to accept a document you did not want.
       label: t("recoveryDiscard"),
       press: () => {
-        crash.clearRecovery();
+        crash.settle(rescued);
         clearChromeNotice();
       },
     },
