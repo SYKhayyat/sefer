@@ -186,6 +186,10 @@ const PROSE_STYLE: Record<string, string> = withAliases({
   אות: "pm-bold",
   פסוק: "pm-verse",
   ציון: "pm-source",
+  // A source citation is a mark with arguments and no body, like `#גמרא`;
+  // without an entry here prose mode printed the whole `#ציון_מקור("ברכות", …)`
+  // call as raw markup in the notes box.
+  ציון_מקור: "pm-source",
   גמרא: "pm-gemara",
   // Review marks look, in prose mode, like what they mean: an insertion
   // underlined, a deletion struck through — the same shapes the page shows.

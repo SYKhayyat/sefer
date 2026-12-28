@@ -223,7 +223,9 @@ export function makePaneView(
             ...(was ? { userEvent: was } : {}),
           });
         }
-        onTr?.(view, tr);
+        // `onTr` already saw the change when the primary mirrored it back to
+        // this view. Calling it again here would hand a notes list the same
+        // change twice: the second time against rows that already moved past it.
         return;
       }
       view.update([tr]);

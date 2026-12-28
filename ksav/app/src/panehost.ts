@@ -332,7 +332,7 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
       // of row editors is what draws the notes.
       view.dispatch({ effects: quietDrawing.of(true) });
       view.dom.classList.add("nl-head");
-      mountNotesListView({ paneId: pane.id, host, head: view, writer });
+      mountNotesListView({ paneId: pane.id, host, head: view, writer, scope: pane.view.scope });
     } else if (view.state.field(quiet, false)) {
       // A pane re-scoped away from a notes list carries the state it had, and
       // with it the quiet flag that clipped it to the 1px head view. Left on,
