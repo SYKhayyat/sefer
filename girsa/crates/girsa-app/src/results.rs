@@ -512,10 +512,19 @@ mod tests {
         // The page is four times as large, so linear grouping costs about 4×
         // and quadratic grouping costs about 16×. The allowance is 8×: room
         // for a loaded machine to stretch one side and not the other, and far
-        // below what a quadratic grouping would need. Each side is the fastest
-        // of seven interleaved runs, so a single interruption does not become
-        // the measurement.
+        // below what a quadratic grouping would need.
+        //
+        // One arrangement of 2,000 hits takes about a millisecond, so a single
+        // reading is mostly a loaded machine's noise — macOS CI once read 1 ms
+        // for 2,000 and 13 ms for 8,000, 10.2× (#108). Each sample therefore
+        // repeats the arrangement enough times to last tens of milliseconds,
+        // and each side is the fastest of seven interleaved samples, so one
+        // interruption does not become the measurement.
         const ALLOWED_QUADRUPLE: f64 = 8.0;
+        // 32 arrangements of 2,000 hits is tens of milliseconds of work — long
+        // enough that a few milliseconds of scheduling noise cannot be most of
+        // the reading.
+        const REPEATS: u32 = 32;
 
         fn page(n: usize) -> Vec<HitRow> {
             (0..n)
@@ -528,17 +537,25 @@ mod tests {
                 .collect()
         }
 
+        /// One sample: `REPEATS` arrangements, as the time one arrangement
+        /// took that time divided down again.
         fn timed(hits: &[HitRow]) -> std::time::Duration {
             let began = std::time::Instant::now();
-            let arranged = Arranged::of(hits);
-            let took = began.elapsed();
-            assert_eq!(arranged.works.len(), 200);
-            assert_eq!(arranged.forms.len(), FORMS_NAMED);
-            took
+            for _ in 0..REPEATS {
+                // The result is handed to `black_box` so the loop's work is
+                // not optimised away.
+                std::hint::black_box(Arranged::of(hits));
+            }
+            began.elapsed() / REPEATS
         }
 
         let small = page(2_000);
         let large = page(8_000);
+        for hits in [&small, &large] {
+            let arranged = Arranged::of(hits);
+            assert_eq!(arranged.works.len(), 200);
+            assert_eq!(arranged.forms.len(), FORMS_NAMED);
+        }
         let mut best_small: Option<std::time::Duration> = None;
         let mut best_large: Option<std::time::Duration> = None;
         for _ in 0..7 {
@@ -555,9 +572,9 @@ mod tests {
         let large = best_large.expect("seven large runs happened");
         let ratio = large.as_secs_f64() / small.as_secs_f64().max(f64::MIN_POSITIVE);
         println!(
-            "arranging 2,000 hits took {} ms, 8,000 took {} ms — {ratio:.1}× for four times the page",
-            small.as_millis(),
-            large.as_millis()
+            "arranging 2,000 hits took {:.3} ms, 8,000 took {:.3} ms — {ratio:.1}× for four times the page",
+            small.as_secs_f64() * 1e3,
+            large.as_secs_f64() * 1e3
         );
         assert!(
             ratio < ALLOWED_QUADRUPLE,
