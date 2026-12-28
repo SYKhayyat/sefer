@@ -94,6 +94,19 @@ export async function run() {
   }
 
   {
+    // A decision clicked from a stale panel row must not apply old offsets to
+    // text that has moved since the row was drawn.
+    const before = "פתיחה #הוספה[חדש] סוף";
+    const stale = review.scanMarks(before)[0];
+    check("the mark is found where it stands", review.stillAt(before, stale)?.body, "חדש");
+    const after = "פתיחה ארוכה יותר #הוספה[חדש] סוף";
+    check("after an edit before it, the stale range is not the mark", review.stillAt(after, stale), null);
+    const moved = review.scanMarks(after)[0];
+    check("...and the live mark is found at its new place", review.stillAt(after, moved)?.from, moved.from);
+    check("...so deciding the stale row leaves the text alone", review.decide(after, stale, "reject") === after, false);
+  }
+
+  {
     // Deciding one kind must leave the other kinds alone.
     const doc = "א#הוספה[x]ב#הערת_עורך[note]ג";
     const out = review.decideAll(doc, "accept", ["insert"]);
