@@ -436,8 +436,10 @@ export class NotesListView {
   /** Called for every transaction of the head view (the box's own state). */
   onHeadTransaction(tr: Tr): void {
     if (this.destroyed) return;
+    let removed = false;
     if (tr.docChanged) {
-      this.list.primaryChanged(tr.changes, tr.newDoc);
+      const result = this.list.primaryChanged(tr.changes, tr.newDoc);
+      removed = result.gone.length > 0;
       this.applySpacers();
       this.syncRows();
     }
@@ -447,7 +449,11 @@ export class NotesListView {
     const span = narrowedTo(this.opts.head.state);
     const effective = this.effectiveSpan(span, docTextOf(this.opts.head.state.doc));
     const sig = NotesListView.sigFor(span, effective);
-    if (sig !== this.spanSig) {
+    // A row the primary change swallowed is gone from `list.rows` even when the
+    // engine's description of the document lands on the same positions and
+    // labels (a wholesale replacement by text of the same shape): the
+    // signature alone would not notice, and the list would stay empty.
+    if (sig !== this.spanSig || removed) {
       this.spanSig = sig;
       // Pending with no pieces is the conservative answer while the engine's
       // note index catches up with this keystroke. Not even a provisional
