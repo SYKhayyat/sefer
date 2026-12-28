@@ -68,14 +68,43 @@ impl Scans {
         match std::fs::read(&path) {
             Ok(body) => match serde_json::from_slice::<File>(&body) {
                 Ok(file) => {
+                    let mut refused_any = false;
                     for (slug, written) in file.scans {
                         match written.into_paging() {
                             Ok(paging) => {
                                 by_slug.insert(slug, paging);
                             }
                             Err(refused) => {
+                                refused_any = true;
                                 trouble
                                     .push(format!("the paging of {slug} will not read: {refused}"));
+                            }
+                        }
+                    }
+                    // One entry that will not read is still somebody's edit of
+                    // this file, and the next `declare` rewrites the whole file
+                    // from memory. Keep the original (with the refused entry)
+                    // aside before that happens, and write the entries that did
+                    // read back to the real path now: moving the file away and
+                    // waiting for the next save would lose the good entries too
+                    // if the window closed first.
+                    if refused_any {
+                        let where_it_went = girsa_personal::beside::keep_aside(&path);
+                        if let Some(last) = trouble.last_mut() {
+                            last.push_str(&format!(
+                                " — the file it came from is kept at {where_it_went}"
+                            ));
+                        }
+                        let scans = Self {
+                            path: path.clone(),
+                            by_slug: by_slug.clone(),
+                        };
+                        if !scans.is_empty() {
+                            if let Err(e) = scans.save() {
+                                trouble.push(format!(
+                                    "the entries of {} that did read could not be written back: {e}",
+                                    path.display()
+                                ));
                             }
                         }
                     }
@@ -366,6 +395,34 @@ mod tests {
         assert!(scans.of("user/bad").is_none());
         assert_eq!(trouble.len(), 1);
         assert!(trouble[0].contains("user/bad"), "{trouble:?}");
+    }
+
+    #[test]
+    fn a_refused_entry_is_kept_aside_and_the_good_entries_survive_a_restart() {
+        let dir = scratch("nonsense-kept");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let original = r#"{"scans":{
+            "user/good":{"scheme":"amud","anchors":[{"page":5,"at":"ב."}]},
+            "user/bad": {"scheme":"amud","anchors":[{"page":5,"at":"17"}]}
+        }}"#;
+        std::fs::write(Scans::path_in(&dir), original).expect("writes");
+
+        let (scans, trouble) = Scans::open(&dir);
+        assert_eq!(scans.len(), 1);
+        assert!(scans.of("user/good").is_some());
+        assert!(!trouble.is_empty(), "{trouble:?}");
+        let kept = dir.join("scans.json.unreadable");
+        assert_eq!(
+            std::fs::read_to_string(&kept).expect("the refused entry's file is kept"),
+            original
+        );
+
+        // Reading the real path again — what the next start does — still has
+        // the mapping that did read, not an empty file.
+        let (again, trouble) = Scans::open(&dir);
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert!(again.of("user/good").is_some());
+        assert!(again.of("user/bad").is_none());
     }
 
     #[test]
