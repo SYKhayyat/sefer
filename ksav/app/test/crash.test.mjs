@@ -18,6 +18,8 @@ import { check, ok, notOk, installChrome } from "./harness.mjs";
 import {
   stash,
   recovery,
+  hold,
+  settle,
   clearRecovery,
   clearFor,
   worthOffering,
@@ -67,6 +69,17 @@ export async function run() {
       ok("saving another document leaves this rescue alone", recovery() !== null);
       clearFor("d1");
       check("saving the rescued document clears it", recovery(), null);
+
+      // An offer nobody has answered outlives later saves and stashes.
+      stash("דף", "הטקסט", "d1");
+      const offered = hold();
+      clearFor("d1");
+      stash("אחר", "טקסט אחר", "d2");
+      check("a held rescue survives them", hold()?.body, "הטקסט");
+      settle(offered);
+      check("and answering it leaves the newer one", hold()?.body, "טקסט אחר");
+      settle(hold());
+      check("until that is answered too", hold(), null);
     }
 
     {

@@ -20,6 +20,8 @@
 // and a crash reporter that stacks sixty dialogs is a second crash.
 
 const RECOVERY_KEY = "ksav.recovery";
+/** A rescue that has been offered and not yet answered. */
+const HELD_KEY = "ksav.recovery.held";
 
 export interface Recovery {
   /** When it was rescued, so a stale one can be recognised. */
@@ -56,8 +58,12 @@ export function stash(title: string, body: string, id?: string): boolean {
 
 /** A rescued document from a previous session, if there is one. */
 export function recovery(): Recovery | null {
+  return read(RECOVERY_KEY);
+}
+
+function read(key: string): Recovery | null {
   try {
-    const raw = localStorage.getItem(RECOVERY_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const value = JSON.parse(raw) as Recovery;
     return typeof value?.body === "string" && value.body ? value : null;
@@ -65,6 +71,42 @@ export function recovery(): Recovery | null {
     // silent: nothing was stashed, or what is there is not a recovery this build
     // wrote. There is none to offer.
     return null;
+  }
+}
+
+/**
+ * The rescue to put in front of the writer, moved out of the working slot.
+ *
+ * The slot is rewritten by every leaving hook and cleared by a landed save of
+ * the same document, so an offer left unanswered was lost to the next few
+ * keystrokes. A held rescue stays until `settle`; while one is held, a newer
+ * one waits in the slot for the next launch.
+ */
+export function hold(): Recovery | null {
+  const held = read(HELD_KEY);
+  if (held) return held;
+  const fresh = recovery();
+  if (!fresh) return null;
+  try {
+    localStorage.setItem(HELD_KEY, JSON.stringify(fresh));
+    localStorage.removeItem(RECOVERY_KEY);
+  } catch {
+    // silent: no room for the second key. The rescue stays where it is and is
+    // still offered.
+  }
+  return fresh;
+}
+
+/** The writer has answered for this rescue, or it holds nothing new. */
+export function settle(r: Recovery): void {
+  for (const key of [HELD_KEY, RECOVERY_KEY]) {
+    const stored = read(key);
+    if (!stored || stored.at !== r.at || stored.body !== r.body) continue;
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // silent: a leftover recovery offer is harmless.
+    }
   }
 }
 

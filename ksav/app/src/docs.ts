@@ -240,6 +240,19 @@ export function historyCost(list: readonly Snapshot[]): { count: number; bytes: 
 
 
 /**
+ * The tokens for a write of one field of a record.
+ *
+ * Such a write keeps whatever text the record holds, so it must not claim the
+ * record for this window when another window wrote it since this one last read
+ * it: that would let the next save here pass the conflict check and put the
+ * older text back. The writer is left blank then, which no window matches.
+ */
+function fieldStamp(id: string, cur: KsavDoc): { seen: boolean; rev: number; writer: string } {
+  const seen = cur.writer === WRITER || (cur.rev ?? 0) === (seenRev.get(id) ?? 0);
+  return { seen, rev: (cur.rev ?? 0) + 1, writer: seen ? WRITER : "" };
+}
+
+/**
  * Remember a document's own page setup (B26).
  *
  * Its own function rather than a general `update`, because this is the one field
@@ -258,8 +271,9 @@ export async function rememberConfig(id: string, config: PageSetup): Promise<voi
   let nextRev = 0;
   await store.update<KsavDoc>(DOCS, id, (doc) => {
     if (doc.fileBacked) return undefined;
-    nextRev = (doc.rev ?? 0) + 1;
-    return { ...doc, config, updated: Date.now(), rev: nextRev, writer: WRITER };
+    const { seen, rev, writer } = fieldStamp(id, doc);
+    if (seen) nextRev = rev;
+    return { ...doc, config, updated: Date.now(), rev, writer };
   });
   if (nextRev) seenRev.set(id, nextRev);
 }
@@ -272,8 +286,9 @@ export async function rememberLayout(id: string, layout: unknown): Promise<void>
   // readwrite transactions on the store, so neither can read under the other.
   let nextRev = 0;
   await store.update<KsavDoc>(DOCS, id, (doc) => {
-    nextRev = (doc.rev ?? 0) + 1;
-    return { ...doc, layout, rev: nextRev, writer: WRITER };
+    const { seen, rev, writer } = fieldStamp(id, doc);
+    if (seen) nextRev = rev;
+    return { ...doc, layout, rev, writer };
   });
   if (nextRev) seenRev.set(id, nextRev);
 }
@@ -707,13 +722,14 @@ export async function appendToBody(id: string, entry: string): Promise<boolean> 
   await store.update<KsavDoc>(DOCS, id, (doc) => {
     if (doc.fileBacked) return undefined;
     appended = true;
-    nextRev = (doc.rev ?? 0) + 1;
+    const { seen, rev, writer } = fieldStamp(id, doc);
+    if (seen) nextRev = rev;
     return {
       ...doc,
       body: doc.body.replace(/\s*$/u, "") + "\n" + entry + "\n",
       updated: now,
-      rev: nextRev,
-      writer: WRITER,
+      rev,
+      writer,
     };
   });
   if (nextRev) seenRev.set(id, nextRev);

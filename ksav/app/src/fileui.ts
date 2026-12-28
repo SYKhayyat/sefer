@@ -32,6 +32,7 @@ import { gitMayHaveChanged, forgetGit } from "./gitui";
 import { tellGirsaWhereItIs } from "./girsa";
 import * as layouts from "./layouts";
 import * as panestate from "./panestate";
+import { scheduleCompile } from "./compile";
 /**
  * A document already bound to this exact file, if there is one.
  *
@@ -176,11 +177,37 @@ async function keepLayout(binding: files.FileBinding | null) {
  * store had been given the disk's copy while the editor kept Ksav's older text,
  * so the next autosave wrote the old text straight back over the file the
  * writer had just chosen to take.
+ *
+ * The other fields come with it, for the same reason: the open document keeps
+ * its own assets, commands and page setup, and its next save writes them.
  */
-function showChosenBody(id: string, body: string) {
-  if (runtime.currentDoc?.id !== id || runtime.docText() === body) return;
-  runtime.currentDoc.body = body;
-  loadBody(body);
+function showChosen(
+  id: string,
+  chosen: { body: string } & Parameters<typeof adoptDiskFields>[1],
+) {
+  const doc = runtime.currentDoc;
+  if (doc?.id !== id) return;
+  adoptDiskFields(doc, chosen);
+  doc.body = chosen.body;
+  if (runtime.docText() !== chosen.body) loadBody(chosen.body);
+  else scheduleCompile();
+}
+
+/**
+ * Give a document everything a file on disk says about it, apart from its body.
+ *
+ * A `.ksav` with images, commands or a page setup is JSON around the text, so
+ * "take the file" means all of it: replacing only the body left the old fields
+ * on the open document, and the next save wrote them back over the file.
+ */
+export function adoptDiskFields(
+  doc: docs.KsavDoc,
+  chosen: { assets: docs.DocAsset[]; customCommands?: string; config?: docs.KsavDoc["config"] },
+): void {
+  doc.assets = chosen.assets;
+  if (chosen.customCommands === undefined) delete doc.customCommands;
+  else doc.customCommands = chosen.customCommands;
+  if (chosen.config) doc.config = chosen.config;
 }
 
 /**
@@ -211,11 +238,11 @@ async function openBound(id: string, opened: { text: string; binding: files.File
   if (!stored || stored.fileBacked) {
     await enterDoc(id);
     if (stored) {
-      if (runtime.currentDoc?.id === id && runtime.docText() !== stored.body) {
+      if (runtime.currentDoc?.id === id) {
         // Replacing the editor's own text with the file's is the same
         // destructive act as reload-from-disk, and gets the same safety copy.
-        if (!(await keepBeforeReplace(id, stored.body))) return;
-        showChosenBody(id, stored.body);
+        if (runtime.docText() !== stored.body && !(await keepBeforeReplace(id, stored.body))) return;
+        showChosen(id, stored);
       }
       save.markFileSaved(id);
       await watch.markInSync(id, opened.binding);
@@ -251,7 +278,7 @@ async function openBound(id: string, opened: { text: string; binding: files.File
       if (opened.binding.kind === "tauri") await docs.adoptFileBacked(merged);
       else await docs.putDoc(merged);
       await enterDoc(id);
-      showChosenBody(id, merged.body);
+      showChosen(id, merged);
       save.markFileSaved(id);
       await watch.markInSync(id, opened.binding);
       setStatus(t("loadedFromDisk"), "ok");
@@ -422,19 +449,32 @@ export async function saveFile() {
  */
 export async function reloadFromDisk() {
   const binding = runtime.currentBinding;
-  if (!binding) return;
+  const id = runtime.currentDoc?.id;
+  if (!binding || !id) return;
   if (!(await ask(t("confirmReloadFromDisk"), { danger: true }))) return;
   // The snapshot is what makes this reversible; if it cannot be kept, the text
   // it was taken for stays on screen (and the failure banner says why).
+  // The dialog and the reads below are awaits; the file belongs to one
+  // document, and a switch behind any of them must not load it into another.
+  if (runtime.currentDoc?.id !== id) return;
   if (!(await keepCurrentText())) return;
   const opened = await files.reread(binding);
   if (opened === null) {
     setStatus(t("rereadFailed"), "err");
     return;
   }
-  loadBody(opened);
-  await watch.markInSync(runtime.currentDoc.id, binding);
-  save.markFileSaved();
+  // The file's bytes are not the document's text: a `.ksav` that carries
+  // anything besides text is a wrapper, and has to be read as one.
+  const parsed = docs.parseDoc(opened, runtime.currentDoc.title);
+  const config = parsed.config ?? { dir: await docs.inferredDir(parsed.body) };
+  if (runtime.currentDoc?.id !== id) return;
+  adoptDiskFields(runtime.currentDoc, { ...parsed, config });
+  runtime.currentDoc.title = parsed.title;
+  runtime.currentDoc.body = parsed.body;
+  loadBody(parsed.body);
+  await watch.markInSync(id, binding);
+  save.markFileSaved(id);
+  updateTitleBar();
   clearChromeNotice();
   setStatus(tf("reloadedFrom", binding.name), "ok");
 }
