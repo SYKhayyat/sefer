@@ -87,12 +87,11 @@ const importsGrammar = (body) =>
  * sentence in a plan.
  */
 const MODEL = [
-  {
-    file: "spans",
-    service: "scan",
-    issue: 238,
-    why: "the lexer and the whole-document scan, on the typing path; the engine's `scan` answers it",
-  },
+  // `spans` is no longer here: the lexer moved to `ksav-lex` / wasm and the
+  // classification that remained (roles, heading levels, table columns, cells,
+  // argument splitting) followed it into the engine's crate. What is left in
+  // `spans.ts` is transport — the scan cache, the edit splice and the client
+  // half of the stateful `scan` service.
   {
     file: "notes",
     service: "notes",

@@ -27,10 +27,15 @@ export const KINDS = ["model", "render", "cache", "transport", "plumbing", "lint
 
 export const CLASSIFIED = {
   // ---- the model, in the view: each names the issue that moves it ----
-  // The lexer is the engine's: `ksav/src/lex` compiled to the in-editor wasm
-  // module. `spans.ts` assembles that answer into the view's `Scan` and splices
-  // an edit's changed window; it decides no markup of its own (#443).
-  spans: { kind: "transport", issue: null, why: "the client half of the engine's lexer: assembles its facts into Scan and splices edits" },
+  // The lexer and the classifier are the engine's: `ksav/lex` compiled to the
+  // in-editor wasm module. `spans.ts` assembles that answer into the view's
+  // `Scan` and splices an edit's changed window; it decides no markup of its
+  // own (#443).
+  spans: {
+    kind: "transport",
+    issue: null,
+    why: "the client half of the engine's lexer and classifier: assembles its facts and nodes into Scan and splices edits",
+  },
   // The jump, the anchor and the body preview are the engine's `deferred`
   // service (#442). What is left here reads the scan for the *edits* —
   // deferring, inlining and filing bodies — which are #444's rules.
