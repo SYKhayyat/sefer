@@ -24,6 +24,7 @@ import { opensNoteBody } from "./note-commands";
 import { seriesOf } from "./channels";
 import { alignPads, narrowedTo, currentNote, type Piece, type Span } from "./narrowing";
 import { forwardedEdit, noteRowField } from "./ksav-lang";
+import { minimalChange } from "./diff";
 import { docTextOf, scan as scanSpans } from "./spans";
 import { errorLines, setErrorLines } from "./errorlines";
 import * as panestate from "./panestate";
@@ -393,10 +394,14 @@ export class NotesListView {
 
   private setRowText(handle: RowHandle, text: string): void {
     const view = handle.view;
-    if (docTextOf(view.state.doc) === text) return;
+    const was = docTextOf(view.state.doc);
+    if (was === text) return;
+    // Replace only what differs, so the row's caret stays where it was in the
+    // note: a whole-document replacement maps a caret in the middle to the
+    // start (or end) of the row whenever another pane edits the same note.
     handle.applying.now = true;
     try {
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+      view.dispatch({ changes: minimalChange(was, text) });
     } finally {
       handle.applying.now = false;
     }
