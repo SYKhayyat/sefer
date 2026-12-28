@@ -592,9 +592,18 @@ mod tests {
         // every broad search paid the square of that number of string compares.
         //
         // Four times the shelf is linear at about 4× and quadratic at 16×. The
-        // allowance is 8×, and each side is the fastest of five interleaved
-        // runs.
+        // allowance is 8×.
+        //
+        // One arrangement of this page takes a fraction of a millisecond, so a
+        // single reading is mostly a loaded machine's noise (#108). Each sample
+        // therefore repeats the arrangement enough times to last tens of
+        // milliseconds, and each side is the fastest of five interleaved
+        // samples, so one interruption does not become the measurement.
         const ALLOWED_QUADRUPLE: f64 = 8.0;
+        // 128 arrangements of this page is tens of milliseconds of work — long
+        // enough that a few milliseconds of scheduling noise cannot be most of
+        // the reading.
+        const REPEATS: u32 = 128;
         fn totals(n: usize) -> Vec<SeferTotal> {
             (0..n)
                 .map(|n| SeferTotal {
@@ -610,12 +619,18 @@ mod tests {
         ];
         let small = totals(1_000);
         let large = totals(4_000);
+        for totals in [&small, &large] {
+            let arranged = Arranged::over(&hits, totals);
+            assert_eq!(arranged.works.len(), totals.len());
+        }
         let timed = |totals: &[SeferTotal]| {
             let began = std::time::Instant::now();
-            let arranged = Arranged::over(&hits, totals);
-            let took = began.elapsed();
-            assert_eq!(arranged.works.len(), totals.len());
-            took
+            for _ in 0..REPEATS {
+                // The result is handed to `black_box` so the loop's work is
+                // not optimised away.
+                std::hint::black_box(Arranged::over(&hits, totals));
+            }
+            began.elapsed() / REPEATS
         };
         let mut best_small: Option<std::time::Duration> = None;
         let mut best_large: Option<std::time::Duration> = None;
