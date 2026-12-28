@@ -9,7 +9,9 @@
 // windows the bench types in, and the windows the ruling names.
 
 import { check, ok } from "./harness.mjs";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { ROOT, APP } from "../tools/paths.mjs";
 
@@ -63,4 +65,22 @@ export async function run() {
     (named ?? []).filter((w) => !(typed ?? []).includes(w)),
     [],
   );
+
+  // The `note` window's box is opened from the engine's note index, so a
+  // static bundle cannot arrange it. The bench must say which build it needs
+  // before it opens a browser, rather than wait for a click that never lands.
+  const bare = mkdtempSync(path.join(os.tmpdir(), "ksav-bench-note-"));
+  try {
+    writeFileSync(path.join(bare, "index.html"), "<!doctype html><html></html>");
+    mkdirSync(path.join(bare, "assets"));
+    const r = spawnSync(process.execPath, [BENCH, bare, "--window", "note", "--rounds", "1"], { encoding: "utf8" });
+    check("the note window on a bundle without the engine is refused up front", r.status, 2);
+    ok(
+      "…naming the engine build it needs",
+      /window note/.test(r.stderr) && /VITE_WASM=1/.test(r.stderr),
+      r.stderr,
+    );
+  } finally {
+    rmSync(bare, { recursive: true, force: true });
+  }
 }
