@@ -405,4 +405,33 @@ export async function run() {
     const missing = themed.filter((v) => !light.includes(v + ":") || !dark.includes(v + ":"));
     check("prose: and both themes define every one of them", missing.join(", "), "");
   }
+
+  // #26: the writer view shows no source. The calls that configure a document
+  // print nothing where they stand and used to show as raw markup.
+  {
+    /** The text left on screen: everything no decoration replaces, chips as `*`. */
+    const drawn = (doc) => {
+      const st = EditorState.create({ doc, selection: { anchor: 0 }, extensions: [proseMode] });
+      let out = "";
+      let at = 0;
+      const it = st.field(proseMode).deco.iter();
+      for (; it.value; it.next()) {
+        if (it.value.spec.class !== undefined || it.from === it.to || it.from < at) continue;
+        out += doc.slice(at, it.from) + (it.value.spec.widget ? "*" : "");
+        at = it.to;
+      }
+      return out + doc.slice(at);
+    };
+    check("prose: a styles-panel call is one chip", drawn(`#הגדרות_כותרות(מספור: "1.1")\nטקסט\n`), "*\nטקסט\n");
+    check("prose: …in its English spelling too", drawn(`#headings_config(numbering: "1.1")\ntext\n`), "*\ntext\n");
+    check("prose: a `#set` line is one chip", drawn(`#set text(size: 12pt)\ntext\n`), "*\ntext\n");
+    check("prose: …and keeps its trailing comment hidden", drawn(`#set text(size: 12pt) // note\ntext\n`), "* \ntext\n");
+    check("prose: the document wrapper shows its words only", drawn(`#document(size: 11pt)[\ntext\n]\n`), "*\ntext\n\n");
+    check(
+      "prose: a writer's own style shows its words, not its call",
+      drawn(`#let ask(body) = styled(body, size: 1.15em)\n#ask[why] so\n`),
+      "*\nwhy so\n",
+    );
+    check("prose: a command nobody defined is still shown", drawn(`#mystery[why]\n`), "#mystery[why]\n");
+  }
 }
