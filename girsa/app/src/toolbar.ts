@@ -106,3 +106,13 @@ export function showingSaid(showing: Showing): string {
   if (showing === "fixed_with_variants") return say("showingVariants");
   return say("showingFixed");
 }
+
+/**
+ * Where a cycle stands, `day / of`, for plain text such as a tooltip (#134).
+ *
+ * Digits and a spaced slash carry no direction of their own, so in a
+ * right-to-left line the two numbers swap. LRI…PDI keeps them in order.
+ */
+export function cycleStanding(day: number, of: number): string {
+  return `\u2066${day} / ${of}\u2069`;
+}

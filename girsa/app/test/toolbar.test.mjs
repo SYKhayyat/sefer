@@ -25,6 +25,7 @@
 
 import { check, ok } from "./harness.mjs";
 import {
+  cycleStanding,
   nextIn,
   POINTING_ROUND,
   pointingSaid,
@@ -48,6 +49,8 @@ const ROUNDS = [
 ];
 
 export function run() {
+  // #134: the two numbers stay in order inside a right-to-left tooltip.
+  check("the cycle's standing is isolated", cycleStanding(5, 64), "\u20665 / 64\u2069");
   for (const { what, round, said } of ROUNDS) {
     ok(`${what} has a round to walk`, round.length >= 2);
     check(

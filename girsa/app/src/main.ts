@@ -83,11 +83,12 @@ import {
   showingSaid,
   THEME_ROUND,
   themeSaid,
+  cycleStanding,
 } from "./toolbar.ts";
 import { doorLabel, doorTitle, nothingHere } from "./mefarshim.ts";
 import { route, type Caret, type Held, type Panel } from "./panel.ts";
 import { presenceSaid } from "./presence.ts";
-import { Latest } from "./latest.ts";
+import { Following, Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
 import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
@@ -677,8 +678,11 @@ function openLexiconPanel(preset?: LookupRequest): void {
   const out = document.createElement("div");
   out.className = "date-out";
   out.setAttribute("role", "status");
+  const asks = new Latest();
   const run = (): void => {
     tap((async () => {
+      // Taken before the empty check: clearing the box is a newer question too.
+      const ticket = asks.take();
       out.replaceChildren();
       const typed = word.value.trim();
       if (!typed) return;
@@ -687,6 +691,7 @@ function openLexiconPanel(preset?: LookupRequest): void {
           kind.value as "aramaic" | "acronyms",
           typed,
         );
+        if (!ticket.current()) return;
         const said = lexiconSaid(lookup.answer);
         const line = document.createElement("p");
         line.textContent = said.said;
@@ -709,6 +714,7 @@ function openLexiconPanel(preset?: LookupRequest): void {
           out.append(list);
         }
       } catch (e) {
+        if (!ticket.current()) return;
         out.textContent = trouble(e).said;
       }
     })());
@@ -827,8 +833,10 @@ function openDatePanel(): void {
   const out = document.createElement("p");
   out.className = "date-out";
   out.setAttribute("role", "status");
+  const asks = new Latest();
   const run = (): void => {
     tap((async () => {
+      const ticket = asks.take();
       try {
         const y = Number.parseInt(year.value, 10);
         const m = Number.parseInt(month.value, 10);
@@ -838,6 +846,7 @@ function openDatePanel(): void {
           return;
         }
         const answer = await api.convertDate(mode.value as "civil" | "hebrew", y, m, d);
+        if (!ticket.current()) return;
         const said = `${say("dateCivil")}: ${answer.civil.year}/${answer.civil.month}/${answer.civil.day} · ${say("dateHebrew")}: ${answer.hebrew_said} · ${answer.weekday}`;
         if (kind.value === "none") {
           out.textContent = said;
@@ -851,6 +860,7 @@ function openDatePanel(): void {
           d,
           { year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() },
         );
+        if (!ticket.current()) return;
         const lines = [said];
         for (const line of life.lines) {
           lines.push(
@@ -860,6 +870,7 @@ function openDatePanel(): void {
         if (kind.value === "aveilut") lines.push(say("lifeAveilutWhy"));
         out.textContent = lines.join("\n");
       } catch (e) {
+        if (!ticket.current()) return;
         out.textContent = trouble(e, "date").said;
       }
     })());
@@ -930,7 +941,7 @@ async function sayTodaysDaf(on: HTMLElement): Promise<void> {
   // reader wants beside the daf and neither of which is worth a second line of
   // toolbar.
   const tomorrow = luach.tomorrow.find((l) => l.key === "daf-yomi");
-  const lines = [`${luach.weekday}, ${luach.hebrew}`, `${daf.day} / ${daf.of}`];
+  const lines = [`${luach.weekday}, ${luach.hebrew}`, cycleStanding(daf.day, daf.of)];
   if (tomorrow) lines.push(`${say("tomorrow")}: ${tomorrow.place}`);
   if (!daf.here) lines.push(say("dafYomiNotHere"));
   on.title = lines.join(" · ");
@@ -1204,8 +1215,23 @@ async function openSeferAt(slug: string, where: Where = "tab"): Promise<void> {
   }
 }
 
-async function reload(): Promise<void> {
-  state = await api.state();
+/** Only the newest `state` answer is kept and drawn (#133). */
+const reloads = new Following();
+/** A newer draw stops an older one between panes (#133). */
+const drawing = new Latest();
+
+function reload(): Promise<void> {
+  return reloads.run(async (ticket) => {
+    const answer = await api.state();
+    if (!ticket.current()) return;
+    state = answer;
+    await redraw();
+  });
+}
+
+/** Everything a fresh `state` changes on the screen. */
+async function redraw(): Promise<void> {
+  if (!state) return;
   // **A number, not a percentage.** `styles.css` scales every reading size with
   // `calc(19px * var(--reading-size) / 100)`, and `calc` cannot multiply a
   // length by a percentage — the declaration is invalid at computed-value time
@@ -1274,6 +1300,7 @@ function replaceChrome(chrome: HTMLElement): void {
 
 async function draw(): Promise<void> {
   if (!root || !state) return;
+  const ticket = drawing.take();
   const chrome = document.createElement("div");
   chrome.className = "app";
   chrome.append(tabBar(), toolBar());
@@ -1386,6 +1413,8 @@ async function draw(): Promise<void> {
     // built. The reader got a toolbar over an unlabelled black rectangle, and
     // every pane after the failing one was never drawn either.
     const read = await reads.get(pane.id);
+    // A newer draw has replaced these slots and will fill them itself.
+    if (!ticket.current()) return;
     if (!read || "trouble" in read) {
       sayTrouble(slot, read?.trouble, "read_page");
       slot.classList.add("pane-broken");
@@ -1430,6 +1459,7 @@ async function draw(): Promise<void> {
         sayTrouble(slot, e, "read_page");
         slot.classList.add("pane-broken");
       }
+      if (!ticket.current()) return;
       continue;
     }
 
