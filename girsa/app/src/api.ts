@@ -3731,7 +3731,7 @@ async function fixture<T>(cmd: string, args?: Record<string, unknown>): Promise<
     case "parallels":
       return { parallels: [], incoming_unknown: false, incoming_damaged: false } as T;
     case "compare":
-      throw new Error("nothing in the graph joins the two places");
+      throw new Error("not-parallel: nothing in the graph joins the two places");
     // The chain needs the link graph and the catalogue, both of which are the
     // shell's roots. An empty walk rather than a thrown error: the panel then
     // draws its own *nothing this walk could follow*, which is a true sentence

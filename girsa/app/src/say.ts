@@ -1276,6 +1276,22 @@ const WORDS = {
     "לסידור שעל המסך אין שם, ואין לאן להחזיר אותו",
     "the arrangement on screen has no name, so there is nowhere to put it back",
   ] as Both,
+  codeNotParallel: [
+    "לא נאמר ששני המקומות האלה מקבילים",
+    "nobody has said these two places are parallel",
+  ] as Both,
+  codeParallelRejected: [
+    "דחית בעצמך את הטענה ששני המקומות מקבילים",
+    "you rejected the claim that these two places are parallel",
+  ] as Both,
+  codePlaceGone: [
+    "אחד המקומות כבר איננו בספר",
+    "one of these places is no longer in its sefer",
+  ] as Both,
+  codeOnePlace: [
+    "שני המראי מקומות מובילים היום למקום אחד",
+    "both refs lead to the same place now",
+  ] as Both,
   codeUnreadable: [
     "קובץ שהחלון שומר עבורך לא נקרא — הישן נשמר לצדו, והחלון פתח חדש",
     "a file this window keeps for you would not read — the old one is kept beside it, and the window started a fresh one",

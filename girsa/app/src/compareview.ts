@@ -18,7 +18,8 @@
 //
 // The two boxes hold refs, and nothing else is kept. Asking again after a
 // sefer is re-segmented follows both places through the redirect table and
-// says which of them moved; the engine's refusal is shown in its own sentence.
+// says which of them moved; the engine's refusal arrives with a name on it and
+// is said in the window's language.
 
 import { api, type ComparedRow, type LinkRow, type Parallels } from "./api.ts";
 import { about, button, field, shut } from "./controls.ts";

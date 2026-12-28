@@ -11,6 +11,7 @@
 //! different things about why two places are not shown together.
 
 use girsa_app::parallels::{self, Refused};
+use girsa_app::trouble::{refuse, Code};
 use girsa_app::view::{ComparedRow, ComparedSide, LinkRow, Parallels};
 use girsa_corpus::segment::SegmentId;
 
@@ -29,12 +30,9 @@ pub(crate) fn parallels(shared: tauri::State<'_, Shared>, at: String) -> Result<
     let mut state = shared.lock().map_err(|_| State::poisoned())?;
     let (standing, language) = {
         let sefer = state.sefer(at.work())?;
-        let nth = sefer.position_of(&at).ok_or_else(|| {
-            girsa_app::trouble::refuse(
-                girsa_app::trouble::Code::NoSuch,
-                format!("{at} is not in this sefer"),
-            )
-        })?;
+        let nth = sefer
+            .position_of(&at)
+            .ok_or_else(|| refuse(Code::NoSuch, format!("{at} is not in this sefer")))?;
         let standing = sefer.standing(&sefer.segments[nth].id);
         (standing, state.session.language)
     };
@@ -163,9 +161,19 @@ fn as_printed(
 ///
 /// `Refused` is its own error type with a sentence per way a comparison is
 /// not shown; `girsa_app` already decided which one applies. The shell repeats
-/// none of the decision.
+/// none of the decision, and only names it so the window can say it in the
+/// reader's language.
 fn refusal(why: Refused) -> String {
-    why.to_string()
+    let code = match &why {
+        Refused::NotOnShelf(_) => Code::NoSefer,
+        Refused::WillNotOpen { .. } => Code::WillNotOpen,
+        Refused::NoSuchPlace(_) => Code::NoSuch,
+        Refused::Gone(_) => Code::PlaceGone,
+        Refused::OnePlace(_) => Code::OnePlace,
+        Refused::Unjoined | Refused::NotParallel { .. } => Code::NotParallel,
+        Refused::Rejected => Code::ParallelRejected,
+    };
+    refuse(code, why)
 }
 
 #[cfg(test)]

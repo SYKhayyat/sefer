@@ -3317,6 +3317,7 @@ fn a_parallel_drawn_by_hand_is_offered_on_the_lane_and_opens_the_compare_desk() 
     assert!(lane.parallels.is_empty(), "nothing is parallel yet");
     let said = crate::commands::parallels::compare(shared.clone(), left.clone(), right.clone())
         .expect_err("two unjoined places do not open side by side");
+    assert!(said.starts_with("not-parallel: "), "{said}");
     assert!(
         said.contains("nothing in the graph joins"),
         "the refusal says why: {said}"
@@ -3370,6 +3371,7 @@ fn a_parallel_drawn_by_hand_is_offered_on_the_lane_and_opens_the_compare_desk() 
     assert!(lane.parallels.is_empty(), "a rejected claim is not offered");
     let said = crate::commands::parallels::compare(shared, left, right)
         .expect_err("a rejected parallel does not open");
+    assert!(said.starts_with("parallel-rejected: "), "{said}");
     assert!(
         said.contains("rejected in your own layer"),
         "the refusal names the rejection: {said}"

@@ -24,6 +24,10 @@ const REAL = [
   ["No connection could be made because the target machine actively refused it", "send_to_ksav"],
   ["expected value at line 1 column 1", "read_links"],
   ["something nobody has ever seen before", "read_page"],
+  ["not-parallel: nothing in the graph joins the two places", "general"],
+  ["parallel-rejected: the claim is rejected in your own layer", "general"],
+  ["place-gone: that place its sefer no longer has", "general"],
+  ["one-place: both refs are one place now", "general"],
 ];
 
 export async function run() {

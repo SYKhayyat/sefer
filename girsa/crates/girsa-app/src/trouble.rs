@@ -164,6 +164,16 @@ pub enum Code {
     /// switch silently discarded every tab and pane they had. A refusal, so the
     /// window can ask.
     NotKept,
+    /// Two places were put to the compare desk and nobody has said they are
+    /// parallel: nothing joins them, or what joins them says something else
+    /// (#55).
+    NotParallel,
+    /// Somebody said the two places are parallel and the reader said no.
+    ParallelRejected,
+    /// The sefer no longer has the place a ref names.
+    PlaceGone,
+    /// Both refs lead to one place today.
+    OnePlace,
 }
 
 girsa_corpus::spelled!(Code {
@@ -192,6 +202,10 @@ girsa_corpus::spelled!(Code {
     AlreadyThere => "already-there",
     AlreadyWorking => "already-working",
     NotKept => "not-kept",
+    NotParallel => "not-parallel",
+    ParallelRejected => "parallel-rejected",
+    PlaceGone => "place-gone",
+    OnePlace => "one-place",
 });
 
 /// What separates the name from the prose.
