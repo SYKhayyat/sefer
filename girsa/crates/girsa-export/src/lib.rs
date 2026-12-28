@@ -420,7 +420,34 @@ fn is_xml_char(c: char) -> bool {
     matches!(c, '\t' | '\n' | '\r') || (c >= ' ' && c != '\u{FFFE}' && c != '\u{FFFF}')
 }
 
+/// How much of a title the suggested file name keeps, in bytes.
+///
+/// A file name is one path component, and most filesystems stop at 255 bytes
+/// (or 255 UTF-16 units on NTFS). A sefer's title can be a whole line — the
+/// export is of something somebody dropped in, and nothing limited it — and a
+/// name past the filesystem's limit cannot be written at all: `export` opened
+/// the file and the write failed with `The file name is too long`, after the
+/// reader chose the folder. Two hundred bytes leaves room for the extension
+/// under either limit while keeping the whole of any real title.
+const NAME_BYTES: usize = 200;
+
 /// A file name for a sefer, for the window's save dialog to start from.
+///
+/// It has to be a name the filesystem will really accept, because it is handed
+/// to `export` unchanged — and a title is the sefer's own, which may carry
+/// anything a dropped file let in:
+///
+/// - the nine characters Windows forbids in a name become `-`;
+/// - control characters (a newline from a title read off a file, a bidi mark)
+///   become spaces, because a newline in a name is not one;
+/// - leading and trailing spaces and dots are trimmed — Windows silently drops
+///   them, so the file that was written is not at the path it was asked for;
+/// - a reserved device name (`CON`, `NUL`, `COM1` …) gets a `-`, since Windows
+///   refuses `CON.txt` as surely as `CON`;
+/// - an over-long title is cut on a character boundary, never mid-letter.
+///
+/// A title that leaves nothing (all dots or spaces) falls back to `ספר` rather
+/// than a bare `.txt`.
 #[must_use]
 pub fn suggested_name(sefer: &Open, format: Format) -> String {
     let title = if sefer.work.he_title.trim().is_empty() {
@@ -433,12 +460,55 @@ pub fn suggested_name(sefer: &Open, format: Format) -> String {
         .map(|c| {
             if ['<', '>', ':', '"', '\\', '|', '?', '*', '/'].contains(&c) {
                 '-'
+            } else if c.is_control() {
+                ' '
             } else {
                 c
             }
         })
         .collect();
+    let mut clean = clean
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if clean.is_empty() {
+        clean.push_str("ספר");
+    }
+    if is_a_reserved_device_name(&clean) {
+        clean.push('-');
+    }
+    if clean.len() > NAME_BYTES {
+        let mut cut = NAME_BYTES;
+        while cut > 0 && !clean.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        clean.truncate(cut);
+        // In case the cut lands after a space or dot, which would put the
+        // name back to one the filesystem strips.
+        let kept = clean
+            .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+            .len();
+        clean.truncate(kept);
+    }
     format!("{clean}.{}", format.extension())
+}
+
+/// Whether this name is one Windows reserves for a device.
+///
+/// The check is on the stem before any dot, case-insensitively: `CON` and
+/// `con.txt` are one name to Windows. Paths made of these characters cannot be
+/// opened for writing, so a sefer titled either would always fail to export.
+fn is_a_reserved_device_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+        || stem
+            .strip_prefix("com")
+            .or_else(|| stem.strip_prefix("lpt"))
+            .is_some_and(|n| n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9'))
 }
 
 /// Which corrections the sefer was read with, said in words for the window.
