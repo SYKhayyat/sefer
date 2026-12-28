@@ -78,7 +78,8 @@ jobs:
     runs-on: ubuntu-22.04
     # The whole editor group runs below, mutation run included, which alone took
     # 32 minutes. `ci.yml` gives that run a job of its own with 90.
-    timeout-minutes: 120
+    # The group has since outgrown 120: a run was cancelled at exactly 2h.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
