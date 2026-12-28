@@ -277,4 +277,34 @@ export async function run() {
     }
   }
 
+  // 7. A wholesale replacement of the document whose notes land at the same
+  //    offsets and labels (another pane replacing the whole text, or a switch
+  //    putting same-shaped text in place): the notes rows must survive.
+  {
+    const app = await openNotes("פתיחה #הערה[ראשונה] סוף.");
+    if (app.skip) return;
+    const { page, errors, close } = app;
+    try {
+      await page.evaluate((src) => {
+        const v = new Function(`return (${src})()`)();
+        const doc = "פתיחה #הערה[אבגדהו] סוף.";
+        v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc } });
+      }, BODY_VIEW.toString());
+      await page.waitForTimeout(1200);
+      const after = await page.evaluate((src) => new Function(`return (${src})()`)()?.map((r) => r.state.doc.toString()), ROW_VIEWS.toString());
+      check("a wholesale same-shaped replacement keeps the notes row", after, ["אבגדהו"]);
+      await page.evaluate((src) => {
+        const v = new Function(`return (${src})()`)()[0];
+        v.focus();
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+      }, ROW_VIEWS.toString());
+      await page.keyboard.insertText("Z");
+      await page.waitForTimeout(250);
+      const doc = await page.evaluate((src) => new Function(`return (${src})()`)()?.state?.doc?.toString?.(), BODY_VIEW.toString());
+      check("typing in the row after the replacement lands in the new note", doc, "פתיחה #הערה[אבגדהוZ] סוף.");
+      check("wholesale replacement: nothing threw", errors, []);
+    } finally {
+      await within(close(), 5000);
+    }
+  }
 }
