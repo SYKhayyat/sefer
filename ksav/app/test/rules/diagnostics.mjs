@@ -117,6 +117,10 @@ const ALL_MARKED = async () => {
   const marked = new Set();
   for (const v of views) {
     const s = v.scrollDOM;
+    // A view the writer cannot see has no marks to read. The notes pane keeps its
+    // own editor under the note list, 1px tall, and stepping through it by its
+    // height took hours (#115).
+    if (s.clientHeight < v.defaultLineHeight) continue;
     const before = s.scrollTop;
     for (let top = 0; ; top += s.clientHeight * 0.8) {
       s.scrollTop = top;
