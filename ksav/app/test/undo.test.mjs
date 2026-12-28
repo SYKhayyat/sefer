@@ -28,9 +28,11 @@
 // something no writer can reach.
 
 import { check, ok } from "./harness.mjs";
-import { EditorState } from "@codemirror/state";
+import { EditorState, Transaction } from "@codemirror/state";
 import { undo } from "@codemirror/commands";
 import * as runtime from "../.tmp-test/runtime.mjs";
+import * as panes from "../.tmp-test/panes.mjs";
+import * as panestate from "../.tmp-test/panestate.mjs";
 
 const FIRST = "הקדמה\nמה שכתבתי אתמול\n";
 const SECOND = "פרק א׳\n";
@@ -160,5 +162,34 @@ export async function run() {
     const other = stateFor(SECOND);
     check("...and another state has its own", other.selection.main.head, 0);
     check("the first is untouched by the second existing", s.selection.main.head, 7);
+  }
+
+  // ------------- leaving a split while focus is in a mirror keeps the history
+  //
+  // A mirror pane never records changes into its own undo stack; the primary
+  // holds the document's history. Switching documents stashed the focused
+  // pane's state, so leaving while the caret was in the second pane stored a
+  // state whose history had skipped every edit, and undo after coming back no
+  // longer took the writer's typing back.
+  {
+    const first = panes.leaf("source");
+    const second = panes.leaf("source");
+    panestate.setPaneTree(panes.split(first, first.id, "row", second));
+    let primary = stateFor(FIRST);
+    let mirror = primary;
+    const typed = { changes: { from: FIRST.length, insert: "ועוד\n" }, userEvent: "input.type" };
+    primary = primary.update(typed).state;
+    mirror = mirror.update({ ...typed, annotations: Transaction.addToHistory.of(false) }).state;
+    mirror = mirror.update({ selection: { anchor: 2 } }).state;
+    const primaryView = { state: primary };
+    const mirrorView = { state: mirror };
+    panestate.registerPaneView(first.id, primaryView);
+    panestate.registerPaneView(second.id, mirrorView);
+    const stashed = panestate.stateToStash(mirrorView);
+    check("the stashed state keeps the focused pane's caret", stashed.selection.main.head, 2);
+    const back = undone(stashed);
+    check("...and undo after the switch takes back the edit typed in the other pane", back.doc.toString(), FIRST);
+    panestate.forgetPaneViews();
+    panestate.setPaneTree(panes.leaf("source"));
   }
 }
