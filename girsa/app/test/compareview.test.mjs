@@ -54,7 +54,8 @@ export function run() {
       confidence: 0.4,
     };
     const said = laneRowSaid(row);
-    check("a lane row carries sefer, place and method", said.includes("דברים ה:ו") && said.includes("machine-found") && said.includes("40%"), true);
+    check("a lane row carries sefer, place and method", said.includes("דברים ה:ו") && (said.includes("אלגוריתם") || said.includes("algorithm")) && said.includes("40%"), true);
+    ok("and marks an unconfirmed machine claim on the lane itself", said.includes("לא אושר") || said.includes("not confirmed"), said);
   }
 
   {
