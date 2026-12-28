@@ -2625,7 +2625,11 @@ fn from_org(text: &str) -> Value {
     let def_line = |l: &str| -> Option<(String, String)> {
         let rest = l.strip_prefix("[fn:")?;
         let close = rest.find(']')?;
-        let label = &rest[..close];
+        // A citation's label is trimmed by the reference pass, so a definition
+        // written `[fn: one]` was stored as " one" and never matched its
+        // `[fn: one]` citation: the citation was dropped as unresolved and the
+        // definition was printed as an extra note at the end.
+        let label = rest[..close].trim();
         if label.contains(':') {
             return None;
         }
@@ -4854,5 +4858,16 @@ mod tests {
                 .to_string();
             assert!(body.contains(want), "{text:?} -> {body:?}");
         }
+    }
+    /// A footnote label written with space around it in its definition still
+    /// matches its citation. The definition used to keep the leading space, so
+    /// `[fn: one]` was never found and the note printed twice (once as an
+    /// uncited note at the end).
+    #[test]
+    fn org_footnote_label_with_surrounding_space_still_matches() {
+        let answer = convert("org", "ksav", "טקסט[fn: one].\n\n[fn: one] גוף\n");
+        let body = answer["body"].as_str().unwrap();
+        assert!(body.contains("#הערה[גוף]"), "{body}");
+        assert_eq!(answer["dropped"].as_array().unwrap().len(), 0, "{answer}");
     }
 }
