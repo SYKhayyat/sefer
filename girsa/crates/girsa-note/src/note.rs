@@ -759,13 +759,39 @@ impl Notes {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
+        // What the note was before this write, so a shelf write that then fails
+        // does not leave the file newer than both the shelf and the in-memory
+        // note — a later edit from the old copy would overwrite the new words.
+        // A path that exists and cannot be read is refused rather than written
+        // over: the bytes there are evidence, not something to replace.
+        let previous = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(source) => return Err(io(source)),
+        };
         // Written beside and renamed over, so a machine that stops halfway
         // through leaves the note it had rather than half of one.
         let temp = path.with_extension("md.writing");
         std::fs::write(&temp, note.to_text()).map_err(io)?;
         std::fs::rename(&temp, &path).map_err(io)?;
 
-        self.shelve(&note)?;
+        if let Err(error) = self.shelve(&note) {
+            let restored = match previous {
+                Some(bytes) => girsa_personal::beside::write(&path, bytes).is_ok(),
+                None => match std::fs::remove_file(&path) {
+                    Ok(()) => true,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                    Err(_) => false,
+                },
+            };
+            if !restored {
+                // Even the rollback failed. The file on disk is the new note,
+                // so memory keeps what the disk says rather than an older copy
+                // the next save would use to overwrite it.
+                self.by_slug.insert(note.slug.clone(), note);
+            }
+            return Err(error);
+        }
         let slug = note.slug.clone();
         self.by_slug.insert(slug.clone(), note);
         self.by_slug.get(&slug).ok_or(NoteError::NoSuchNote(slug))
@@ -1356,6 +1382,43 @@ pub(crate) mod tests {
         notes.write(first).expect("takes");
         let second = notes.start("חבורה", "me");
         assert_eq!(second.slug, "note/חבורה-2");
+        let _ = std::fs::remove_dir_all(&personal);
+    }
+
+    #[test]
+    fn a_note_whose_shelf_write_fails_is_rolled_back_to_what_it_was() {
+        let personal = scratch("write-shelf-refused");
+        let (mut notes, _) = Notes::open(&personal);
+        let mut first = Note::new("note/בדיקה", "בדיקה", "me");
+        first.append("ראשון");
+        notes.write(first).expect("the first write succeeds");
+        let md = path_in(&personal, "בדיקה");
+        let before = std::fs::read(&md).expect("the note file");
+
+        let mut edited = notes.get("בדיקה").expect("it is held").clone();
+        let id = edited.paras()[0].id.clone();
+        assert!(edited.set(&id, "שני"));
+
+        // A file where the works directory belongs makes every derived write
+        // fail after the note file has already been renamed into place.
+        let works = personal.join("works");
+        std::fs::remove_dir_all(&works).expect("the works directory was there");
+        std::fs::write(&works, "blocked").expect("an obstruction");
+
+        assert!(
+            notes.write(edited).is_err(),
+            "the failed shelf write is reported"
+        );
+        assert_eq!(
+            std::fs::read(&md).expect("the note file is still there"),
+            before,
+            "the note file kept the words the shelf never took"
+        );
+        assert_eq!(
+            notes.get("בדיקה").expect("still held").paras()[0].text,
+            "ראשון",
+            "and memory agrees with the file"
+        );
         let _ = std::fs::remove_dir_all(&personal);
     }
 
