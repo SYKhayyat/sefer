@@ -34,7 +34,7 @@
 //     because if it ever stops being true every line number here becomes a lie.
 
 import type { Diagnostic } from "./api";
-import { t, tf } from "./i18n";
+import { getLang, t, tf, type Lang } from "./i18n";
 
 export interface Shown {
   /** The diagnostic, unchanged. */
@@ -54,6 +54,8 @@ export interface Shown {
    * messages at eighty columns and those newlines are not the writer's.
    */
   detail: string;
+  /** Set for the writer view, which hides the compiler's own words. */
+  plain?: boolean;
 }
 
 /**
@@ -92,12 +94,70 @@ function onOneLine(msg: string): string {
 }
 
 /**
+ * One language's half of a bilingual `"… · …"` message.
+ *
+ * The engine joins with `" · "` and `diagnostics.ts` with `"  ·  "`; the wider
+ * separator is looked for first, because its halves may contain the narrow one.
+ * A message with no separator is returned whole.
+ */
+export function oneLanguage(message: string, lang: Lang = getLang()): string {
+  const sep = message.includes("  ·  ") ? "  ·  " : " · ";
+  const at = message.indexOf(sep);
+  if (at < 0) return message;
+  return lang === "he" ? message.slice(0, at) : message.slice(at + sep.length);
+}
+
+/**
+ * The writer view's sentence for a diagnostic: the interface language, what to
+ * do, and no markup — that writer cannot see a `#` or a bracket, so a message
+ * about one names nothing they can look for.
+ *
+ * Classified from Typst's own `raw` text, in the order `rephrase` in
+ * `engine/src/diagnostics.rs` tries its families.
+ */
+export function plainSaid(d: Diagnostic): string {
+  const raw = (d.raw || d.message).split("\n")[0];
+  const lower = raw.toLowerCase();
+  const bare = (name: string) => name.replace(/^#/, "");
+  // Our own panics arrive already written for a writer, in both languages.
+  const ours = raw.startsWith("panicked with: ") && d.message.includes(" · ");
+  if (!ours) {
+    if (raw.startsWith("unknown variable: ")) {
+      const name = raw.slice("unknown variable: ".length).trim();
+      return d.did_you_mean
+        ? tf("diagPlainUnknownMeant", name, bare(d.did_you_mean))
+        : tf("diagPlainUnknown", name);
+    }
+    if (raw.startsWith("missing argument: ")) return t("diagPlainMissing");
+    if (lower.includes("unclosed string")) return t("diagPlainQuote");
+    if (lower.startsWith("label `") && lower.includes("does not exist")) {
+      const name = (raw.split("`")[1] ?? "").replace(/^<|>$/g, "");
+      return tf("diagPlainRef", name);
+    }
+    if (lower.includes("unclosed delimiter")) return t("diagPlainUnclosed");
+    if (lower.includes("unexpected argument")) return t("diagPlainExtra");
+    if (lower.includes("unknown font family") || lower.includes("no font could be found")) {
+      return t("diagPlainFont");
+    }
+    if (/packages[\\/]/.test(lower)) return t("diagPlainPackage");
+    if (lower.includes("file not found") || lower.includes("failed to load")) return t("diagPlainFile");
+    if (lower.includes("maximum") && lower.includes("depth")) return t("diagPlainDeep");
+    if (lower.includes("index out of bounds")) return t("diagPlainList");
+    if (/^expected .*, found /.test(lower) || lower.startsWith("cannot ")) return t("diagPlainValue");
+    if (/expected|not valid in code|preceding hash/.test(lower)) return t("diagPlainSyntax");
+    // An error nobody has put into two languages is the compiler's English.
+    if (d.severity === "error" && !d.message.includes(" · ")) return t("diagPlainOther");
+  }
+  return onOneLine(oneLanguage(d.message)).replace(/#/g, "");
+}
+
+/**
  * One diagnostic, ready to show.
  *
  * The line comes first, because it is the thing the writer acts on, and it is
  * omitted rather than faked when there is none.
  */
-export function show(d: Diagnostic, offset: number): Shown {
+export function show(d: Diagnostic, offset: number, writer = false): Shown {
   // The preamble offset belongs to the *open* document. A line reported from an
   // included chapter is already that chapter's own line — the engine's line map
   // put it there — and subtracting a preamble the chapter never carried would
@@ -114,11 +174,19 @@ export function show(d: Diagnostic, offset: number): Shown {
   // The chapter's name in front of the line number, because in a twelve-chapter
   // sefer "line 12" is not a location.
   const where = !at && !fromPart ? "" : `${d.file ? `${d.file} · ` : ""}${at}${at ? " · " : ""}`;
-  return { d, line, column, said: where + shorten(d.message), detail: where + onOneLine(d.message) };
+  if (!writer) {
+    return { d, line, column, said: where + shorten(d.message), detail: where + onOneLine(d.message) };
+  }
+  // The writer view: no column, which counts characters that view does not show.
+  const sentence = plainSaid(d);
+  const chapter = d.file ? `${d.file} · ` : "";
+  const detail =
+    chapter + (line == null ? sentence : tf("diagPlainAt", String(line), sentence));
+  return { d, line, column, said: shorten(detail), detail, plain: true };
 }
 
-export function shown(diags: Diagnostic[], offset: number): Shown[] {
-  return diags.map((d) => show(d, offset));
+export function shown(diags: Diagnostic[], offset: number, writer = false): Shown[] {
+  return diags.map((d) => show(d, offset, writer));
 }
 
 /**
@@ -217,8 +285,8 @@ const dismissed = new Set<string>();
  * separate things to go and fix. Which is why errors are not dismissible at
  * all; see `canDismiss`.
  */
-function keyOf(s: Shown): string {
-  return `${s.d.file ?? ""} ${s.said}`;
+export function keyOf(s: Shown): string {
+  return `${s.d.file ?? ""} ${s.d.message}`;
 }
 
 /**
@@ -372,14 +440,15 @@ export function drawDiagnostics(into: HTMLElement, list: Shown[]) {
       const span = document.createElement("span");
       span.className = "diag";
       span.textContent = s.detail;
-      if (s.d.raw) span.title = s.d.raw;
+      if (s.d.raw && !s.plain) span.title = s.d.raw;
       row.append(span);
     } else {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "diag diag-go";
       button.textContent = s.detail;
-      if (s.d.raw) button.title = s.d.raw;
+      if (s.plain) button.title = t("diagPlainGo");
+      else if (s.d.raw) button.title = s.d.raw;
       const { line, column } = s;
       const file = s.d.file;
       button.addEventListener("click", () =>

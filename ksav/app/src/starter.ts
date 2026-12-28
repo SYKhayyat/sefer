@@ -280,6 +280,9 @@ export function maybeOnboard() {
       ),
   ]);
   mountPanel("welcome", overlay, document.getElementById("app")!);
+  // Mounting focuses the first control, which is the ×, and it drew a heavy ring
+  // round "close" as the first thing on screen (#157). Start on the first choice.
+  overlay.querySelector?.<HTMLElement>(".welcome-tpl, .welcome-start")?.focus();
 }
 
 /**

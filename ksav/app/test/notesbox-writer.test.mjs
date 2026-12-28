@@ -125,6 +125,20 @@ export async function run() {
     check("every caption has one font size", new Set(opened.heads.map((h) => h.size)).size, 1);
     notOk("…never as raw markup", /#|הדגשה\[|נטוי\[/.test(opened.shown), opened.shown);
     check("the notes box has no widen chip", opened.chip, 0);
+    ok(
+      "a note's label and text stand off the pane's edge",
+      await page.evaluate(() => {
+        const box = document.querySelector('[data-pane="p2"]');
+        const edge = box.getBoundingClientRect();
+        // The text's own box, past any padding, on whichever side it starts.
+        return [...box.querySelectorAll(".notes-box-head")].every((h) => {
+          const r = document.createRange();
+          r.selectNodeContents(h);
+          const t = r.getBoundingClientRect();
+          return t.left - edge.left >= 8 && edge.right - t.right >= 8;
+        });
+      }),
+    );
     check("…and nothing on screen calls it an untitled heading", opened.untitled, false);
 
     // A click on the second note: that note, and only it, lights.

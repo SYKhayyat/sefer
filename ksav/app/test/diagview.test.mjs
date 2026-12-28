@@ -20,6 +20,9 @@ import {
   lineInDocument,
   show,
   shown,
+  keyOf,
+  oneLanguage,
+  plainSaid,
   markedLines,
   shorten,
   MAX_MESSAGE_CHARS,
@@ -74,6 +77,50 @@ export async function run() {
   // A line that resolves into the preamble is not shown as a location either.
   const inPreamble = show(err({ line: 1, column: 2, message: "משהו" }), 4);
   check("a preamble line is not offered as a place", inPreamble.said, "משהו");
+
+  // ---------------------------------------------------------- dismissal
+
+  // A dismissed warning stays dismissed when typing above it moves its line.
+  check(
+    "the dismissal key does not carry the line",
+    keyOf(show(err({ line: 3, column: 1, message: "w" }), 0)),
+    keyOf(show(err({ line: 9, column: 4, message: "w" }), 0)),
+  );
+
+  // ---------------------------------------------------------- the writer view
+
+  {
+    const was = getLang();
+    check("the Hebrew half", oneLanguage("שלום · hello", "he"), "שלום");
+    check("the English half", oneLanguage("שלום · hello", "en"), "hello");
+    check("the wide separator wins", oneLanguage("א · ב  ·  a · b", "en"), "a · b");
+
+    const stray = err({
+      line: 3,
+      column: 5,
+      raw: "the character `#` is not valid in code",
+      message: "יש בעיה ליד סימן # · Something's off near a #",
+    });
+    for (const lang of ["he", "en"]) {
+      setLang(lang);
+      const s = show(stray, 0, true);
+      notOk(`no markup in the writer view (${lang})`, /[#\[\]]/.test(s.detail), s.detail);
+      notOk(`one language (${lang})`, s.detail.includes(" · "), s.detail);
+      ok(`it says where (${lang})`, s.detail.includes("3") && !s.detail.includes("3:5"), s.detail);
+    }
+    setLang("en");
+    ok(
+      "an unknown command is named without its #",
+      plainSaid(err({ raw: "unknown variable: foo", did_you_mean: "#for" })).includes("did you mean for?"),
+    );
+    check(
+      "our own panic keeps its sentence",
+      plainSaid(err({ raw: "panicked with: שגיאה · expected nothing", message: "שגיאה · expected nothing" })),
+      "expected nothing",
+    );
+    check("the full view is unchanged", show(stray, 0).detail, `line 3:5 · ${stray.message}`);
+    setLang(was);
+  }
 
   // ---------------------------------------------------------- marks
 

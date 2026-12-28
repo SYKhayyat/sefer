@@ -503,6 +503,10 @@ body.dragging-split * { user-select: none !important; }
 .cm-notes-list .pm-h2.pm-in-note { font-size: 1.35em; font-weight: 700; }
 .cm-notes-list .pm-h3.pm-in-note { font-size: 1.15em; font-weight: 700; }
 .notes-box-head:first-child { border-top: none; margin-top: 0; }
+/* A note's label and text stand off the pane's edge (#157): the list of rows,
+   and the one-editor box, whose labels sit inside the content. */
+.nl-scroller { padding-inline: 10px; }
+.cm-editor.cm-notes-list .cm-content { padding-inline: 10px; }
 /* The note the leader's caret is in (the scroll link, Q4). */
 .notes-box-caret { background: var(--hl, #ffd70033); }
 /* A list of notes holds many notes on one source line, so the line-wide
