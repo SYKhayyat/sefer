@@ -232,6 +232,50 @@ jobs:
         mutants: [1, 2, 3, 4]
     steps: *check-steps
 
+  # Screenshots of the main screens, for a person to look through in a minute
+  # (#154): download the `ksav-screenshots` artifact and open `index.html`.
+  # Nothing needs this job, and `continue-on-error` keeps a failed picture from
+  # turning the run red, so it can neither hold nor stop a publish.
+  screenshots:
+    name: screenshots
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: ksav/app/package-lock.json
+      - name: Install
+        working-directory: ./ksav/app
+        run: npm ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ksav-site
+          path: ./ksav
+      # The harness refuses a `dist/` older than `app/src/`, and the artifact
+      # carries generated sources as well as the built files.
+      - name: Date the built files
+        working-directory: ./ksav/app
+        run: find dist -type f -exec touch {} +
+      - name: Take the screenshots
+        working-directory: ./ksav/app
+        run: node tools/shots.mjs "$RUNNER_TEMP/screenshots"
+      # Also after a failure: the pictures that were taken, and the page's list
+      # of the ones that were not.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: ksav-screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: warn
+          retention-days: 30
+
   deploy:
     name: publish
     needs: [build, checks, mutants]
