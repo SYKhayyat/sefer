@@ -175,6 +175,17 @@ impl BookNotes {
     }
 }
 
+/// Where the author was, when `places.json` under the corpus root says so.
+///
+/// A missing or refused file and a name it does not know are all *nothing to
+/// show* on this page; the commentators surface tells those apart.
+fn authors_place(root: &Path, author: Option<&str>) -> Option<girsa_corpus::places::Place> {
+    match girsa_corpus::places::answer(root, author?) {
+        girsa_corpus::places::Answer::Told(place) => Some(place),
+        _ => None,
+    }
+}
+
 /// The page a reader sees for one sefer, built from the catalogue and what the
 /// shelf holds about it.
 #[must_use]
@@ -200,6 +211,7 @@ pub fn book_about(shelf: &Shelf, sefer: &Open, reading: Option<ReadingRow>) -> B
         path: work.origin.display().to_string(),
         shelves,
         comp_date: work.comp_date.clone(),
+        place: authors_place(shelf.root(), work.author.as_deref()),
         sections: work.he_sections.clone(),
         edition: not_empty(version.map(|v| v.edition.as_str())),
         provenance: not_empty(version.and_then(|v| v.provenance.as_deref())),
@@ -364,6 +376,24 @@ mod tests {
         assert!(loaded.of.is_empty());
         let trouble = trouble.expect("an unreadable path is not a first run");
         assert_eq!(crate::trouble::named(&trouble), Some(Code::Unreadable));
+    }
+
+    #[test]
+    fn book_about_takes_the_authors_place_only_from_the_places_file() {
+        let root = std::env::temp_dir().join(format!("girsa-book-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("dir");
+        assert_eq!(authors_place(&root, Some("Rashi")), None);
+        std::fs::write(
+            root.join(girsa_corpus::places::FILE),
+            r#"{"version":"1","source":"a registry","people":[{"name":"Rashi","place":"Troyes"}]}"#,
+        )
+        .expect("writes");
+        let told = authors_place(&root, Some("Rashi")).expect("the file says");
+        assert_eq!((told.place.as_str(), told.source.as_str()), ("Troyes", "a registry"));
+        assert_eq!(authors_place(&root, Some("Ramban")), None);
+        assert_eq!(authors_place(&root, None), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

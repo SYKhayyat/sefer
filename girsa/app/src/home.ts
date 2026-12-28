@@ -22,6 +22,10 @@ export function homeRecent(cards: readonly Card[], limit = 5): Card[] {
  * surfaces (B1, B8). */
 export const HOME_LOOP = ["homeStepSearch", "homeStepRashi", "homeStepKsav"] as const;
 
+/** Three searches a first-time reader can run with one click (B1). They are
+ * words from the text, not titles, which is the loop's first step. */
+export const HOME_EXAMPLES = ["מאימתי קורין את שמע", "ספק ספיקא", "ברכת בורא פרי האדמה"] as const;
+
 /** Today's tracks from the luach, without inventing any when it has none. */
 export function homeLearning(luach: Luach | null): Limud[] {
   return luach ? luach.today.slice(0, 3) : [];

@@ -44,7 +44,7 @@ import { TocView } from "./tocview.ts";
 import { FindHere } from "./findhere.ts";
 import { ConcordanceView } from "./concordanceview.ts";
 import { TimelineView } from "./timelineview.ts";
-import { NavBox, intentOf } from "./navbox.ts";
+import { NavBox, intentOf, withinSefer } from "./navbox.ts";
 import { SheetView } from "./sheetview.ts";
 import { printSection } from "./printview.ts";
 import { ExportPanel } from "./exportview.ts";
@@ -93,7 +93,7 @@ import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
 import { closeOthersOrder, draggedFrom, livePaneIds, overflowing } from "./tabs.ts";
 import { Backs, sameReturn, type ReturnPoint } from "./history.ts";
-import { HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
+import { HOME_EXAMPLES, HOME_LOOP, homeLearning, homeRecent, parashaCard } from "./home.ts";
 import { lexiconSaid } from "./lexicon.ts";
 import { lookupRequest, type LookupRequest } from "./lookup.ts";
 import { measureSaid } from "./measure.ts";
@@ -996,6 +996,17 @@ async function goToCitation(reference: string): Promise<void> {
       }
       return;
     }
+    // C2: a bare location typed into the box while a sefer is open is offered
+    // as a place in that sefer, never taken as one.
+    if (navbox.isOpen) {
+      const open = tab();
+      const slug = open?.panes.find((pane) => pane.id === open.focused)?.slug;
+      const inside = withinSefer(intent, reference, slug ? (named.get(slug)?.he_title ?? null) : null);
+      if (inside) {
+        navbox.offer(say("navInThisSefer"), [inside]);
+        return;
+      }
+    }
     if (intent.what === "sheet") {
       await sheetview.show(intent.refs);
       if (intent.unread.length > 0) announce(saidUnread(intent.unread), true);
@@ -1399,6 +1410,7 @@ async function draw(): Promise<void> {
           if (held) held.proof = book;
           redrawTabs();
         },
+        (id) => suspects.taken(id),
       );
       scans.set(pane.id, scan);
       addScanControls(scan, pane.id);
@@ -3252,6 +3264,19 @@ function nothingOpen(): HTMLElement {
     else search();
   });
 
+  const examples = document.createElement("div");
+  examples.className = "home-examples";
+  const tryThese = document.createElement("span");
+  tryThese.className = "home-examples-label";
+  tryThese.textContent = say("homeTry");
+  examples.append(tryThese);
+  for (const phrase of HOME_EXAMPLES) {
+    const chip = button(phrase, say("searchWhy"), () => find.showPhrase(openFound, phrase));
+    chip.classList.add("home-card");
+    chip.dir = "rtl";
+    examples.append(chip);
+  }
+
   const actions = document.createElement("div");
   actions.className = "home-actions";
   const open = button(say("openSefer"), say("openSeferKey"), openSomething);
@@ -3375,7 +3400,7 @@ function nothingOpen(): HTMLElement {
   }
   loopBody.append(steps);
 
-  home.append(lead, form, actions, recentPart, todayPart, parashaPart, loopPart);
+  home.append(lead, form, examples, actions, recentPart, todayPart, parashaPart, loopPart);
   empty.append(home);
   return empty;
 }

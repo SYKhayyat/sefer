@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 
 import { check, ok } from "./harness.mjs";
-import { SaveQueue, creditLabel, creditValue } from "../.tmp-test/bookview.mjs";
+import { SaveQueue, creditLabel, creditValue, placeSaid } from "../.tmp-test/bookview.mjs";
 import { say, speakInterface } from "../.tmp-test/say.mjs";
 
 /** Let every queued microtask run, and one turn of the event loop. */
@@ -47,6 +47,12 @@ export async function run() {
   );
 
   speakInterface("english");
+  check("no place in the record is no row", placeSaid(null), null);
+  check(
+    "an author's place is said with where it came from",
+    placeSaid({ place: "Troyes", source: "a registry", version: "1" }),
+    "Troyes (source: a registry, 1)",
+  );
   check("the labels switch language", creditLabel("source"), "Source");
   check("the source name switches too", creditValue({ of: "source", value: "sefaria" }), "Sefaria");
   check("an edition does not get translated", creditValue({ of: "edition", value: "Vilna" }), "Vilna");

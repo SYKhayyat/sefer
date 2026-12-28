@@ -1031,6 +1031,9 @@ pub struct BookView {
     /// The shelves it stands under, outermost first.
     pub shelves: Vec<String>,
     pub comp_date: Option<String>,
+    /// Where the author was, from the shelf's `places.json`, with the source
+    /// that says so. `None` where the file does not say (A4).
+    pub place: Option<girsa_corpus::places::Place>,
     /// What the schema calls the levels of its address.
     pub sections: Vec<String>,
     pub edition: Option<String>,
