@@ -159,10 +159,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     table.every((d) => statSync(d.org, { throwIfNoEntry: false })?.isFile()),
     table.filter((d) => !statSync(d.org, { throwIfNoEntry: false })?.isFile()).map((d) => d.name).join(", "),
   );
+  // `SOURCES.md` is the committed folder's page, so this record holds the
+  // committed folder only: a bale reached through `KSAV_CORPUS_DIR` has no rows
+  // to be measured against, and asking it for them would fail a run that is
+  // doing what the variable says. `every document in the directory is measured`,
+  // above, is the bale's equivalent check.
   record(
     "corpus · every document the rules measure has a row saying which shape it carries",
-    table.every((d) => named.includes(path.basename(d.org))),
-    table.filter((d) => !named.includes(path.basename(d.org))).map((d) => d.name).join(", "),
+    !!bale || table.every((d) => named.includes(path.basename(d.org))),
+    bale ? "" : table.filter((d) => !named.includes(path.basename(d.org))).map((d) => d.name).join(", "),
   );
 
   // 1b. twelve to fifteen documents, #365's own population. The whole bale runs
