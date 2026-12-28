@@ -149,14 +149,20 @@ function sectionAt(text, at) {
   return title;
 }
 
-/** Inside the body of the first note written after a position. */
-function noteAfter(text, at) {
-  // A call that ends a line it did not begin, as `seferfixture.mjs` finds one.
-  const m = /(?<=\S)#[^\s#[(]+\[(?=[^\][]*\]$)/gm;
-  m.lastIndex = at;
-  const found = m.exec(text);
-  if (!found) throw new Error("no note is written after the caret");
-  return found.index + found[0].length + 2;
+/**
+ * The sefer with one note after the caret pinned (`מזהה:` on the call), for the
+ * `note` window's stored scope `{ part: "notes", under: "n1" }`.
+ *
+ * The window used to be arranged by clicking the pane menu's "this note" rows,
+ * which ask `notesIn` for the note at the caret — and a static bundle has no
+ * engine, so the note index is the pending empty list and the picker refuses
+ * (`noteBoxNoNote`). The stored window says the same thing without a picker.
+ */
+function withPinnedNote(text) {
+  const at = text.indexOf("#הערה[", text.length >> 1);
+  if (at < 0) throw new Error("no note is written after the caret");
+  const head = "#הערה".length;
+  return text.slice(0, at + head) + '(מזהה: "n1")' + text.slice(at + head);
 }
 
 // A stored window, as `src/panes.ts::validTree` reads one back.
@@ -188,16 +194,8 @@ const WINDOWS = {
   },
   "section-notes": { panes: (text, at) => bodyAnd({ part: "notes", within: sectionAt(text, at) }) },
   note: {
-    arrange: async (page, pane, text, at) => {
-      const had = await page.evaluate(() => document.querySelectorAll(".cm-content").length);
-      // The box is opened on the note the caret is in, and pins it: the
-      // document is one argument longer for it, after where the typing goes.
-      await page.evaluate(`window.__bench.body.dispatch({ selection: { anchor: ${noteAfter(text, at)} } })`);
-      await page.click(`[data-pane="${pane}"] [data-pane-act="open-box"]`);
-      await page.click('[data-open-scope="this-note"]');
-      await page.click('[data-open-mode="writer"]');
-      await page.waitForFunction((n) => document.querySelectorAll(".cm-content").length === n + 1, had, { timeout: 5000 });
-    },
+    text: withPinnedNote,
+    panes: () => bodyAnd({ part: "notes", under: "n1" }),
   },
   source: { panes: () => box("p1", { part: "file" }, "source") },
   "far-notes": { text: withNotesInFarBodies },
