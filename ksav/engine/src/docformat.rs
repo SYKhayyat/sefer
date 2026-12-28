@@ -2072,11 +2072,17 @@ fn inline_emphasis(line: &str, delim: char, hebrew_border: bool, command: &str) 
     out
 }
 
+/// How deep a note inside a note may go. A legitimate document nests one or
+/// two; a malformed file with thousands of `[fn::[fn::…]]` would otherwise
+/// recurse until the stack overflows.
+const MAX_ORG_NOTE_DEPTH: usize = 64;
+
 struct OrgCtx {
     footnotes: HashMap<String, Vec<String>>,
     dropped: Vec<String>,
     cited: HashSet<String>,
     resolving: Vec<String>,
+    depth: usize,
 }
 
 impl OrgCtx {
@@ -2360,6 +2366,21 @@ impl OrgCtx {
     }
 
     fn raw_ksav(&mut self, line: &str) -> String {
+        if self.depth >= MAX_ORG_NOTE_DEPTH {
+            // Malformed nesting: keep the remaining text as plain text rather
+            // than recursing into a stack overflow. It is left unmarked so the
+            // outer flush escapes it once; pre-escaping it here would turn the
+            // backslashes into `\[` that the math pass reads as a formula.
+            self.drop_(DROPPED_FOOTNOTE_CYCLE);
+            return line.to_string();
+        }
+        self.depth += 1;
+        let out = self.raw_ksav_inner(line);
+        self.depth -= 1;
+        out
+    }
+
+    fn raw_ksav_inner(&mut self, line: &str) -> String {
         let mut out = protect_org_escapes(line);
         out = self.resolve_footnotes(&out);
         out = self.links(&out);
@@ -2376,6 +2397,12 @@ impl OrgCtx {
     }
 
     fn resolve_footnotes(&mut self, line: &str) -> String {
+        // No closing bracket anywhere: no `[fn:…]` construct on this line can
+        // be complete. Returning it untouched also keeps a malformed line of
+        // thousands of `[fn::` from rescanning to the end for each one.
+        if !line.contains(']') {
+            return line.to_string();
+        }
         let mut out = String::new();
         let mut i = 0usize;
         while let Some(at) = line[i..].find("[fn:") {
@@ -2561,14 +2588,13 @@ impl OrgCtx {
 }
 
 fn find_fn_close(s: &str) -> Option<usize> {
-    let chars: Vec<char> = s.chars().collect();
     let mut depth = 0i32;
-    for (i, &c) in chars.iter().enumerate() {
+    for (i, c) in s.char_indices() {
         match c {
             '[' => depth += 1,
             ']' => {
                 if depth == 0 {
-                    return Some(s.char_indices().nth(i).map_or(s.len(), |(b, _)| b));
+                    return Some(i);
                 }
                 depth -= 1;
             }
@@ -2620,6 +2646,7 @@ fn from_org(text: &str) -> Value {
         dropped: Vec::new(),
         cited: HashSet::new(),
         resolving: Vec::new(),
+        depth: 0,
     };
     // First pass: footnote definitions.
     let def_line = |l: &str| -> Option<(String, String)> {
@@ -4869,5 +4896,35 @@ mod tests {
         let body = answer["body"].as_str().unwrap();
         assert!(body.contains("#הערה[גוף]"), "{body}");
         assert_eq!(answer["dropped"].as_array().unwrap().len(), 0, "{answer}");
+    }
+    /// Malformed Org with hundreds of nested inline notes must not recurse
+    /// until the stack overflows; the deep tail is kept as text and the depth
+    /// is reported as a footnote cycle.
+    #[test]
+    fn deeply_nested_inline_notes_do_not_overflow_the_stack() {
+        let depth = 200;
+        let text = "[fn::".repeat(depth) + "א" + &"]".repeat(depth);
+        let answer = convert("org", "ksav", &text);
+        let body = answer["body"].as_str().unwrap();
+        assert!(body.contains('א'), "{body}");
+        assert!(
+            answer["dropped"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d == "footnote references that cite each other"),
+            "{answer}"
+        );
+    }
+
+    /// A malformed line of many unterminated `[fn::` keeps its words and does
+    /// not turn into a quadratic scan.
+    #[test]
+    fn unterminated_inline_notes_are_kept_as_text() {
+        let text = "[fn::".repeat(2000);
+        let answer = convert("org", "ksav", &text);
+        let body = answer["body"].as_str().unwrap();
+        assert!(body.contains("[fn::"), "{body}");
+        assert!(body.contains("fn"), "{body}");
     }
 }
