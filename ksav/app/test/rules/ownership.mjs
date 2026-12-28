@@ -47,6 +47,7 @@ export const CLASSIFIED = {
   // (`COMMAND_EN`, generated from the registry) rather than a hand-written
   // second vocabulary (#443). What is left is the dispatcher.
   actionsurface: { kind: "transport", issue: null, why: "the action table and dispatcher; command names come from the engine's registry" },
+  styleapply: { kind: "plumbing", issue: null, why: "which range a font or size choice wraps at the caret, a question about the writer's gesture" },
   tagselect: { kind: "plumbing", issue: null, why: "tag selection over the engine's tags answer: the ranges are asked, the selection is the view's" },
   // `styles.ts` is the client half of the engine's `styles` service now (#442,
   // #443): what a style class means and which paragraph style a line has are

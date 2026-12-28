@@ -133,7 +133,8 @@ const MODEL_OF_VIEW = 0; // 15 at the split; #442, #443 and #444 each retired so
 // 36 → 33 (#444, on the same merge): `lists.ts`, `table.ts` and `brackets.ts`
 // are deleted and `headings.ts` reads the engine's headings answer.
 // 33 → 34: `sourcemotion.ts` (#27).
-const READERS = 34; // A new reader is red until it is classified; a retired one lowers this.
+// 34 → 35: `styleapply.ts`, what the font and size boxes wrap at the caret.
+const READERS = 35; // A new reader is red until it is classified; a retired one lowers this.
 
 record(
   `at most ${MODEL_OF_VIEW} modules of the view hold part of the model`,

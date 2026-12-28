@@ -392,7 +392,7 @@ export async function run() {
       stillHere.size <= RESIDUE.length,
     );
     ok(
-      `composed strings are at or under the ceiling (${composed.size}/${CEILING.composed})`,
+      `composed strings are at or under the ceiling (${composed.size}/${CEILING.composed}) ${JSON.stringify([...composed])}`,
       composed.size <= CEILING.composed,
     );
 

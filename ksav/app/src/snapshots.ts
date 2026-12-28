@@ -142,12 +142,12 @@ export async function renderHistory() {
   // document's rows now would label them with whichever document is current
   // when the draw finishes; draw for that one instead.
   if (runtime.currentDoc?.id !== docId) {
-    if (isPanelOpen("history-modal")) void renderHistory();
+    if (isPanelOpen("history-modal")) voidAction("general", renderHistory);
     return;
   }
   const rows = await historyList(snaps);
   if (runtime.currentDoc?.id !== docId) {
-    if (isPanelOpen("history-modal")) void renderHistory();
+    if (isPanelOpen("history-modal")) voidAction("general", renderHistory);
     return;
   }
   historyFor = docId;
