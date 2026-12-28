@@ -336,8 +336,10 @@ export async function saveBeforeLeaving(): Promise<boolean> {
   // set (#177) and the save still answers true; switching now would replace
   // the view the newer text exists in. Flush again until the answer and the
   // flag agree, or the write fails and the caller is held where it is.
-  while (landed && unsavedChanges) landed = await saveNow();
-  if (landed) return true;
+  for (let flush = 0; landed && unsavedChanges && runtime.currentDoc && flush < 3; flush += 1) {
+    landed = await saveNow();
+  }
+  if (landed) return !unsavedChanges;
   return !unsavedChanges && !hasUnsavedFileChanges();
 }
 
