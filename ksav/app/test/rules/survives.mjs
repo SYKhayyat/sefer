@@ -38,18 +38,31 @@ const TOP = () => {
  * a reload may give panes new ids. Run in the page.
  */
 const DRAWN = (n) =>
-  [...document.querySelectorAll("[data-pane]")].map((pane) =>
-    // The lines a writer sees. A notes-list box keeps its pane editor hidden
-    // as the box's state (`.nl-head`, 1px and clipped): its viewport is not
-    // laid out to be read, and it draws the notes as the virtualized rows.
-    [...pane.querySelectorAll(".cm-line")].filter((l) => !l.closest(".nl-head")).slice(0, n).map((line) => {
-      const pm = new Set();
-      for (const e of [line, ...line.querySelectorAll("*")])
-        for (const c of e.classList) if (c.startsWith("pm-") && c !== "pm-fn") pm.add(c);
-      const chips = line.querySelectorAll(".pm-fn").length;
-      return `${line.textContent} | ${[...pm].sort().join(" ")} | ${chips}`;
-    }),
-  );
+  [...document.querySelectorAll("[data-pane]")].map((pane) => {
+    // The lines a writer sees: those intersecting the pane's visible viewport.
+    // A notes-list box keeps its pane editor hidden as the box's state
+    // (`.nl-head`, 1px and clipped), and draws the notes as virtualized rows
+    // under `.nl-scroller`: an overscan row may be live just below the
+    // viewport on one drawing and dropped on the next, which is not a
+    // difference a writer can see.
+    const scroller = pane.querySelector(".nl-scroller") ?? pane.querySelector(".cm-scroller");
+    const box = scroller?.getBoundingClientRect();
+    return [...pane.querySelectorAll(".cm-line")]
+      .filter((l) => {
+        if (l.closest(".nl-head")) return false;
+        if (!box) return true;
+        const r = l.getBoundingClientRect();
+        return r.height > 0 && r.bottom > box.top && r.top < box.bottom;
+      })
+      .slice(0, n)
+      .map((line) => {
+        const pm = new Set();
+        for (const e of [line, ...line.querySelectorAll("*")])
+          for (const c of e.classList) if (c.startsWith("pm-") && c !== "pm-fn") pm.add(c);
+        const chips = line.querySelectorAll(".pm-fn").length;
+        return `${line.textContent} | ${[...pm].sort().join(" ")} | ${chips}`;
+      });
+  });
 
 const COUNT = () => document.getElementById("wordcount")?.textContent ?? "";
 
