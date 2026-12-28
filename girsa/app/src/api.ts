@@ -1141,6 +1141,9 @@ export interface StorePlugin {
   description: string;
   author: string | null;
   releases: StoreRelease[];
+  /** The newest release this build can install, chosen in Rust by
+   * `girsa_plugin::store::compatible_release`. `null` when none fits. */
+  compatible: StoreRelease | null;
 }
 
 /** The whole catalogue, when the store button answered. */

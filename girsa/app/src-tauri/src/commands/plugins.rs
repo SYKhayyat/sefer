@@ -95,7 +95,20 @@ service! {
 #[derive(serde::Serialize)]
 pub(crate) struct PluginStore {
     running: String,
-    plugins: Vec<girsa_plugin::StorePlugin>,
+    plugins: Vec<StorePluginRow>,
+}
+
+/// One store plugin with the release this Girsa can actually install beside it.
+///
+/// The window used to carry the version comparison in TypeScript, while
+/// `girsa_plugin::store::compatible_release` already answered the same question.
+/// Two rules for *which release fits this build* is one rule too many.
+#[derive(serde::Serialize)]
+pub(crate) struct StorePluginRow {
+    #[serde(flatten)]
+    plugin: girsa_plugin::StorePlugin,
+    /// `null` when no release's `minAppVersion` is no newer than `running`.
+    compatible: Option<girsa_plugin::store::Release>,
 }
 
 /// Ask the store for its catalogue. Only ever reached from the store button:
@@ -104,9 +117,18 @@ pub(crate) fn plugin_store() -> Result<PluginStore, String> {
     let index = girsa_plugin::store::fetch().map_err(|e| {
         girsa_app::trouble::refuse(girsa_app::trouble::Code::Offline, e.to_string())
     })?;
+    let running = env!("CARGO_PKG_VERSION");
+    let plugins = index
+        .plugins
+        .into_iter()
+        .map(|plugin| {
+            let compatible = girsa_plugin::store::compatible_release(&plugin, running).cloned();
+            StorePluginRow { plugin, compatible }
+        })
+        .collect();
     Ok(PluginStore {
-        running: env!("CARGO_PKG_VERSION").to_string(),
-        plugins: index.plugins,
+        running: running.to_string(),
+        plugins,
     })
 }
 

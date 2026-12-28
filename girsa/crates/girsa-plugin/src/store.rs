@@ -422,6 +422,53 @@ mod tests {
     }
 
     #[test]
+    fn the_window_and_the_engine_choose_the_same_release() {
+        // These are the cases the window's own `atLeast`/`newestCompatible`
+        // used to hold. They are the engine's answer now.
+        let plugin = StorePlugin {
+            id: "org.example.words".into(),
+            name: "Daf words".into(),
+            description: String::new(),
+            author: None,
+            releases: vec![
+                release("1.0.0", "0.1.0"),
+                release("2.0.0", "9.0.0"),
+                release("1.1.0", "0.1.0"),
+            ],
+        };
+        assert_eq!(
+            compatible_release(&plugin, "0.1.2").map(|r| r.version.as_str()),
+            Some("1.1.0")
+        );
+        assert_eq!(
+            compatible_release(&plugin, "0.1.0").map(|r| r.version.as_str()),
+            Some("1.1.0")
+        );
+        assert_eq!(
+            compatible_release(&plugin, "1.0.0").map(|r| r.version.as_str()),
+            Some("1.1.0")
+        );
+        assert!(compatible_release(&plugin, "0.0.1").is_none());
+        assert!(compatible_release(&plugin, "one").is_none());
+        assert_eq!(
+            compatible_release(&plugin, "2.0.0").map(|r| r.version.as_str()),
+            Some("1.1.0")
+        );
+    }
+
+    fn release(version: &str, min: &str) -> Release {
+        Release {
+            version: version.into(),
+            min_app_version: min.into(),
+            url: format!("https://example.org/{version}.girsa-plugin"),
+            sha256: None,
+            published: None,
+            downloads: 0,
+            rating: Rating::default(),
+        }
+    }
+
+    #[test]
     fn a_catalogue_refuses_bad_versions_ratings_and_urls() {
         let bad = SAMPLE
             .replace("\"version\": \"1.0.0\"", "\"version\": \"one\"")

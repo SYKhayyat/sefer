@@ -12,48 +12,6 @@ import { about, announces, button, confirmThat, region, shut } from "./controls.
 import { fill, say } from "./say.ts";
 import { sayTrouble } from "./trouble.ts";
 
-/** A version as three numbers, ignoring build metadata and a pre-release tag. */
-function versionParts(text: string): [number, number, number] | null {
-  const clean = text.trim().split("+")[0].split("-")[0];
-  const parts = clean.split(".");
-  if (parts.length !== 3) return null;
-  const nums = parts.map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
-  if (nums.some((n) => Number.isNaN(n))) return null;
-  return [nums[0], nums[1], nums[2]];
-}
-
-/** Whether `running` is at least `min` — `minAppVersion` compatibility. */
-export function atLeast(min: string, running: string): boolean {
-  const a = versionParts(min);
-  const b = versionParts(running);
-  if (!a || !b) return false;
-  for (let i = 0; i < 3; i++) {
-    if (a[i] !== b[i]) return a[i] < b[i];
-  }
-  return true;
-}
-
-/** The newest release of a store plugin this Girsa can run, if any. */
-export function newestCompatible(plugin: StorePlugin, running: string): StoreRelease | null {
-  let best: StoreRelease | null = null;
-  let bestParts: [number, number, number] | null = null;
-  for (const release of plugin.releases) {
-    if (!atLeast(release.minAppVersion, running)) continue;
-    const parts = versionParts(release.version);
-    if (!parts) continue;
-    const later =
-      !bestParts ||
-      parts[0] > bestParts[0] ||
-      (parts[0] === bestParts[0] &&
-        (parts[1] > bestParts[1] || (parts[1] === bestParts[1] && parts[2] > bestParts[2])));
-    if (later) {
-      best = release;
-      bestParts = parts;
-    }
-  }
-  return best;
-}
-
 /** What a plugin asked for, in the panel's own words. */
 export function permissionLines(plugin: InstalledPlugin): string[] {
   const lines: string[] = [];
@@ -255,7 +213,7 @@ export class PluginsView {
         none.textContent = say("pluginsStoreEmpty");
         this.body.append(none);
       }
-      for (const plugin of this.store.plugins) this.body.append(this.storeRow(plugin, this.store.running));
+      for (const plugin of this.store.plugins) this.body.append(this.storeRow(plugin));
     }
   }
 
@@ -326,7 +284,7 @@ export class PluginsView {
     return row;
   }
 
-  private storeRow(plugin: StorePlugin, running: string): HTMLElement {
+  private storeRow(plugin: StorePlugin): HTMLElement {
     const row = document.createElement("div");
     row.className = "plugins-row";
     const main = document.createElement("div");
@@ -343,7 +301,7 @@ export class PluginsView {
       desc.textContent = plugin.description;
       main.append(desc);
     }
-    const release = newestCompatible(plugin, running);
+    const release = plugin.compatible;
     const facts = document.createElement("p");
     facts.className = "plugins-note";
     if (release) {
