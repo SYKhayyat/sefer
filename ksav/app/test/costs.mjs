@@ -136,6 +136,49 @@ export function withinScans(name, cost, oneScan, ceiling) {
   atMost(name, cost / oneScan, ceiling, "scans");
 }
 
+/** One timed call, in milliseconds. */
+function timed(fn, round) {
+  const began = performance.now();
+  fn(round);
+  return performance.now() - began;
+}
+
+/**
+ * The typical ratio of `fn`'s cost to `baseline`'s, over several rounds.
+ *
+ * `quickest` on each side separately takes two independent minima, so under
+ * machine load the ratio can be one thing's lucky round over the other's
+ * unlucky one. Here both are timed back to back in every round, with the order
+ * alternating so neither is always the one paying a cache miss, and the ratio
+ * is taken per round: a slowdown that hits that round hits both sides.
+ *
+ * The median of the rounds is used rather than the quickest: the quickest
+ * ratio is biased low whenever the baseline has one unlucky round, and that is
+ * the direction in which a fence stops seeing doubled work. Both are called
+ * once before the rounds begin, so a cold baseline (several times slower than
+ * a warm one) never sets a ratio.
+ */
+export function pairedScans(fn, baseline, rounds = 15) {
+  fn(0);
+  baseline(0);
+  const ratios = [];
+  for (let r = 1; r <= rounds; r += 1) {
+    const fnFirst = r % 2 === 1;
+    const a = timed(fnFirst ? fn : baseline, r);
+    const b = timed(fnFirst ? baseline : fn, r);
+    ratios.push(fnFirst ? a / b : b / a);
+  }
+  ratios.sort((a, b) => a - b);
+  return ratios[Math.floor(ratios.length / 2)];
+}
+
+/** The same, for a cost held to a ceiling stated in scans of the document. */
+export function withinPairedScans(name, fn, baseline, ceiling, rounds = 15) {
+  const ratio = pairedScans(fn, baseline, rounds);
+  atMost(name, ratio, ceiling, "scans");
+  return ratio;
+}
+
 /**
  * A list that tallies every element taken out of it, in `seen.reads`.
  *
