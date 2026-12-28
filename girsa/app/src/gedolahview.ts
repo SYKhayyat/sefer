@@ -27,15 +27,15 @@ import { sayTrouble } from "./trouble.ts";
 /**
  * Which shelf the chooser should start on.
  *
- * A shelf that keeps something already is the one the reader came to change;
- * where there are none, the sefer's own shelf — nearest first, which is the
- * order `GedolahChoices.shelves` is in. And where the sefer stands on none,
- * nothing is chosen and the list is empty.
+ * The nearest shelf above this sefer that keeps something is the one whose set
+ * applies here, so it is the one the reader came to change; where none does,
+ * the sefer's own shelf. Only shelves this sefer stands on are candidates: a
+ * set kept for Tanach is not a choice on a Gemara, and Rust would refuse it.
+ * Where the sefer stands on no shelf, nothing is chosen.
  */
 export function startShelf(view: GedolahChoices, profiles: KeptProfile[]): string | null {
-  const kept = profiles.find((profile) => profile.classes.length > 0);
-  if (kept) return kept.key;
-  return view.shelves[0]?.key ?? null;
+  const kept = view.shelves.find((shelf) => keptKeys(profiles, shelf.key).length > 0);
+  return kept?.key ?? view.shelves[0]?.key ?? null;
 }
 
 /**

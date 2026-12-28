@@ -48,6 +48,22 @@ export function run() {
     startShelf(VIEW, PROFILES),
     "Talmud/Bavli",
   );
+  const tanakh = { key: "Tanakh", title: "תנ״ך", classes: [kept("רשי", "רש\"י")] };
+  check(
+    "a shelf this sefer does not stand on is never where it starts",
+    startShelf(VIEW, [tanakh, ...PROFILES]),
+    "Talmud/Bavli",
+  );
+  check(
+    "and with only that one kept, it starts on the sefer's own",
+    startShelf(VIEW, [tanakh]),
+    "Talmud/Bavli/Berakhot",
+  );
+  check(
+    "the nearest shelf that keeps something wins over one above it",
+    startShelf(VIEW, [{ ...tanakh, key: "Talmud" }, ...PROFILES]),
+    "Talmud/Bavli",
+  );
   check(
     "with nothing kept it starts on the sefer's own shelf",
     startShelf(VIEW, []),
