@@ -727,10 +727,10 @@ fn items_for(block: &str) -> Vec<String> {
 fn block_around(doc: &str, from: usize, to: usize) -> (usize, usize) {
     let mut start = doc[..from].rfind('\n').map_or(0, |i| i + 1);
     let mut end = doc[to..].find('\n').map_or(doc.len(), |i| to + i);
-    if from == to {
+    if from == to && !is_heading_line(&doc[start..end]) {
         while start > 0 {
             let prev = doc[..start - 1].rfind('\n').map_or(0, |i| i + 1);
-            if doc[prev..start - 1].trim().is_empty() {
+            if doc[prev..start - 1].trim().is_empty() || is_heading_line(&doc[prev..start - 1]) {
                 break;
             }
             start = prev;
@@ -738,7 +738,7 @@ fn block_around(doc: &str, from: usize, to: usize) -> (usize, usize) {
         while end < doc.len() {
             let next = doc[end + 1..].find('\n').map(|i| end + 1 + i);
             let line_end = next.unwrap_or(doc.len());
-            if doc[end + 1..line_end].trim().is_empty() {
+            if doc[end + 1..line_end].trim().is_empty() || is_heading_line(&doc[end + 1..line_end]) {
                 break;
             }
             end = line_end;
@@ -887,10 +887,26 @@ fn make_list(
     if list_at(doc, ns, from).is_some() || list_at(doc, ns, to).is_some() {
         return None;
     }
+    // Whole lines selected end at the start of the next one, which is not part
+    // of the selection.
+    let to = if to > from && doc[..to].ends_with('\n') {
+        to - 1
+    } else {
+        to
+    };
     let (bf, bt) = block_around(doc, from, to);
     let block = &doc[bf..bt];
     let lines = items_for(block);
     if lines.is_empty() {
+        return None;
+    }
+    // Each item is wrapped on its own, so a table's lines, or a note written
+    // over two lines, cannot be split between items.
+    let facts = scan_bytes(doc, false);
+    let split = structural_pairs(doc, &facts).any(|(open, close)| {
+        open >= bf && close < bt && !lines.iter().any(|l| l.contains(&doc[open..=close]))
+    });
+    if split || !can_wrap(doc, &facts, bf, bt) {
         return None;
     }
     let chosen = if kind != "auto" {
@@ -4695,10 +4711,81 @@ fn align_command(edge: &str, lang: &str) -> String {
     }
 }
 
+/// The bracket pairs a wrapper must never cut through: every content block, and
+/// the argument list of a call. A parenthesis after a space is prose.
+fn structural_pairs<'a>(
+    doc: &'a str,
+    facts: &'a crate::scan::Facts,
+) -> impl Iterator<Item = (usize, usize)> + 'a {
+    facts.closes.iter().copied().filter(move |&(open, _)| {
+        match doc.as_bytes().get(open) {
+            Some(b'[') => true,
+            Some(b'(') => doc[..open]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace()),
+            _ => false,
+        }
+    })
+}
+
+/// Would wrapping `from..to` cut a bracket pair in half?
+fn cuts_a_bracket(doc: &str, facts: &crate::scan::Facts, from: usize, to: usize) -> bool {
+    structural_pairs(doc, facts).any(|(open, close)| {
+        (open >= from && open < to && close >= to) || (close >= from && close < to && open < from)
+    })
+}
+
+/// Can `from..to` be put inside a content command: it is written as content,
+/// not as a call's arguments, and holds no half of a bracket pair.
+pub(crate) fn can_wrap(doc: &str, facts: &crate::scan::Facts, from: usize, to: usize) -> bool {
+    mode_at_in(facts, from) == "content" && !cuts_a_bracket(doc, facts, from, to)
+}
+
+/// A line that is a heading and nothing else, aligned or not. Such a line is a
+/// paragraph of its own even with no blank line after it.
+fn is_heading_line(line: &str) -> bool {
+    let t = line.trim();
+    if !t.starts_with('#') || !t.ends_with(']') {
+        return false;
+    }
+    let Some((name, _, name_to)) = command_at(t) else {
+        return false;
+    };
+    if edge_of(&name).is_some() {
+        return t[name_to..]
+            .strip_prefix('[')
+            .and_then(|r| r.strip_suffix(']'))
+            .is_some_and(is_heading_line);
+    }
+    crate::docnodes::canonical_name(&name)
+        .strip_prefix("כותרת")
+        .is_some_and(|level| level.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// [`paragraph_in`], grown until no bracket pair crosses either end.
+fn balanced_paragraph(doc: &str, facts: &crate::scan::Facts, pos: usize) -> (usize, usize) {
+    let (mut a, mut b) = paragraph_in(doc, pos);
+    loop {
+        let before = (a, b);
+        for (open, close) in structural_pairs(doc, facts) {
+            if open >= a && open < b && close >= b {
+                b = paragraph_in(doc, close).1;
+            }
+            if close >= a && close < b && open < a {
+                a = paragraph_in(doc, open).0;
+            }
+        }
+        if (a, b) == before {
+            return (a, b);
+        }
+    }
+}
+
 fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
     let mut from = line_start(doc, pos);
     let mut to = line_end(doc, pos);
-    if doc[from..to].trim().is_empty() {
+    if doc[from..to].trim().is_empty() || is_heading_line(&doc[from..to]) {
         return (from, to);
     }
     loop {
@@ -4706,7 +4793,8 @@ fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
             break;
         }
         let prev = line_start(doc, from - 1);
-        if doc[prev..line_end(doc, prev)].trim().is_empty() {
+        let line = &doc[prev..line_end(doc, prev)];
+        if line.trim().is_empty() || is_heading_line(line) {
             break;
         }
         from = prev;
@@ -4714,7 +4802,7 @@ fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
     while to < doc.len() {
         let next = to + 1;
         let end = line_end(doc, next);
-        if doc[next..end].trim().is_empty() {
+        if doc[next..end].trim().is_empty() || is_heading_line(&doc[next..end]) {
             break;
         }
         to = end;
@@ -4723,7 +4811,8 @@ fn paragraph_in(doc: &str, pos: usize) -> (usize, usize) {
 }
 
 fn paragraphs_in(doc: &str, from: usize, to: usize) -> Vec<(usize, usize)> {
-    let first = paragraph_in(doc, from);
+    let facts = scan_bytes(doc, false);
+    let first = balanced_paragraph(doc, &facts, from);
     if to <= first.1 {
         return vec![first];
     }
@@ -4736,7 +4825,7 @@ fn paragraphs_in(doc: &str, from: usize, to: usize) -> Vec<(usize, usize)> {
         if pos >= to {
             break;
         }
-        let next = paragraph_in(doc, pos);
+        let next = balanced_paragraph(doc, &facts, pos);
         out.push(next);
         if next.1 <= first.1 {
             break;
@@ -4816,7 +4905,10 @@ fn apply_edits(doc: &str, mut edits: Vec<(usize, usize, String)>, caret: usize) 
         out.push_str(&doc[at..from]);
         out.push_str(&insert);
         at = to;
-        if to <= caret {
+        // The closing bracket put at the caret stays after it, so the writer
+        // goes on typing inside the paragraph that was just aligned.
+        let closing_at_caret = from == caret && to == caret && insert == "]";
+        if to <= caret && !closing_at_caret {
             shift += insert.len() as i64 - (to as i64 - from as i64);
         }
     }
@@ -4972,6 +5064,19 @@ fn plan_one(
     facts: &crate::scan::Facts,
     ns: &[Node],
 ) -> Value {
+    // A selection of whole lines ends with the newline. Wrap the words and put
+    // the newline back after the command, not inside it.
+    if to > from && text[..to].ends_with('\n') {
+        if let Some(words) = sel_text.strip_suffix('\n') {
+            let mut answer = plan_one(text, from, to - 1, words, raw, when_silent, facts, ns);
+            if answer["result"]["kind"] == "edit" {
+                if let Some(t) = answer["result"]["text"].as_str() {
+                    answer["result"]["text"] = json!(format!("{t}\n"));
+                }
+            }
+            return answer;
+        }
+    }
     let snippet_in_series =
         continue_level(text, from, &continue_series(text, from, raw, ns), facts);
     if let Some(note) = note_for(&snippet_in_series) {
@@ -5074,7 +5179,7 @@ pub fn insertedit_request(input: &str) -> Reply {
                 Ok(p) => p,
                 Err(r) => return r,
             };
-            let (pf, pt) = paragraph_in(text, pos);
+            let (pf, pt) = balanced_paragraph(text, &scan_bytes(text, false), pos);
             let edge = wrapper_in(text, pf, pt).map(|w| w.edge);
             Reply::ok(json!({ "edge": edge }))
         }
@@ -5804,6 +5909,63 @@ mod tests {
         }
         assert_eq!(results[1]["result"]["reason"], "illegalChildOutside");
         assert_eq!(results[2]["result"]["kind"], "note");
+    }
+
+    /// Alignment wraps whole paragraphs: never half of a note that has a blank
+    /// line in it, and never the heading standing directly over the text.
+    #[test]
+    fn insertedit_alignment_keeps_brackets_and_headings_whole() {
+        let centre = |doc: &str, at: &str| {
+            let pos = u16p(doc, doc.find(at).unwrap());
+            value(insertedit_request(
+                &json!({"text": doc, "op": "plan", "pos": pos, "snippet": "#מרכז[|]"}).to_string(),
+            ))["result"]["text"]
+                .clone()
+        };
+        assert_eq!(
+            centre("אבג #הערה[דהו\n\nזחט] יכל", "אבג"),
+            "#מרכז[אבג #הערה[דהו\n\nזחט] יכל]"
+        );
+        assert_eq!(
+            centre("#כותרת1[אבג]\nדהו", "דהו"),
+            "#כותרת1[אבג]\n#מרכז[דהו]"
+        );
+    }
+
+    #[test]
+    fn list_make_never_splits_a_table_or_a_note_between_items() {
+        for text in ["#טבלה(\n  עמודות: 2,\n  תא[א], תא[ב],\n)", "א #הערה[ב\nג]"] {
+            let answer = edit(text, "make", json!({"pos": 0}));
+            assert!(answer["edit"].is_null(), "{text}");
+        }
+        let answer = edit("#כותרת1[א]\nב", "make", json!({"pos": 11}));
+        assert_eq!(answer["edit"]["text"], "#כותרת1[א]\n#רשימה(\n  פריט[ב],\n)");
+    }
+
+    #[test]
+    fn whole_line_selections_do_not_take_the_next_line() {
+        let text = "א\nב\nג";
+        let answer = edit(text, "make", json!({"pos": 0, "to": 4}));
+        assert_eq!(
+            answer["edit"]["text"],
+            "#רשימה(\n  פריט[א],\n  פריט[ב],\n)\nג"
+        );
+        let answer = value(insertedit_request(
+            &json!({"text": text, "op": "plan", "pos": 0, "to": 2, "selText": "א\n",
+                    "snippet": "#הדגשה[|]"})
+            .to_string(),
+        ));
+        assert_eq!(answer["result"]["text"], "#הדגשה[א]\n");
+    }
+
+    #[test]
+    fn insertedit_alignment_leaves_the_caret_inside_the_wrapper() {
+        let doc = "אבג";
+        let answer = value(insertedit_request(
+            &json!({"text": doc, "op": "plan", "pos": 3, "snippet": "#מרכז[|]"}).to_string(),
+        ));
+        assert_eq!(answer["result"]["text"], "#מרכז[אבג]");
+        assert_eq!(answer["result"]["caret"], 9);
     }
 
     /// The alignment a paragraph already has, which is what the ribbon's three
