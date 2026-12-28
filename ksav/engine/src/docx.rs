@@ -1454,6 +1454,12 @@ fn convert_table(tbl: &Node, notes: &Notes, styles: &Styles) -> String {
     // `.docx` writer emits one for every merged Ksav cell. Counting `w:tc`
     // elements instead of their spans made the next row's cells slide left
     // into the merged cell's row.
+    // A cell can claim any `w:gridSpan`, and a malformed document can claim
+    // more than a `usize` holds: summing those overflowed (a panic in a debug
+    // build) and a huge span made the padding loop allocate billions of empty
+    // cells. A Word table has at most 63 columns; cap the claim so a broken
+    // file is still read without crashing.
+    const MAX_TABLE_COLUMNS: usize = 1024;
     let span_of = |tc: &Node| -> usize {
         kids(tc, "w:tcPr")
             .into_iter()
@@ -1462,13 +1468,24 @@ fn convert_table(tbl: &Node, notes: &Notes, styles: &Styles) -> String {
             .and_then(|span| span.attr("w:val"))
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|n| *n >= 1)
+            .map(|n| n.min(MAX_TABLE_COLUMNS))
             .unwrap_or(1)
     };
     let columns = rows
         .iter()
-        .map(|r| kids(r, "w:tc").into_iter().map(span_of).sum::<usize>())
+        .map(|r| {
+            kids(r, "w:tc")
+                .into_iter()
+                .fold(0usize, |sum, tc| sum.saturating_add(span_of(tc)))
+        })
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(MAX_TABLE_COLUMNS);
+    if columns == 0 {
+        // Rows with no cells: there is no table shape to write, and
+        // `#טבלה(עמודות: 0, …)` is not valid Ksav.
+        return String::new();
+    }
     let mut cells: Vec<String> = Vec::new();
     for row in &rows {
         let tcs = kids(row, "w:tc");
@@ -2756,5 +2773,27 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(heading_level_of("Deep", &styles), Some(30));
+    }
+    /// A malformed `w:gridSpan` larger than the machine's address space used
+    /// to overflow the column sum (a panic in a debug build) and a large span
+    /// made the padding loop allocate an unbounded number of cells.
+    #[test]
+    fn an_absurd_grid_span_does_not_overflow_or_allocate_a_billion_cells() {
+        let tbl = "<w:tbl><w:tr>\
+            <w:tc><w:tcPr><w:gridSpan w:val=\"18446744073709551615\"/></w:tcPr><w:p><w:r><w:t>א</w:t></w:r></w:p></w:tc>\
+            <w:tc><w:p><w:r><w:t>ב</w:t></w:r></w:p></w:tc>\
+            </w:tr></w:tbl>";
+        let out = convert(&doc(tbl)).body;
+        assert!(out.contains("א"), "{out}");
+        assert!(out.contains("ב"), "{out}");
+        assert!(out.contains("#טבלה(עמודות: "), "{out}");
+    }
+
+    /// A table row with no cells has no columns to write; it used to produce
+    /// `#טבלה(עמודות: 0, …)`, which is not a Ksav table.
+    #[test]
+    fn a_table_with_no_cells_is_not_written_as_a_zero_column_table() {
+        let out = convert(&doc("<w:tbl><w:tr></w:tr></w:tbl>")).body;
+        assert!(!out.contains("#טבלה"), "{out}");
     }
 }
