@@ -586,7 +586,9 @@ export const hiding = StateField.define<Hiding>({
   update(prev, tr) {
     const before = tr.startState;
     const state = tr.state;
+    const quietChanged = before.field(quiet) !== state.field(quiet);
     const told =
+      quietChanged ||
       before.field(narrowAnchor) !== state.field(narrowAnchor) ||
       before.field(leaderCaret) !== state.field(leaderCaret) ||
       before.field(alignPads) !== state.field(alignPads);
@@ -601,7 +603,7 @@ export const hiding = StateField.define<Hiding>({
     const span = narrowedTo(state);
     const pads = state.field(alignPads);
     // A caret the list is told and does not hang on leaves it the list it was.
-    if (!tr.docChanged && span === prev.span && pads === prev.pads) return prev;
+    if (!tr.docChanged && !quietChanged && span === prev.span && pads === prev.pads) return prev;
     if (span === null && prev.span === null) return prev;
     return hidden(state);
   },

@@ -39,7 +39,7 @@ import { offsetOf } from "./errorlines";
 import { compileNow, bodyOnScreen } from "./compile";
 import { voidAction, action } from "./asyncaction";
 import { notesList as isNotesListScope } from "./views";
-import { quietDrawing } from "./narrowing";
+import { quiet, quietDrawing } from "./narrowing";
 import { mountNotesListView, forgetNotesListView, notesListViewOf } from "./noteslistview";
 
 /**
@@ -333,6 +333,12 @@ function renderLeaf(pane: panes.Leaf, held: Map<string, EditorState>): HTMLEleme
       view.dispatch({ effects: quietDrawing.of(true) });
       view.dom.classList.add("nl-head");
       mountNotesListView({ paneId: pane.id, host, head: view, writer });
+    } else if (view.state.field(quiet, false)) {
+      // A pane re-scoped away from a notes list carries the state it had, and
+      // with it the quiet flag that clipped it to the 1px head view. Left on,
+      // the new source box is invisible and accepts no pointer: the note
+      // right-click menu has nowhere to be opened from.
+      view.dispatch({ effects: quietDrawing.of(false) });
     }
     host.addEventListener("focusin", () => {
       panestate.setFocusedPane(pane.id);
