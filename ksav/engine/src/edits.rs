@@ -4876,7 +4876,10 @@ fn apply_edits(doc: &str, mut edits: Vec<(usize, usize, String)>, caret: usize) 
         out.push_str(&doc[at..from]);
         out.push_str(&insert);
         at = to;
-        if to <= caret {
+        // The closing bracket put at the caret stays after it, so the writer
+        // goes on typing inside the paragraph that was just aligned.
+        let closing_at_caret = from == caret && to == caret && insert == "]";
+        if to <= caret && !closing_at_caret {
             shift += insert.len() as i64 - (to as i64 - from as i64);
         }
     }
@@ -5885,6 +5888,16 @@ mod tests {
             centre("#כותרת1[אבג]\nדהו", "דהו"),
             "#כותרת1[אבג]\n#מרכז[דהו]"
         );
+    }
+
+    #[test]
+    fn insertedit_alignment_leaves_the_caret_inside_the_wrapper() {
+        let doc = "אבג";
+        let answer = value(insertedit_request(
+            &json!({"text": doc, "op": "plan", "pos": 3, "snippet": "#מרכז[|]"}).to_string(),
+        ));
+        assert_eq!(answer["result"]["text"], "#מרכז[אבג]");
+        assert_eq!(answer["result"]["caret"], 9);
     }
 
     /// The alignment a paragraph already has, which is what the ribbon's three
