@@ -152,21 +152,27 @@ async function act(doc: string, pos: number | null, op: HeadingEditOp, args: Arg
   }
 }
 
-/** Whether the engine says this operation can act at `pos`. */
-function can(doc: string, pos: number | null, action: string, args: Args = {}): boolean {
-  const answer = remembered<HeadingEditAnswer>(
+/** The engine's answer for whether an operation can act at `pos`, or null while it is out. */
+function canAnswer(doc: string, pos: number | null, action: string, args: Args = {}): HeadingEditAnswer | null {
+  return remembered<HeadingEditAnswer>(
     `headingedit:can:${action}:${JSON.stringify(args)}:${pos ?? "-"}`,
     doc,
     () => headingEdit(doc, pos, "can", { action, ...args }),
   );
-  return answer?.enabled === true;
 }
 
 // ---------------------------------------------------------------- the answers
 
-/** Does the document already have a table of contents? */
-export function canAddContents(doc: string): boolean {
-  return can(doc, null, "add-contents");
+/**
+ * Does the document already have a table of contents?
+ *
+ * `null` while the engine's answer is still out: the menu row that reads this
+ * is drawn synchronously and must not claim the contents already exists (or
+ * grey the row) for a question nobody has answered yet.
+ */
+export function canAddContents(doc: string): boolean | null {
+  const answer = canAnswer(doc, null, "add-contents");
+  return answer ? answer.enabled === true : null;
 }
 
 /** How deep this document's contents goes, or `null` for "every level". */

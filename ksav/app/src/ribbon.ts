@@ -111,7 +111,7 @@ async function applyContentsDepth(has: boolean, depth: number | null): Promise<v
 export function contentsDepthRow(): HTMLElement {
   const doc = docTextNow();
   const live = heads.contentsDepth(doc);
-  const has = !heads.canAddContents(doc);
+  const has = heads.canAddContents(doc) !== true;
   const sel = el(
     "select",
     {
