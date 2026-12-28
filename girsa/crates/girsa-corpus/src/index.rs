@@ -303,7 +303,16 @@ impl SegmentIndex {
 
         let completed;
         let reference = match reference.to() {
-            Some(to) if to.depth() < reference.from().depth() => {
+            // Only a plain numeric closing address is a shortened reference to
+            // complete (`33b:21-22` is line 22 of the same daf). A closing daf
+            // like `3a` is a complete address of its own; completing it against
+            // `2a:1` produces `2a:3a`, a place that does not exist, and the
+            // whole span then resolves to nothing. This is the same guard as
+            // `girsa_ref::resolve`'s `completed_in_context`.
+            Some(to)
+                if to.depth() < reference.from().depth()
+                    && to.levels().iter().all(|level| level.as_number().is_some()) =>
+            {
                 completed = Ref::span(
                     reference.work().to_vec(),
                     reference.from().clone(),
@@ -470,6 +479,28 @@ mod tests {
         assert_eq!(
             run(&index, "girsa:tur/Part:2:12:1").as_deref(),
             Some("girsa:tur/part_2:12:1#4")
+        );
+    }
+
+    #[test]
+    fn a_span_ending_on_a_daf_is_not_squeezed_into_the_starts_address() {
+        // `Berakhot 2a:1-3a` ends at daf 3a, not at `2a:3a` — a place that does
+        // not exist. Completing every shorter closing address against the start
+        // turned this whole span into nothing.
+        let paths: Vec<(Vec<String>, Ordinal)> = [
+            (vec!["2a".to_string(), "1".into()], Ordinal::root(1)),
+            (vec!["3a".to_string(), "1".into()], Ordinal::root(2)),
+        ]
+        .into_iter()
+        .collect();
+        let mut index = SegmentIndex::default();
+        index.insert(
+            "bavli/berakhot",
+            WorkSegments::from_segments(paths.iter().map(|(p, o)| (p.as_slice(), o))),
+        );
+        assert_eq!(
+            run(&index, "girsa:bavli/berakhot/2a:1-3a").as_deref(),
+            Some("girsa:bavli/berakhot/2a:1#1-girsa:bavli/berakhot/3a:1#2")
         );
     }
 
