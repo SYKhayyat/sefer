@@ -45,4 +45,16 @@ export async function run() {
   } finally {
     await close();
   }
+
+  // #157: the first run's welcome starts the keyboard on a choice, not on the ×.
+  const first = await openApp({ wait: 1500, writerView: true, init: ["localStorage.removeItem('ksav.onboarded')"] });
+  if (first.skip) return;
+  try {
+    ok(
+      "the welcome dialog focuses the first template",
+      await first.page.evaluate(() => document.activeElement === document.querySelector(".welcome-tpl")),
+    );
+  } finally {
+    await first.close();
+  }
 }
