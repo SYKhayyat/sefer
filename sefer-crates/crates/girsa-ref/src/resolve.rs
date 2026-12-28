@@ -589,16 +589,34 @@ fn parse_address(
     // person writes has one or two; a string from a file or a script can be
     // thousands of levels long, and an overflow aborts the process. The loop
     // consumes the chain without stack.
+    //
+    // #138: it must also be linear in the chain's length. Both the whole-rest
+    // daf check and `daf_prefix` used to run over the entire remaining string
+    // once per level, which is quadratic. The whole-rest check is only worth
+    // asking when what is left could still be one daf at all, and `daf_prefix`
+    // now stops as soon as the head is longer than any daf can be.
     let mut levels: Vec<Level> = Vec::new();
     let mut rest = rest;
+    let (mut hebrew_left, mut alnum_left) = daf_signals(rest);
     loop {
-        if let Some(daf) = crate::daf::parse(rest.trim()) {
+        let can_be_one_daf =
+            hebrew_left <= MOST_DAF_HEBREW_LETTERS && alnum_left <= MOST_DAF_ASCII_ALNUM;
+        let whole = if can_be_one_daf {
+            crate::daf::parse(rest.trim())
+        } else {
+            None
+        };
+        if let Some(daf) = whole {
             levels.push(Level::canonical(daf));
             return Some(Address::new(levels));
         }
         let Some((daf, after)) = daf_prefix(rest) else {
             break;
         };
+        let consumed = &rest[..rest.len() - after.len()];
+        let (used_hebrew, used_alnum) = daf_signals(consumed);
+        hebrew_left = hebrew_left.saturating_sub(used_hebrew);
+        alnum_left = alnum_left.saturating_sub(used_alnum);
         levels.push(Level::canonical(daf));
         rest = after.trim_start_matches([':', ' ', '\t']);
         if rest.is_empty() {
@@ -871,31 +889,76 @@ fn stem_of(word: &str) -> &str {
     word.strip_suffix(['.', ':']).unwrap_or(word)
 }
 
+/// The greatest number of Hebrew letters a daf can be written with.
+///
+/// A canonical numeral below a thousand is at most five letters (999 is
+/// `תתקצט`, five), a thousands notation joins two such halves, and the
+/// written-out amud marker (`ע"א`) adds two letters: twelve in all. A longer
+/// head cannot parse as a daf, so the prefix scan does not need to ask about
+/// it (#138).
+const MOST_DAF_HEBREW_LETTERS: usize = 12;
+
+/// The greatest number of ASCII alphanumerics a daf can carry. Sefaria's
+/// notation is a `u32` plus an amud letter, at most eleven characters, with
+/// room to spare for leading zeroes.
+const MOST_DAF_ASCII_ALNUM: usize = 32;
+
+fn add_daf_signal(c: char, hebrew: &mut usize, ascii_alnum: &mut usize) {
+    if girsa_hebrew::is_hebrew_letter(c) {
+        *hebrew += 1;
+    } else if c.is_ascii_alphanumeric() {
+        *ascii_alnum += 1;
+    }
+}
+
+/// How many Hebrew letters and ASCII alphanumerics a string holds, the two
+/// things a daf must have few of to be a daf at all.
+fn daf_signals(s: &str) -> (usize, usize) {
+    let mut hebrew = 0usize;
+    let mut ascii_alnum = 0usize;
+    for c in s.chars() {
+        add_daf_signal(c, &mut hebrew, &mut ascii_alnum);
+    }
+    (hebrew, ascii_alnum)
+}
+
 /// The longest head of an address that the daf reader accepts, with what
 /// follows it. The comma form is the reason it exists: `ב, א:1` is one daf and
 /// a segment, but the whole string is not a daf and the comma was taken away
 /// before the daf reader was asked.
+///
+/// Scans forward and keeps the last qualifying split, which is the same
+/// longest head the old reverse scan returned. It stops once the prefix holds
+/// more Hebrew letters or alphanumerics than a daf can, so each level of a
+/// repeated chain costs a bounded scan instead of reading the whole remainder
+/// again (#138).
 fn daf_prefix(rest: &str) -> Option<(String, &str)> {
-    for (at, _) in rest.char_indices().rev() {
-        if at == 0 {
-            continue;
+    let mut best: Option<(String, &str)> = None;
+    let mut hebrew = 0usize;
+    let mut ascii_alnum = 0usize;
+    let mut chars = rest.char_indices();
+    if let Some((_, first)) = chars.next() {
+        add_daf_signal(first, &mut hebrew, &mut ascii_alnum);
+    }
+    for (at, ch) in chars {
+        if hebrew > MOST_DAF_HEBREW_LETTERS || ascii_alnum > MOST_DAF_ASCII_ALNUM {
+            break;
         }
+        let after = &rest[at..];
+        let separated = after.is_empty()
+            || after.starts_with(':')
+            || after.starts_with(char::is_whitespace);
         let prefix = rest[..at].trim_end();
         // `3:1` is level 3, level 1; the colon is a separator, not the amud
         // mark of daf 3b. A daf prefix in the printed notation has Hebrew
         // letters (or Sefaria's `a`/`b` suffix), never a bare ASCII number.
-        if stem_of(prefix).chars().all(|ch| ch.is_ascii_digit()) {
-            continue;
+        let not_bare_number = !stem_of(prefix).chars().all(|ch| ch.is_ascii_digit());
+        if separated && not_bare_number {
+            best = crate::daf::parse(prefix).map(|daf| (daf, after));
         }
-        let Some(daf) = crate::daf::parse(prefix) else {
-            continue;
-        };
-        let after = &rest[at..];
-        if after.is_empty() || after.starts_with(':') || after.starts_with(char::is_whitespace) {
-            return Some((daf, after));
-        }
+        add_daf_signal(ch, &mut hebrew, &mut ascii_alnum);
     }
-    None
+    best
 }
 
 /// A number written as a Hebrew numeral, with or without its marks, or as
@@ -1388,6 +1451,54 @@ mod tests {
         let r = resolve(&lexicon(), &citation);
         let exact = r.exact().expect("a chain of dafs is one address");
         assert_eq!(exact.from().depth(), levels);
+    }
+
+    #[test]
+    fn a_long_chain_of_daf_prefixes_costs_linear_work() {
+        // #138: the recursion was gone but the loop still re-read the whole
+        // remaining chain at every level. Four times the chain must cost about
+        // four times the work; quadratic re-reading costs sixteen.
+        use std::time::{Duration, Instant};
+
+        let lex = lexicon();
+        let small = format!("ברכות {}", "ב.:".repeat(200));
+        let large = format!("ברכות {}", "ב.:".repeat(800));
+
+        let once = |citation: &str| -> (Duration, usize) {
+            let began = Instant::now();
+            let result = resolve(&lex, citation);
+            let depth = result
+                .exact()
+                .expect("a chain of dafs is one address")
+                .from()
+                .depth();
+            let elapsed = began.elapsed();
+            let _ = std::hint::black_box(depth);
+            (elapsed, depth)
+        };
+
+        let mut best_small: Option<Duration> = None;
+        let mut best_large: Option<Duration> = None;
+        for _ in 0..7 {
+            let (small_time, small_depth) = once(&small);
+            let (large_time, large_depth) = once(&large);
+            assert_eq!(small_depth, 200);
+            assert_eq!(large_depth, 800);
+            if best_small.is_none_or(|had| small_time < had) {
+                best_small = Some(small_time);
+            }
+            if best_large.is_none_or(|had| large_time < had) {
+                best_large = Some(large_time);
+            }
+        }
+        let small_time = best_small.expect("seven runs happened");
+        let large_time = best_large.expect("seven runs happened");
+        let ratio = large_time.as_secs_f64() / small_time.as_secs_f64().max(f64::MIN_POSITIVE);
+        assert!(
+            ratio < 12.0,
+            "four times the chain cost {ratio:.1}x ({small_time:?} -> {large_time:?}); \
+             linear is about 4x and quadratic is 16x"
+        );
     }
 
     #[test]
