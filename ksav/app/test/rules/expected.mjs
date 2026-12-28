@@ -51,20 +51,12 @@ export const EXPECTED = [
   // ---- doors.mjs (#430, #431) ----
   // ---- linegaps.mjs (#424) ----
   // ---- marksprint.mjs (#425 is fixed: the PDF's ToUnicode maps a split cluster once) ----
-  // ---- interference.mjs (#453 is fixed and its line is gone) ----
+  // ---- interference.mjs (#453 is fixed and its line is gone; #105 was a measurement bug, not an app bug) ----
   //
-  // The second-window rows are still red on CI though the check now polls for
-  // the insert, so they stay until #105 has a trustworthy measurement.
-  {
-    id: "interference · a second window · the edit lands in the first window",
-    issue: 105,
-    why: "the same scenario's insert arrived truncated (15 of 33 characters, three runs); in isolation it lands whole, so the measurement is not yet trustworthy enough to call it a bug",
-  },
-  {
-    id: "interference · a second window · a window opened afterwards shows the edit",
-    issue: 105,
-    why: "there is nothing to hand over while the insert is truncated — the same measurement as the row above",
-  },
+  // The second-window rows were red because the check looked for a substring the
+  // document never contains ("החלון הראשון" against "בחלון הראשון") and printed only
+  // `slice(0, 40)`, so the whole insert read as truncated. Both rows pass with the
+  // whole document checked and are no longer listed.
   // ---- owners.mjs (#446) ----
   //
   // The seven model modules that no question named now have questions (#446);
