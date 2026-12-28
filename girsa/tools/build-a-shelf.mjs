@@ -811,6 +811,15 @@ function deltaOf(before, after) {
 }
 
 /**
+ * A path as a PowerShell single-quoted string. PowerShell ends such a string at
+ * a typographic single quote as well as at `'`, and each is escaped by writing
+ * it twice.
+ */
+function powershellQuoted(path) {
+  return `'${path.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+}
+
+/**
  * Unpack an archive with whatever this machine has, in the order that has a
  * chance of working for the archive it was given.
  *
@@ -845,7 +854,11 @@ async function unzip(archive, into) {
   const rar = ["unar", ["-q", "-f", "-o", into, archive]];
   const winzip = [
     "powershell",
-    ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${archive}' -DestinationPath '${into}' -Force`],
+    [
+      "-NoProfile",
+      "-Command",
+      `Expand-Archive -LiteralPath ${powershellQuoted(archive)} -DestinationPath ${powershellQuoted(into)} -Force`,
+    ],
   ];
   const unrar = ["unrar", ["x", "-o+", archive, `${into}/`]];
   const sevenZip = ["7z", ["x", "-y", `-o${into}`, archive]];
@@ -2002,7 +2015,7 @@ Done. Point Girsa at it:
 Girsa looks there first, then beside the executable, then two levels up.`);
 }
 
-export { settleLfs, unzip, verifyZip, verifyUnpacked, libraryContent, deltaOf };
+export { settleLfs, unzip, verifyZip, verifyUnpacked, libraryContent, deltaOf, powershellQuoted };
 
 if (isMain) {
   main().catch((error) => {

@@ -1914,3 +1914,27 @@ fn an_archive_with_no_record_is_kept_when_another_takes_its_name() {
     assert_eq!(fs::read(&kept[0]).unwrap(), b"somebody's own archive");
     assert_eq!(fs::read(&theirs).unwrap(), archive, "{said}");
 }
+
+/// A folder with an apostrophe in its name must not end the string the Windows
+/// extractor is handed.
+#[test]
+fn a_path_with_an_apostrophe_stays_one_powershell_string() {
+    let script = r#"
+import { pathToFileURL } from "node:url";
+const { powershellQuoted } = await import(pathToFileURL(process.env.GIRSA_SHELF_TOOL).href);
+process.stdout.write(powershellQuoted("O'Brien\u2019s"));
+"#;
+    let out = Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg(script)
+        .env("GIRSA_SHELF_TOOL", repo().join("tools/build-a-shelf.mjs"))
+        .output()
+        .expect("node quotes the path");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "'O''Brien\u{2019}\u{2019}s'",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
