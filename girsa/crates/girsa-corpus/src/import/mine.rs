@@ -137,7 +137,7 @@ pub fn add(personal: &Path, file: &Path, title: Option<&str>) -> Result<Imported
         },
         ToString::to_string,
     );
-    let slug = unminted(personal, &named);
+    let slug = unminted(personal, &named)?;
 
     let copied = copy_in(personal, &slug, file, kind)?;
     let (raw, note) = match parse(&copied, kind) {
@@ -273,7 +273,7 @@ fn parse(file: &Path, kind: Kind) -> Result<(Vec<RawSegment>, String), MineError
 /// loop below, so nothing is lost but the tail of a name too long to show.
 const LONGEST_SLUG: usize = 64;
 
-fn unminted(personal: &Path, title: &str) -> String {
+fn unminted(personal: &Path, title: &str) -> Result<String, MineError> {
     let base = work::hebrew_slug_of(title);
     let base = if base.is_empty() {
         "ספר".to_string()
@@ -292,7 +292,22 @@ fn unminted(personal: &Path, title: &str) -> String {
     // a shelf of a thousand seforim deserialised a thousand `Work` records nine
     // times over, to answer nine questions of the form "is this string in this
     // set". The right shape for that question is a set.
-    let catalogue = std::fs::read_to_string(personal.join("works/index.jsonl")).unwrap_or_default();
+    // A catalogue that will not read is not an empty catalogue. Treating it
+    // as empty chose a slug that a work already in the catalogue held,
+    // overwriting that work — the same wrong answer `catalogue` and
+    // `uncatalogue` were changed to stop giving. Only a catalogue that does
+    // not exist yet is empty; anything else refuses the import.
+    let index = personal.join("works/index.jsonl");
+    let catalogue = match std::fs::read_to_string(&index) {
+        Ok(body) => body,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(source) => {
+            return Err(MineError::Io {
+                path: index.display().to_string(),
+                source,
+            })
+        }
+    };
     let taken: std::collections::HashSet<String> = catalogue
         .lines()
         .filter_map(|l| serde_json::from_str::<Work>(l).ok())
@@ -308,15 +323,15 @@ fn unminted(personal: &Path, title: &str) -> String {
 
     let first = format!("user/{base}");
     if !is_taken(&first) {
-        return first;
+        return Ok(first);
     }
     for n in 2..u32::MAX {
         let next = format!("user/{base}-{n}");
         if !is_taken(&next) {
-            return next;
+            return Ok(next);
         }
     }
-    first
+    Ok(first)
 }
 
 /// Copy the file in, so the sefer survives the file being moved away.
@@ -1501,6 +1516,39 @@ mod tests {
         assert!(
             matches!(refused, Err(MineError::DocxTooLarge(ref name, 100)) if name == "bomb.docx"),
             "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_catalogue_refuses_the_import_instead_of_choosing_a_taken_slug() {
+        // `unminted` read the catalogue with `unwrap_or_default()`, so a
+        // catalogue that would not read looked empty and the import went on to
+        // pick a slug a catalogued work already held. Here the catalogue path
+        // is a directory (an unreadable catalogue); before the fix the add
+        // copied the file and wrote the work before failing at the catalogue,
+        // leaving a half-imported work behind.
+        let dir =
+            std::env::temp_dir().join(format!("girsa-mine-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let personal = dir.join("personal");
+        std::fs::create_dir_all(personal.join("works/index.jsonl")).expect("a directory");
+        let dropped = dir.join("chavura.txt");
+        std::fs::write(&dropped, "ראשון\n").expect("writes");
+
+        let refused = add(&personal, &dropped, Some("חבורה"));
+        assert!(
+            matches!(refused, Err(MineError::Io { ref path, .. }) if path.ends_with("index.jsonl")),
+            "{refused:?}"
+        );
+        let files = std::fs::read_dir(personal.join("files"));
+        assert!(
+            files.is_err(),
+            "a file was copied into the shelf before the catalogue was read: {files:?}"
+        );
+        let works = std::fs::read_dir(personal.join("works/user"));
+        assert!(
+            works.is_err(),
+            "a work was written before the catalogue was read: {works:?}"
         );
     }
 
