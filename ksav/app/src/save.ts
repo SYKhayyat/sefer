@@ -281,7 +281,11 @@ function queueSave(opts: { force?: boolean }, target: SaveTarget | null): Promis
           }
           return false;
         }
-        await docs.putDoc(doc);
+        // The bound file is this document's store. A metadata-only failure
+        // after the file write is not a failed save (#124): the text on disk is
+        // current, so keep the unsaved mark clearing and do not raise the
+        // failure banner over a save that landed.
+        await docs.putDoc(doc, { tolerateMetadataFailure: true });
         if (editGeneration === gen && runtime.currentDoc?.id === doc.id) {
           unsavedChanges = false;
           markFileSaved(doc.id);

@@ -19,10 +19,12 @@ import * as runtime from "../.tmp-test/runtime.mjs";
 import * as watch from "../.tmp-test/watch.mjs";
 import {
   saveNow,
+  scheduleSave,
   hasUnsavedChanges,
   hasUnsavedFileChanges,
   markFileDirty,
   markFileSaved,
+  currentFailure,
 } from "../.tmp-test/save.mjs";
 
 const PATH = "/tmp/ksav-filestore-test.ksav";
@@ -134,6 +136,42 @@ export async function run() {
       check("…and writes nothing", disk.get(PATH), before);
       // Leave no document of ours marked dirty for the next file in the suite.
       markFileSaved(doc.id);
+    }
+
+    // ------------------- a failed metadata write after the file landed (#124)
+    {
+      const doc = await docs.createDoc(
+        "מטא",
+        "one\n",
+        [],
+        undefined,
+        undefined,
+        { fileBacked: true },
+      );
+      await files.rememberBinding(doc.id, TAURI);
+      runtime.setCurrentDoc(doc);
+      runtime.setCurrentBinding(TAURI);
+      runtime.setView({
+        state: { doc: { toString: () => "two\n", length: 4 } },
+        dispatch() {},
+        focus() {},
+      });
+      watch.markInSync(doc.id, TAURI);
+      markFileSaved(doc.id);
+      // A layout IndexedDB cannot structured-clone makes the metadata write
+      // fail after the bound file has already been written successfully.
+      doc.layout = () => {};
+      markFileDirty(doc.id);
+      scheduleSave();
+      check("a failed metadata write does not fail a save whose file landed", await saveNow(), true);
+      check(
+        "…and the bound file holds the editor's text",
+        docs.parseDoc(disk.get(PATH) ?? "", "").body,
+        "two\n",
+      );
+      check("…and nothing is left marked unsaved", hasUnsavedChanges(), false);
+      check("…and no save failure is on screen", currentFailure(), null);
+      doc.layout = undefined;
     }
 
     // ------------------------------- the one-time migration of bound records

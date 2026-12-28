@@ -518,7 +518,19 @@ async function fileAssets(assets: DocAsset[]): Promise<StoredAsset[]> {
  * record keeps metadata only. A write the shell refuses (the path is not
  * admitted this session) throws, so the caller cannot believe a save landed.
  */
-export async function putDoc(doc: KsavDoc): Promise<void> {
+export async function putDoc(
+  doc: KsavDoc,
+  opts: {
+    /**
+     * A file-backed save whose file landed must not be reported as failed
+     * because the metadata record beside it could not be written (#124). The
+     * file is the document's store on the desktop; metadata is a cache the
+     * library can rebuild from the files. The save path asks for this; direct
+     * callers still see the error so a metadata conflict is not silent there.
+     */
+    tolerateMetadataFailure?: boolean;
+  } = {},
+): Promise<void> {
   // A save that was queued before the document was deleted must not bring it
   // back. Deleting the open document leaves it as `runtime.currentDoc` until
   // the switch completes, and `openDoc` flushes saves before switching — so the
@@ -536,7 +548,11 @@ export async function putDoc(doc: KsavDoc): Promise<void> {
     // the metadata record now would put the deleted document back into the
     // library on the next boot.
     if (deletedDocs.has(doc.id)) return;
-    await putFileMetadata(doc);
+    try {
+      await putFileMetadata(doc);
+    } catch (e) {
+      if (!opts.tolerateMetadataFailure) throw e;
+    }
     return;
   }
   const saved: KsavDoc = { ...doc, assets: doc.assets ?? [], updated: Date.now() };
