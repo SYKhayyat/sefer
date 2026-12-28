@@ -282,7 +282,7 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
     // it, the same guard the structure keymap uses.
     run: (v: EditorView) =>
       runStructureAction(a) ||
-      (a.resolve && structure.likelyStructure(docTextOf(v.state.doc), v.state.selection.main.head, a.structure)
+      (a.resolve && structure.likelyStructure(docTextOf(v.state.doc), v.state.selection.main.from, a.structure)
         ? runStructureActionWhenReady(a)
         : false),
   })),
