@@ -349,8 +349,195 @@ pub extern "C" fn ksav_result_ptr() -> *const u8 {
     result().as_ptr() as *const u8
 }
 
+/// The last note answer, owned here between calls.
+static mut NOTE_RESULT: Vec<u8> = Vec::new();
+
+#[allow(static_mut_refs)]
+fn note_result() -> &'static mut Vec<u8> {
+    // SAFETY: as `result`: the module is single-threaded.
+    unsafe { &mut *addr_of_mut!(NOTE_RESULT) }
+}
+
+fn input_str<'a>(buffer: &'a [u8], off: usize, len: usize) -> Option<&'a str> {
+    std::str::from_utf8(buffer.get(off..off + len)?).ok()
+}
+
+/// Read a note's arguments and answer the destination it names. The input
+/// buffer holds the command then the argument text. The answer is the
+/// destination id, a NUL, and the region name (empty when there is none).
+#[no_mangle]
+pub unsafe extern "C" fn ksav_note_dest(cmd_len: usize, args_len: usize) -> i32 {
+    let buffer = input();
+    if cmd_len.saturating_add(args_len) > buffer.capacity() {
+        return -1;
+    }
+    let slice: &[u8] = if buffer.capacity() == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buffer.as_ptr(), cmd_len + args_len)
+    };
+    let (Some(command), Some(args)) = (
+        input_str(slice, 0, cmd_len),
+        input_str(slice, cmd_len, args_len),
+    ) else {
+        return -1;
+    };
+    let pick = ksav_note::pick_for(command, args);
+    let out = note_result();
+    out.clear();
+    out.extend_from_slice(pick.dest.as_bytes());
+    out.push(0);
+    if let Some(region) = pick.region {
+        out.extend_from_slice(region.as_bytes());
+    }
+    i32::try_from(out.len()).unwrap_or(-1)
+}
+
+/// Read a note's own arguments at `from` from the whole document text in the
+/// input buffer. The answer has the same shape as `ksav_note_dest`.
+#[no_mangle]
+pub unsafe extern "C" fn ksav_note_destination(text_len: usize, from: u32, cmd_len: usize) -> i32 {
+    let buffer = input();
+    let total = text_len.saturating_add(cmd_len);
+    if total > buffer.capacity() {
+        return -1;
+    }
+    let slice: &[u8] = if total == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buffer.as_ptr(), total)
+    };
+    let (Some(text), Some(command)) = (
+        input_str(slice, 0, text_len),
+        input_str(slice, text_len, cmd_len),
+    ) else {
+        return -1;
+    };
+    let pick = ksav_note::note_destination(text, from as usize, command);
+    let out = note_result();
+    out.clear();
+    out.extend_from_slice(pick.dest.as_bytes());
+    out.push(0);
+    if let Some(region) = pick.region {
+        out.extend_from_slice(region.as_bytes());
+    }
+    i32::try_from(out.len()).unwrap_or(-1)
+}
+
+/// Where a new deferred body is filed. The input buffer holds the text, the
+/// entry, the optional name, the companion name, then `heads_count` heading
+/// records of three little-endian u32 (from, to, sectionEnd), all UTF-16.
+///
+/// The answer is a six-word little-endian header (`at`, `insertAt`,
+/// `definitionFrom`, errand flag, errand file length, result text length),
+/// then the errand file's bytes and the result text's bytes.
+#[allow(clippy::too_many_arguments)]
+#[no_mangle]
+pub unsafe extern "C" fn ksav_file_body(
+    text_len: usize,
+    entry_len: usize,
+    name_len: usize,
+    companion_len: usize,
+    heads_count: usize,
+    home_code: u32,
+    grouped: u32,
+    near: i32,
+) -> i32 {
+    let buffer = input();
+    let heads_len = heads_count.saturating_mul(12);
+    let total = text_len
+        .saturating_add(entry_len)
+        .saturating_add(name_len)
+        .saturating_add(companion_len)
+        .saturating_add(heads_len);
+    if total > buffer.capacity() {
+        return -1;
+    }
+    let slice: &[u8] = if total == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(buffer.as_ptr(), total)
+    };
+    let mut at = 0usize;
+    let Some(text) = input_str(slice, at, text_len) else {
+        return -1;
+    };
+    at += text_len;
+    let Some(entry) = input_str(slice, at, entry_len) else {
+        return -1;
+    };
+    at += entry_len;
+    let Some(name) = input_str(slice, at, name_len) else {
+        return -1;
+    };
+    at += name_len;
+    let Some(companion) = input_str(slice, at, companion_len) else {
+        return -1;
+    };
+    at += companion_len;
+    let mut heads = Vec::with_capacity(heads_count);
+    for i in 0..heads_count {
+        let p = at + i * 12;
+        let word = |o: usize| {
+            u32::from_le_bytes([
+                slice[p + o],
+                slice[p + o + 1],
+                slice[p + o + 2],
+                slice[p + o + 3],
+            ])
+        };
+        heads.push(ksav_note::Heading {
+            from: word(0) as usize,
+            to: word(4) as usize,
+            section_end: word(8) as usize,
+        });
+    }
+    let home = match home_code {
+        2 => "section",
+        3 => "companion",
+        _ => "file",
+    };
+    let filed = ksav_note::file_body(
+        text,
+        entry,
+        if name_len == 0 { None } else { Some(name) },
+        grouped != 0,
+        home,
+        i64::from(near),
+        companion,
+        &heads,
+    );
+    let out = note_result();
+    out.clear();
+    let missing = u32::MAX;
+    let errand = filed.errand.as_ref();
+    let errand_bytes = errand.map_or(0, |(file, _)| file.len());
+    let fields = [
+        filed.at as u32,
+        filed.insert_at.map_or(missing, |v| v as u32),
+        filed.definition_from.map_or(missing, |v| v as u32),
+        u32::from(errand.is_some()),
+        errand_bytes as u32,
+        filed.text.len() as u32,
+    ];
+    for value in fields {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    if let Some((file, _)) = errand {
+        out.extend_from_slice(file.as_bytes());
+    }
+    out.extend_from_slice(filed.text.as_bytes());
+    i32::try_from(out.len()).unwrap_or(-1)
+}
+
+/// Where the last note answer's bytes start. Valid until the next note call.
+#[no_mangle]
+pub extern "C" fn ksav_note_ptr() -> *const u8 {
+    note_result().as_ptr()
+}
+
 /// The module's ABI version, so the loader can refuse a stale artifact.
 #[no_mangle]
 pub extern "C" fn ksav_lex_abi() -> u32 {
-    3
+    4
 }

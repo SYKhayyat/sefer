@@ -24,7 +24,7 @@
 // reason: it can be tested without a browser. The CodeMirror
 // wiring is in `deferred-editor.ts`.
 
-import { headings, sectionAt, sectionEnd, type HeadingInfo } from "./headings";
+import { headings, type HeadingInfo } from "./headings";
 import {
   assertScanText,
   commandAt,
@@ -43,6 +43,7 @@ import {
   NOTE_BODY_COMMANDS,
 } from "./note-commands";
 import * as runtime from "./runtime";
+import { lexFileNewBody } from "./lexwasm";
 
 // ---------------------------------------------------------------- the commands
 //
@@ -543,73 +544,6 @@ function markerOf(s: Scan, name: string): number {
   return refIndex(s).first.get(name)?.from ?? Infinity;
 }
 
-/**
- * The bodies this one belongs between, by the order their markers appear.
- *
- * Filed by *appending*, the list at the foot of the file came out in the order
- * the writer happened to write the notes, which is not the order a reader meets
- * them: add a note to the first paragraph of a finished chapter and its prose
- * lands last, under the note from the final page. org-mode has the same defect
- * and the same answer — a footnote's definition belongs where its reference
- * does.
- *
- * With no name to go on (or a marker not yet in the text) this answers "after
- * the last one", which is what it always did.
- *
- * **`grouped` is not a refinement, it is the setting being true tomorrow.** A
- * document tidied into one block per apparatus and then written in stays tidy
- * only if the *filing* knows about the blocks; otherwise the option is true
- * until the writer adds a note, which is a setting that lies about itself. So
- * the comparison takes the block as its first key and reading order as its
- * second — the same two keys, in the same order, as `permuteBodies`.
- */
-function neighbours(
-  s: Scan,
-  name?: string,
-  grouped = false,
-): { after: Def | null; before: Def | null } {
-  const last = s.defs.length ? s.defs[s.defs.length - 1] : null;
-  if (name == null) return { after: last, before: null };
-  const ix = refIndex(s);
-  const mine = ix.first.get(name)?.from;
-  if (mine == null) return { after: last, before: null };
-  // The apparatuses in reading order are few; the ranks are indexed once so
-  // filing a document full of notes does not re-walk every marker for every
-  // body it puts down.
-  const ranks = new Map<string, number>();
-  if (grouped) {
-    for (const k of ix.order) ranks.set(k, ranks.size);
-  }
-  const rank = (n: string) => {
-    if (!grouped) return 0;
-    const ref = ix.first.get(n);
-    if (!ref) return Infinity;
-    return ranks.get(kindOf(ref)) ?? Infinity;
-  };
-  // Where this note sits, on both keys.
-  const myRank = rank(name);
-  let after: Def | null = null;
-  let before: Def | null = null;
-  if (!grouped) {
-    for (const d of s.defs) {
-      if (d.name === name) continue;
-      const ref = ix.first.get(d.name);
-      const pos = ref ? ref.from : Infinity;
-      if (pos < mine) after = d;
-      else if (!before) before = d;
-    }
-    return { after, before };
-  }
-  for (const d of s.defs) {
-    if (d.name === name) continue;
-    const r = rank(d.name);
-    const earlier = r < myRank || (r === myRank && markerOf(s, d.name) < mine);
-    if (earlier) after = d;
-    else if (!before) before = d;
-  }
-  return { after, before };
-}
-
 // ------------------------------------------------- where the prose sits
 //
 // **Thing one of the note model, and it is not a note feature.** Where a note's
@@ -703,67 +637,13 @@ export function defersBody(home: BodyHome): boolean {
 }
 
 /**
- * A body filed at the end of the section its marker is in, or null when the
- * document has no headings to have sections of.
- *
- * Reading order still decides the place *within* the section — the same rule,
- * scoped — because a note added to the first paragraph of a finished chapter
- * belongs above the note from the chapter's last page, not under it.
- */
-function fileInSection(
-  text: string,
-  entry: string,
-  name: string | undefined,
-  grouped: boolean,
-  near: number,
-  source: FilingSource,
-): { text: string; at: number; insertAt: number; definitionFrom: number } | null {
-  const h = sectionAt(text, near, source.headings);
-  if (!h) return null;
-  const to = sectionEnd(text, h, source.headings);
-  const s = source.notes;
-  const mine = { ...s, defs: s.defs.filter((d) => d.from >= h.from && d.to <= to) };
-  const { after, before } = neighbours(mine, name, grouped);
-  if (after) {
-    const at = after.to;
-    return {
-      text: text.slice(0, at) + "\n" + entry + text.slice(at),
-      at: at + 1,
-      insertAt: at,
-      definitionFrom: at + 1,
-    };
-  }
-  if (before) {
-    const at = text.lastIndexOf("\n", before.from - 1) + 1;
-    return {
-      text: text.slice(0, at) + entry + "\n" + text.slice(at),
-      at,
-      insertAt: at,
-      definitionFrom: at,
-    };
-  }
-  // The first body of this section: after its last words, before whatever
-  // heading comes next.
-  const end = h.from + text.slice(h.from, to).replace(/\s*$/, "").length;
-  const insert = "\n\n" + entry;
-  return {
-    text: text.slice(0, end) + insert + text.slice(end),
-    at: end + 2,
-    insertAt: end,
-    definitionFrom: end + 2,
-  };
-}
-
-/**
  * Where a new body belongs, and what has to be typed around it.
  *
- * In reading order among the bodies already filed (see `neighbours`), and
- * failing that in the order a document is likely to be in: a `#גופי_הערות[…]`
- * region if the writer made one, otherwise straight after the last body, and
- * otherwise a fresh block at the end of the document.
- *
- * `near` is where the marker went, which is the only thing a section-scoped home
- * has to go on — a body cannot ask which section it belongs to after the fact.
+ * The decision — reading order, the apparatus blocks, the section a marker sits
+ * in, the companion document and its include line — is the engine's
+ * `ksav_note::file_body`, reached synchronously through the in-editor wasm
+ * module. This keeps the view's signature and supplies the headings answer
+ * when the caller did not already await it.
  */
 export function fileNewBody(
   text: string,
@@ -775,118 +655,16 @@ export function fileNewBody(
   companion = COMPANION,
   heads: HeadingInfo[] | null = null,
 ): { text: string; at: number; errand?: Errand; insertAt?: number; definitionFrom?: number } {
-  return fileBody(text, entry, name, grouped, home, near, companion, undefined, heads);
-}
-
-interface FilingSource {
-  text: string;
-  notes: Scan;
-  headings: HeadingInfo[];
-}
-
-function filingSource(
-  text: string,
-  includeHeadings = false,
-  heads: HeadingInfo[] | null = null,
-): FilingSource {
-  if (!includeHeadings) return { text, notes: scan(text), headings: [] };
-  const spans = scanSpans(text);
-  return { text, notes: scan(text, spans), headings: heads ?? headings(text) };
-}
-
-function fileBody(
-  text: string,
-  entry: string,
-  name: string | undefined,
-  grouped: boolean,
-  home: BodyHome,
-  near: number,
-  companion: string,
-  known?: FilingSource,
-  heads: HeadingInfo[] | null = null,
-): { text: string; at: number; errand?: Errand; insertAt?: number; definitionFrom?: number } {
-  // A document of its own. The body does not go into this file at all: it goes
-  // beside the returned text as an errand for the caller to run, and this file
-  // gains the `#כלול` line if it did not have one — because a body in a document
-  // nothing includes is a body nothing prints, and adding the line is the
-  // difference between a home and a hiding place.
-  if (home === "companion") {
-    // The include is written in the language of the document, read off the
-    // definition the caller is filing (which is spelled in that language).
-    const lang = langOf(commandAt(entry)?.name ?? "");
-    const withInclude = includes(text, companion)
-      ? text
-      : text.replace(/\s*$/u, "") + "\n\n" + includeLine(companion, lang) + "\n";
-    return {
-      text: withInclude,
-      // The caret stays where the marker was written. There is nothing in this
-      // file to move it to, and moving it into the companion is the caller's
-      // errand and not this function's.
-      at: near >= 0 ? near : withInclude.length,
-      errand: { file: companion, entry },
-    };
-  }
-  const source = known ?? filingSource(text, home === "section", heads);
-  if (home === "section" && near >= 0) {
-    const filed = fileInSection(text, entry, name, grouped, near, source);
-    // A document with no headings has no sections, and filing at the foot of the
-    // file is the same place — not a silent second-best.
-    if (filed) return filed;
-  }
-  const s = source.notes;
-  const { after, before } = neighbours(s, name, grouped);
-  if (after) {
-    const at = after.to;
-    return {
-      text: text.slice(0, at) + "\n" + entry + text.slice(at),
-      at: at + 1,
-      insertAt: at,
-      definitionFrom: at + 1,
-    };
-  }
-  // Every body already filed belongs after this one — so this is the first, and
-  // it goes above them rather than under the whole list.
-  if (before) {
-    // The **start of `before`'s own line**, so the new body lands on a line of
-    // its own directly above it. `lineStartIfAlone` hands back the *preceding
-    // newline* instead, which appends the entry to whatever is on the line
-    // above — harmless while that line was always blank, and not harmless at
-    // all once a block separator can be there: the body ends up inside a
-    // comment, where the scanner rightly cannot see it, and the note simply has
-    // no prose. Found by the grouping tests, and it was latent before them.
-    const at = text.lastIndexOf("\n", before.from - 1) + 1;
-    return { text: text.slice(0, at) + entry + "\n" + text.slice(at), at, insertAt: at, definitionFrom: at };
-  }
-  if (s.region) {
-    const inner = text.slice(s.region.innerFrom, s.region.innerTo);
-    const pad = inner.trim() === "" ? "\n" : "";
-    const at = s.region.innerTo;
-    const insert = `${pad}${entry}\n`;
-    return {
-      text: text.slice(0, at) + insert + text.slice(at),
-      at: at + pad.length,
-      insertAt: at,
-      definitionFrom: at + pad.length,
-    };
-  }
-  if (s.defs.length) {
-    const last = s.defs[s.defs.length - 1];
-    const at = last.to;
-    return {
-      text: text.slice(0, at) + "\n" + entry + text.slice(at),
-      at: at + 1,
-      insertAt: at,
-      definitionFrom: at + 1,
-    };
-  }
-  const trimmed = text.replace(/\s*$/, "");
-  const insert = `\n\n${entry}\n`;
-  return {
-    text: trimmed + insert,
-    at: trimmed.length + 2,
-    insertAt: trimmed.length,
-    definitionFrom: trimmed.length + 2,
+  const hs = home === "section" ? (heads ?? headings(text)) : [];
+  const filed = lexFileNewBody(text, entry, name, grouped, home, near, companion, hs);
+  const out: { text: string; at: number; errand?: Errand; insertAt?: number; definitionFrom?: number } = {
+    text: filed.text,
+    at: filed.at,
   };
+  if (filed.errand) out.errand = filed.errand;
+  if (filed.insertAt !== undefined) out.insertAt = filed.insertAt;
+  if (filed.definitionFrom !== undefined) out.definitionFrom = filed.definitionFrom;
+  return out;
 }
 
 /** `#גוף_הערה("name")[body]` / `#note_body("name")[body]` */
