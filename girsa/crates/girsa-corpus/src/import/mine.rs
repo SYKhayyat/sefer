@@ -258,10 +258,30 @@ fn parse(file: &Path, kind: Kind) -> Result<(Vec<RawSegment>, String), MineError
 /// Two handouts called `חבורה` are two seforim, and the second one may not
 /// land on top of the first: a segment id is permanent, and quietly reusing one
 /// would point every note and link anchored to it at somebody else's words.
+/// How long a slug this makes for a sefer of yours may be, in characters.
+///
+/// A slug is a path component: it becomes the directory under `works/user/`
+/// and, flattened, the file name under `files/`. A sefer is titled by its file,
+/// and a file name can be longer than a filesystem takes — NTFS stops at 255
+/// UTF-16 units, ext4 at 255 bytes — so a title of 300 Hebrew letters made
+/// `mine::add` fail in `create_dir_all` with an I/O error: nothing was added,
+/// and the reader was given a path error for a file that read perfectly well.
+/// Sixty-four characters is 128 bytes at most (Hebrew letters are two), which
+/// leaves room for `user/`, the copy's prefix and the extension under every
+/// limit, and is longer than any real title needs to be told apart. A cut
+/// title that collides with another is still made unique by the `-2`, `-3`
+/// loop below, so nothing is lost but the tail of a name too long to show.
+const LONGEST_SLUG: usize = 64;
+
 fn unminted(personal: &Path, title: &str) -> String {
     let base = work::hebrew_slug_of(title);
     let base = if base.is_empty() {
         "ספר".to_string()
+    } else {
+        base
+    };
+    let base = if base.chars().count() > LONGEST_SLUG {
+        base.chars().take(LONGEST_SLUG).collect()
     } else {
         base
     };
