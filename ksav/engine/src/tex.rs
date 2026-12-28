@@ -454,6 +454,8 @@ pub fn build_with_deadline(
     limit: Duration,
 ) -> Result<Built, BuildError> {
     let started = Instant::now();
+    let selection = crate::pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
+        .map_err(|m| range_refused("LuaLaTeX", m))?;
     let files = latex::source_files(doc, assets);
     let line_map = latex::emit_mapped(doc).1;
     let key = job_key(&files);
@@ -464,8 +466,10 @@ pub fn build_with_deadline(
         std::fs::read(dir.join("built.pdf")),
         std::fs::read_to_string(dir.join("document.log")),
     ) {
+        let full = crate::pdftext::dedupe_mark_glyphs(&pdf);
+        let pdf = trim_pages("LuaLaTeX", &full, &selection)?;
         return Ok(Built {
-            pdf: crate::pdftext::dedupe_mark_glyphs(&pdf),
+            pdf,
             log,
             passes: 0,
             dir,
@@ -535,8 +539,9 @@ pub fn build_with_deadline(
         let aux = std::fs::read(dir.join("document.aux")).ok();
         let settled = !log.contains("Rerun") && aux == previous_aux;
         if settled || passes == MAX_PASSES {
-            let pdf = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
-            std::fs::write(dir.join("built.pdf"), &pdf)?;
+            let full = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
+            std::fs::write(dir.join("built.pdf"), &full)?;
+            let pdf = trim_pages("LuaLaTeX", &full, &selection)?;
             prune_jobs(cache, KEEP_JOBS, Some(&dir));
             return Ok(Built {
                 pdf,
@@ -585,6 +590,8 @@ pub fn build_context_with_deadline(
 ) -> Result<Built, BuildError> {
     let started = Instant::now();
     let context = context_binary(install).ok_or(BuildError::NoEngine("ConTeXt"))?;
+    let selection = crate::pdfpages::PageSelection::parse(&doc.setup.pdf_pages)
+        .map_err(|m| range_refused("ConTeXt", m))?;
     let files = crate::model::context::source_files(doc, assets);
     let line_map = crate::model::context::emit_mapped(doc).1;
     let key = job_key(&files);
@@ -593,8 +600,10 @@ pub fn build_context_with_deadline(
         std::fs::read(dir.join("built.pdf")),
         std::fs::read_to_string(dir.join("document.log")),
     ) {
+        let full = crate::pdftext::dedupe_mark_glyphs(&pdf);
+        let pdf = trim_pages("ConTeXt", &full, &selection)?;
         return Ok(Built {
-            pdf: crate::pdftext::dedupe_mark_glyphs(&pdf),
+            pdf,
             log,
             passes: 0,
             dir,
@@ -692,8 +701,9 @@ pub fn build_context_with_deadline(
             log,
         });
     }
-    let pdf = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
-    std::fs::write(dir.join("built.pdf"), &pdf)?;
+    let full = crate::pdftext::dedupe_mark_glyphs(&std::fs::read(&pdf_path)?);
+    std::fs::write(dir.join("built.pdf"), &full)?;
+    let pdf = trim_pages("ConTeXt", &full, &selection)?;
     prune_jobs(cache, KEEP_JOBS, Some(&dir));
     // ConTeXt counts its own passes, and its log does not say how many.
     Ok(Built {
@@ -702,6 +712,26 @@ pub fn build_context_with_deadline(
         passes: 1,
         dir,
     })
+}
+
+/// A `pdf_pages` spec the Typst route would refuse, refused here in the same
+/// words before TeX runs or a built PDF is touched.
+fn range_refused(engine: &'static str, message: String) -> BuildError {
+    BuildError::Failed {
+        engine,
+        log: String::new(),
+        errors: vec![message],
+    }
+}
+
+/// Narrow a TeX engine's PDF to the selected pages, writing a fresh file
+/// containing only those pages and the objects they reach (#121).
+fn trim_pages(
+    engine: &'static str,
+    pdf: &[u8],
+    selection: &crate::pdfpages::PageSelection,
+) -> Result<Vec<u8>, BuildError> {
+    crate::pdfpages::trim(pdf, selection).map_err(|message| range_refused(engine, message))
 }
 
 /// What a ConTeXt log says was lost because the face asked for was not found:
