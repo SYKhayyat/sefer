@@ -25,7 +25,7 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorSelection, EditorState, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Annotation, ChangeSet, EditorSelection, EditorState, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
@@ -394,7 +394,11 @@ interface One {
   caret: number;
 }
 
+/** An edit these rules worked out themselves: the filter below leaves it be. */
+const ownEdit = Annotation.define<boolean>();
+
 const spec = (o: One, userEvent: string): TransactionSpec => ({
+  annotations: ownEdit.of(true),
   changes: { from: o.from, to: o.to, insert: o.insert },
   selection: { anchor: o.caret },
   scrollIntoView: true,
@@ -901,7 +905,7 @@ export function writerEdit(state: EditorState, intent: Intent): TransactionSpec 
     : state.update({ changes: cut, selection: { anchor: taken!.caret } }).state;
   const pos = after.selection.main.head;
   const o = intent.type === "enter" ? entered(after, pos) : broken(after, pos);
-  if (!o) return main.empty ? {} : { changes: cut, selection: { anchor: pos }, userEvent: "delete.selection" };
+  if (!o) return main.empty ? {} : { changes: cut, selection: { anchor: pos }, userEvent: "delete.selection", annotations: ownEdit.of(true) };
   const next = after.changes({ from: o.from, to: o.to, insert: o.insert });
   return { changes: cut.compose(next), selection: { anchor: o.caret }, scrollIntoView: true, userEvent: "input" };
 }
@@ -1141,7 +1145,17 @@ function cutWhole(tr: Transaction): Transaction | TransactionSpec {
   tr.changes.iterChanges((from, to, fromB, _toB, inserted) => {
     let o = { from, to, insert: inserted.toString() };
     if (from < to && !o.insert) {
-      const cut = tidy(cutRange(s, from, to), s.text);
+      // Part of a call's scaffolding is all of it, which `cutRange` then keeps.
+      let a = from;
+      let b = to;
+      for (const n of s.nodes) {
+        const e = edges(n);
+        if (!e) continue;
+        for (const [x, y] of [[n.from, e.open], [e.close, n.to]]) {
+          if (a < y && b > x) [a, b] = [Math.min(a, x), Math.max(b, y)];
+        }
+      }
+      const cut = tidy(cutRange(s, a, b), s.text);
       kept ||= cut.from !== from || cut.to !== to || !!cut.insert;
       o = cut;
       if (caret < 0) caret = cut.caret;
@@ -1172,9 +1186,9 @@ export const writerFilter = EditorState.transactionFilter.of((tr) => {
   // An edit forwarded from the notes box already names its exact place, which is
   // inside the note; moving it would put the text outside.
   if (tr.annotation(forwardedEdit)) return tr;
-  // A cut, and the source half of a drag, take out what a selection covers
-  // and no more: the formatting that reaches outside it stays.
-  if (tr.isUserEvent("delete.cut") || tr.isUserEvent("move.drop")) return cutWhole(tr);
+  // A cut, the source half of a drag, and CodeMirror's word and line deletes
+  // name a raw span. The formatting that reaches outside it stays.
+  if (tr.isUserEvent("move.drop") || (tr.isUserEvent("delete") && !tr.annotation(ownEdit))) return cutWhole(tr);
   if (!tr.isUserEvent("input.paste") && !tr.isUserEvent("input.drop")) return tr;
   const s = scan(docTextOf(tr.startState.doc));
   const changes: { from: number; to: number; insert: string }[] = [];

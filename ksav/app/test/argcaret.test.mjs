@@ -173,4 +173,16 @@ export async function run() {
     check("the dropped text stays selected", drag.sliceDoc(drag.selection.main.from, drag.selection.main.to), "ז");
   }
 
+  // Word and line deletes from CodeMirror's own commands name raw spans.
+  {
+    const raw = (marked, from, to, userEvent = "delete.backward") => {
+      const state = make(marked);
+      return state.update({ changes: { from, to }, userEvent }).state.doc.toString();
+    };
+    check("a word delete cannot take a closing bracket", raw("#הדגשה[אב]|", 9, 10), "#הדגשה[אב]");
+    check("nor part of an opening", raw("א |#הדגשה[בג]", 2, 3, "delete.forward"), "א #הדגשה[בג]");
+    check("a line delete keeps a call that goes on below", raw("#הדגשה[אב\nגד]| ה", 0, 10, "delete.line"), "#הדגשה[גד] ה");
+    check("the writer's own unbulleting is left as it is", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back), "#רשימה(\n  פריט[א],\n)\n\n|ב");
+  }
+
 }
