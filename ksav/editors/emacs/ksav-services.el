@@ -50,6 +50,7 @@
     ("narrowing" "POST" "/narrowing" nil)
     ("styles" "POST" "/styles" nil)
     ("format" "POST" "/format" nil)
+    ("clip" "POST" "/clip" nil)
     ("listedit" "POST" "/listedit" nil)
     ("tableedit" "POST" "/tableedit" nil)
     ("structure" "POST" "/structure" nil)
