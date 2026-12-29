@@ -185,4 +185,10 @@ export async function run() {
     check("the writer's own unbulleting is left as it is", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back), "#רשימה(\n  פריט[א],\n)\n\n|ב");
   }
 
+  // Joining lines never puts words, or a closing bracket, into a comment.
+  check("words joining a heading keep their comment outside it", after("#כותרת[אלף]\n\n|בית // x\nגד", back), "#כותרת[אלף|בית // x\n]\nגד");
+  check("a heading joining a heading gives it its words", after("#כותרת[אלף]\n\n#כותרת[|בית]", back), "#כותרת[אלף|בית]");
+  check("Backspace does not join a paragraph into a comment", after("אלף // x\n\n|בית", back), "אלף // x\n|בית");
+  check("nor does Delete", after("אלף // x|\n\nבית", del), "אלף // x|\nבית");
+
 }

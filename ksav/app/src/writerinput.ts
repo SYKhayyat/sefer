@@ -799,6 +799,9 @@ function intoList(s: Scan, q: number, p: number): One | null {
   return { from: body.to, to: end, insert, caret: body.to };
 }
 
+/** Whether a `//` comment runs up to `pos`, the end of its line. */
+const inLineComment = (s: Scan, pos: number) => s.comments.some((c) => c.from < pos && pos <= c.to && s.text.startsWith("//", c.from));
+
 /** Backspace at `pos`. Null leaves the key to the note and table handlers. */
 function backspaced(state: EditorState, s: Scan, pos: number): One | null | "nothing" {
   const doc = s.text;
@@ -834,11 +837,19 @@ function backspaced(state: EditorState, s: Scan, pos: number): One | null | "not
   const end = lineEnd(doc, p);
   const rest = doc.slice(p, end);
   const prev = doc.slice(lineStart(doc, q), q);
+  // Nothing is joined to the end of a line comment: it would not be printed.
+  if (rest.trim() && inLineComment(s, q)) return breaks > 1 ? gone(p - 1, p) : gone(p, p, place(state, q, false));
   if (!rest.trim() || isProse(prev) || !prev.trim()) return gone(q, p);
   // Under a heading the words join it; under a table they stay a paragraph,
   // and only the extra space goes.
   if (/^#(כותרת|h[1-6])/u.test(prev.trim()) && prev.trim().endsWith("]")) {
-    return { from: q - 1, to: end, insert: rest + "]", caret: q - 1 };
+    // A heading gives the one above its words, not itself.
+    const whole = s.nodes.find((n) => n.from === p && n.to === end && n.bodies.length === 1);
+    const own = whole && /^#(כותרת|h[1-6])/u.test(rest);
+    let words = own ? doc.slice(whole.bodies[0].from, whole.bodies[0].to) : rest;
+    // A line comment or a last backslash would take the closing bracket with it.
+    if (s.comments.some((c) => c.from >= p && c.from < end) || escapedAt(words, words.length)) words += "\n";
+    return { from: q - 1, to: end, insert: words + "]", caret: q - 1 };
   }
   return breaks > 1 ? gone(p - 1, p) : gone(p, p, place(state, q, false));
 }
@@ -871,6 +882,7 @@ function deleted(state: EditorState, s: Scan, pos: number): One | null | "nothin
   while (e < doc.length && /\s/u.test(doc[e])) e++;
   const breaks = doc.slice(p, e).split("\n").length - 1;
   if (breaks >= 4) return gone(p, p + 2);
+  if (e < doc.length && inLineComment(s, p)) return breaks > 1 ? gone(p, p + 1) : "nothing";
   const here = doc.slice(lineStart(doc, p), p).trim();
   const next = doc.slice(e, lineEnd(doc, e)).trim();
   // A list, a table or a heading is not pulled up into a paragraph.
