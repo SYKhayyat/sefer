@@ -1197,6 +1197,35 @@ function toClipboard(e: ClipboardEvent, view: EditorView, cut: boolean): boolean
   return true;
 }
 
+/** Set on the editors that show words and not their markup. */
+const writes = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
+/**
+ * Cut or Copy from a button where the browser raises no clipboard event. False
+ * when this editor shows its source, or nothing could be handed over. A cut
+ * deletes only once the clipboard write is under way.
+ */
+export function buttonClipboard(view: EditorView, cut: boolean): boolean {
+  if (!view.state.facet(writes)) return false;
+  const { source, line } = selected(view.state);
+  if (!source || line) return false;
+  const wrote = handOver(source, shapeOf(view, line), null);
+  if (!wrote) return false;
+  const before = view.state.doc;
+  if (cut) cutSelection(view, line);
+  const after = view.state.doc;
+  void wrote.then(async (ok) => {
+    if (ok) return;
+    try {
+      await navigator.clipboard.writeText(source);
+    } catch {
+      // Nothing reached the clipboard, so nothing may be lost.
+      if (cut && view.state.doc === after && after !== before) undo(view);
+    }
+  });
+  return true;
+}
+
 /** A paste of what Ksav copied writes the source that was copied, in either view. */
 export const pasteSource: Extension = Prec.highest(
   EditorView.domEventHandlers({
@@ -1405,4 +1434,5 @@ export const writerInput: Extension = [
   ),
   EditorView.clipboardInputFilter.of((text, state) => pasted(state, text)),
   EditorView.clipboardOutputFilter.of((text, state) => (copied = copyText(state, text))),
+  writes.of(true),
 ];

@@ -117,6 +117,28 @@ try {
     JSON.stringify(got),
   );
 
+  // The buttons, where the browser refuses `execCommand`.
+  for (const how of ["Copy", "Cut"]) {
+    await put(SOURCE);
+    await press("Control+a");
+    await page.evaluate(() => {
+      document.execCommand = () => false;
+      return navigator.clipboard.writeText("stale");
+    });
+    const label = await page.evaluate((how) => {
+      const s = JSON.parse(localStorage.getItem("ksav.settings") || "{}");
+      return { Copy: ["Copy", "העתקה"], Cut: ["Cut", "גזירה"] }[how][s.lang === "en" ? 0 : 1];
+    }, how);
+    await press("Control+k");
+    await page.keyboard.type(label);
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(2500);
+    got = await clipboard();
+    record(`the ${how} button without execCommand: no markup`, clean(got["text/plain"]) && got["text/plain"].includes("בית"), JSON.stringify(got["text/plain"]));
+    if (how === "Cut") record("…and it cut", (await doc()).trim() === "", JSON.stringify(await doc()));
+    await page.evaluate(() => delete document.execCommand);
+  }
+
   // Part of a mark, through the keys.
   const half = "א #הדגשה[בית] ג";
   await put(half);
