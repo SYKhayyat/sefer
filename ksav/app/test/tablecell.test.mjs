@@ -3,8 +3,8 @@
 
 import { check, ok, notOk } from "./harness.mjs";
 import { cellEditing, cellHolding, drawnTableAt, proseMode } from "../.tmp-test/ksav-lang.mjs";
-import { cellAcross, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
-import { writerEdit, writerRules } from "../.tmp-test/writerinput.mjs";
+import { cellAcross, cellMisspellings, forwarded, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
+import { cellWords, pasted, writerEdit, writerRules } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (doc, pos = 0) =>
@@ -41,6 +41,29 @@ export async function run() {
     const next = state.update(writerEdit(state, { type: "type", text: "]" })).state;
     check("a bracket typed in a cell is a character", next.doc.toString(), doc.replace("[ב]", "[ב\\]]"));
     ok("…and the table is still drawn", !!drawnTableAt(next, table));
+  }
+
+  // The cell shows the document's squiggles, at its own offsets.
+  {
+    const list = [{ start: 2, len: 3, word: "abc" }, { start: 12, len: 4, word: "teh " }, { start: 30, len: 2, word: "xx" }];
+    check("only the cell's, shifted", JSON.stringify(cellMisspellings(list, 10, 20)), JSON.stringify([{ start: 2, len: 4, word: "teh " }]));
+  }
+
+  // A paste in a cell is a paste to the document too: an undo step of its own.
+  {
+    const state = make(doc);
+    const by = (userEvent) => state.update({ changes: { from: 0, insert: "x" }, userEvent });
+    check("a paste keeps its name", forwarded([by("input.paste")]).userEvent, "input.paste");
+    check("typing stays typing", forwarded([by("input")]).userEvent, "input.type");
+    check("a deletion stays one", forwarded([by("delete.backward")]).userEvent, "delete");
+  }
+
+  // A cell holds no paragraphs: pasted lines are line breaks.
+  {
+    const state = select(make(doc), b + 1);
+    const cell = EditorState.create({ doc: "ב", selection: { anchor: 1 }, extensions: [cellWords.of(true)] });
+    check("pasted lines in a cell", pasted(cell, "one\r\n\r\n- two\n"), "one\\\n\\- two");
+    check("…and paragraphs outside one", pasted(state, "one\ntwo"), "one\n\ntwo");
   }
 
   // Moving between cells.

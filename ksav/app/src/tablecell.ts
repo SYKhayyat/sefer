@@ -8,13 +8,16 @@
 
 import { docTextOf } from "./spans";
 import { Annotation, EditorSelection, EditorState, Prec } from "@codemirror/state";
-import type { Extension, TransactionSpec } from "@codemirror/state";
+import type { Extension, Transaction, TransactionSpec } from "@codemirror/state";
 import { Direction, EditorView, keymap, runScopeHandlers, ViewPlugin } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 import { standardKeymap } from "@codemirror/commands";
-import { cellEditing, cellHolding, drawnTableAt, proseMode, proseReveal, restoreCell, writerAtomic } from "./ksav-lang";
+import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, proseMode, proseReveal, restoreCell, writerAtomic } from "./ksav-lang";
 import type { DrawnTable } from "./ksav-lang";
-import { step, writerEdit, writerInput } from "./writerinput";
+import { settings } from "./settings";
+import * as spell from "./spell";
+import { openSpellMenu, spellTip } from "./spellcheck";
+import { cellWords, step, writerEdit, writerInput } from "./writerinput";
 
 // ---------------------------------------------------------------- moving between cells
 
@@ -66,6 +69,27 @@ export function newRow(state: EditorState, table: DrawnTable): TransactionSpec |
   };
 }
 
+// ---------------------------------------------------------------- what kind of edit
+
+/**
+ * How an edit made in the cell is told to the document. A paste or a drop keeps
+ * its name, so that it is an undo step of its own as it is in the text; the
+ * cell has already placed it, so the document's caret filter is told to leave it.
+ */
+export function forwarded(transactions: readonly Transaction[]): Pick<TransactionSpec, "userEvent" | "annotations"> {
+  for (const userEvent of ["input.paste", "input.drop"]) {
+    if (transactions.some((tr) => tr.isUserEvent(userEvent))) return { userEvent, annotations: forwardedEdit.of(true) };
+  }
+  return { userEvent: transactions.some((tr) => tr.isUserEvent("delete")) ? "delete" : "input.type" };
+}
+
+// ---------------------------------------------------------------- spelling
+
+/** The document's squiggles that lie in `from`..`to`, in the cell's own offsets. */
+export function cellMisspellings(list: readonly spell.Misspelling[], from: number, to: number): spell.Misspelling[] {
+  return list.filter((m) => m.start >= from && m.start + m.len <= to).map((m) => ({ ...m, start: m.start - from }));
+}
+
 // ---------------------------------------------------------------- the editor in the cell
 
 /** A change that came from the document, not to be written back to it. */
@@ -82,11 +106,19 @@ interface Mounted {
 class CellEditor {
   private on: Mounted | null = null;
   private writing = false;
+  /** The cell had the keyboard before the grid was drawn again under it. */
+  private held = false;
 
   constructor(readonly outer: EditorView) {
     outer.dom.addEventListener("pm-cell-click", this.click);
     outer.contentDOM.addEventListener("focus", this.focused);
     outer.requestMeasure({ read: () => null, write: () => queueMicrotask(() => this.sync()) });
+  }
+
+  // Before the drawing changes: a cell taken off the page has lost the focus
+  // by the time `sync` looks, and the keyboard would be left nowhere.
+  update() {
+    this.held = !!this.on?.view.hasFocus;
   }
 
   destroy() {
@@ -137,7 +169,10 @@ class CellEditor {
     const at = this.where();
     const wrap = at && this.wrapAt(at.table.from);
     const cell = wrap?.querySelectorAll<HTMLElement>(":scope > table > tbody > tr > *")[at!.i];
-    const hadFocus = !!this.on?.view.hasFocus;
+    // Held, unless the focus has since gone to something the writer chose.
+    const lost = this.held && (!document.activeElement || document.activeElement === document.body);
+    const hadFocus = !!this.on?.view.hasFocus || lost;
+    this.held = false;
     if (this.on && this.on.cell !== cell) this.unmount();
     if (!at || !wrap || !cell) {
       if (hadFocus) this.outer.focus();
@@ -150,6 +185,7 @@ class CellEditor {
     if (!this.on) {
       this.on = this.mount(wrap, cell, text, selection, from);
       if (hadFocus || this.outer.hasFocus) this.on.view.focus();
+      this.spelling(from, to);
       return;
     }
     this.on.from = from;
@@ -168,6 +204,27 @@ class CellEditor {
     } else if (!inner.state.selection.main.eq(selection.main)) {
       inner.dispatch({ selection, annotations: fromDocument.of(true) });
     }
+    this.spelling(from, to);
+  }
+
+  /** The cell's squiggles are the document's: checked once, drawn in both. */
+  private spelling(from: number, to: number) {
+    const inner = this.on!.view;
+    const want = cellMisspellings(this.outer.state.field(spell.misspellings, false) ?? [], from, to);
+    const have = inner.state.field(spell.misspellings);
+    const same = want.length === have.length && want.every((m, i) => m.start === have[i].start && m.len === have[i].len);
+    if (!same) inner.dispatch({ effects: spell.setMisspellings.of(want), annotations: fromDocument.of(true) });
+  }
+
+  /** A right-click on a squiggle in the cell: the menu, on the document's word. */
+  private suggest(e: MouseEvent, inner: EditorView): boolean {
+    if (!settings.spellcheck || !this.on) return false;
+    const pos = inner.posAtCoords({ x: e.clientX, y: e.clientY });
+    const m = pos == null ? null : spell.misspellingUnder(inner, pos);
+    if (!m) return false;
+    e.preventDefault();
+    void openSpellMenu({ ...m, start: this.on.from + m.start }, e.clientX, e.clientY);
+    return true;
   }
 
   /** The document's focus came back while a cell is being edited. */
@@ -191,6 +248,11 @@ class CellEditor {
           proseReveal,
           writerAtomic,
           writerInput,
+          cellWords.of(true),
+          spell.misspellings,
+          spell.spellDecorations,
+          spell.spellTooltip(spellTip),
+          EditorView.domEventHandlers({ contextmenu: (e, v) => this.suggest(e, v) }),
           keymap.of([
             ...standardKeymap,
             // Everything else is the app's: undo, bold, save, the menus' keys.
@@ -226,7 +288,6 @@ class CellEditor {
     const changes: { from: number; to: number; insert: string }[] = [];
     u.changes.iterChanges((a, b, _c, _d, insert) => changes.push({ from: on.from + a, to: on.from + b, insert: insert.toString() }));
     const main = u.state.selection.main;
-    const deleting = u.transactions.some((tr) => tr.isUserEvent("delete"));
     this.writing = true;
     try {
       this.outer.dispatch({
@@ -234,7 +295,7 @@ class CellEditor {
         selection: EditorSelection.single(on.from + main.anchor, on.from + main.head),
         // A selection move carries no user event: the document's caret filter
         // must leave the caret where the cell put it.
-        userEvent: u.docChanged ? (deleting ? "delete" : "input.type") : undefined,
+        ...(u.docChanged ? forwarded(u.transactions) : {}),
       });
     } finally {
       this.writing = false;

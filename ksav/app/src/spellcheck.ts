@@ -365,6 +365,12 @@ export async function openSpellMenu(m: spell.Misspelling, x: number, y: number) 
   placeAtPointer(box, x, y);
 }
 
+/** What a squiggle says on hover. */
+export function spellTip(m: spell.Misspelling): string {
+  const which = m.lang === "en" ? t("spellLexEn") : t("spellLexHe");
+  return tf("spellTip", which, hintFor("spellSuggest"));
+}
+
 export function closeSpellMenu() {
   closePanel("spell-menu");
 }
