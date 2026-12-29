@@ -22,7 +22,7 @@ import { setHistoryKeys, setStatus } from "./runtime";
 import { revealNoteAt } from "./notenav";
 import { headingsNow } from "./headings";
 import { shelfState } from "./edits";
-import { isNotesRowView } from "./noteslistview";
+import { followToRow, isNotesRowView } from "./noteslistview";
 
 /**
  * Put a change into every other source pane, without recording it again.
@@ -72,15 +72,28 @@ function inHistory(command: StateCommand, v: EditorView): boolean {
   // no history of its own either, so Ctrl+Z in a row is the primary's too.
   const row = isNotesRowView(v);
   if (!primary || primary === v || (!panestate.paneViewsAll().includes(v) && !row)) return command(v);
+  // Where the change was made: the primary's caret is its own, and may be
+  // nowhere near the row.
+  let at: number | null = null;
+  const target = {
+    state: primary.state,
+    dispatch: (tr: Transaction) => {
+      tr.changes.iterChanges((_from, _to, _fromB, toB) => (at = toB));
+      primary.dispatch(tr);
+    },
+  };
   panestate.setForwarding(true);
   try {
     // The primary is not the box being typed in: the undo the writer asked
     // for here must not leave a note open as raw markup in the body's box.
-    if (!withoutTyping(() => command(primary))) return false;
+    if (!withoutTyping(() => command(target))) return false;
   } finally {
     panestate.setForwarding(false);
   }
-  if (row) return true;
+  if (row) {
+    if (at !== null) followToRow(v, at);
+    return true;
+  }
   v.dispatch({
     selection: primary.state.selection,
     scrollIntoView: true,
