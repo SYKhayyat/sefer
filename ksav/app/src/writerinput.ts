@@ -1038,6 +1038,69 @@ function toggled(state: EditorState, name: string): TransactionSpec {
 
 // ---------------------------------------------------------------- paste
 
+/** Where the opening and closing source of a call with a body or a list end and begin. */
+function edges(n: Node): { open: number; close: number } | null {
+  if (n.role === "list" && n.args) return { open: n.args.from, close: n.args.to };
+  if (!n.bodies.length) return null;
+  return { open: n.bodies[0].from, close: n.bodies[n.bodies.length - 1].to };
+}
+
+/**
+ * `from`..`to` as source that stands by itself: a call the selection only half
+ * covers is opened or closed again around it.
+ */
+function balanced(s: Scan, from: number, to: number): string {
+  const doc = s.text;
+  let a = escapedAt(doc, from) ? from - 1 : from;
+  let b = escapedAt(doc, to) ? to + 1 : to;
+  // An end inside a call's own scaffolding moves to where its words are.
+  for (const n of s.nodes) {
+    const e = edges(n);
+    if (!e) continue;
+    if (n.from < a && a < e.open) a = e.open;
+    else if (e.close <= a && a < n.to && n.to < b) a = n.to;
+  }
+  for (let i = s.nodes.length - 1; i >= 0; i--) {
+    const n = s.nodes[i];
+    const e = edges(n);
+    if (!e) continue;
+    if (e.close < b && b < n.to) b = e.close;
+    else if (n.from < b && b <= e.open && a < n.from) b = n.from;
+  }
+  if (a >= b) return "";
+  const wrap = new Set<Node>();
+  for (const n of s.nodes) {
+    const e = edges(n);
+    if (!e) continue;
+    const hasA = e.open <= a && a <= e.close;
+    const hasB = e.open <= b && b <= e.close;
+    if (hasA === hasB) continue;
+    wrap.add(n);
+    // An item is nothing without its list.
+    if (n.role === "item" && n.parent?.role === "list") wrap.add(n.parent);
+  }
+  let head = "";
+  let tail = "";
+  for (const n of [...wrap].sort((x, y) => x.from - y.from)) {
+    const e = edges(n)!;
+    if (n.from < a) head += doc.slice(n.from, e.open);
+    if (b < n.to) tail = doc.slice(e.close, n.to) + tail;
+  }
+  return head + doc.slice(a, b) + tail;
+}
+
+/**
+ * What a copy or a drag puts on the clipboard: `text`, with the formatting of
+ * the selection's edges made whole. Text that is not the selection (or, with
+ * nothing selected, its line) is left alone.
+ */
+export function copyText(state: EditorState, text: string): string {
+  const ranges = state.selection.ranges.filter((r) => !r.empty);
+  if (!ranges.length || ranges.map((r) => state.sliceDoc(r.from, r.to)).join(state.lineBreak) !== text) return text;
+  const s = scan(docTextOf(state.doc));
+  return ranges.map((r) => balanced(s, r.from, r.to)).join(state.lineBreak);
+}
+
 let copied = "";
 
 /** Whether `text` is source whose brackets all close. */
@@ -1067,6 +1130,36 @@ const justListed = StateField.define<boolean>({
   update: (on, tr) => (tr.effects.some((e) => e.is(autoListed)) ? true : on && !tr.docChanged && !tr.selection),
 });
 
+/** `tr` with each span it removes taken out the way Delete takes a selection. */
+function cutWhole(tr: Transaction): Transaction | TransactionSpec {
+  const s = scan(docTextOf(tr.startState.doc));
+  const changes: { from: number; to: number; insert: string }[] = [];
+  let kept = false;
+  let caret = -1;
+  // Where the dropped text lands moves along by what is kept in front of it.
+  let { anchor, head } = tr.newSelection.main;
+  tr.changes.iterChanges((from, to, fromB, _toB, inserted) => {
+    let o = { from, to, insert: inserted.toString() };
+    if (from < to && !o.insert) {
+      const cut = tidy(cutRange(s, from, to), s.text);
+      kept ||= cut.from !== from || cut.to !== to || !!cut.insert;
+      o = cut;
+      if (caret < 0) caret = cut.caret;
+      if (fromB <= anchor) anchor += cut.insert.length;
+      if (fromB <= head) head += cut.insert.length;
+    }
+    changes.push({ from: o.from, to: o.to, insert: o.insert });
+  });
+  if (!kept) return tr;
+  const drop = tr.isUserEvent("move.drop");
+  return {
+    changes,
+    selection: drop ? { anchor, head } : { anchor: caret },
+    userEvent: tr.annotation(Transaction.userEvent),
+    scrollIntoView: tr.scrollIntoView,
+  };
+}
+
 /** Caret moves and drops from elsewhere obey the same rule as the keys. */
 export const writerFilter = EditorState.transactionFilter.of((tr) => {
   if (!tr.startState.field(proseMode, false)) return tr;
@@ -1079,6 +1172,9 @@ export const writerFilter = EditorState.transactionFilter.of((tr) => {
   // An edit forwarded from the notes box already names its exact place, which is
   // inside the note; moving it would put the text outside.
   if (tr.annotation(forwardedEdit)) return tr;
+  // A cut, and the source half of a drag, take out what a selection covers
+  // and no more: the formatting that reaches outside it stays.
+  if (tr.isUserEvent("delete.cut") || tr.isUserEvent("move.drop")) return cutWhole(tr);
   if (!tr.isUserEvent("input.paste") && !tr.isUserEvent("input.drop")) return tr;
   const s = scan(docTextOf(tr.startState.doc));
   const changes: { from: number; to: number; insert: string }[] = [];
@@ -1176,5 +1272,5 @@ export const writerInput: Extension = [
     ]),
   ),
   EditorView.clipboardInputFilter.of((text, state) => pasted(state, text)),
-  EditorView.clipboardOutputFilter.of((text) => (copied = text)),
+  EditorView.clipboardOutputFilter.of((text, state) => (copied = copyText(state, text))),
 ];

@@ -2,7 +2,7 @@
 // text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, composed, composedText, listStart, literal, place, step, proseMode, softBreaks, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { aboveTheCall, composed, composedText, listStart, literal, place, step, copyText, proseMode, softBreaks, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
 import { scan } from "../.tmp-test/spans.mjs";
 import { forwardedEdit } from "../.tmp-test/ksav-lang.mjs";
 import { EditorState } from "@codemirror/state";
@@ -146,4 +146,31 @@ export async function run() {
   check("Shift+Enter there is one line break", after("אלף|\nבית", { type: "lineBreak" }), "אלף\\\n|בית");
   const split = after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n  פריט[ג],\n)", back);
   check("joining again makes one list", after(split, back), "#רשימה(\n  פריט[א|ב],\n  פריט[ג],\n)");
+  // Cut, copy and drag over hidden markup leave the source whole.
+  {
+    const doc = "אב #הדגשה[גד] הו";
+    const pick = (from, to, d = doc) => EditorState.create({ doc: d, selection: { anchor: from, head: to }, extensions: [proseMode, writerFilter] });
+    const cut = (from, to, d = doc) => {
+      const state = pick(from, to, d);
+      return state.update({ changes: { from, to }, userEvent: "delete.cut" }).state.doc.toString();
+    };
+    check("a cut into bold keeps the bold closed", cut(1, 11), "א#הדגשה[ד] הו");
+    check("a cut out of bold keeps it closed", cut(11, 15), "אב #הדגשה[ג]ו");
+    check("cutting a bold word's letters takes the empty bold", cut(10, 12), "אב  הו");
+    const moving = pick(1, 11);
+    const dropped = moving.update({ changes: [{ from: 1, to: 11 }, { from: 16, insert: "ז" }], userEvent: "move.drop" }).state.doc.toString();
+    check("a drag into another place keeps the source whole", dropped, "א#הדגשה[ד] הוז");
+    const copy = (from, to, d = doc) => copyText(pick(from, to, d), d.slice(from, to));
+    check("copy ending inside bold closes it", copy(1, 11), "ב #הדגשה[ג]");
+    check("copy starting inside bold opens it", copy(11, 15), "#הדגשה[ד] ה");
+    check("copy inside one run is unchanged", copy(10, 11), "ג");
+    const list = "#רשימה(\n  פריט[אב],\n  פריט[גד],\n)";
+    const at = list.indexOf("אב") + 1;
+    check("copy across items is a list", copy(at, list.indexOf("גד") + 1, list), "#רשימה(פריט[ב],\n  פריט[ג])");
+    const cutAt = pick(1, 11).update({ changes: { from: 1, to: 11 }, userEvent: "delete.cut" }).state;
+    check("and leaves a plain caret where Delete would", show(cutAt) + cutAt.selection.main.empty, "א#הדגשה[|ד] הוtrue");
+    const drag = dropped && moving.update({ changes: [{ from: 1, to: 11 }, { from: 16, insert: "ז" }], selection: { anchor: 6, head: 7 }, userEvent: "move.drop" }).state;
+    check("the dropped text stays selected", drag.sliceDoc(drag.selection.main.from, drag.selection.main.to), "ז");
+  }
+
 }
