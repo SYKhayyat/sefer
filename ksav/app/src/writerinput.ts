@@ -342,7 +342,6 @@ export function listStart(state: EditorState): TransactionSpec | null {
   const start = lineStart(doc, pos);
   const mark = /^(\\-|1\\\.) $/u.exec(doc.slice(start, pos));
   if (!mark || frameAt(s, start)) return null;
-  // Under a line of prose it is that paragraph's line, not a new block.
   const english = !/[\u0590-\u05ff]/u.test(doc);
   const numbered = mark[1] !== "\\-";
   const list = english ? (numbered ? "numbered" : "bullets") : numbered ? "ממוספרת" : "רשימה";
@@ -540,6 +539,9 @@ function backspaced(state: EditorState, s: Scan, pos: number): One | null | "not
     return tidy(gone(q, p), doc);
   }
   if (escapedAt(doc, p - 1)) return gone(p - 2, p);
+  // The empty line under a table that ends the document: the table is selected
+  // first (`selectBlockAbove`), not the line taken from under it.
+  if (p === doc.length && hiddenAt(state, p - 1).some((h) => h.chip && h.to === p - 1)) return null;
   let q = p;
   while (q > 0 && /\s/u.test(doc[q - 1])) q--;
   const breaks = doc.slice(q, p).split("\n").length - 1;
