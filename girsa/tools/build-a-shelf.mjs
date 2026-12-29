@@ -1936,7 +1936,7 @@ async function main() {
     // reported success having laid out 131 `.txt` of a 3.8 GB repository and
     // dropped 42 PDFs and 7 RAR5 archives without a word (#91).
     if (!dryRun) settleLfs(clone);
-    if (!dryRun) rmSync(shelf, { recursive: true, force: true });
+    // The layout moves an existing shelf aside itself; nothing here may remove it.
     run(process.execPath, [join(root, "tools", "lay-out-otzarlib.mjs"), clone, shelf]);
     libraries.push(shelf);
     origins.push(UNRECORDED);

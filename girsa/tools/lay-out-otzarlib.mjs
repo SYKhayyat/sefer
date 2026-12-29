@@ -38,14 +38,16 @@ import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
 import {
   cpSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 
 /** Where a sefer belongs, by the folder OtzarLib filed it under. */
 const BY_FOLDER = new Map([
@@ -120,6 +122,29 @@ function* walk(dir) {
     if (entry.isDirectory()) yield* walk(path);
     else yield path;
   }
+}
+
+/** `base`, or `base-2`, `base-3`…: the first of them nothing is using. */
+function unused(base) {
+  for (let n = 1; ; n += 1) {
+    const path = n === 1 ? base : `${base}-${n}`;
+    // `lstat`, not `existsSync`: a link pointing nowhere still occupies a name.
+    if (!lstatSync(path, { throwIfNoEntry: false })) return path;
+  }
+}
+
+/** Whether two folders hold the same files, byte for byte, and nothing else. */
+function sameTree(a, b) {
+  if (!lstatSync(a).isDirectory()) return false;
+  const left = readdirSync(a).sort();
+  const right = readdirSync(b).sort();
+  if (left.length !== right.length || left.some((name, i) => name !== right[i])) return false;
+  return left.every((name) => {
+    const [x, y] = [join(a, name), join(b, name)];
+    const [p, q] = [lstatSync(x), lstatSync(y)];
+    if (p.isDirectory() && q.isDirectory()) return sameTree(x, y);
+    return p.isFile() && q.isFile() && p.size === q.size && readFileSync(x).equals(readFileSync(y));
+  });
 }
 
 /**
@@ -228,7 +253,8 @@ function main() {
     console.error(
       "usage: node tools/lay-out-otzarlib.mjs <checkout> <destination> [--dry-run]\n\n" +
         "  <checkout>     a clone of https://github.com/gwngdwl/seforim\n" +
-        "  <destination>  written fresh; anything already there is removed\n\n" +
+        "  <destination>  written fresh; a folder already there that differs is\n" +
+        "                 renamed beside itself, never deleted\n\n" +
         "  Read that repository's README before you run this. It states that parts\n" +
         "  of its contents may not be redistributed. Girsa neither fetches nor ships\n" +
         "  them; what you put on your own shelf is between you and those terms.",
@@ -297,13 +323,19 @@ function main() {
   const links = [...walk(books)].filter((p) => p.endsWith("_links.json"));
 
   if (!dryRun) {
-    rmSync(out, { recursive: true, force: true });
+    // **Nothing at `out` is ever deleted** (#184). It may hold seforim the
+    // reader put there, so the new shelf is written beside it and, if the two
+    // differ, the old folder is renamed out of the way whole.
+    const target = resolve(out);
+    mkdirSync(dirname(target), { recursive: true });
+    const fresh = unused(`${target}.new`);
+    mkdirSync(fresh);
     for (const { category, stem, body } of placed) {
-      const dir = join(out, "אוצריא", ...category.split("/"));
+      const dir = join(fresh, "אוצריא", ...category.split("/"));
       mkdirSync(dir, { recursive: true });
       writeFileSync(join(dir, `${stem}.txt`), body, "utf8");
     }
-    const linksDir = join(out, "links");
+    const linksDir = join(fresh, "links");
     mkdirSync(linksDir, { recursive: true });
     for (const path of links) {
       // Under their own relative paths. Copied flat by `basename`, two
@@ -314,10 +346,27 @@ function main() {
       cpSync(path, into);
     }
     writeFileSync(
-      join(out, "library.json"),
+      join(fresh, "library.json"),
       `${JSON.stringify(DECLARATION, null, 2)}\n`,
       "utf8",
     );
+
+    if (!lstatSync(target, { throwIfNoEntry: false })) {
+      renameSync(fresh, target);
+    } else if (sameTree(target, fresh)) {
+      // Only ever this run's own copy, identical to what is already standing.
+      rmSync(fresh, { recursive: true });
+    } else {
+      const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
+      const aside = unused(`${target}.before-${stamp}`);
+      renameSync(target, aside);
+      renameSync(fresh, target);
+      console.log(
+        `${target} was already there and differs from the new shelf. ` +
+          `Nothing in it was deleted; it is now at\n    ${aside}\n` +
+          `Copy back anything of your own, then remove it when you no longer want it.\n`,
+      );
+    }
   }
 
   const byCategory = new Map();
