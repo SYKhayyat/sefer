@@ -173,7 +173,7 @@ const REF = /^@[\p{L}\p{N}_](?:[\p{L}\p{N}_\-.:]*[\p{L}\p{N}_-])?/u;
 const STATEMENT = /^#(let|set|show|import|include)\b/u;
 const CONTROL = /^#(if|for|while|context)\b/u;
 const EXPRESSION = /^#[({"\d-]/u;
-const CANDIDATE = /\\[\s\S]|https?:\/\/[^\s\])]*|[#$*_@<~`]|(?<=(?:^|\[)[ \t]*)(?:=+|[-+/])(?=[ \t])/gmu;
+const CANDIDATE = /\\[\s\S]|https?:\/\/[^\s\])]*|---?|[#$*_@<~`]|(?<=(?:^|\[)[ \t]*)(?:=+|[-+/])(?=[ \t])/gmu;
 
 /** Where the group opened at `at` closes, as the scan reads it, or -1. */
 function closeOf(s: Scan, at: number): number {
@@ -315,6 +315,8 @@ function markupOf(s: Scan, from = 0, to = s.text.length): Markup {
         const name = /^#[\p{L}\p{N}_-]*/u.exec(text.slice(i, i + 200))![0];
         re.lastIndex = i + name.length;
       }
+    } else if (m[0] === "--" || m[0] === "---") {
+      piece(i, i + m[0].length, "text", "pm-dash", m[0] === "--" ? "\u2013" : "\u2014");
     } else if (ch === "$") {
       const end = mathEnd(text, i);
       piece(i, end < 0 ? i + 1 : end + 1, "chip", "pm-opaque", "\u2211");

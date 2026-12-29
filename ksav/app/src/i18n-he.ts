@@ -503,7 +503,7 @@ export const HE: Dict = {
   emittedGaps: "{0} דברים שהמנוע הזה אינו מדפיס כפי שנכתבו",
   emittedLine: "שורה {0}",
   diagLine: "שורה {0}",
-  diagPlainAt: "שורה {0} (לחצו כדי לעבור אליה): {1}",
+  diagPlainNear: "ליד ”{0}“: {1}",
   diagPlainGo: "לחצו כדי לעבור לשם",
   diagPlainUnknown: "אין פקודה בשם {0} — בדקו את האיות",
   diagPlainUnknownMeant: "אין פקודה בשם {0} — האם התכוונתם ל־{1}?",

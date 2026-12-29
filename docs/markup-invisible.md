@@ -12,6 +12,13 @@ Surveyed on 2026-12-29 at commit 1a4d3911, which includes the new copy commands
 in the built app or by calling the function; "code" means found by reading.
 This covers Ksav. Girsa was not surveyed beyond its existing issue.
 
+**Status.** The tables below are the survey as first taken, not a list of what
+is still broken. The check described under *Keeping it fixed* is now
+`ksav/app/test/rules/invisible.mjs`, run by CI. Still open: the clipboard holds
+source until the engine answers (#236), composition with a real input method is
+untried (#217), and the outline does not list shorthand headings (#240).
+Mathematics beyond plain powers and indices is copied as typed.
+
 ## Leaving the application
 
 | Fix | Issue | Basis |

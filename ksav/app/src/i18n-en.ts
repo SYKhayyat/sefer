@@ -482,7 +482,7 @@ export const EN: Dict = {
   emittedGaps: "{0} things this engine does not print as written",
   emittedLine: "line {0}",
   diagLine: "line {0}",
-  diagPlainAt: "Line {0} (click to go there): {1}",
+  diagPlainNear: "Near “{0}”: {1}",
   diagPlainGo: "Click to go there",
   diagPlainUnknown: "there is no command called {0} — check the spelling",
   diagPlainUnknownMeant: "there is no command called {0} — did you mean {1}?",

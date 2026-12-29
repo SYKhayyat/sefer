@@ -182,13 +182,27 @@ export function show(d: Diagnostic, offset: number, writer = false): Shown {
   // The writer view: no column, which counts characters that view does not show.
   const sentence = plainSaid(d);
   const chapter = d.file ? `${d.file} · ` : "";
-  const detail =
-    chapter + (line == null ? sentence : tf("diagPlainAt", String(line), sentence));
+  // That writer has no line numbers: the place is named by the words on it. A
+  // line of an included chapter is not on screen to be quoted.
+  const near = line == null || fromPart ? "" : clip(wordsAtLine(line));
+  const detail = chapter + (near ? tf("diagPlainNear", near, sentence) : sentence);
   return { d, offset, line, column, said: shorten(detail), detail, plain: true };
 }
 
 export function shown(diags: Diagnostic[], offset: number, writer = false): Shown[] {
   return diags.map((d) => show(d, offset, writer));
+}
+
+/** Installed by the shell: the words the writing view shows on a line. */
+let wordsAtLine: (line: number) => string = () => "";
+export function onWordsAtLine(fn: (line: number) => string) {
+  wordsAtLine = fn;
+}
+
+/** Enough words to find a place by. */
+function clip(words: string): string {
+  const all = onOneLine(words).split(" ");
+  return all.length > 6 ? all.slice(0, 6).join(" ") + "…" : all.join(" ");
 }
 
 /**
