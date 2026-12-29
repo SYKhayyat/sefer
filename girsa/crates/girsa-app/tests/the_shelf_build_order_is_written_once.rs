@@ -573,21 +573,54 @@ fn laying_out_otzarlib_again_never_deletes_what_was_there() {
     lay_out();
     assert!(beside().is_empty(), "an unchanged shelf was copied: {:?}", beside());
 
+    // A file the reader added is in the shelf that stands after every run.
     std::fs::write(out.join("mine.txt"), "one").unwrap();
+    lay_out();
+    assert!(beside().is_empty(), "nothing changed: {:?}", beside());
+
+    std::fs::write(books.join("שו''ת.txt"), "ענה שנית\n").unwrap();
     let said = lay_out();
     let first = beside();
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(said.contains(&first[0]), "not told where: {said}");
-    assert!(!out.join("mine.txt").exists());
+    assert_eq!(std::fs::read_to_string(out.join("mine.txt")).unwrap(), "one");
 
     // A second move in the same second must not land on the first.
-    std::fs::write(out.join("mine.txt"), "two").unwrap();
+    std::fs::write(books.join("שו''ת.txt"), "ענה שלישית\n").unwrap();
     lay_out();
-    let mut kept: Vec<_> = beside()
-        .iter()
-        .map(|n| std::fs::read_to_string(scratch.join(n).join("mine.txt")).unwrap())
-        .collect();
-    kept.sort();
+    let kept = beside().len();
+    let mine = std::fs::read_to_string(out.join("mine.txt")).unwrap();
     let _ = std::fs::remove_dir_all(&scratch);
-    assert_eq!(kept, ["one", "two"]);
+    assert_eq!((kept, mine.as_str()), (2, "one"));
+}
+
+/// #210: `--union` removed its output folder before writing it.
+#[test]
+fn normalizing_again_keeps_the_readers_files() {
+    let root = repo();
+    let scratch = std::env::temp_dir().join(format!("girsa-union-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let books = scratch.join("library/אוצריא/הלכה");
+    std::fs::create_dir_all(&books).unwrap();
+    std::fs::write(books.join("ספר.txt"), "ענה\n").unwrap();
+    let out = scratch.join("union");
+    let normalize = || {
+        let run = Command::new("node")
+            .arg(root.join("tools/normalize-library.mjs"))
+            .arg(&out)
+            .arg(scratch.join("library"))
+            .output()
+            .expect("node runs the normalizer");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    };
+    normalize();
+    std::fs::write(out.join("אוצריא/הלכה/שלי.txt"), "שלי").unwrap();
+    normalize();
+    let mine = std::fs::read_to_string(out.join("אוצריא/הלכה/שלי.txt"));
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(mine.unwrap(), "שלי");
 }

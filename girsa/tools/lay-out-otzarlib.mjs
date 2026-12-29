@@ -36,18 +36,9 @@
 
 import { createHash } from "node:crypto";
 import { inflateRawSync } from "node:zlib";
-import {
-  cpSync,
-  lstatSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve } from "node:path";
+import { replaceShelf, unused } from "./replace-shelf.mjs";
 
 /** Where a sefer belongs, by the folder OtzarLib filed it under. */
 const BY_FOLDER = new Map([
@@ -122,29 +113,6 @@ function* walk(dir) {
     if (entry.isDirectory()) yield* walk(path);
     else yield path;
   }
-}
-
-/** `base`, or `base-2`, `base-3`…: the first of them nothing is using. */
-function unused(base) {
-  for (let n = 1; ; n += 1) {
-    const path = n === 1 ? base : `${base}-${n}`;
-    // `lstat`, not `existsSync`: a link pointing nowhere still occupies a name.
-    if (!lstatSync(path, { throwIfNoEntry: false })) return path;
-  }
-}
-
-/** Whether two folders hold the same files, byte for byte, and nothing else. */
-function sameTree(a, b) {
-  if (!lstatSync(a).isDirectory()) return false;
-  const left = readdirSync(a).sort();
-  const right = readdirSync(b).sort();
-  if (left.length !== right.length || left.some((name, i) => name !== right[i])) return false;
-  return left.every((name) => {
-    const [x, y] = [join(a, name), join(b, name)];
-    const [p, q] = [lstatSync(x), lstatSync(y)];
-    if (p.isDirectory() && q.isDirectory()) return sameTree(x, y);
-    return p.isFile() && q.isFile() && p.size === q.size && readFileSync(x).equals(readFileSync(y));
-  });
 }
 
 /**
@@ -351,22 +319,7 @@ function main() {
       "utf8",
     );
 
-    if (!lstatSync(target, { throwIfNoEntry: false })) {
-      renameSync(fresh, target);
-    } else if (sameTree(target, fresh)) {
-      // Only ever this run's own copy, identical to what is already standing.
-      rmSync(fresh, { recursive: true });
-    } else {
-      const stamp = new Date().toISOString().slice(0, 19).replaceAll(":", "-");
-      const aside = unused(`${target}.before-${stamp}`);
-      renameSync(target, aside);
-      renameSync(fresh, target);
-      console.log(
-        `${target} was already there and differs from the new shelf. ` +
-          `Nothing in it was deleted; it is now at\n    ${aside}\n` +
-          `Copy back anything of your own, then remove it when you no longer want it.\n`,
-      );
-    }
+    replaceShelf(fresh, target);
   }
 
   const byCategory = new Map();
