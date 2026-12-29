@@ -592,7 +592,7 @@ const NOT_ANSWERS = [
     why: "an errand to Girsa over the loopback, not an answer from the engine",
   },
   { file: "post.rs", at: '"phrase": phrase })', why: "an errand to Girsa, not an answer" },
-  { file: "post.rs", at: '"text": prose', why: "an errand to Girsa, not an answer" },
+  { file: "post.rs", at: '"text": shown', why: "an errand to Girsa, not an answer" },
 ];
 
 /**
