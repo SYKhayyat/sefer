@@ -64,6 +64,8 @@ async function inMode(setting) {
 const STRUCTURES = {
   list: "#רשימה(\n  פריט[א],\n  פריט[ב],\n)\nסוף",
   table: "#טבלה(\n  עמודות: 2,\n  תא[א],\n  תא[ב],\n)\nסוף",
+  // All on the first line, which is where a floating strip would sit on it.
+  "first-line table": "#טבלה(עמודות: 2, תא[א], תא[ב])\nסוף",
 };
 
 const SET = ({ doc, anchor }) => {
