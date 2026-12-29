@@ -1636,7 +1636,7 @@ mod tests {
         let path = dir.join("session.json");
         std::fs::write(
             &path,
-            r#"{"writer":{"futureFlag":true},"look":{"later":2},"workspace":{"next":[1]}}"#,
+            r#"{"writer":{"futureFlag":true},"look":{"later":2},"workspace":{"futureList":[1]}}"#,
         )
         .expect("writes");
 
@@ -1648,7 +1648,7 @@ mod tests {
                 .expect("valid JSON");
         assert_eq!(value["writer"]["futureFlag"], true);
         assert_eq!(value["look"]["later"], 2);
-        assert_eq!(value["workspace"]["next"], serde_json::json!([1]));
+        assert_eq!(value["workspace"]["futureList"], serde_json::json!([1]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
