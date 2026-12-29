@@ -59,6 +59,11 @@ export interface FindOptions {
    * numbering and are not shifted. Defaults to none.
    */
   lineOffset?: number;
+  /**
+   * The words the writing view shows, with where each sits in the body (#233).
+   * Given, the source half reads these, so hidden markup is not found.
+   */
+  shown?: readonly { text: string; at: readonly number[] }[];
 }
 
 /** Where a hit is, precisely enough to be gone to. */
@@ -284,7 +289,27 @@ export function findIn(
     else hidden += 1;
   };
 
-  if (wantsSource) {
+  if (wantsSource && opts.shown) {
+    let number = 1;
+    let counted = 0;
+    for (const piece of opts.shown) {
+      let offset = 0;
+      for (const line of piece.text.split("\n")) {
+        const folded = foldText(line, caseSensitive);
+        for (const at of occurrences(folded.text, foldedQuery)) {
+          const from = folded.starts[at];
+          const to = folded.ends[at + foldedQuery.length - 1];
+          const source = piece.at[offset + from];
+          // A note's words come after the text they stand in, so count again.
+          if (source < counted) [number, counted] = [1, 0];
+          for (; counted < source; counted++) if (body[counted] === "\n") number += 1;
+          push({ where: "source", at: source, line: number, text: line, from, to });
+        }
+        offset += line.length + 1;
+      }
+    }
+    hits.sort((a, b) => a.at! - b.at!);
+  } else if (wantsSource) {
     // Offsets are tracked rather than recomputed with `indexOf` per line: a
     // line that repeats earlier in the document would otherwise be found at the
     // first copy's offset and send the caret to the wrong paragraph.

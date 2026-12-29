@@ -22,7 +22,7 @@
 // form (points away, finals folded) instead of matching bytes.
 
 import { EditorView, type Panel, type ViewUpdate } from "@codemirror/view";
-import { CharCategory, EditorSelection, findClusterBreak, type EditorState, type Text } from "@codemirror/state";
+import { ChangeSet, CharCategory, EditorSelection, EditorState, findClusterBreak, type Text } from "@codemirror/state";
 import {
   SearchQuery,
   closeSearchPanel,
@@ -33,8 +33,123 @@ import { el } from "./dom";
 import { foldText, occurrences } from "./find";
 import { tf } from "./i18n";
 import { narrowedTo, type Span } from "./narrowing";
+import { proseMode, TableWidget } from "./ksav-lang";
 import { holdStatus } from "./runtime";
+import { docTextOf, scan } from "./spans";
+import type { Node, Scan } from "./spans";
 import { settings } from "./settings";
+import { replaceWords, softBreaks } from "./writerinput";
+
+// ---------------------------------------------------------------- the words shown (#233)
+
+// Find and replace look here in the writer, so hidden markup can neither be
+// found nor break a phrase. The running text is the source less what the
+// drawing hides; the words of each note and table cell, drawn as one thing in
+// that text, follow as pieces of their own. The code view has no such drawing
+// and searches its source.
+
+/** One stretch of shown text; `at[i]` is the source offset of `text[i]`. */
+export interface Shown {
+  text: string;
+  at: number[];
+}
+
+const SETUP = /^#(let|set|show|import|include)\b/u;
+
+interface Range {
+  from: number;
+  to: number;
+  /** What it reads as: nothing, a space, or a break nothing is matched across. */
+  as: string;
+}
+
+/** `from`..`to` of the source, less `hidden` (in order). */
+function piece(doc: string, from: number, to: number, hidden: readonly Range[]): Shown {
+  const out: string[] = [];
+  const at: number[] = [];
+  let p = from;
+  const keep = (end: number) => {
+    for (; p < end; p++) {
+      out.push(doc[p]);
+      at.push(p);
+    }
+  };
+  for (const h of hidden) {
+    if (h.to <= p || h.from >= to) continue;
+    keep(h.from);
+    if (h.as) {
+      out.push(h.as);
+      at.push(Math.max(p, h.from));
+    }
+    p = Math.max(p, h.to);
+  }
+  keep(to);
+  return { text: out.join(""), at };
+}
+
+/** What a note or a cell hides inside itself, which no decoration says. */
+function markupIn(s: Scan, from: number, to: number): Range[] {
+  const nodes: Node[] = s.nodes.filter((n) => n.from >= from && n.to <= to);
+  const mask = new Uint8Array(to - from);
+  const set = (a: number, b: number, v: number) => mask.fill(v, a - from, b - from);
+  for (const n of nodes) {
+    set(n.from, n.to, 1);
+    for (const b of n.bodies) set(b.from, b.to, 0);
+  }
+  for (const c of s.comments) if (c.from >= from && c.to <= to) set(c.from, c.to, 1);
+  for (let i = from; i < to - 1; i++) {
+    if (!mask[i - from] && s.text[i] === "\\") {
+      mask[i - from] = 1;
+      i++;
+    }
+  }
+  const out: Range[] = [];
+  for (let i = from; i < to; i++) {
+    if (!mask[i - from]) continue;
+    const last = out[out.length - 1];
+    if (last && last.to === i) last.to++;
+    else out.push({ from: i, to: i + 1, as: "" });
+  }
+  return out;
+}
+
+export function shownWords(state: EditorState): Shown[] {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  const soft: Range[] = softBreaks(s).map((r) => ({ ...r, as: " " }));
+  const hidden: Range[] = [...soft];
+  const inside: { from: number; to: number }[] = [];
+  state.field(proseMode).deco.between(0, doc.length, (from, to, value) => {
+    if (!value.point || to <= from) return;
+    const widget = value.spec.widget as unknown;
+    hidden.push({ from, to, as: doc.slice(from, to).includes("\n") || widget instanceof TableWidget ? "\n" : "" });
+    if (!widget || SETUP.test(doc.slice(from, from + 8))) return;
+    if (widget instanceof TableWidget) {
+      for (const c of widget.cells) inside.push({ from: from + c.from, to: from + c.to });
+      return;
+    }
+    // A note: the outermost bodies in it.
+    let end = from;
+    for (const n of s.nodes) {
+      if (n.from < from || n.to > to || n.from < end) continue;
+      for (const b of n.bodies) inside.push({ from: b.from, to: b.to });
+      if (n.bodies.length) end = n.to;
+    }
+  });
+  hidden.sort((a, b) => a.from - b.from || b.to - a.to);
+  return [piece(doc, 0, doc.length, hidden), ...inside.map((r) => piece(doc, r.from, r.to, markupIn(s, r.from, r.to)))];
+}
+
+/** The shown words between two source offsets, as one string. */
+export function wordsBetween(state: EditorState, from: number, to: number): string {
+  for (const p of shownWords(state)) {
+    const some = p.at.map((at, i) => (at >= from && at < to ? p.text[i] : "")).join("");
+    if (some) return some;
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------- the box
 
 /** One visible stretch of a narrowed pane. */
 export interface BoxRange {
@@ -138,6 +253,7 @@ export function matchesInRanges(
   ranges: readonly BoxRange[] | null,
 ): Match[] {
   const out: Match[] = [];
+  if (state.field(proseMode, false)) return shownMatches(state, query, ranges);
   const scan = (from: number, to: number) => {
     const cursor = query.regexp ? query.getCursor(state, from, to) : foldedCursor(state, query, from, to);
     for (let next = cursor.next(); !next.done; next = cursor.next()) {
@@ -147,6 +263,28 @@ export function matchesInRanges(
   if (ranges === null) scan(0, state.doc.length);
   else for (const r of ranges) scan(r.from, r.to);
   return out;
+}
+
+/** The same in the writing view: matched against the words it shows (#233). */
+function shownMatches(state: EditorState, query: SearchQuery, ranges: readonly BoxRange[] | null): Match[] {
+  const out: Match[] = [];
+  for (const piece of shownWords(state)) {
+    for (const m of matchesInRanges(EditorState.create({ doc: piece.text }), query, null)) {
+      if (m.to <= m.from) continue;
+      // A line of the words is one character there and here alike.
+      const from = piece.at[m.from];
+      const to = piece.at[m.to - 1] + 1;
+      if (!ranges || ranges.some((r) => r.from <= from && to <= r.to)) out.push({ ...m, from, to });
+    }
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+/** The edit that puts `text` where a match is. */
+function replaced(state: EditorState, m: { from: number; to: number }, text: string): { from: number; to: number; insert: string } {
+  if (!state.field(proseMode, false)) return { from: m.from, to: m.to, insert: text };
+  const { from, to, insert } = replaceWords(state, m.from, m.to, text);
+  return { from, to, insert };
 }
 
 function selectMatch(view: EditorView, m: Match): void {
@@ -229,15 +367,13 @@ export function boxReplaceNext(view: EditorView): boolean {
     return true;
   }
   const m = matches[at];
-  const text = replacementFor(query, m);
-  const insert = state.toText(text);
+  const change = replaced(state, m, replacementFor(query, m));
   const after = nextFrom(matches, m.from, m.to, true);
-  const delta = insert.length - (m.to - m.from);
-  const shift = after && after.from >= m.to ? delta : 0;
   // Offsets in the document as it is after the change.
-  const selection = after ? EditorSelection.single(after.from + shift, after.to + shift) : undefined;
+  const changes = state.changes(change);
+  const selection = after ? EditorSelection.single(changes.mapPos(after.from, 1), changes.mapPos(after.to, -1)) : undefined;
   view.dispatch({
-    changes: { from: m.from, to: m.to, insert },
+    changes,
     selection,
     effects: selection ? EditorView.scrollIntoView(selection.main, { y: "center" }) : [],
     userEvent: "input.replace",
@@ -282,11 +418,16 @@ export function boxReplacePlan(
 ): { changes: { from: number; to: number; insert: string }[]; inside: number; outside: number } {
   const inside = matchesInRanges(state, query, ranges);
   const total = matchesInRanges(state, query, null).length;
-  const changes = inside.map((m) => ({
-    from: m.from,
-    to: m.to,
-    insert: replacementFor(query, m),
-  }));
+  // Last first, so the matches still to do stay where they were.
+  let now = state;
+  let all = ChangeSet.empty(state.doc.length);
+  for (let i = inside.length - 1; i >= 0; i--) {
+    const step = now.changes(replaced(now, inside[i], replacementFor(query, inside[i])));
+    now = now.update({ changes: step, filter: false }).state;
+    all = all.compose(step);
+  }
+  const changes: { from: number; to: number; insert: string }[] = [];
+  all.iterChanges((from, to, _a, _b, insert) => changes.push({ from, to, insert: insert.toString() }), true);
   return { changes, inside: inside.length, outside: Math.max(0, total - inside.length) };
 }
 
@@ -338,6 +479,13 @@ function replacementFor(query: SearchQuery, m: Match): string {
   });
 }
 
+/** CodeMirror fills the field with the selected source; the writer selected words. */
+function asWords(view: EditorView, search: string): string {
+  const sel = view.state.selection.main;
+  if (sel.empty || !view.state.field(proseMode, false) || search !== view.state.sliceDoc(sel.from, sel.to)) return search;
+  return wordsBetween(view.state, sel.from, sel.to) || search;
+}
+
 /** CodeMirror's search panel with the four commands scoped to the box. */
 class BoxSearchPanel implements Panel {
   readonly dom: HTMLElement;
@@ -355,7 +503,7 @@ class BoxSearchPanel implements Panel {
     this.query = initial;
     const phrase = (word: string) => view.state.phrase(word);
     this.searchField = el<"input">("input", {
-      value: initial.search,
+      value: asWords(view, initial.search),
       placeholder: phrase("Find"),
       "aria-label": phrase("Find"),
       class: "cm-textfield",
@@ -479,7 +627,8 @@ class BoxSearchPanel implements Panel {
         if (effect.is(setSearchQuery) && !effect.value.eq(this.query)) {
           const query = effect.value;
           this.query = query;
-          this.searchField.value = query.search;
+          this.searchField.value = asWords(this.view, query.search);
+          if (this.searchField.value !== query.search) queueMicrotask(() => this.commit());
           this.replaceField.value = query.replace;
           this.caseField.checked = query.caseSensitive;
           this.reField.checked = query.regexp;
@@ -491,6 +640,7 @@ class BoxSearchPanel implements Panel {
 
   mount(): void {
     this.searchField.select();
+    if (this.searchField.value !== this.query.search) queueMicrotask(() => this.commit());
   }
 
   get top(): boolean {

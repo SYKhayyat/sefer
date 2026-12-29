@@ -525,10 +525,28 @@ export function composed(state: EditorState): TransactionSpec | null {
   };
 }
 
+/**
+ * A selection that crosses formatting, taken out before an input method
+ * composes over it (#217): the browser would delete what is drawn and take the
+ * hidden markup with it, unevenly. Null when a plain deletion is the same thing.
+ */
+export function composingOver(state: EditorState): TransactionSpec | null {
+  const main = state.selection.main;
+  if (main.empty || state.readOnly || !state.field(proseMode, false)) return null;
+  const o = cutRange(scan(docTextOf(state.doc)), main.from, main.to);
+  if (!o.insert && o.from === main.from && o.to === main.to) return null;
+  return spec(o, "input.type");
+}
+
 /** Long enough for the browser to hand over the composition's last change. */
 const COMPOSITION_SETTLE_MS = 80;
 
-const afterComposition = EditorView.domEventHandlers({
+const aroundComposition = EditorView.domEventHandlers({
+  compositionstart: (_e, view) => {
+    const s = composingOver(view.state);
+    if (s) view.dispatch(s);
+    return false;
+  },
   compositionend: (_e, view) => {
     setTimeout(() => {
       // Another word has begun: its own end comes back here for both.
@@ -734,6 +752,27 @@ function cutRange(s: Scan, from: number, to: number): One {
   while (lead < kept.length && kept[lead].open) lead += 1;
   const text = (some: typeof kept) => some.map((k) => doc.slice(k.from, k.to)).join("");
   return { from, to, insert: text(kept), caret: from + text(kept.slice(0, lead)).length };
+}
+
+/**
+ * `from`..`to` replaced by `text` as a find and replace of the writer's words
+ * means it (#233): literal text, the formatting reaching outside kept, and a
+ * note or table standing inside the phrase kept after the new words.
+ */
+export function replaceWords(state: EditorState, from: number, to: number, text: string): One {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  const o = cutRange(s, from, to);
+  let chips = "";
+  state.field(proseMode, false)?.deco.between(from, to, (a, b, value) => {
+    if (value.point && value.spec.widget && a >= from && b <= to && b > a && doc[b - 1] !== "[") chips += doc.slice(a, b);
+  });
+  const next = doc.slice(0, o.from) + o.insert + doc.slice(o.to);
+  const lit = literal(text, next, o.caret);
+  const words = glue(scan(next), o.caret, lit) + lit;
+  const c = o.caret - o.from;
+  const made = { from: o.from, to: o.to, insert: o.insert.slice(0, c) + words + chips + o.insert.slice(c), caret: o.caret + words.length };
+  return text ? made : tidy(made, doc);
 }
 
 /**
@@ -1387,7 +1426,7 @@ export const writerInput: Extension = [
   justListed,
   softLines,
   composedText,
-  afterComposition,
+  aroundComposition,
   writerFilter,
   // Ahead of bracket pairing and every other input handler: what the writer
   // types is the text, nothing added. A composition is left to the browser,

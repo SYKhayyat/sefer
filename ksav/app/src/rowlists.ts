@@ -39,6 +39,8 @@ import { pixelInPage } from "./jump";
 import { matchFraction, clampScroll } from "./panescroll";
 import * as docs from "./docs";
 import * as marks from "./marks";
+import { proseMode } from "./ksav-lang";
+import { shownWords } from "./boxsearch";
 import * as find from "./find";
 import { revealNoteAt } from "./notenav";
 // # The wiring
@@ -196,7 +198,12 @@ export async function renderFindPane() {
     doc,
     currentPageText(),
     query,
-    { scope, caseSensitive: !!settings.searchCaseSensitive, lineOffset: preambleOffset() },
+    {
+      scope,
+      caseSensitive: !!settings.searchCaseSensitive,
+      lineOffset: preambleOffset(),
+      shown: runtime.view.state.field(proseMode, false) ? shownWords(runtime.view.state) : undefined,
+    },
   );
   const rows = await panelrows.findList(result, query, scope);
   const nowQuery = (document.getElementById("find-query") as HTMLInputElement | null)?.value ?? "";
