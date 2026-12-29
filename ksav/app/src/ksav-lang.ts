@@ -224,6 +224,15 @@ export function isStyleCall(n: Node): boolean {
   return !NOTE_KINDS[n.name] && proseClass(n) !== null;
 }
 
+/** The prose classes of calls that stay inside their line's paragraph. */
+const INLINE_CLASS = /^pm-(bold|italic|underline|strike|mark|big|small|color|tracked|otherfont|scaps|sup|sub|rtl|ltr|source|ins|del)$/u;
+
+/** Whether a call is part of a paragraph's running text: formatting or a note. */
+export function isInlineCall(n: Node): boolean {
+  if (NOTE_KINDS[n.name] || DEFER_REF_NAMES.has(n.name)) return true;
+  return INLINE_CLASS.test(proseClass(n) ?? "");
+}
+
 /** The colour a `#צבע` / `#רקע` / `#סימון` argument names, safely. */
 function colorValue(n: Node, text: string): string | null {
   if (!n.args) return null;

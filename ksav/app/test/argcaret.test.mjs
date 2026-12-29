@@ -2,7 +2,8 @@
 // text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, listStart, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { aboveTheCall, composed, composedText, listStart, literal, place, step, proseMode, softBreaks, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { scan } from "../.tmp-test/spans.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (marked) => {
@@ -82,7 +83,10 @@ export async function run() {
   check("the last letter takes the empty formatting with it", after("א #הדגשה[ב|]", back), "א |");
   check("an escaped character goes whole", after("א\\]|", back), "א|");
   check("Backspace joins two paragraphs", after("אלף\n\n|בית", back), "אלף|בית");
-  check("at an item's start it joins the one above", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back), "#רשימה(\n  פריט[א|ב],\n)");
+  const unbulleted = after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back);
+  check("at an item's start only the bullet goes", unbulleted, "#רשימה(\n  פריט[א],\n)\n\n|ב");
+  check("and the next Backspace joins the line above", after(unbulleted, back), "#רשימה(\n  פריט[א|ב],\n)\n");
+  check("a middle item leaves a list on each side", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n  פריט[ג],\n)", back), "#רשימה(\n  פריט[א],\n)\n\n|ב\n\n#רשימה(\n  פריט[ג],\n)");
   check("a selection across bold keeps it whole", selected("אב #הדגשה[גד] הו", 1, 11, back), "א#הדגשה[ד] הו");
 
   // Every press moves on the screen: across a bold word, one letter a press.
@@ -99,4 +103,37 @@ export async function run() {
   check("a dash and a space start a list", listed("\\- |"), "#bullets(\n  item[|],\n)");
   check("in Hebrew, in Hebrew", listed("אלף\n\n1\\. |"), "אלף\n\n#ממוספרת(\n  פריט[|],\n)");
   check("only at the start of a line", listed("אלף \\- |"), null);
+
+  // A composition writes raw characters; its end makes them literal.
+  const compose = (marked, ...words) => {
+    let state = make(marked);
+    state = EditorState.create({ doc: state.doc, selection: state.selection, extensions: [proseMode, writerFilter, composedText] });
+    let from = state.selection.main.head;
+    let to = from;
+    for (const w of words) {
+      // Each update carries the whole word so far.
+      state = state.update({ changes: { from, to, insert: w }, selection: { anchor: from + w.length }, userEvent: "input.type.compose" }).state;
+      to = from + w.length;
+    }
+    return show(state.update(composed(state) ?? {}).state);
+  };
+  check("composed markup is made literal", compose("א |", "#", "#ב"), "א \\#ב|");
+  check("composed words are left alone", compose("א |", "ב", "בג"), "א בג|");
+  check("composed on a line under prose, a paragraph", compose("אלף\n|", "ב"), "אלף\n\nב|");
+
+  // A single newline the page prints as a space is drawn as one.
+  const soft = (doc) => softBreaks(scan(doc)).map((r) => r.from).join();
+  check("two lines of prose are one", soft("אלף\nבית"), "3");
+  check("with the second one's indentation", JSON.stringify(softBreaks(scan("a\n  b"))), JSON.stringify([{ from: 1, to: 4 }]));
+  check("beside formatting too", soft("#הדגשה[א]\n#נטוי[ב]"), "9");
+  check("a paragraph break stays", soft("a\n\nb"), "");
+  check("a line break stays", soft("a\\\nb"), "");
+  check("a heading stays", soft("= a\nb\n= c"), "");
+  check("a list's lines stay", soft("a\n#רשימה(\n  פריט[א],\n)\nb"), "");
+  check("a code block's lines stay", soft("```\na\nb\n```"), "");
+  check("Enter at a drawn space splits there", after("אלף|\nבית", { type: "enter" }), "אלף\n\n|בית");
+  check("and after it", after("אלף\n|בית", { type: "enter" }), "אלף\n\n|בית");
+  check("Shift+Enter there is one line break", after("אלף|\nבית", { type: "lineBreak" }), "אלף\\\n|בית");
+  const split = after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n  פריט[ג],\n)", back);
+  check("joining again makes one list", after(split, back), "#רשימה(\n  פריט[א|ב],\n  פריט[ג],\n)");
 }

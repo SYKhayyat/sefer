@@ -10,7 +10,8 @@
 //  - bold, italic and underline are switches (#163);
 //  - Backspace and Delete remove characters, not formatting (#164);
 //  - every arrow press moves on the screen (#165);
-//  - "- " and "1. " start a list, and Backspace or Undo gives them back (#166).
+//  - "- " and "1. " start a list, and Backspace or Undo gives them back (#166);
+//  - a single newline in prose is drawn as the space the page has (#161).
 //
 // It reads what is hidden from the writer's own drawing (`proseMode`), so there
 // is no second opinion about what is on the screen.
@@ -26,8 +27,9 @@
 
 import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
-import { Direction, EditorView, keymap } from "@codemirror/view";
-import { cellEditing, cellHolding, drawnTableAt, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
+import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
+import type { DecorationSet } from "@codemirror/view";
+import { cellEditing, cellHolding, drawnTableAt, isInlineCall, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
@@ -103,6 +105,113 @@ function escapedAt(doc: string, pos: number): boolean {
   while (doc[pos - 1 - n] === "\\") n++;
   return n % 2 === 1;
 }
+
+// ---------------------------------------------------------------- soft newlines (#161)
+
+/** A line that opens a block of its own: heading, list marker, raw, label. */
+const BLOCK_LINE = /^(=+(\s|$)|[-+/]\s|\d+\.\s|```|<[\p{L}\p{N}_:.-]+>|\/\/)/u;
+/** A line that the line after it never continues. */
+const CLOSED_LINE = /^(=+\s|[-+/]\s|\d+\.\s|\/\/|#(let|set|show|import|include)\b)/u;
+
+/**
+ * The newlines in `from`..`to` that the page prints as a space: both lines are
+ * running text of one paragraph. Each span is the newline and the next line's
+ * indentation. Where it is not certain, the line stays broken.
+ */
+export function softBreaks(s: Scan, from = 0, to = s.text.length): { from: number; to: number }[] {
+  const doc = s.text;
+  const out: { from: number; to: number }[] = [];
+  const first = doc.indexOf("\n", from);
+  if (first < 0 || first >= to) return out;
+  // Where a call that is not running text begins and ends.
+  const inline = new Set<number>();
+  const blockEnds = new Set<number>();
+  for (const n of s.nodes) {
+    if (!n.hash) continue;
+    if (isInlineCall(n)) inline.add(n.from);
+    else blockEnds.add(n.to);
+  }
+  const quiet = [...s.comments, ...s.raws].sort((a, b) => a.from - b.from);
+  const open: Scan["frames"] = [];
+  let f = 0;
+  let q = 0;
+  for (let p = first; p >= 0 && p < to; p = doc.indexOf("\n", p + 1)) {
+    while (f < s.frames.length && s.frames[f].open < p) open.push(s.frames[f++]);
+    while (open.length && open[open.length - 1].close < p) open.pop();
+    if (open.length && doc[open[open.length - 1].open] !== "[") continue;
+    while (q < quiet.length && quiet[q].to <= p) q++;
+    if (q < quiet.length && quiet[q].from <= p) continue;
+    const before = doc.slice(lineStart(doc, p), p).trimEnd();
+    const after = doc.slice(p + 1, lineEnd(doc, p + 1));
+    const next = after.trimStart();
+    const head = before.trimStart();
+    if (!head || !next.trim()) continue;
+    // An odd run of backslashes is a line break the page has.
+    if (escapedAt(before, before.length)) continue;
+    if (CLOSED_LINE.test(head) || BLOCK_LINE.test(next)) continue;
+    if (/[[(,]$/u.test(head) && !escapedAt(before, before.length - 1)) continue;
+    if (/^[\])]/u.test(next) || head.endsWith("```")) continue;
+    const start = p + 1 + (after.length - next.length);
+    if (next.startsWith("#") && !inline.has(start)) continue;
+    const end = lineStart(doc, p) + before.length;
+    if (blockEnds.has(end) || (before.endsWith(";") && blockEnds.has(end - 1))) continue;
+    out.push({ from: p, to: start });
+  }
+  return out;
+}
+
+const isSoft = (s: Scan, p: number) => s.text[p] === "\n" && softBreaks(s, p, p + 1).length > 0;
+
+class SpaceWidget extends WidgetType {
+  eq(): boolean {
+    return true;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.textContent = " ";
+    return span;
+  }
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+const softSpace = Decoration.replace({ widget: new SpaceWidget() });
+
+const spacesIn = (state: EditorState, from: number, to: number) =>
+  softBreaks(scan(docTextOf(state.doc)), from, to).map((r) => softSpace.range(r.from, r.to));
+
+/**
+ * The file keeps its newlines; only the drawing joins them. Kept apart from the
+ * prose drawing, so `hiddenAt` still sees these as places the caret can stand.
+ */
+export const softLines = StateField.define<DecorationSet>({
+  create: (state) => Decoration.set(spacesIn(state, 0, state.doc.length)),
+  update(was, tr) {
+    if (!tr.docChanged) return was;
+    let lo = Infinity;
+    let hi = -1;
+    tr.changes.iterChangedRanges((_a, _b, from, to) => {
+      lo = Math.min(lo, from);
+      hi = Math.max(hi, to);
+    });
+    const doc = tr.state.doc;
+    // The lines the edit is on, and one to each side: a join reads both.
+    const from = doc.line(Math.max(1, doc.lineAt(lo).number - 1)).from;
+    const to = doc.line(Math.min(doc.lines, doc.lineAt(hi).number + 1)).to;
+    return was.map(tr.changes).update({
+      filterFrom: from,
+      filterTo: to,
+      filter: () => false,
+      add: spacesIn(tr.state, Math.max(0, from - 1), to + 1),
+      sort: true,
+    });
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f),
+    EditorView.atomicRanges.of((view) => view.state.field(f)),
+  ],
+});
 
 // ---------------------------------------------------------------- where text may go
 
@@ -337,6 +446,90 @@ function typed(state: EditorState, from: number, to: number, text: string): One 
   return { from, to, insert: head + lit + tail, caret: from + head.length + lit.length };
 }
 
+// ---------------------------------------------------------------- composition (#162)
+
+/**
+ * IME and mobile keyboards write into the DOM themselves, and an edit made
+ * under a composition breaks it. So composed text goes into the source as it
+ * comes, its place is remembered here, and it is made literal once the
+ * composition is over.
+ */
+const composedDone = StateEffect.define<null>();
+
+export const composedText = StateField.define<readonly { from: number; to: number }[]>({
+  create: () => [],
+  update(was, tr) {
+    if (tr.effects.some((e) => e.is(composedDone))) return [];
+    if (!tr.docChanged) return was;
+    const all = was.map((r) => ({ from: tr.changes.mapPos(r.from, 1), to: tr.changes.mapPos(r.to, -1) }));
+    if (tr.isUserEvent("input.type.compose")) {
+      tr.changes.iterChanges((_a, _b, from, to) => all.push({ from, to }));
+    }
+    all.sort((a, b) => a.from - b.from);
+    const out: { from: number; to: number }[] = [];
+    for (const r of all) {
+      if (r.to <= r.from) continue;
+      const last = out[out.length - 1];
+      if (last && r.from <= last.to) last.to = Math.max(last.to, r.to);
+      else out.push({ ...r });
+    }
+    return out;
+  },
+});
+
+/** What a finished composition leaves to be made literal, or null. */
+export function composed(state: EditorState): TransactionSpec | null {
+  const ranges = state.field(composedText, false);
+  if (!ranges?.length) return null;
+  let now = state;
+  let changes = state.changes([]);
+  // Last first, so the earlier ranges stay where they were.
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    let { from } = ranges[i];
+    const { to } = ranges[i];
+    const doc = docTextOf(now.doc);
+    // Composed straight after a backslash: that character is escaped already.
+    if (escapedAt(doc, from)) from++;
+    if (from >= to) continue;
+    const base = now.update({ changes: { from, to }, selection: { anchor: from } }).state;
+    const o = typed(base, from, from, doc.slice(from, to));
+    const want = base.update({ changes: { from: o.from, to: o.to, insert: o.insert } }).state.doc.toString();
+    if (want === doc) continue;
+    let a = 0;
+    while (a < doc.length && doc[a] === want[a]) a++;
+    let b = 0;
+    while (b < doc.length - a && b < want.length - a && doc[doc.length - 1 - b] === want[want.length - 1 - b]) b++;
+    const step = now.changes({ from: a, to: doc.length - b, insert: want.slice(a, want.length - b) });
+    const caret = now.selection.main.head === to ? o.caret : undefined;
+    now = now.update({ changes: step, selection: caret === undefined ? undefined : { anchor: caret } }).state;
+    changes = changes.compose(step);
+  }
+  return {
+    changes,
+    selection: changes.empty ? undefined : now.selection,
+    effects: composedDone.of(null),
+    // Joins the composition's own undo step.
+    userEvent: "input.type",
+  };
+}
+
+/** Long enough for the browser to hand over the composition's last change. */
+const COMPOSITION_SETTLE_MS = 80;
+
+const afterComposition = EditorView.domEventHandlers({
+  compositionend: (_e, view) => {
+    setTimeout(() => {
+      // Another word has begun: its own end comes back here for both.
+      if (view.composing || view.compositionStarted || view.state.readOnly) return;
+      const s = composed(view.state);
+      if (!s) return;
+      view.dispatch(s);
+      if (/ $/u.test(view.state.sliceDoc(0, view.state.selection.main.head))) autoList(view);
+    }, COMPOSITION_SETTLE_MS);
+    return false;
+  },
+});
+
 // ---------------------------------------------------------------- lists as you type (#166)
 
 /**
@@ -351,7 +544,8 @@ export function listStart(state: EditorState): TransactionSpec | null {
   const pos = state.selection.main.head;
   const start = lineStart(doc, pos);
   const mark = /^(\\-|1\\\.) $/u.exec(doc.slice(start, pos));
-  if (!mark || frameAt(s, start)) return null;
+  // A line drawn as the rest of the one above starts no list.
+  if (!mark || frameAt(s, start) || (start && isSoft(s, start - 1))) return null;
   const english = !/[\u0590-\u05ff]/u.test(doc);
   const numbered = mark[1] !== "\\-";
   const list = english ? (numbered ? "numbered" : "bullets") : numbered ? "ממוספרת" : "רשימה";
@@ -414,7 +608,11 @@ function entered(state: EditorState, pos: number): One | null {
   }
   const close = "]".repeat(styles.length);
   const open = styles.map((c) => openerOf(s, c.n)).join("");
-  return { from: p, to: p, insert: close + "\n\n" + open, caret: p + close.length + 2 + open.length };
+  // Beside a newline drawn as a space, that space is what Enter splits at.
+  const under = !styles.length && isSoft(s, lineStart(doc, p) - 1) && !doc.slice(lineStart(doc, p), p).trim();
+  const a = under ? lineStart(doc, p) - 1 : p;
+  const b = !styles.length && isSoft(s, p) ? p + 1 : p;
+  return { from: a, to: b, insert: close + "\n\n" + open, caret: a + close.length + 2 + open.length };
 }
 
 /** Enter inside a list item: split it, or end the list on an empty one. */
@@ -456,6 +654,9 @@ function enteredItem(s: Scan, pos: number, chain: { n: Node; body: { from: numbe
 function broken(state: EditorState, pos: number): One {
   const s = scan(docTextOf(state.doc));
   if (!textPos(state, s, pos)) pos = place(state, pos);
+  // Where a newline is already drawn as a space, it becomes the break.
+  if (isSoft(s, pos)) return { from: pos, to: pos, insert: "\\", caret: pos + 2 };
+  if (pos && isSoft(s, pos - 1)) return { from: pos - 1, to: pos - 1, insert: "\\", caret: pos + 1 };
   return { from: pos, to: pos, insert: "\\\n", caret: pos + 2 };
 }
 
@@ -521,20 +722,79 @@ function cutRange(s: Scan, from: number, to: number): One {
   return { from, to, insert: text(kept), caret: from + text(kept.slice(0, lead)).length };
 }
 
-/** The bullet at the start of an item, Backspaced: the item joins what is above. */
+/**
+ * Backspace at the start of an item: only its bullet or number goes, as in
+ * Word. The words stay where they are as a paragraph, and the items on either
+ * side stay lists. The next Backspace joins the paragraph to what is above.
+ */
 function unbullet(s: Scan, item: Node): One | null {
   const doc = s.text;
   const list = item.parent;
   if (!list || list.role !== "list") return null;
   const items = list.children.filter((c) => c.role === "item" && c.bodies[0]);
   const i = items.indexOf(item);
-  if (i > 0) return gone(items[i - 1].bodies[0].to, item.bodies[0].from);
+  const head = doc.slice(list.from, items[0].from);
+  const kept = (some: Node[]) => (some.length ? head + some.map((c) => doc.slice(c.from, c.to)).join(",\n  ") + ",\n)" : "");
+  const before = kept(items.slice(0, i));
+  const after = kept(items.slice(i + 1));
   const words = doc.slice(item.bodies[0].from, item.bodies[0].to);
-  const rest = items.slice(1);
-  const tail = rest.length ? doc.slice(list.from, item.from) + doc.slice(rest[0].from, list.to) : "";
-  const above = list.from > 0 && isProse(doc.slice(lineStart(doc, list.from - 1), list.from - 1)) ? "\n" : "";
-  const insert = above + words + (tail ? "\n\n" + tail : "");
-  return { from: list.from, to: list.to, insert, caret: list.from + above.length };
+  // A blank line wherever the words would otherwise run into prose beside them.
+  let lead = before ? before + "\n\n" : "";
+  if (!before) {
+    const start = lineStart(doc, list.from);
+    if (doc.slice(start, list.from).trim()) lead = "\n\n";
+    else if (start > 0 && isProse(doc.slice(lineStart(doc, start - 1), start - 1))) lead = "\n";
+  }
+  let tail = after ? "\n\n" + after : "";
+  if (!after && words.trim()) {
+    const end = lineEnd(doc, list.to);
+    if (doc.slice(list.to, end).trim()) tail = "\n\n";
+    else if (doc.slice(end + 1, lineEnd(doc, end + 1)).trim()) tail = "\n";
+  }
+  return { from: list.from, to: list.to, insert: lead + words + tail, caret: list.from + lead.length };
+}
+
+/**
+ * The paragraph starting at `p`, joined to the end of the list item above it
+ * (`q` is where the list ends). Null when what starts at `p` is not running
+ * text, or no list ends there.
+ */
+function intoList(s: Scan, q: number, p: number): One | null {
+  const doc = s.text;
+  let list = s.nodes.find((n) => n.role === "list" && !!n.args && n.to === q);
+  if (!list) return null;
+  let end = lineEnd(doc, p);
+  const first = doc.slice(p, end).trimStart();
+  if (BLOCK_LINE.test(first)) return null;
+  if (first.startsWith("#") && !s.nodes.some((n) => n.from === end - first.length && isInlineCall(n))) return null;
+  // The whole paragraph goes, however many lines of the file it is written on.
+  while (end < doc.length && (isSoft(s, end) || escapedAt(doc, end))) end = lineEnd(doc, end + 1);
+  const top = list;
+  let body: { from: number; to: number } | undefined;
+  while (list) {
+    const item: Node | undefined = list.children.filter((c) => c.role === "item" && c.bodies[0]).pop();
+    if (!item) break;
+    body = item.bodies[0];
+    const last: number = body.from + doc.slice(body.from, body.to).trimEnd().length;
+    const from: number = body.from;
+    list = s.nodes.find((n) => n.role === "list" && !!n.args && n.from >= from && n.to === last);
+  }
+  if (!body) return null;
+  let rest = doc.slice(p, end);
+  // A line comment or a last backslash would take the closing bracket with it.
+  if (s.comments.some((c) => c.from >= p && c.from < end) || escapedAt(doc, end)) rest += "\n";
+  // The same list carrying on below (one an unbulleted item split) is one
+  // list again, so its numbers carry on.
+  const items = (n: Node) => n.children.filter((c) => c.role === "item" && c.bodies[0]);
+  const head = (n: Node) => doc.slice(n.from, items(n)[0]?.from);
+  const at = end + /^\s*/u.exec(doc.slice(end, end + 200))![0].length;
+  const next = s.nodes.find((n) => n.role === "list" && !!n.args && n.from === at);
+  if (next && items(next).length && head(next) === head(top)) {
+    const insert = rest + doc.slice(body.to, items(top).pop()!.to) + ",\n  ";
+    return { from: body.to, to: items(next)[0].from, insert, caret: body.to };
+  }
+  const insert = rest + doc.slice(body.to, q) + (end === doc.length ? "\n" : "");
+  return { from: body.to, to: end, insert, caret: body.to };
 }
 
 /** Backspace at `pos`. Null leaves the key to the note and table handlers. */
@@ -566,12 +826,15 @@ function backspaced(state: EditorState, s: Scan, pos: number): One | null | "not
   const breaks = doc.slice(q, p).split("\n").length - 1;
   // An empty paragraph between two others goes alone.
   if (breaks >= 4) return gone(p - 2, p);
+  // Under a list, a paragraph joins the last item.
+  const joined = breaks <= 2 ? intoList(s, q, p) : null;
+  if (joined) return joined;
   const end = lineEnd(doc, p);
   const rest = doc.slice(p, end);
   const prev = doc.slice(lineStart(doc, q), q);
   if (!rest.trim() || isProse(prev) || !prev.trim()) return gone(q, p);
-  // Under a heading the words join it; under a list or a table they stay a
-  // paragraph, and only the extra space goes.
+  // Under a heading the words join it; under a table they stay a paragraph,
+  // and only the extra space goes.
   if (/^#(כותרת|h[1-6])/u.test(prev.trim()) && prev.trim().endsWith("]")) {
     return { from: q - 1, to: end, insert: rest + "]", caret: q - 1 };
   }
@@ -869,12 +1132,22 @@ function arrow(view: EditorView, toRight: boolean, extend: boolean): boolean {
   return true;
 }
 
+/** A step of its own, so one Undo gives back the characters as typed. */
+function autoList(view: EditorView): void {
+  const list = listStart(view.state);
+  if (list) view.dispatch(list, { annotations: isolateHistory.of("full"), effects: autoListed.of(null) });
+}
+
 export const writerInput: Extension = [
   writerRules.of(true),
   justListed,
+  softLines,
+  composedText,
+  afterComposition,
   writerFilter,
   // Ahead of bracket pairing and every other input handler: what the writer
-  // types is the text, nothing added. A composition is left to the browser.
+  // types is the text, nothing added. A composition is left to the browser,
+  // and made literal when it ends.
   Prec.highest(
     EditorView.inputHandler.of((view, from, to, text) => {
       if (view.composing || !text) return false;
@@ -886,9 +1159,7 @@ export const writerInput: Extension = [
       const atLineEnd = scanned.comments.some((c) => c.to === from && source.startsWith("//", c.from));
       if (atLineEnd || inComment(scanned, from)) return false;
       const took = press(view, { type: "type", text, from, to });
-      const list = took && text === " " ? listStart(view.state) : null;
-      // A step of its own, so one Undo gives back the characters as typed.
-      if (list) view.dispatch(list, { annotations: isolateHistory.of("full"), effects: autoListed.of(null) });
+      if (took && text === " ") autoList(view);
       return took;
     }),
   ),
