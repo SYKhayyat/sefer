@@ -584,7 +584,9 @@ function entered(state: EditorState, pos: number): One | null {
   const chain = around(s, pos);
   if (chain.some((c) => c.n.role === "cell")) return broken(state, pos);
   const at = chain.map((c) => c.n.role).lastIndexOf("item");
-  if (at >= 0) return enteredItem(s, pos, chain.slice(at));
+  // A note (or any call that is not formatting) inside the item keeps its
+  // paragraphs to itself: the list is not split through it.
+  if (at >= 0 && chain.slice(at + 1).every((c) => isStyleCall(c.n))) return enteredItem(s, pos, chain.slice(at));
 
   // The formatting around the caret, innermost last, up to the first call that
   // is not formatting (a note keeps its paragraphs to itself).
