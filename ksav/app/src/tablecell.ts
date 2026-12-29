@@ -231,7 +231,15 @@ class CellEditor {
 
   /** The document's focus came back while a cell is being edited. */
   refocus() {
-    this.on?.view.focus();
+    const inner = this.on?.view;
+    if (!inner) return;
+    inner.focus();
+    // Focusing puts the browser's caret at the start of the cell, and CodeMirror
+    // then reads that as a move made there: put the cell's selection back first.
+    const { anchor, head } = inner.state.selection.main;
+    const a = inner.domAtPos(anchor);
+    const h = inner.domAtPos(head);
+    document.getSelection()?.setBaseAndExtent(a.node, a.offset, h.node, h.offset);
   }
 
   private mount(wrap: HTMLElement, cell: HTMLElement, doc: string, selection: EditorSelection, from: number): Mounted {
