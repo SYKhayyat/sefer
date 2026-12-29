@@ -24,7 +24,7 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Direction, EditorView, keymap } from "@codemirror/view";
 import { isStyleCall, proseMode } from "./ksav-lang";
@@ -32,11 +32,9 @@ import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
+import { writerRules } from "./writerrules";
 
-export { proseMode };
-
-/** Whether the writer's input rules apply to this state. */
-export const writerRules = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+export { proseMode, writerRules };
 
 export type Intent =
   | { type: "type"; text: string; from?: number; to?: number }
@@ -860,7 +858,7 @@ function arrow(view: EditorView, toRight: boolean, extend: boolean): boolean {
 }
 
 export const writerInput: Extension = [
-  writerRules.of(true),
+  writerRules.of({ switchOf, toggle: (state, name) => writerEdit(state, { type: "toggle", name }) }),
   justListed,
   writerFilter,
   // Ahead of bracket pairing and every other input handler: what the writer

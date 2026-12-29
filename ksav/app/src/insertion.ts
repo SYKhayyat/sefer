@@ -33,7 +33,7 @@
 // and a compile that had nothing to compile overwrites it with `✓ 3 עמ׳` a few
 // milliseconds later.
 
-import { switchOf, writerEdit, writerRules } from "./writerinput";
+import { writerRules } from "./writerrules";
 import { rememberInsertedEmptyStyle } from "./styleapply";
 import type { EditorView } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
@@ -313,10 +313,11 @@ async function insertSnippetNow(rawSnippet: string): Promise<boolean> {
   const first = v.state.selection.main;
 
   // In the writer, bold, italic and underline are switches (#163).
-  const mark = v.state.facet(writerRules) ? switchOf(translated(rawSnippet, dirLang())) : null;
-  if (mark) {
+  const writer = v.state.facet(writerRules);
+  const mark = writer ? writer.switchOf(translated(rawSnippet, dirLang())) : null;
+  if (writer && mark) {
     const length = v.state.doc.length;
-    v.dispatch(writerEdit(v.state, { type: "toggle", name: mark })!, { annotations: isolateHistory.of("full") });
+    v.dispatch(writer.toggle(v.state, mark)!, { annotations: isolateHistory.of("full") });
     if (first.empty) rememberInsertedEmptyStyle(v, v.state.selection.main.head - mark.length - 2, length);
     v.focus();
     requestAnimationFrame(() => runtime.refreshContextBar());
