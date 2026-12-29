@@ -83,7 +83,7 @@ const PLACE = () => {
   const bar = document.getElementById("context-bar").getBoundingClientRect();
   const caret = v.coordsAtPos(v.state.selection.main.head);
   return {
-    lineTop: Math.round(document.querySelector(".cm-line").getBoundingClientRect().top),
+    lineTop: Math.round(document.querySelector(".cm-content").getBoundingClientRect().top),
     covered: bar.top < caret.bottom - 1 && bar.bottom > caret.top + 1,
   };
 };

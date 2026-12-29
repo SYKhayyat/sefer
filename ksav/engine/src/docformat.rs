@@ -276,6 +276,13 @@ impl Dialect {
                     continue;
                 }
             }
+            // A blank line is dropped above, but not the one that separates
+            // two numbered lists: without it the second, starting at 1 again,
+            // reads back as more of the first.
+            let restarts = |l: &str| l.trim_start_matches(NEST_PAD).starts_with("1. ");
+            if restarts(line) && lines[..k].iter().any(|l| restarts(l)) && lines[k - 1].is_empty() {
+                body.push('\n');
+            }
             if k > 0 {
                 body.push('\n');
                 if !line.is_empty() {
@@ -1824,6 +1831,37 @@ fn plain_arg(raw: &str) -> String {
     }
 }
 
+/// A paragraph after a list that starts with a space (the writer's guard for a
+/// note mark at the start of a line) would read as part of the last item. Two
+/// blank lines end the list; taking the space away would turn the mark into a
+/// note definition. Real nesting is still `NEST_PAD` here, never a plain space.
+fn end_lists_before_indented(text: &str) -> String {
+    let mut in_list = false;
+    let mut after_blank = false;
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.split('\n') {
+        if line.trim().is_empty() {
+            after_blank = true;
+            lines.push(line);
+            continue;
+        }
+        // Exactly one space: a note's continuation lines are indented two or
+        // four.
+        let stray =
+            std::mem::take(&mut after_blank) && line.starts_with(' ') && !line.starts_with("  ");
+        if in_list && stray {
+            lines.push("");
+            in_list = false;
+        } else {
+            in_list = line.starts_with(NEST_PAD)
+                || list_item_of(line).is_some()
+                || line.starts_with("• ");
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
 /// Stands for one column of list nesting until the whole export is written.
 const NEST_PAD: char = '\u{F0000}';
 
@@ -1879,7 +1917,7 @@ fn render(source: &str, dialect: Dialect) -> (String, Vec<Warning>) {
     if !walk.collected.is_empty() {
         text.push_str(&dialect.notes(&walk.collected));
     }
-    let tidy = tidy(&text).replace(NEST_PAD, " ");
+    let tidy = end_lists_before_indented(&tidy(&text)).replace(NEST_PAD, " ");
     let out = if dialect == Dialect::Org {
         // A forced break at the end of a source line must not become a blank line.
         tidy.replace("\\\\\n\n", "\\\\\n")
@@ -2191,6 +2229,10 @@ impl OrgCtx {
             let raw = &lines[i];
             let line = raw.trim_end();
             if line.trim().is_empty() {
+                if !items.is_empty() && list_goes_on(lines, i, ordered) {
+                    i += 1;
+                    continue;
+                }
                 flush_para(&mut para, &mut blocks, self);
                 flush_list(&mut items, &mut blocks, &mut ordered, &mut start);
                 i += 1;
@@ -2731,6 +2773,15 @@ fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
     None
 }
 
+/// Org ends a list at two blank lines, not one. After the blank line at `at`,
+/// does the same list go on? A number that starts again at 1 is a new list.
+fn list_goes_on(lines: &[String], at: usize, ordered: bool) -> bool {
+    lines
+        .get(at + 1)
+        .and_then(|l| list_item_of(l))
+        .is_some_and(|(_, ord, _, number)| ord == ordered && number != Some(1))
+}
+
 /// The lines that belong under a list item whose marker stands at `indent`:
 /// those indented further, across single blank lines. A block opened among them
 /// is kept whole whatever its own lines are indented by. Returns them with the
@@ -3109,6 +3160,10 @@ fn from_org(text: &str) -> Value {
             continue;
         }
         if line.trim().is_empty() {
+            if !list.0.is_empty() && list_goes_on(&lines, i, list.1) {
+                i += 1;
+                continue;
+            }
             flush_para(&mut para, &mut out, &mut ctx);
             flush_list(&mut list, &mut out);
             flush_table(&mut table, &mut out);
@@ -5114,5 +5169,13 @@ mod tests {
             .to_string();
         assert!(body.contains("#כותרת(רמה: 7)[פנימי]"), "{body}");
         assert!(!body.contains("#כותרת7"), "{body}");
+    }
+
+    #[test]
+    fn a_blank_line_between_items_does_not_split_an_org_list() {
+        let body = |org: &str| from_org(org)["body"].as_str().unwrap().to_string();
+        assert_eq!(body("1. a\n\n2. b\n").matches("#ממוספרת(").count(), 1);
+        assert_eq!(body("1. a\n\n\n2. b\n").matches("#ממוספרת(").count(), 2);
+        assert_eq!(body("1. a\n\n1. b\n").matches("#ממוספרת(").count(), 2);
     }
 }

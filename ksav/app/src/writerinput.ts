@@ -30,7 +30,7 @@ import { Direction, EditorView, keymap } from "@codemirror/view";
 import { isStyleCall, proseMode } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
-import { docTextOf, scan } from "./spans";
+import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
 
 export { proseMode };
@@ -413,8 +413,17 @@ function enteredItem(s: Scan, pos: number, chain: { n: Node; body: { from: numbe
   const item = chain[0].n;
   const body = chain[0].body;
   const list = item.parent;
-  const words = doc.slice(body.from, body.to);
-  if (list && list.role === "list" && list.args && !words.replace(/#[^\s#()[\]]+\[|\]/gu, "").trim()) {
+  // Nothing between the item's brackets but space and empty wrappers.
+  const hollow = (from: number, to: number, kids: Node[]): boolean => {
+    let at = from;
+    for (const k of kids.filter((k) => k.from >= from && k.to <= to)) {
+      if (doc.slice(at, k.from).trim() || !k.bodies.length) return false;
+      if (!k.bodies.every((b) => hollow(b.from, b.to, k.children))) return false;
+      at = k.to;
+    }
+    return !doc.slice(at, to).trim();
+  };
+  if (list && list.role === "list" && list.args && hollow(body.from, body.to, item.children)) {
     const items = list.children.filter((c) => c.role === "item" && c.bodies[0]);
     const i = items.indexOf(item);
     const head = doc.slice(list.from, items[0].from);
@@ -859,6 +868,13 @@ export const writerInput: Extension = [
   Prec.highest(
     EditorView.inputHandler.of((view, from, to, text) => {
       if (view.composing || !text) return false;
+      // A comment is source already: nothing typed in it needs protecting, and
+      // the handlers behind this one (the `//{` fold closer) must see the key.
+      const source = docTextOf(view.state.doc);
+      const scanned = scan(source);
+      // A line comment's range stops before its newline, where the caret still is.
+      const atLineEnd = scanned.comments.some((c) => c.to === from && source.startsWith("//", c.from));
+      if (atLineEnd || inComment(scanned, from)) return false;
       const took = press(view, { type: "type", text, from, to });
       const list = took && text === " " ? listStart(view.state) : null;
       // A step of its own, so one Undo gives back the characters as typed.
