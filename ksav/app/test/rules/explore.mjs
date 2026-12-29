@@ -146,9 +146,28 @@ const weightOf = (id) => WEIGHT.find(([re]) => re.test(id))[1];
  * context bar, open before a reload and not after) shows fewer lines of the
  * same text; a box that lost its narrowing (#414) shows other lines.
  */
+/** Marks a row of the notes list among the panes' texts. */
+const ROW = "\u0001";
+
+/** Every item of `few` is in `many`, in the same order. */
+const within = (few, many) => {
+  let i = 0;
+  for (const m of many) if (m === few[i]) i++;
+  return i === few.length;
+};
+
 const SAME = {
+  // The notes list sizes itself to its contents and draws only some of its
+  // rows, so one row more or fewer may be drawn after a reload. What the
+  // document holds is compared whole, by the `stored` rule.
   text: (a, b) => {
-    const [x, y] = [a.split("|"), b.split("|")];
+    const split = (s) => {
+      const all = s.split("|");
+      return [all.filter((p) => !p.startsWith(ROW)), all.filter((p) => p.startsWith(ROW))];
+    };
+    const [[x, xr], [y, yr]] = [split(a), split(b)];
+    const [few, many] = xr.length <= yr.length ? [xr, yr] : [yr, xr];
+    if (many.length - few.length > 1 || !within(few, many)) return false;
     return x.length === y.length && x.every((p, i) => {
       const [m, n] = [p.split("\n"), y[i].split("\n")];
       return m.slice(0, n.length).every((l, j) => l === n[j]);
@@ -204,7 +223,14 @@ const TO_TOP = async () => {
 };
 
 /** What the rules compare: read from the page, never from the app's modules. */
-const SNAPSHOT = () => ({
+const SNAPSHOT = async () => ({
+  // Every stored document's whole source, on screen or not.
+  stored: await (async () => {
+    const db = await new Promise((r) => { const q = indexedDB.open("ksav-files"); q.onsuccess = () => r(q.result); });
+    const docs = await new Promise((r) => { const q = db.transaction("docs").objectStore("docs").getAll(); q.onsuccess = () => r(q.result); });
+    db.close();
+    return JSON.stringify(docs.map((d) => [d.id, d.body]).sort());
+  })(),
   lang: document.documentElement.lang,
   dir: document.documentElement.dir,
   doc: localStorage.getItem("ksav.currentDoc"),
@@ -225,7 +251,7 @@ const SNAPSHOT = () => ({
     })
     .map((c) => {
       const box = (c.closest(".nl-scroller") ?? c.closest(".cm-scroller") ?? c).getBoundingClientRect();
-      return [...c.querySelectorAll(".cm-line")]
+      return (c.closest(".nl-scroller") ? "\u0001" : "") + [...c.querySelectorAll(".cm-line")]
         .filter((l) => {
           const r = l.getBoundingClientRect();
           return r.bottom > box.top && r.top < box.bottom;
@@ -269,6 +295,13 @@ const RULES = [
     // for whatever it opened, the caret is in a text box.
     id: "after a command and Escape, the caret is in the text",
     check: ({ step, after }) => step === "@reload" ? { reached: false } : { reached: true, ok: after.focus },
+  },
+  {
+    // The documents themselves, whole: unlike the text on screen, this does not
+    // depend on which lines happened to be drawn.
+    id: "a reload keeps the stored documents",
+    check: ({ step, before, after }) => step !== "@reload" ? { reached: false }
+      : { reached: true, ok: before.stored === after.stored, detail: `${before.stored.length} characters before, ${after.stored.length} after` },
   },
   ...["lang", "dir", "doc", "text", "panes"].map((key) => ({
     id: `a reload keeps the ${{ lang: "language", dir: "direction", doc: "open document", text: "text", panes: "panes" }[key]}`,
