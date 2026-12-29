@@ -409,7 +409,7 @@ export const RECIPES = new Map([
         // first, and a squiggle under the pointer wins: an invented body would
         // open the spell menu and this recipe would report the note menu
         // missing.
-        await p.insert("#הערה[תורה תורה תורה תורה תורה תורה]");
+        await p.insertSource("#הערה[תורה תורה תורה תורה תורה תורה]");
         // The line it was typed on, and not the last one drawn: a table below it
         // is a block of its own and no line.
         await p.rightClick(".cm-content .cm-activeLine");
