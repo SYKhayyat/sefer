@@ -206,6 +206,8 @@ pub const SERVICES: &[Service] = &[
     svc("narrowing", Post, "/narrowing", Work, All, crate::docmodel::narrowing_request),
     svc("styles", Post, "/styles", Work, All, crate::docmodel::styles_request),
     svc("format", Post, "/format", Work, All, crate::docformat::format_request),
+    // What another application is handed: plain words and HTML with no markup.
+    svc("clip", Post, "/clip", Work, All, crate::clip::clip_request),
     svc("listedit", Post, "/listedit", Work, All, crate::edits::listedit_request),
     svc("tableedit", Post, "/tableedit", Work, All, crate::edits::tableedit_request),
     svc("structure", Post, "/structure", Work, All, crate::edits::structure_request),

@@ -10,7 +10,8 @@
 
 import type { DocConfig, DocxAnswer, EpubAnswer, OdtAnswer, ShemosRules, ShemosStyle } from "./api";
 import { bracketAnalysis, brackets } from "./edits";
-import { carryAttribute, fragment, rendered, setupOf } from "./cliptext";
+import { carryAttribute } from "./carried";
+import { asGiven, engineForms } from "./outward";
 import { selected } from "./writerinput";
 import {
   buildForExport,
@@ -677,26 +678,6 @@ ${inner}
 </div></body></html>`;
 }
 
-/** Pull the body content and any styles out of Typst's full HTML document. */
-function splitHtml(html: string): { inner: string; styles: string } {
-  const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html);
-  const styles = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
-    .map((m) => m[1])
-    .join("\n");
-  return { inner: body ? body[1] : html, styles };
-}
-
-/**
- * Say that the clipboard paste produced nothing, and why.
- *
- * It used to `return` here in silence, on top of a status line `reflowableHtml`
- * had already set to "exporting page images instead" — so the writer was told
- * something had happened when in fact nothing was on the clipboard.
- */
-function wordUnavailable(why: string) {
-  runtime.setStatus(`✗ ${t("copyNeedsHtml")}${why ? ` — ${why}` : ""}`, "err", why);
-}
-
 /** The engine refuser's reason, when it sent one. */
 function reasonOf(res: { error?: string } | null | undefined): string {
   return res && typeof res.error === "string" ? res.error : "";
@@ -844,18 +825,16 @@ export async function exportEpub() {
  * already-open Word document. It says it is an HTML paste; the file route is
  * the real `.docx`.
  */
-/**
- * What a Copy command is about: the selection, made whole, or else the whole
- * document. `input` is that as a document of its own, under the setup of the one
- * it came from.
- */
-function copySubject(): { source: string; input: string } {
-  const doc = runtime.docText();
+/** What a Copy command is about: the selection made whole, if there is one. */
+function copySubject(): string | undefined {
   const view = runtime.view;
-  if (!view?.state.selection?.ranges.some((r) => !r.empty)) return { source: doc, input: doc };
-  const { source } = selected(view.state);
-  const setup = setupOf(doc).filter((s) => !source.includes(s));
-  return { source, input: [...setup, fragment(doc, source)].join("\n\n") };
+  if (!view?.state.selection?.ranges.some((r) => !r.empty)) return undefined;
+  return selected(view.state).source;
+}
+
+/** The source a Copy command names, as a document of its own. */
+function copySource(): string {
+  return copySubject() ?? runtime.docText();
 }
 
 async function toClipboardAs(text: string, said: string) {
@@ -867,50 +846,72 @@ async function toClipboardAs(text: string, said: string) {
   }
 }
 
-/** Words alone: the engine's reading, or without an engine this side's. */
+/** Words alone, as the engine reads them. */
 export async function copyPlain() {
   runtime.closeMenus();
-  const { input } = copySubject();
-  const text = (runtime.backend && (await inDialect(input, "plaintext"))) || rendered(input).plain;
-  await toClipboardAs(text, t("copiedPlain"));
+  const made = engineForms(copySubject());
+  await writeLater({ "text/plain": made.then((f) => required(f).plain) }, t("copiedPlain"));
+}
+
+/**
+ * Write the clipboard now, inside the gesture, with what the engine has yet to
+ * answer. A promise that rejects cancels the write.
+ */
+async function writeLater(forms: Record<string, Promise<string>>, said: string): Promise<void> {
+  const items: Record<string, Promise<Blob>> = {};
+  for (const [type, made] of Object.entries(forms)) {
+    const blob = made.then((s) => new Blob([s], { type }));
+    blob.catch(() => {});
+    items[type] = blob;
+  }
+  try {
+    await navigator.clipboard.write([new ClipboardItem(items)]);
+    runtime.setStatus(said, "ok");
+  } catch {
+    runtime.setStatus(t("copyFailed"), "warn");
+  }
+}
+
+function required<T>(value: T | null): T {
+  if (value === null) throw new Error("no answer");
+  return value;
 }
 
 export async function copyOrg() {
   runtime.closeMenus();
-  const text = await inDialect(copySubject().input, "org");
+  const text = await inDialect(copySource(), "org");
   if (text !== null) await toClipboardAs(text, t("copiedOrg"));
 }
 
 export async function copyMarkdown() {
   runtime.closeMenus();
-  const text = await inDialect(copySubject().input, "markdown");
+  const text = await inDialect(copySource(), "markdown");
   if (text !== null) await toClipboardAs(text, t("copiedMarkdown"));
 }
 
 export async function copyForWord() {
   runtime.closeMenus();
-  const { source, input } = copySubject();
-  const { html, why } = await reflowableHtml(exportConfig(), input);
-  if (!html) return wordUnavailable(why);
-  const { inner, styles } = splitHtml(html);
-  // Pasted back into Ksav it is the source again, not Word's reading of it.
-  const full = wordEnvelope(inner, styles).replace(
-    '<div class="WordSection1">',
-    () => `<div class="WordSection1" ${carryAttribute(source)}>`,
+  const part = copySubject();
+  const source = part ?? runtime.docText();
+  const made = engineForms(part, exportConfig()).then((forms) => {
+    if (!forms) {
+      // Something usable rather than nothing: the source, and it is said.
+      runtime.setStatus(t("copiedSource"), "warn");
+      return { ...asGiven(source, source), done: t("copiedSource") };
+    }
+    // Pasted back into Ksav it is the source again, not Word's reading of it.
+    const full = wordEnvelope(forms.html, "").replace(
+      '<div class="WordSection1">',
+      () => `<div class="WordSection1" ${carryAttribute(source)}>`,
+    );
+    return { plain: forms.plain, html: full, done: t("copiedForWord") };
+  });
+  await writeLater(
+    { "text/html": made.then((f) => f.html), "text/plain": made.then((f) => f.plain) },
+    t("copiedForWord"),
   );
-  const plain = await inDialect(input, "plaintext");
-  if (plain === null) return;
-  try {
-    await navigator.clipboard.write([
-      new ClipboardItem({
-        "text/html": new Blob([full], { type: "text/html" }),
-        "text/plain": new Blob([plain], { type: "text/plain" }),
-      }),
-    ]);
-    runtime.setStatus(t("copiedForWord"), "ok");
-  } catch {
-    runtime.setStatus(t("copyFailed"), "warn");
-  }
+  const { done } = await made;
+  if (done !== t("copiedForWord")) runtime.setStatus(done, "warn");
 }
 
 // ---------------------------------------------------------------- plain formats

@@ -15,7 +15,7 @@
 // measure the head's geometry (panescroll's highlight, click-to-go and aligned
 // pads) are rewritten for this module's rows in panescroll.
 
-import { carry, fragment, rendered } from "./cliptext";
+import { handOver } from "./outward";
 import { Decoration, EditorView, keymap } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { EditorState, Prec, StateEffect, StateField, Transaction, type Transaction as Tr } from "@codemirror/state";
@@ -533,10 +533,7 @@ export class NotesListView {
     const source = this.list.rows.map((r) => doc.slice(r.range.from, r.range.to)).join("\n");
     if (this.opts.writer) {
       // As the writer's own copy does: no markup for anyone but Ksav.
-      const made = carry(source, rendered(fragment(doc, source)));
-      e.clipboardData.setData("text/plain", made.plain);
-      e.clipboardData.setData("text/html", made.html);
-      e.clipboardData.setData(made.type, made.data);
+      void handOver(source, {}, e.clipboardData);
     } else e.clipboardData.setData("text/plain", source);
     if (e.type === "cut") this.deleteAll();
   };

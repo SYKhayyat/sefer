@@ -68,6 +68,11 @@ const press = async (k) => {
   await page.keyboard.press(k);
   await page.waitForTimeout(200);
 };
+/** A copy or cut, and the engine's answer, which replaces what went first. */
+const take = async (k) => {
+  await page.keyboard.press(k);
+  await page.waitForTimeout(2500);
+};
 
 const SOURCE = "#כותרת1[פתיחה]\n\nאלף #הדגשה[בית] גימל#הערה[ביאור]\n\n#רשימה(פריט[אחד], פריט[שתים])";
 
@@ -75,28 +80,50 @@ try {
   // Real keys select: Ctrl+A here, Shift+arrows below.
   await put(SOURCE);
   await press("Control+a");
-  await press("Control+c");
+  await take("Control+c");
   let got = await clipboard();
   record("Ctrl+C: the plain text has no markup", clean(got["text/plain"]), JSON.stringify(got["text/plain"]));
-  record("Ctrl+C: the HTML is formatted", /<h1>פתיחה<\/h1>/u.test(got["text/html"]) && /<b>בית<\/b>/u.test(got["text/html"]) && /<li>/u.test(got["text/html"]), got["text/html"]);
+  record("Ctrl+C: the HTML is formatted", /<h1[^>]*>.*פתיחה/u.test(got["text/html"]) && /<(b|strong)>בית/u.test(got["text/html"]) && /<li>/u.test(got["text/html"]), got["text/html"]);
   await put("");
   await press("Control+v");
   record("Ctrl+V back into Ksav restores the source", (await doc()) === SOURCE, JSON.stringify(await doc()));
 
   await put(SOURCE);
   await press("Control+a");
-  await press("Control+x");
+  await take("Control+x");
+  got = await clipboard();
+  record("Ctrl+X: the plain text has no markup", clean(got["text/plain"]) && got["text/plain"].includes("בית"), JSON.stringify(got["text/plain"]));
   record("Ctrl+X empties the selection", (await doc()).trim() === "", JSON.stringify(await doc()));
   await press("Control+v");
   record("…and Ctrl+V brings it back", (await doc()) === SOURCE, JSON.stringify(await doc()));
+
+  // Before the engine has answered, the clipboard holds the source.
+  await put(SOURCE);
+  await press("Control+a");
+  await page.keyboard.press("Control+x");
+  await page.keyboard.press("Control+v");
+  await page.waitForTimeout(500);
+  record("a cut pasted at once is the source again", (await doc()) === SOURCE, JSON.stringify(await doc()));
+
+  // Raw Typst a writer may type: none of it reaches another application.
+  const RAW = "#set text(\n  size: 12pt,\n)\n#{ let a = 1 }\n\n= ראש\n\nאלף $x$ -- בית#linebreak()גימל <l>\n\n/ מונח: פירוש\n\n- אחד\n  - שתים\n";
+  await put(RAW);
+  await press("Control+a");
+  await take("Control+c");
+  got = await clipboard();
+  record(
+    "raw Typst leaks into neither form",
+    !/size|let a|\$|--|#|<l>|\/ /u.test(got["text/plain"]) && !/size:|let a|#/u.test(got["text/html"]) && got["text/plain"].includes("שתים") && got["text/plain"].includes("פירוש"),
+    JSON.stringify(got),
+  );
 
   // Part of a mark, through the keys.
   const half = "א #הדגשה[בית] ג";
   await put(half);
   for (let i = 0; i < 4; i++) await press("Shift+ArrowLeft");
-  await press("Control+c");
+  await take("Control+c");
   got = await clipboard();
-  record("a selection into a bold word keeps it bold", got["text/plain"] === "א ב" && got["text/html"].includes("<b>ב</b>"), JSON.stringify(got));
+  record("a selection into a bold word keeps it bold", got["text/plain"] === "א ב" && /<(b|strong)>ב</u.test(got["text/html"]), JSON.stringify(got));
 
   // The commands, from the palette.
   for (const [name, id, want] of [
@@ -127,9 +154,9 @@ try {
   await page.waitForTimeout(400);
   await press("Control+a");
   await page.evaluate(() => navigator.clipboard.writeText("stale"));
-  await press("Control+c");
+  await take("Control+c");
   got = await clipboard();
-  record("a table cell copies clean, formatted text", got["text/plain"] === "תוך" && /<b>תוך<\/b>/u.test(got["text/html"] ?? ""), JSON.stringify(got));
+  record("a table cell copies clean, formatted text", got["text/plain"] === "תוך" && /<(b|strong)>תוך/u.test(got["text/html"] ?? ""), JSON.stringify(got));
 
   // The code view keeps copying source.
   await context.close();

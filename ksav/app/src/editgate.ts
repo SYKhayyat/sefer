@@ -15,7 +15,7 @@
 // When the last pending edit settles the events are replayed in the order they
 // were pressed, against the document the edit left behind.
 
-import { CARRIED_TYPE } from "./cliptext";
+import { CARRIED_TYPE } from "./carried";
 import {
   deleteCharBackward,
   deleteCharForward,

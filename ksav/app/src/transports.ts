@@ -35,6 +35,7 @@ import type {
   CompileOpts,
   CompileResult,
   DocConfig,
+  ClipAnswer,
   DocxAnswer,
   EpubAnswer,
   OdtAnswer,
@@ -329,6 +330,10 @@ abstract class ServiceClient {
   /** A real Word package written from the model (#482). */
   async docx(body: string, cfg: DocConfig, assets = NO_ASSETS): Promise<DocxAnswer> {
     return this.ask("docx", { body, ...cfg, ...assets });
+  }
+
+  async clip(body: string, part: string | undefined, cfg: DocConfig, assets = NO_ASSETS): Promise<ClipAnswer> {
+    return this.ask("clip", { body, part, ...cfg, ...assets });
   }
 
   /** An OpenDocument package written from the model. */

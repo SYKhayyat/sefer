@@ -17,9 +17,9 @@ use diagnostics::Located;
 use typst_layout::PagedDocument;
 
 pub mod assets;
-/// #79 — a stream in the page body, laid out beside the text as its own document
-/// and composited onto the sheet by index.
+/// #79 — a page-body stream, its own document composited on the sheet by index.
 pub mod bodystream;
+pub mod clip;
 /// Reading the Source Packet Girsa put on the clipboard — the other end of
 /// spec.md §10.2's Ctrl+C, which had a careful producer and no consumer.
 #[cfg(not(target_arch = "wasm32"))]

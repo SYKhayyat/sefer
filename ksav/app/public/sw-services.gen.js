@@ -42,6 +42,7 @@ export const SERVICE_PATHS = [
   "/narrowing",
   "/styles",
   "/format",
+  "/clip",
   "/listedit",
   "/tableedit",
   "/structure",

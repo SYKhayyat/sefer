@@ -35,8 +35,8 @@ import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
 import { writerRules } from "./writerrules";
-import { carried, carry, fragment, rendered } from "./cliptext";
-import * as runtime from "./runtime";
+import { carried } from "./carried";
+import { handOver } from "./outward";
 
 export { proseMode, writerRules };
 
@@ -1164,6 +1164,24 @@ export function selected(state: EditorState): { source: string; line: boolean } 
   return { source: ranges.map((r) => balanced(s, r.from, r.to)).join(state.lineBreak), line };
 }
 
+/** Delete what was cut: the selection, or with nothing selected the caret's line. */
+function cutSelection(view: EditorView, line: boolean): void {
+  if (view.state.readOnly) return;
+  const { state } = view;
+  const changes = line
+    ? [...new Set(state.selection.ranges.map((r) => state.doc.lineAt(r.head)))].map((l) => ({
+        from: l.from,
+        to: Math.min(state.doc.length, l.to + 1),
+      }))
+    : state.selection.ranges.filter((r) => !r.empty).map((r) => ({ from: r.from, to: r.to }));
+  view.dispatch({ changes, userEvent: "delete.cut", scrollIntoView: true });
+}
+
+const shapeOf = (view: EditorView, line: boolean) => ({
+  dir: view.textDirection === Direction.RTL ? ("rtl" as const) : ("ltr" as const),
+  line,
+});
+
 /**
  * Copy and cut from the writer: formatted and clean text for every other
  * application, and the source beside them for Ksav. CodeMirror's own handler
@@ -1173,25 +1191,9 @@ function toClipboard(e: ClipboardEvent, view: EditorView, cut: boolean): boolean
   if (!e.clipboardData) return false;
   const { source, line } = selected(view.state);
   if (!source) return false;
-  // A table cell and a note hold their own words; a deferred body is in the document.
-  const doc = docTextOf((runtime.view ?? view).state.doc);
-  const dir = view.textDirection === Direction.RTL ? "rtl" : "ltr";
-  const made = carry(source, rendered(fragment(doc, source)), dir, line);
   e.preventDefault();
-  e.clipboardData.clearData();
-  e.clipboardData.setData("text/plain", made.plain);
-  e.clipboardData.setData("text/html", made.html);
-  e.clipboardData.setData(made.type, made.data);
-  if (cut && !view.state.readOnly) {
-    const { state } = view;
-    const changes = line
-      ? [...new Set(state.selection.ranges.map((r) => state.doc.lineAt(r.head)))].map((l) => ({
-          from: l.from,
-          to: Math.min(state.doc.length, l.to + 1),
-        }))
-      : state.selection.ranges.filter((r) => !r.empty).map((r) => ({ from: r.from, to: r.to }));
-    view.dispatch({ changes, userEvent: "delete.cut", scrollIntoView: true });
-  }
+  void handOver(source, shapeOf(view, line), e.clipboardData);
+  if (cut) cutSelection(view, line);
   return true;
 }
 

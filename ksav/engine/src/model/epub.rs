@@ -13,6 +13,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use base64::Engine as _;
+
 use super::package::{
     self, escape_attr, escape_text, has_visible, image_asset, image_kind, image_size, list_start,
     measure_cm, measure_option, para_shape, single_call, ParaShape, Warning, ZipEntry,
@@ -30,8 +32,49 @@ pub type Exported = package::Exported;
 /// Write a document as an EPUB 3 book (`.epub`).
 #[must_use]
 pub fn export(doc: &Document, assets: &Assets) -> Exported {
-    let (chapters, titles) = split_chapters(doc);
-    let mut x = Exporter {
+    let mut x = exporter(doc, assets, split_chapters(doc));
+    x.write_chapters();
+    x.finish()
+}
+
+/// The same XHTML as the book's chapters, as one HTML fragment for the
+/// clipboard: no envelope, no stylesheet, pictures inline as `data:` URIs and
+/// the few styles that matter written on the elements.
+#[must_use]
+pub fn html_fragment(doc: &Document, assets: &Assets) -> String {
+    let whole = (
+        vec![(0..doc.body.blocks.len()).collect()],
+        vec![String::new()],
+    );
+    let mut x = exporter(doc, assets, whole);
+    x.fragment = true;
+    x.write_chapters();
+    let mut out: String = x.chapter_xhtml.into_iter().map(|(_, body)| body).collect();
+    for media in &x.media {
+        let data = base64::engine::general_purpose::STANDARD.encode(&media.bytes);
+        out = out.replace(
+            &format!("src=\"../images/{}\"", media.file_name),
+            &format!("src=\"data:{};base64,{data}\"", media.media_type),
+        );
+    }
+    out.replace(
+        "<table>",
+        "<table border=\"1\" style=\"border-collapse:collapse\">",
+    )
+    .replace(" class=\"centered\"", " style=\"text-align:center\"")
+    .replace(
+        "<ol class=\"hebrew\"",
+        "<ol style=\"list-style-type:hebrew\"",
+    )
+}
+
+fn exporter<'a>(
+    doc: &'a Document,
+    assets: &'a Assets,
+    (chapters, titles): (Vec<Vec<usize>>, Vec<String>),
+) -> Exporter<'a> {
+    Exporter {
+        fragment: false,
         doc,
         cfg: &doc.setup,
         assets,
@@ -57,9 +100,7 @@ pub fn export(doc: &Document, assets: &Assets) -> Exported {
         index_marks: package::collect_index_marks(&doc.body),
         next_mark: 0,
         anchor_numbers: package::anchor_numbers(&doc.body),
-    };
-    x.write_chapters();
-    x.finish()
+    }
 }
 
 /// Split the body at top-level level-1 headings, by index, and take each
@@ -92,6 +133,8 @@ fn split_chapters(doc: &Document) -> (Vec<Vec<usize>>, Vec<String>) {
 }
 
 struct Exporter<'a> {
+    /// Writing for the clipboard: chapter bodies are kept without their envelope.
+    fragment: bool,
     doc: &'a Document,
     cfg: &'a DocConfig,
     assets: &'a Assets,
@@ -167,7 +210,11 @@ impl Exporter<'_> {
                 self.out.push_str(aside);
             }
             let title = self.chapter_title(ci);
-            let xhtml = self.chapter_document(&title);
+            let xhtml = if self.fragment {
+                self.out.clone()
+            } else {
+                self.chapter_document(&title)
+            };
             self.chapter_xhtml.push((title, xhtml));
         }
         // A reference to an anchor in a later chapter was written before that
@@ -1149,7 +1196,6 @@ fn simple_id(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::assets::Asset;
-    use base64::Engine as _;
     use std::io::Read;
 
     fn png() -> Vec<u8> {
