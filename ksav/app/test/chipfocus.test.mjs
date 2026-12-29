@@ -47,7 +47,7 @@ export async function run() {
   }
 
   // #157: the first run's welcome starts the keyboard on a choice, not on the ×.
-  const first = await openApp({ wait: 1500, writerView: true, init: ["localStorage.removeItem('ksav.onboarded')"] });
+  const first = await openApp({ wait: 1500, writerView: true, engine: true, init: ["localStorage.removeItem('ksav.onboarded')"] });
   if (first.skip) return;
   try {
     // The welcome is mounted after boot, later than a fixed wait on a slow machine.

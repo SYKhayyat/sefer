@@ -71,6 +71,7 @@ export const CLASSIFIED = {
   reviewpanel: { kind: "render", issue: null, why: "the review panel's rows" },
 
   // ---- and the rest of the wiring ----
+  writerinput: { kind: "plumbing", issue: null, why: "what a key means in the writer view: which characters are escaped and which range an Enter or Backspace takes, read off the scan already held" },
   panescroll: { kind: "plumbing", issue: null, why: "a source offset as a scroll place" },
   panestate: { kind: "plumbing", issue: null, why: "the pane tree, its zoom and its focus" },
   scrollmap: { kind: "plumbing", issue: null, why: "the mapping between a caret and a scroll place" },

@@ -314,7 +314,7 @@ function typed(state: EditorState, from: number, to: number, text: string): One 
     }
     if (!textPos(state, s, from)) from = to = place(state, from);
   }
-  let lit = literal(text, doc, from);
+  const lit = literal(text, doc, from);
   let head = glue(s, from, lit);
   let tail = "";
   // Text on an empty line is a paragraph of its own, not the end of the last.
