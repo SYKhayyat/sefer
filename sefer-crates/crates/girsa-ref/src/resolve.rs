@@ -945,9 +945,8 @@ fn daf_prefix(rest: &str) -> Option<(String, &str)> {
             break;
         }
         let after = &rest[at..];
-        let separated = after.is_empty()
-            || after.starts_with(':')
-            || after.starts_with(char::is_whitespace);
+        let separated =
+            after.is_empty() || after.starts_with(':') || after.starts_with(char::is_whitespace);
         let prefix = rest[..at].trim_end();
         // `3:1` is level 3, level 1; the colon is a separator, not the amud
         // mark of daf 3b. A daf prefix in the printed notation has Hebrew

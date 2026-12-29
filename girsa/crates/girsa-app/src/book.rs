@@ -390,7 +390,10 @@ mod tests {
         )
         .expect("writes");
         let told = authors_place(&root, Some("Rashi")).expect("the file says");
-        assert_eq!((told.place.as_str(), told.source.as_str()), ("Troyes", "a registry"));
+        assert_eq!(
+            (told.place.as_str(), told.source.as_str()),
+            ("Troyes", "a registry")
+        );
         assert_eq!(authors_place(&root, Some("Ramban")), None);
         assert_eq!(authors_place(&root, None), None);
         let _ = std::fs::remove_dir_all(&root);

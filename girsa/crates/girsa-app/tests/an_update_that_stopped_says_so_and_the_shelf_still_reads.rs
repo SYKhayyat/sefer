@@ -658,7 +658,11 @@ fn a_library_left_half_unpacked_is_unpacked_again_and_not_taken_as_it_is() {
     assert_eq!(place.ran(), all_five(), "{said}");
     // Nothing says who wrote that tree, so it is set aside and not deleted.
     let aside = set_aside(&place, "otzaria_latest.previous-");
-    assert_eq!(aside.len(), 1, "the tree with no record was not kept:\n{said}");
+    assert_eq!(
+        aside.len(),
+        1,
+        "the tree with no record was not kept:\n{said}"
+    );
     assert_eq!(
         fs::read_to_string(aside[0].join(SEFORIM).join("first.txt")).unwrap(),
         "as it",

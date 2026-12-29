@@ -738,7 +738,8 @@ fn block_around(doc: &str, from: usize, to: usize) -> (usize, usize) {
         while end < doc.len() {
             let next = doc[end + 1..].find('\n').map(|i| end + 1 + i);
             let line_end = next.unwrap_or(doc.len());
-            if doc[end + 1..line_end].trim().is_empty() || is_heading_line(&doc[end + 1..line_end]) {
+            if doc[end + 1..line_end].trim().is_empty() || is_heading_line(&doc[end + 1..line_end])
+            {
                 break;
             }
             end = line_end;
@@ -4717,16 +4718,18 @@ fn structural_pairs<'a>(
     doc: &'a str,
     facts: &'a crate::scan::Facts,
 ) -> impl Iterator<Item = (usize, usize)> + 'a {
-    facts.closes.iter().copied().filter(move |&(open, _)| {
-        match doc.as_bytes().get(open) {
+    facts
+        .closes
+        .iter()
+        .copied()
+        .filter(move |&(open, _)| match doc.as_bytes().get(open) {
             Some(b'[') => true,
             Some(b'(') => doc[..open]
                 .chars()
                 .next_back()
                 .is_some_and(|c| !c.is_whitespace()),
             _ => false,
-        }
-    })
+        })
 }
 
 /// Would wrapping `from..to` cut a bracket pair in half?
@@ -5934,7 +5937,8 @@ mod tests {
 
     #[test]
     fn list_make_never_splits_a_table_or_a_note_between_items() {
-        for text in ["#טבלה(\n  עמודות: 2,\n  תא[א], תא[ב],\n)", "א #הערה[ב\nג]"] {
+        for text in ["#טבלה(\n  עמודות: 2,\n  תא[א], תא[ב],\n)", "א #הערה[ב\nג]"]
+        {
             let answer = edit(text, "make", json!({"pos": 0}));
             assert!(answer["edit"].is_null(), "{text}");
         }

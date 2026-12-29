@@ -2903,7 +2903,8 @@ pub fn heading_edit_request(input: &str) -> Reply {
                         } else {
                             let (line, from, to) = line_trimmed(text, p);
                             let on = heading_at(&hs, p);
-                            let fits = on.is_some() || crate::edits::can_wrap(text, &facts, from, to);
+                            let fits =
+                                on.is_some() || crate::edits::can_wrap(text, &facts, from, to);
                             fits && can_make_heading(on, line, level)
                         }
                     }
@@ -4240,10 +4241,8 @@ mod tests {
     #[test]
     fn heading_edit_refuses_a_line_that_cannot_be_wrapped() {
         // A row of a table's arguments, and the first half of a note.
-        for (text, at) in [
-            ("#טבלה(\n  תא[א], תא[ב],\n)", 9),
-            ("א #הערה[ב\nג]", 0),
-        ] {
+        for (text, at) in [("#טבלה(\n  תא[א], תא[ב],\n)", 9), ("א #הערה[ב\nג]", 0)]
+        {
             let answer = heading(text, at, "make", json!({"level": 1}));
             assert!(answer["edit"].is_null(), "{text}");
         }

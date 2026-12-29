@@ -2443,7 +2443,8 @@ pub(crate) mod tests {
         let out = convert(&doc(&inner));
         assert_eq!(out.body.matches("#רשימה(").count(), 2, "{}", out.body);
         assert!(
-            out.body.contains("פריט[א\n    #רשימה(\n      פריט[ב],\n    )],\n  פריט[ג]"),
+            out.body
+                .contains("פריט[א\n    #רשימה(\n      פריט[ב],\n    )],\n  פריט[ג]"),
             "{}",
             out.body
         );
@@ -2459,7 +2460,11 @@ pub(crate) mod tests {
                 "<w:p><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr><w:r><w:t>{t}</w:t></w:r></w:p>"
             )
         };
-        let table = format!("<w:tbl><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>", item("א"), item("ב"));
+        let table = format!(
+            "<w:tbl><w:tr><w:tc>{}{}</w:tc></w:tr></w:tbl>",
+            item("א"),
+            item("ב")
+        );
         let out = convert(&doc(&table));
         assert!(
             out.body.contains("תא[#רשימה(\n  פריט[א],\n  פריט[ב],\n)]"),
