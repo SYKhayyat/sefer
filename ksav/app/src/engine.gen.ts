@@ -20,6 +20,7 @@
 export const DOC_DEFAULTS = {
   engine: "typst",
   unprintable: "stop",
+  context_tight_note_lists: true,
   font: "Frank Ruhl Hofshi",
   size_pt: 12,
   margin_cm: 2.5,

@@ -1799,10 +1799,7 @@ impl<'a> Walk<'a> {
             let indent = NEST_PAD.to_string().repeat(plain.len() - code.len());
             lines.push(format!("{indent}{code}"));
         }
-        Some(format!(
-            "\n#+begin_src\n{}\n#+end_src\n",
-            lines.join("\n")
-        ))
+        Some(format!("\n#+begin_src\n{}\n#+end_src\n", lines.join("\n")))
     }
 
     fn inner(&mut self, node: &Node, between: bool) -> String {
@@ -2326,11 +2323,7 @@ impl OrgCtx {
                     self.depth += 1;
                     let quoted = self.definition_body(&inner);
                     self.depth -= 1;
-                    blocks.push(format!(
-                        "{}{quoted}{}",
-                        marked("#ציטוט[\n"),
-                        marked("\n]")
-                    ));
+                    blocks.push(format!("{}{quoted}{}", marked("#ציטוט[\n"), marked("\n]")));
                     i = j + 1;
                     continue;
                 }
@@ -2524,9 +2517,10 @@ impl OrgCtx {
         // A blank line before a further paragraph is a paragraph break; before
         // a nested list, a table or a block it is only spacing.
         let next = rest.iter().find(|l| !l.trim().is_empty());
-        let gap = if rest[0].trim().is_empty() && next.is_some_and(|l| {
-            list_item_of(l).is_none() && begin_block(l).is_none() && table_row(l).is_none()
-        }) {
+        let gap = if rest[0].trim().is_empty()
+            && next.is_some_and(|l| {
+                list_item_of(l).is_none() && begin_block(l).is_none() && table_row(l).is_none()
+            }) {
             "\n\n"
         } else {
             "\n"
@@ -5314,7 +5308,10 @@ mod tests {
         }
         let prose = convert("ksav", "org", "\u{200f}- לא רשימה\n");
         let back = convert("org", "ksav", prose["text"].as_str().unwrap());
-        assert!(!back["body"].as_str().unwrap().contains("#רשימה("), "{back}");
+        assert!(
+            !back["body"].as_str().unwrap().contains("#רשימה("),
+            "{back}"
+        );
     }
 
     #[test]
