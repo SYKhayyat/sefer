@@ -1632,7 +1632,10 @@ impl<'a> Walk<'a> {
                             ),
                         );
                     }
-                    out.push_str(&self.dialect.emphasis(kind, &text));
+                    match self.org_source_block(&node, kind, &text) {
+                        Some(block) => out.push_str(&block),
+                        None => out.push_str(&self.dialect.emphasis(kind, &text)),
+                    }
                 }
                 out.push_str(&after);
             } else if canon == "מקביל" {
@@ -1751,6 +1754,50 @@ impl<'a> Walk<'a> {
                 .collect::<Vec<_>>()
                 .join(" "),
         }
+    }
+
+    /// Code of more than one line, standing on lines of its own, is an Org
+    /// source block. Written as `~…~` it came back as prose holding the two
+    /// tildes. A block is literal, so the escapes the walk wrote are taken off.
+    fn org_source_block(&mut self, node: &Node, kind: &str, text: &str) -> Option<String> {
+        if self.dialect != Dialect::Org || kind != "code" || !text.contains("\\\\\n") {
+            return None;
+        }
+        let before = self.text[..node.from].rsplit('\n').next().unwrap_or("");
+        let after = self.text[node.to..].split('\n').next().unwrap_or("");
+        if !before.trim().is_empty() || !after.trim_matches([' ', ']', ')', ',']).is_empty() {
+            return None;
+        }
+        // Walked again because `inner` trims the first line's indentation.
+        let &(from, to) = node.bodies.first()?;
+        let walked = self
+            .walk(from, to, None, false)
+            .replace("\\\\\n\n", "\\\\\n");
+        let mut lines = Vec::new();
+        for line in walked.split("\\\\\n") {
+            let mut plain = String::new();
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                match chars.peek() {
+                    Some(&next) if c == '\\' && ORG_ESCAPABLE.contains(next) => {
+                        plain.push(next);
+                        chars.next();
+                    }
+                    _ => plain.push(c),
+                }
+            }
+            if plain.trim_start().to_lowercase().starts_with("#+end_") {
+                return None;
+            }
+            // A list item around the block trims its lines.
+            let code = plain.trim_start_matches(' ');
+            let indent = NEST_PAD.to_string().repeat(plain.len() - code.len());
+            lines.push(format!("{indent}{code}"));
+        }
+        Some(format!(
+            "\n#+begin_src\n{}\n#+end_src\n",
+            lines.join("\n")
+        ))
     }
 
     fn inner(&mut self, node: &Node, between: bool) -> String {
@@ -2454,9 +2501,11 @@ impl OrgCtx {
             return format!("{head} {}", flat.join(" "));
         }
         // A blank line before a further paragraph is a paragraph break; before
-        // a nested list it is only spacing.
+        // a nested list, a table or a block it is only spacing.
         let next = rest.iter().find(|l| !l.trim().is_empty());
-        let gap = if rest[0].trim().is_empty() && next.is_some_and(|l| list_item_of(l).is_none()) {
+        let gap = if rest[0].trim().is_empty() && next.is_some_and(|l| {
+            list_item_of(l).is_none() && begin_block(l).is_none() && table_row(l).is_none()
+        }) {
             "\n\n"
         } else {
             "\n"
@@ -5255,6 +5304,29 @@ mod tests {
                 .unwrap()
                 .to_string();
             assert!(body.contains("פריט[a],\n  פריט[b],"), "{body}");
+        }
+    }
+
+    #[test]
+    fn code_of_several_lines_survives_the_org_round_trip_as_a_block() {
+        for org in [
+            "#+begin_src\n  x_y = [1]\n    - z\n#+end_src\n",
+            "- a\n  #+begin_src\n    x\n      y\n  #+end_src\n- b\n",
+        ] {
+            let body = convert("org", "ksav", org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let out = convert("ksav", "org", &body)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(!out.contains('~'), "{out}");
+            let again = convert("org", "ksav", &out)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(body, again, "{out}");
         }
     }
 }
