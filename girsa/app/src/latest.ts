@@ -131,6 +131,19 @@ export class Following {
   }
 }
 
+/**
+ * Forget what is kept under `key`, but only if it is still `mine`.
+ *
+ * For an ask that failed: by the time it says so, a newer one may have put
+ * something else there, and that is not the failed ask's to remove. Returns
+ * whether it was still `mine`, so the caller knows the failure is worth saying.
+ */
+export function dropIfStill<K, V>(kept: Map<K, V>, key: K, mine: V): boolean {
+  if (kept.get(key) !== mine) return false;
+  kept.delete(key);
+  return true;
+}
+
 /** One request's claim on the panel it will draw into. */
 export interface Ticket {
   /** Whether nothing newer has been asked since this one was taken. */

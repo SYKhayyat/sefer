@@ -88,7 +88,7 @@ import {
 import { doorLabel, doorTitle, nothingHere } from "./mefarshim.ts";
 import { route, type Caret, type Held, type Panel } from "./panel.ts";
 import { presenceSaid } from "./presence.ts";
-import { Following, Latest } from "./latest.ts";
+import { dropIfStill, Following, Latest } from "./latest.ts";
 import { codeOf, sayTrouble, trouble } from "./trouble.ts";
 import { pressOf, whatKey, type Pressed } from "./keys.ts";
 import { about, announces, ask, button, choice, field, glyph, region, shut, tap } from "./controls.ts";
@@ -1413,7 +1413,9 @@ async function draw(): Promise<void> {
     // this loop, after the chrome had been placed and before any pane was
     // built. The reader got a toolbar over an unlabelled black rectangle, and
     // every pane after the failing one was never drawn either.
-    const read = await reads.get(pane.id);
+    // No read was started where an older draw's scan was still opening; if that
+    // failed while this draw waited on an earlier pane, ask now.
+    const read = await (reads.get(pane.id) ?? readPane(pane.slug));
     // A newer draw has replaced these slots and will fill them itself.
     if (!ticket.current()) return;
     if (!read || "trouble" in read) {
@@ -1456,9 +1458,13 @@ async function draw(): Promise<void> {
         const opened = await api.scan(pane.slug);
         await scan.show(opened, opened.at);
       } catch (e) {
-        scans.delete(pane.id);
-        sayTrouble(slot, e, "read_page");
-        slot.classList.add("pane-broken");
+        // A newer draw may have put another scan in this pane (#205), or moved
+        // this one into its own slot: say so where it is now, or not at all.
+        if (dropIfStill(scans, pane.id, scan)) {
+          const where = scan.element.parentElement ?? slot;
+          sayTrouble(where, e, "read_page");
+          where.classList.add("pane-broken");
+        }
       }
       if (!ticket.current()) return;
       continue;
