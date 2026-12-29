@@ -12,7 +12,7 @@ import { jobStarted } from "./enginejob";
 import { isPanelOpen } from "./panels";
 import * as commands from "./commands";
 import { troubleSaid } from "./diagnostics";
-import { clearWarningCount, drawDiagnostics, oneLanguage, preambleLines, shown } from "./diagview";
+import { drawDiagnostics, drawFailure, oneLanguage, preambleLines, shown } from "./diagview";
 import { writerViewOn } from "./writerview";
 import * as docs from "./docs";
 import * as parts from "./parts";
@@ -515,9 +515,11 @@ export async function runCompile() {
     const bad = troubleSaid(e, "compile");
     status.textContent = `✗ ${t("networkError")}`;
     status.className = "err";
-    diag.textContent = writerViewOn() ? oneLanguage(bad.said) : bad.said;
-    diag.title = bad.detail; // the machine's own string, one hover away
-    clearWarningCount();
+    const say = () => {
+      const { said } = troubleSaid(e, "compile");
+      return writerViewOn() ? oneLanguage(said) : said;
+    };
+    drawFailure(diag, say, bad.detail);
   }
 }
 

@@ -27,6 +27,8 @@ import {
   shorten,
   MAX_MESSAGE_CHARS,
   drawDiagnostics,
+  drawFailure,
+  rewordDiagnostics,
   forgetDismissed,
   toggleWarnings,
   clearWarningCount,
@@ -224,6 +226,31 @@ export async function run() {
 
       clearWarningCount();
       check("a compile that never answered has no count", badge.hidden, true);
+
+      // What is on screen is worded again for a new language or view (#189).
+      const lang = getLang();
+      try {
+        const broken = err({ line: 9, column: 4, message: "שבור · broken", raw: "unclosed string" });
+        const said = () => box.children[0].children[0].textContent;
+        setLang("he");
+        drawDiagnostics(box, shown([broken], 2));
+        const before = said();
+        setLang("en");
+        rewordDiagnostics(false);
+        check("a language switch rewords the list", said(), show(broken, 2).detail);
+        ok("…which is not what it said before", said() !== before);
+        rewordDiagnostics(true);
+        check("the writer view rewords it too", said(), show(broken, 2, true).detail);
+        rewordDiagnostics(false);
+        check("…and back, on the same line", said(), show(broken, 2).detail);
+
+        drawFailure(box, () => (getLang() === "he" ? "נכשל" : "failed"), "raw");
+        setLang("he");
+        rewordDiagnostics(false);
+        check("a failed request is reworded too", box.textContent, "נכשל");
+      } finally {
+        setLang(lang);
+      }
     } finally {
       forgetDismissed();
       chrome.restore();

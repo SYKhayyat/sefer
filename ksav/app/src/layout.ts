@@ -41,7 +41,8 @@ import { retargetPanes, buildTabStrip, refreshTabStrip } from "./tabstrip";
 import { applyPageView } from "./layoutpicker";
 import { nameMarks } from "./changes";
 import { offsetOf, setErrorLines } from "./errorlines";
-import { onGoToLine, onMarkLines, toggleWarnings } from "./diagview";
+import { onGoToLine, onMarkLines, rewordDiagnostics, toggleWarnings } from "./diagview";
+import { writerViewOn } from "./writerview";
 import { buildNikudBar } from "./nikud";
 import { buildHelpPanel } from "./help";
 import { renderFindPane } from "./rowlists";
@@ -487,6 +488,8 @@ export function rerenderChrome() {
   // that swept for `[data-i18n]` and found nothing, because nothing produced
   // one. See `panelHead`.
   localise();
+  // The problems on screen, and the count on the status bar just rebuilt.
+  rewordDiagnostics(writerViewOn());
   // …and every open surface with a pure renderer re-renders. The flip used to
   // stop here, and a git drawer or a notes pane stayed in the old language
   // until its next interaction.
