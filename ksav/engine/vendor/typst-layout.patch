@@ -48,7 +48,7 @@
  
          // Save the spill.
          if !iter.as_slice().is_empty() {
-@@ -571,6 +580,22 @@
+@@ -571,6 +580,95 @@
          Ok(())
      }
  
@@ -68,10 +68,83 @@
 +        }
 +    }
 +
++    /// Ksav #158: drop footnote entries whose marker is not in this region's
++    /// finished output.
++    ///
++    /// A note's entry can be placed in one pass of the column layout and its
++    /// marker then moved to the next region by the relayout the placement
++    /// itself forced: a line that no longer fits (#387), a single block that
++    /// no longer fits, a sticky group rolled back (#386), or a breakable block
++    /// whose first frame shrank until the marker fell into its spill. Checking
++    /// the finished region catches all of them at once: an entry kept here
++    /// whose marker is nowhere in the region's frames, its floats' frames, or
++    /// the entries this region really keeps is an entry printed on a page its
++    /// marker never reaches.
++    pub fn drop_footnotes_without_markers(&mut self, present: &[Location]) {
++        if self.config.mode != FlowMode::Root {
++            return;
++        }
++        if self.column_insertions.footnotes.is_empty() {
++            return;
++        }
++        // Every marker the region actually prints.
++        let mut keep: Vec<Location> = present.to_vec();
++        for tag in &self.work.tags {
++            let Tag::Start(elem, _) = tag else { continue };
++            let Some(note) = elem.to_packed::<FootnoteElem>() else { continue };
++            if let Some(loc) = note.location() {
++                if !keep.contains(&loc) {
++                    keep.push(loc);
++                }
++            }
++        }
++        for (_, frame) in &self.column_insertions.top_floats {
++            collect_footnote_locs(frame, &mut keep);
++        }
++        for (_, frame) in &self.column_insertions.bottom_floats {
++            collect_footnote_locs(frame, &mut keep);
++        }
++        // A note on a note prints the inner marker inside the outer entry's
++        // frame, so markers inside kept entries — and inside spills, which are
++        // kept on this page — belong here too.
++        loop {
++            let mut added = false;
++            let mut inside = vec![];
++            for (loc, frame) in &self.column_insertions.footnotes {
++                let kept = match loc {
++                    None => true,
++                    Some(l) => keep.contains(l),
++                };
++                if kept {
++                    collect_footnote_locs(frame, &mut inside);
++                }
++            }
++            for loc in inside {
++                if !keep.contains(&loc) {
++                    keep.push(loc);
++                    added = true;
++                }
++            }
++            if !added {
++                break;
++            }
++        }
++        let stale: Vec<Location> = self
++            .column_insertions
++            .footnotes
++            .iter()
++            .filter_map(|(loc, _)| *loc)
++            .filter(|loc| !keep.contains(loc))
++            .collect();
++        for loc in stale {
++            self.column_insertions.remove_footnote(self.config, loc);
++        }
++    }
++
      /// Checks whether an insertion was already processed and doesn't need to be
      /// handled again.
      fn skipped(&self, loc: Location) -> bool {
-@@ -579,6 +604,29 @@
+@@ -579,6 +677,29 @@
              || self.column_insertions.skips.contains(&loc)
      }
  
@@ -101,7 +174,7 @@
      /// The amount of width needed by insertions.
      pub fn insertion_width(&self) -> Abs {
          self.column_insertions.width.max(self.page_insertions.width)
-@@ -628,12 +676,29 @@
+@@ -628,12 +749,29 @@
      })
  }
  
@@ -132,7 +205,7 @@
      footnote_separator: Option<Frame>,
      top_size: Abs,
      bottom_size: Abs,
-@@ -642,6 +707,34 @@
+@@ -642,6 +780,34 @@
  }
  
  impl<'a, 'b> Insertions<'a, 'b> {
@@ -167,7 +240,7 @@
      /// Add a float to the top or bottom area.
      fn push_float(
          &mut self,
-@@ -664,10 +757,47 @@
+@@ -664,10 +830,47 @@
      }
  
      /// Add a footnote to the bottom area.
@@ -217,7 +290,7 @@
      }
  
      /// Add a footnote separator to the bottom area.
-@@ -746,7 +876,7 @@
+@@ -746,7 +949,7 @@
              output.push_frame(Point::with_y(y), frame);
          }
  
@@ -226,13 +299,33 @@
              offset_bottom += config.footnote.gap;
              let y = offset_bottom;
              offset_bottom += frame.height();
+@@ -924,6 +1127,19 @@
+     Ok(frame)
+ }
+ 
++/// Ksav #158: the locations of every footnote marker inside `frame`.
++pub(super) fn collect_footnote_locs(frame: &Frame, out: &mut Vec<Location>) {
++    let mut notes = vec![];
++    find_in_frame_impl::<FootnoteElem>(&mut notes, frame, Abs::zero());
++    for (_, note) in notes {
++        if let Some(loc) = note.location() {
++            if !out.contains(&loc) {
++                out.push(loc);
++            }
++        }
++    }
++}
++
+ /// Collect all matching elements and their vertical positions in the frame.
+ ///
+ /// On each subframe we encounter, we add that subframe's position to `prev_y`,
 --- a/src/flow/distribute.rs
 +++ b/src/flow/distribute.rs
 @@ -4,6 +4,7 @@
  };
  use typst_utils::Numeric;
  
-+use super::compose::InsertionMark;
++use super::compose::{collect_footnote_locs, InsertionMark};
  use super::{
      Child, Composer, FlowResult, LineChild, MultiChild, MultiSpill, PlacedChild,
      SingleChild, Stop, Work,
@@ -278,7 +371,7 @@
              }
          } else if !frame.is_empty() {
              // If the frame isn't sticky, we can forget a previous snapshot. We
-@@ -501,7 +514,22 @@
+@@ -501,9 +514,50 @@
              // the flow, restore the saved checkpoint to move the sticky
              // suffix to the next region.
              if let Some(snapshot) = self.sticky.take() {
@@ -299,10 +392,38 @@
 +                if moved {
 +                    self.restore(snapshot);
 +                }
++            }
++        }
++
++        // Ksav #158: a note entry placed in an earlier pass of this region
++        // follows its marker when the marker is no longer in what the region
++        // prints. A line or block that migrated, a sticky group rolled back,
++        // or a marker that fell into the spill all leave the same trace here.
++        let mut present = vec![];
++        for item in &self.items {
++            match item {
++                Item::Frame(frame, _) | Item::Placed(frame, _) => {
++                    collect_footnote_locs(frame, &mut present);
++                }
++                Item::Tag(Tag::Start(elem, _)) => {
++                    if let Some(note) = elem
++                        .to_packed::<typst_library::model::FootnoteElem>()
++                    {
++                        if let Some(loc) = note.location() {
++                            if !present.contains(&loc) {
++                                present.push(loc);
++                            }
++                        }
++                    }
++                }
++                _ => {}
              }
          }
++        self.composer.drop_footnotes_without_markers(&present);
  
-@@ -623,17 +651,19 @@
+         self.trim_spacing();
+ 
+@@ -623,17 +677,19 @@
          Ok(output)
      }
  

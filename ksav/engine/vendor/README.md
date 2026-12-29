@@ -8,15 +8,18 @@ crate's own source, manifest and README are upstream's, unedited.
 ## Why
 
 Both faults are upstream's, both are in `typst-layout`'s column composition
-loop, and both print a footnote entry on a page its marker is not on:
+loop, and both print a footnote entry on a page its marker is not on. A third
+entry, #158, is the same invariant checked at the end of the region so no
+relayout path can leave an entry behind:
 
 | Ksav issue | What goes wrong | Upstream |
 | --- | --- | --- |
 | #386 | A run of sticky headings migrates to the next page and leaves its notes' entries behind on the page before. `Composer` only snapshots `work` and `items`, so the column insertions and skips added in the earlier relayout pass survive the restore. | typst/typst#5314 |
 | #387 | A line carrying several notes is laid out near the bottom of a page; `Composer::footnotes` places the first note's entry and asks for a relayout; the line then no longer fits and moves to the next page, leaving that entry (and its skip) behind. | typst/typst#5314 |
+| #158 | The same fault through any other relayout path (a single block that no longer fits, a breakable block whose marker falls into its spill): the entry stays in the column insertions after its marker has left the region. | typst/typst#5314 |
 
-**Upstream issue: <https://github.com/typst/typst/issues/5314>.** Neither fix is
-in a released crate as of 0.15.0, so the patched copy is selected with
+**Upstream issue: <https://github.com/typst/typst/issues/5314>.** None of these
+fixes is in a released crate as of 0.15.0, so the patched copy is selected with
 `[patch.crates-io]`.
 
 ## What the patch changes
@@ -39,13 +42,19 @@ Two files, both in the flow composer:
     `Composer::drop_footnotes_in` (#387): drop the entries and skips of the
     notes anchored in a frame that is moving, recompute the insertion height and
     drop the footnote separator when nothing is left.
+  - `collect_footnote_locs` and `Composer::drop_footnotes_without_markers`
+    (#158): at the end of the region, drop any footnote entry whose marker is
+    not in the region's frames, floats, or kept entries (a note on a note
+    prints its inner marker inside the outer entry).
 - `ksav/engine/vendor/typst-layout/src/flow/distribute.rs`
   - `DistributionSnapshot` carries the insertion mark and `restore` rolls the
     column insertions back to it (#386).
   - `Distributor::line` calls `drop_footnotes_in` on both region-finishing paths
     (#387), so the entries follow their line to the next region.
+  - `Distributor::finalize` gathers the markers the region actually prints and
+    calls `drop_footnotes_without_markers` (#158) before trimming spacing.
 
-The patch is 306 lines, 17 hunks and no other file changes — the vendored copy is
+The patch is 447 lines, 19 hunks and no other file changes — the vendored copy is
 **not** run through `cargo fmt`, so the diff stays readable and re-applies.
 
 ## Who uses it

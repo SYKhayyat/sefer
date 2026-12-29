@@ -4,7 +4,7 @@ use typst_library::layout::{
 };
 use typst_utils::Numeric;
 
-use super::compose::InsertionMark;
+use super::compose::{collect_footnote_locs, InsertionMark};
 use super::{
     Child, Composer, FlowResult, LineChild, MultiChild, MultiSpill, PlacedChild,
     SingleChild, Stop, Work,
@@ -532,6 +532,32 @@ impl<'a, 'b> Distributor<'a, 'b, '_, '_, '_> {
                 }
             }
         }
+
+        // Ksav #158: a note entry placed in an earlier pass of this region
+        // follows its marker when the marker is no longer in what the region
+        // prints. A line or block that migrated, a sticky group rolled back,
+        // or a marker that fell into the spill all leave the same trace here.
+        let mut present = vec![];
+        for item in &self.items {
+            match item {
+                Item::Frame(frame, _) | Item::Placed(frame, _) => {
+                    collect_footnote_locs(frame, &mut present);
+                }
+                Item::Tag(Tag::Start(elem, _)) => {
+                    if let Some(note) = elem
+                        .to_packed::<typst_library::model::FootnoteElem>()
+                    {
+                        if let Some(loc) = note.location() {
+                            if !present.contains(&loc) {
+                                present.push(loc);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.composer.drop_footnotes_without_markers(&present);
 
         self.trim_spacing();
 

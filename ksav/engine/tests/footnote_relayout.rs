@@ -42,3 +42,35 @@ fn a_relayout_moves_a_multi_note_line_and_leaves_its_first_note_behind() {
         );
     }
 }
+
+/// #158: the corpus document the issue named, imported through the engine's
+/// own Org reader and laid out as it is. It used to report five warnings that
+/// a note was printed on the page before its marker; the layout fixes for
+/// #386 and #387 leave none, so this pins the corpus document itself rather
+/// than only the smaller reproductions beside it.
+#[test]
+fn the_avodah_zarah_corpus_prints_no_note_before_its_marker() {
+    let org = include_str!("../../app/test/rules/corpus/avodah-zarah-mishnayos.org");
+    let request = serde_json::json!({"from": "org", "to": "ksav", "text": org}).to_string();
+    let reply = ksav_engine::docformat::format_request(&request).json();
+    let value: serde_json::Value = serde_json::from_str(&reply)
+        .unwrap_or_else(|e| panic!("the format service answered non-JSON: {e}\n{reply}"));
+    assert_eq!(value["ok"], true, "the Org import refused: {reply}");
+    let body = value["body"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the import answered no body: {reply}"));
+
+    let out = ksav_engine::compile(body, &ksav_engine::DocConfig::default());
+    assert!(out.ok, "the corpus document laid out: {:?}", out.diagnostics);
+    let misplaced: Vec<(String, Option<usize>)> = out
+        .diagnostics
+        .into_iter()
+        .filter(|d| d.severity == "warning" && d.message.contains("a note marked on page"))
+        .map(|d| (d.message, d.line))
+        .collect();
+    assert!(
+        misplaced.is_empty(),
+        "{} note(s) still printed on the page before their marker: {misplaced:#?}",
+        misplaced.len()
+    );
+}

@@ -596,6 +596,79 @@ impl<'a, 'b> Composer<'a, 'b, '_, '_> {
         }
     }
 
+    /// Ksav #158: drop footnote entries whose marker is not in this region's
+    /// finished output.
+    ///
+    /// A note's entry can be placed in one pass of the column layout and its
+    /// marker then moved to the next region by the relayout the placement
+    /// itself forced: a line that no longer fits (#387), a single block that
+    /// no longer fits, a sticky group rolled back (#386), or a breakable block
+    /// whose first frame shrank until the marker fell into its spill. Checking
+    /// the finished region catches all of them at once: an entry kept here
+    /// whose marker is nowhere in the region's frames, its floats' frames, or
+    /// the entries this region really keeps is an entry printed on a page its
+    /// marker never reaches.
+    pub fn drop_footnotes_without_markers(&mut self, present: &[Location]) {
+        if self.config.mode != FlowMode::Root {
+            return;
+        }
+        if self.column_insertions.footnotes.is_empty() {
+            return;
+        }
+        // Every marker the region actually prints.
+        let mut keep: Vec<Location> = present.to_vec();
+        for tag in &self.work.tags {
+            let Tag::Start(elem, _) = tag else { continue };
+            let Some(note) = elem.to_packed::<FootnoteElem>() else { continue };
+            if let Some(loc) = note.location() {
+                if !keep.contains(&loc) {
+                    keep.push(loc);
+                }
+            }
+        }
+        for (_, frame) in &self.column_insertions.top_floats {
+            collect_footnote_locs(frame, &mut keep);
+        }
+        for (_, frame) in &self.column_insertions.bottom_floats {
+            collect_footnote_locs(frame, &mut keep);
+        }
+        // A note on a note prints the inner marker inside the outer entry's
+        // frame, so markers inside kept entries — and inside spills, which are
+        // kept on this page — belong here too.
+        loop {
+            let mut added = false;
+            let mut inside = vec![];
+            for (loc, frame) in &self.column_insertions.footnotes {
+                let kept = match loc {
+                    None => true,
+                    Some(l) => keep.contains(l),
+                };
+                if kept {
+                    collect_footnote_locs(frame, &mut inside);
+                }
+            }
+            for loc in inside {
+                if !keep.contains(&loc) {
+                    keep.push(loc);
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        let stale: Vec<Location> = self
+            .column_insertions
+            .footnotes
+            .iter()
+            .filter_map(|(loc, _)| *loc)
+            .filter(|loc| !keep.contains(loc))
+            .collect();
+        for loc in stale {
+            self.column_insertions.remove_footnote(self.config, loc);
+        }
+    }
+
     /// Checks whether an insertion was already processed and doesn't need to be
     /// handled again.
     fn skipped(&self, loc: Location) -> bool {
@@ -1052,6 +1125,19 @@ fn layout_line_number(
     frame.translate(Point::with_y(-frame.baseline()));
 
     Ok(frame)
+}
+
+/// Ksav #158: the locations of every footnote marker inside `frame`.
+pub(super) fn collect_footnote_locs(frame: &Frame, out: &mut Vec<Location>) {
+    let mut notes = vec![];
+    find_in_frame_impl::<FootnoteElem>(&mut notes, frame, Abs::zero());
+    for (_, note) in notes {
+        if let Some(loc) = note.location() {
+            if !out.contains(&loc) {
+                out.push(loc);
+            }
+        }
+    }
 }
 
 /// Collect all matching elements and their vertical positions in the frame.
