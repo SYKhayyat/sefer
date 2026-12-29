@@ -50,6 +50,8 @@ export async function run() {
   const first = await openApp({ wait: 1500, writerView: true, init: ["localStorage.removeItem('ksav.onboarded')"] });
   if (first.skip) return;
   try {
+    // The welcome is mounted after boot, later than a fixed wait on a slow machine.
+    await first.page.waitForSelector(".welcome-tpl", { timeout: 30000 });
     ok(
       "the welcome dialog focuses the first template",
       await first.page.evaluate(() => document.activeElement === document.querySelector(".welcome-tpl")),
