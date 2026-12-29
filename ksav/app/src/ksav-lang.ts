@@ -219,6 +219,11 @@ function proseClass(n: Node): string | null {
   return PROSE_STYLE[n.name] ?? null;
 }
 
+/** Whether a call is formatting drawn over its words (not a note, a list or a table). */
+export function isStyleCall(n: Node): boolean {
+  return !NOTE_KINDS[n.name] && proseClass(n) !== null;
+}
+
 /** The colour a `#צבע` / `#רקע` / `#סימון` argument names, safely. */
 function colorValue(n: Node, text: string): string | null {
   if (!n.args) return null;
@@ -374,83 +379,6 @@ export function atomicOf(deco: DecorationSet): RangeSet<Decoration> {
 export const writerAtomic = EditorView.atomicRanges.of((v) => {
   const f = v.state.field(proseMode, false);
   return f ? atomicOf(f.deco) : Decoration.none;
-});
-
-/**
- * Where text typed at `pos` goes when the caret is just past the hidden end of a
- * list item or table cell, or null when it may stay.
- *
- * `פריט[משנה ב],` draws as the words alone, so the caret after `],` looks like
- * the caret at the end of the item. It is inside the call's arguments, where
- * prose is a compile error (#145). The text goes before the `]`.
- */
-export function backIntoArgument(doc: string, pos: number): number | null {
-  let j = pos;
-  while (doc[j - 1] === " " || doc[j - 1] === "\t") j--;
-  if (doc[j - 1] === ",") j--;
-  if (doc[j - 1] !== "]") return null;
-  const close = j - 1;
-  const { frames } = scan(doc);
-  const body = frames.find((f) => f.close === close && doc[f.open] === "[");
-  if (!body) return null;
-  // Frames come outermost-first, so the last one around the opener is its parent.
-  let parent: number | null = null;
-  for (const f of frames) if (f.open < body.open && f.close > close) parent = f.open;
-  return parent !== null && doc[parent] === "(" ? close : null;
-}
-
-/**
- * Where the `#` of a list or table call stands, when `pos` is at the end of the
- * line that only opens it, or null.
- *
- * `#רשימה(` draws as an empty line above the first item, so a caret there looks
- * like a place for a paragraph. It is inside the call's arguments, where prose
- * is a compile error. The text goes on a line of its own above the call.
- */
-export function aboveTheCall(doc: string, pos: number): number | null {
-  const start = doc.lastIndexOf("\n", pos - 1) + 1;
-  const opening = /^([ \t]*)#[^\s#()[\]]+\((?:[^()[\]]*,)?[ \t]*$/u.exec(doc.slice(start, pos));
-  if (!opening || !/^[ \t]*\r?\n\s*[^\s#()[\],]+\[/u.test(doc.slice(pos, pos + 200))) return null;
-  return start + opening[1].length;
-}
-
-/** The writer's typing, pasting or dropping past a hidden `]` goes inside it. */
-export const typeInsideArgument = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !tr.startState.field(proseMode, false)) return tr;
-  if (!(tr.isUserEvent("input.type") && !tr.isUserEvent("input.type.compose")) && !tr.isUserEvent("input.paste") && !tr.isUserEvent("input.drop")) return tr;
-  const changes: { from: number; to: number; insert: string }[] = [];
-  let moved: number | null = null;
-  let caret = 0;
-  tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
-    let at: number | null = null;
-    let text = inserted.toString();
-    // A line break after the item is how the next one gets its line.
-    if (from === to && inserted.length && text.trim()) {
-      const above = aboveTheCall(docTextOf(tr.startState.doc), from);
-      if (above !== null) {
-        at = above;
-        caret = above + text.length;
-        text += "\n";
-      }
-      const near = tr.startState.sliceDoc(Math.max(0, from - 40), from);
-      if (at === null && /\][ \t]*,?[ \t]*$/u.test(near)) {
-        at = backIntoArgument(docTextOf(tr.startState.doc), from);
-        if (at !== null) caret = at + text.length;
-      }
-    }
-    if (at !== null) moved = at;
-    changes.push({ from: at ?? from, to: at ?? to, insert: text });
-  });
-  if (moved === null) return tr;
-  const set = tr.startState.changes(changes);
-  const time = tr.annotation(Transaction.time);
-  return {
-    changes: set,
-    selection: { anchor: caret },
-    userEvent: tr.annotation(Transaction.userEvent),
-    annotations: time === undefined ? [] : [Transaction.time.of(time)],
-    scrollIntoView: tr.scrollIntoView,
-  };
 });
 
 /**
@@ -1672,7 +1600,8 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     if (block && s.bodies.length === 0) {
       ranges.push({
         from: s.from,
-        to: s.to,
+        // The `;` that ends a bare `#name` before a letter prints nothing.
+        to: !s.args && text[s.to] === ";" ? s.to + 1 : s.to,
         deco: Decoration.replace({ widget: new MarkWidget(block.cls, block.text) }),
         side: 0,
       });
@@ -1861,9 +1790,10 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     }
     const last = Math.min(text.length - 1, w.to);
     for (let i = Math.max(0, base); i < last; i++) {
-      if (text[i] !== "\\" || !(MARKUP_ESCAPES + "/`").includes(text[i + 1])) continue;
-      if (replaced[i - base]) continue;
-      ranges.push({ from: i, to: i + 1, deco: hide, side: -1 });
+      if (text[i] !== "\\" || !(MARKUP_ESCAPES + "/`~-+=.(\n").includes(text[i + 1])) continue;
+      if (!replaced[i - base]) ranges.push({ from: i, to: i + 1, deco: hide, side: -1 });
+      // The escaped character is the writer's, a second backslash included.
+      i++;
     }
   }
 

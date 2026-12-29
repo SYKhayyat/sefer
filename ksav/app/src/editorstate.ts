@@ -70,6 +70,7 @@ import { tagSelectExtension } from "./tagselect";
 import { motionCompartment } from "./compartments";
 import { motionExtension } from "./sourcemotion";
 import { emptyStyleCleanup } from "./styleapply";
+import { pasted, writerRules } from "./writerinput";
 
 /** The one `main.ts` member an extension stack cannot import. */
 export interface StateDeps {
@@ -307,16 +308,18 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
         // opposite — *"so an IME, **a paste** and a nikud button all record as
         // the text they produced"*. A macro recorded with a paste in it
         // replayed without it.
+        // The writer pastes literal text (`writerinput.ts`); a source box, the clipboard.
+        const text = v.state.facet(writerRules) ? pasted(v.state, plain) : plain;
         const pastedAt = Date.now();
         v.dispatch(
           v.state.changeByRange((r) => ({
-            changes: { from: r.from, to: r.to, insert: plain },
-            range: EditorSelection.cursor(r.from + plain.length),
+            changes: { from: r.from, to: r.to, insert: text },
+            range: EditorSelection.cursor(r.from + text.length),
           })),
           { userEvent: "input.paste", annotations: Transaction.time.of(pastedAt) },
         );
-        // Where it landed: past a hidden `]` it is moved inside (`typeInsideArgument`).
-        const from = v.state.selection.main.head - plain.length;
+        // Where it landed: past a hidden `]` it is moved inside (`writerFilter`).
+        const from = v.state.selection.main.head - text.length;
         void sources
           .clipboardSource()
           .then((markup) => {
@@ -333,8 +336,8 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
             // typing while the clipboard was being read has moved on, and
             // rewriting what is under their caret now would be worse than
             // the plain paste they already have.
-            const here = docTextOf(v.state.doc).slice(from, from + plain.length);
-            if (here !== plain) return;
+            const here = docTextOf(v.state.doc).slice(from, from + text.length);
+            if (here !== text) return;
             // The plain text is already one history step; this replacement
             // belongs to that same paste rather than a second undo. History
             // joins an adjacent `input.type.*` transaction to the previous
@@ -342,7 +345,7 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
             // upgrade is dated one millisecond after the plain paste however
             // long the clipboard round-trip took.
             v.dispatch({
-              changes: { from, to: from + plain.length, insert: markup },
+              changes: { from, to: from + text.length, insert: markup },
               selection: { anchor: from + markup.length },
               userEvent: "input.type.source-paste",
               annotations: Transaction.time.of(pastedAt + 1),
