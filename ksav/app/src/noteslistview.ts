@@ -216,6 +216,14 @@ export class NotesListView {
 
 
   /**
+   * After an undo or redo asked for in a row: the caret goes where the change
+   * was, when that is in a note this list holds.
+   */
+  followHistory(pos: number): void {
+    if (this.list.rows.some((r) => pos >= r.range.from && pos <= r.range.to)) this.focusPosition(pos);
+  }
+
+  /**
    * What the list should draw right now.
    *
    * While the engine's note index has not answered for this text yet (a note
@@ -1032,6 +1040,12 @@ const rowPanes = new WeakMap<EditorView, string>();
 
 export function isNotesRowView(v: EditorView): boolean {
   return rowViews.has(v);
+}
+
+/** Put a row's list where an undo or redo changed the text. */
+export function followToRow(v: EditorView, pos: number): void {
+  const pane = rowPanes.get(v);
+  if (pane !== undefined) views.get(pane)?.followHistory(pos);
 }
 
 /** The pane whose notes-list holds this row editor, if it is one. */

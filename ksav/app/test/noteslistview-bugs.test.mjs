@@ -375,4 +375,29 @@ export async function run() {
       await within(close(), 5000);
     }
   }
+
+  // Undo in a row puts the row's caret where the undone edit was.
+  {
+    const app = await openNotes("פתיחה #הערה[אבג] אמצע #הערה[דהו] סוף.");
+    if (app.skip) return;
+    const { page, errors, close } = app;
+    try {
+      await page.evaluate((src) => {
+        const v = new Function(`return (${src})()`)()[0];
+        v.focus();
+        v.dispatch({ selection: { anchor: v.state.doc.length } });
+      }, ROW_VIEWS.toString());
+      await page.keyboard.press("Backspace");
+      await page.waitForTimeout(700);
+      await page.keyboard.press("Control+z");
+      await page.waitForTimeout(700);
+      await page.keyboard.insertText("X");
+      await page.waitForTimeout(300);
+      const doc = await page.evaluate((src) => new Function(`return (${src})()`)().state.doc.toString(), BODY_VIEW.toString());
+      check("typing after an undo in a row lands after the restored text", doc, "פתיחה #הערה[אבגX] אמצע #הערה[דהו] סוף.");
+      check("typing after an undo in a row: nothing threw", errors, []);
+    } finally {
+      await within(close(), 5000);
+    }
+  }
 }
