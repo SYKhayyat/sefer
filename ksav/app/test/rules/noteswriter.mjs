@@ -1154,7 +1154,8 @@ try {
       await page.evaluate(() => {
         document.querySelector("[data-pane] .cm-content").cmView.rootView.view.focus();
       });
-      await page.keyboard.type("#הערה[");
+      // The note key, as a writer does it: typed markup stays text in this view.
+      await page.keyboard.press("Control+Shift+F");
       await page.waitForFunction(
         () => document.querySelectorAll("[data-pane] .notes-box-head, [data-pane] .cm-notes-list").length > 0,
         null,
