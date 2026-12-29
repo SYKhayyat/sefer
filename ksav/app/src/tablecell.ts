@@ -6,6 +6,7 @@
 // the document's selection follows the cell's caret, so the ribbon, the app's
 // keys and undo all act on the right place.
 
+import { docTextOf } from "./spans";
 import { Annotation, EditorSelection, EditorState, Prec } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Direction, EditorView, keymap, runScopeHandlers, ViewPlugin } from "@codemirror/view";
@@ -140,7 +141,7 @@ class CellEditor {
     }
     this.on.from = from;
     const inner = this.on.view;
-    const was = inner.state.doc.toString();
+    const was = docTextOf(inner.state.doc);
     if (was !== text) {
       let a = 0;
       while (a < was.length && a < text.length && was[a] === text[a]) a++;

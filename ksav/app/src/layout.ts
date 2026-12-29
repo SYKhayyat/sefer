@@ -30,6 +30,7 @@ import { jumpTo } from "./runtime";
 import { contextBar } from "./contextbar";
 import { openPanel, togglePanel, panelHead, panelLede, overlayPanel, isPanelOpen, localise, rebuildOpenPanels } from "./panels";
 import { askWordTarget, updateCounts } from "./wordcount";
+import { voidAction } from "./asyncaction";
 import { settings, saveSettings, rules } from "./settings";
 import * as save from "./save";
 import { scheduleCompile, compileNow } from "./compile";
@@ -146,7 +147,7 @@ export function render() {
         type: "button",
         title: t("wordTarget"),
         "data-i18n-title": "wordTarget",
-        onClick: () => void askWordTarget(),
+        onClick: () => voidAction("general", askWordTarget),
       }),
       el("span", {
         id: "engine-badge",

@@ -185,7 +185,7 @@ const spacesIn = (state: EditorState, from: number, to: number) =>
  * The file keeps its newlines; only the drawing joins them. Kept apart from the
  * prose drawing, so `hiddenAt` still sees these as places the caret can stand.
  */
-export const softLines = StateField.define<DecorationSet>({
+const softLines = StateField.define<DecorationSet>({
   create: (state) => Decoration.set(spacesIn(state, 0, state.doc.length)),
   update(was, tr) {
     if (!tr.docChanged) return was;
@@ -493,7 +493,7 @@ export function composed(state: EditorState): TransactionSpec | null {
     if (from >= to) continue;
     const base = now.update({ changes: { from, to }, selection: { anchor: from } }).state;
     const o = typed(base, from, from, doc.slice(from, to));
-    const want = base.update({ changes: { from: o.from, to: o.to, insert: o.insert } }).state.doc.toString();
+    const want = docTextOf(base.update({ changes: { from: o.from, to: o.to, insert: o.insert } }).state.doc);
     if (want === doc) continue;
     let a = 0;
     while (a < doc.length && doc[a] === want[a]) a++;
