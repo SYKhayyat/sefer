@@ -1588,6 +1588,38 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_in_nested_arguments_does_not_close_the_call() {
+        // #137: a `)` written inside a comment in a nested call's arguments
+        // closed that call early — and the enclosing call with it — so the
+        // rest of a table came out as prose. `מיזוג` is a real Ksav cell and a
+        // nested call in the table's own arguments.
+        assert_eq!(
+            read("#טבלה(עמודות: 2, מיזוג(/* ) */ 2)[רחב], תא[א])"),
+            vec![Block::Row {
+                cells: vec!["רחב".into(), "א".into()],
+                header: false
+            }]
+        );
+        // The same with a line comment, which ends at its newline and leaves
+        // the rest of the nested call to be read.
+        assert_eq!(
+            read("#טבלה(עמודות: 2, מיזוג(// )\n2)[רחב], תא[א])"),
+            vec![Block::Row {
+                cells: vec!["רחב".into(), "א".into()],
+                header: false
+            }]
+        );
+        // And a comment in a content body inside the nested arguments.
+        assert_eq!(
+            read("#טבלה(עמודות: 2, מיזוג(2)[א /* ) */ ב], תא[ג])"),
+            vec![Block::Row {
+                cells: vec!["א ב".into(), "ג".into()],
+                header: false
+            }]
+        );
+    }
+
+    #[test]
     fn a_document_that_stops_mid_bracket_yields_what_it_had() {
         // This runs over files somebody is in the middle of typing.
         let blocks = read("#כותרת1[מבוא]\n\nטקסט#הערה[לא נסגר");
