@@ -417,7 +417,8 @@ export async function run() {
       const it = st.field(proseMode).deco.iter();
       for (; it.value; it.next()) {
         if (it.value.spec.class !== undefined || it.from === it.to || it.from < at) continue;
-        out += doc.slice(at, it.from) + (it.value.spec.widget ? "*" : "");
+        const w = it.value.spec.widget;
+        out += doc.slice(at, it.from) + (w ? (w.cls === "pm-gap" ? w.text : "*") : "");
         at = it.to;
       }
       return out + doc.slice(at);
@@ -432,6 +433,27 @@ export async function run() {
       drawn(`#let ask(body) = styled(body, size: 1.15em)\n#ask[why] so\n`),
       "*\nwhy so\n",
     );
-    check("prose: a command nobody defined is still shown", drawn(`#mystery[why]\n`), "#mystery[why]\n");
+    check("prose: a command nobody defined is a chip and its words", drawn(`#mystery[why]\n`), "*why\n");
+
+    // #231 and #230: nothing is drawn as source.
+    const cases = [
+      ["a multi-line set", `#set text(\n  size: 12pt,\n)\ntext`, "*\ntext"],
+      ["a code block", `#{\n  let x = 1\n}\ntext`, "*\ntext"],
+      ["a multi-line show rule", `#show heading: it => [\n  #it\n]\ntext`, "*\ntext"],
+      ["a call with an argument and words", `#text(size: 14pt)[big]`, "*big"],
+      ["a box", `a #box[in] b`, "a *in b"],
+      ["a call without words", `a#v(1em)b #ערוץ(2) c`, "a*b * c"],
+      ["a heading", `== Sub heading`, "Sub heading"],
+      ["bold and italic", `a *bold* and _slanted_ one`, "a bold and slanted one"],
+      ["lists", `- one\n+ two\n+ three`, "\u2022 one\n1. two\n2. three"],
+      ["a term", `/ term: desc`, "term \u2014 desc"],
+      ["a formula", `is $ sum x $ so`, "is * so"],
+      ["a fence", "```js\nlet a = *1*;\n```", "let a = *1*;"],
+      ["a reference, a label and a tie", `see @fig <here> a~b`, "see * * a\u00a0b"],
+      ["a link", `#link("https://a.b/c_d")[here] and #link("https://e.f")`, "here and https://e.f"],
+      ["a delimiter alone", `a * b`, "a * b"],
+      ["words that only look like shorthand", `a_b_c 2\\*3 https://x.y/_z_ a - b`, "a_b_c 2*3 https://x.y/_z_ a - b"],
+    ];
+    for (const [name, doc, want] of cases) check(`prose: ${name} shows no source`, drawn(doc), want);
   }
 }

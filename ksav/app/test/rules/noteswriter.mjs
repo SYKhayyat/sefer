@@ -470,7 +470,7 @@ try {
     try {
       const panes = await page.evaluate(PANES);
       const body = panes.find((p) => !p.notes);
-      record("next-line bracket: the body box treats it as plain text, not a chip", !!body && body.fn === 0 && body.text.includes("#הערה") && body.text.includes("[לא הערה]"), body?.text.slice(0, 120));
+      record("next-line bracket: the body box treats it as not a note", !!body && body.fn === 0 && !body.text.includes("#הערה") && body.text.includes("[לא הערה]"), body?.text.slice(0, 120));
       record("next-line bracket: nothing threw", errors.length === 0, errors.slice(0, 3).join(" | "));
     } finally {
       await close();

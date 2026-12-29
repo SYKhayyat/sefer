@@ -44,7 +44,6 @@ import {
   scanMark,
   forEachScanNode,
   nodesAcross,
-  framesBetween,
   nodesBetween,
   ownCopy,
   rangesAcross,
@@ -124,6 +123,349 @@ export const ksavHighlighter = ViewPlugin.fromClass(
   },
   { decorations: (v) => v.decorations },
 );
+
+// ---- shorthand and code ----------------------------------------------------
+//
+// The parts of a document that are not `#name(…)[…]` calls: Typst's shorthand
+// (`== `, `*…*`, `- `, `$…$`, `@ref`, …) and code (`#set`, `#{…}`). The writer
+// view draws what is understood here and shows a neutral chip for the rest, so
+// none of it appears as punctuation the writer did not type.
+
+/** Source the writer view does not show as it stands. */
+interface Piece {
+  from: number;
+  to: number;
+  /**
+   * `hide` shows nothing; `marker` is the mark that makes a line a heading or a
+   * list item; `chip` stands for something with no words to show; `text` shows
+   * what the page prints in its place.
+   */
+  kind: "hide" | "marker" | "chip" | "text";
+  cls?: string;
+  text?: string;
+}
+
+/** Words drawn in a style of their own. */
+interface Styled {
+  from: number;
+  to: number;
+  cls: string;
+}
+
+/** `*…*` or `_…_`: where its two delimiters stand. */
+interface Pair {
+  open: number;
+  close: number;
+  mark: "*" | "_";
+}
+
+interface Markup {
+  pieces: Piece[];
+  styled: Styled[];
+  pairs: Pair[];
+  /** Code, from its `#` to its end: statements and expressions. */
+  code: { from: number; to: number }[];
+}
+
+const ALNUM = /[\p{L}\p{N}]/u;
+const LABEL = /^<[\p{L}\p{N}_\-.:]+>/u;
+const REF = /^@[\p{L}\p{N}_](?:[\p{L}\p{N}_\-.:]*[\p{L}\p{N}_-])?/u;
+const STATEMENT = /^#(let|set|show|import|include)\b/u;
+const CONTROL = /^#(if|for|while|context)\b/u;
+const EXPRESSION = /^#[({"\d-]/u;
+const CANDIDATE = /\\[\s\S]|https?:\/\/[^\s\])]*|[#$*_@<~`]|(?<=(?:^|\[)[ \t]*)(?:=+|[-+/])(?=[ \t])/gmu;
+
+/** Where the group opened at `at` closes, as the scan reads it, or -1. */
+function closeOf(s: Scan, at: number): number {
+  let lo = 0;
+  let hi = s.frames.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (s.frames[mid].open < at) lo = mid + 1;
+    else hi = mid;
+  }
+  return s.frames[lo]?.open === at ? s.frames[lo].close : -1;
+}
+
+/**
+ * One past the end of the code that starts with the `#` at `at`.
+ *
+ * A `#let`, `#set`, `#show` or `#import` runs to the end of the line its
+ * brackets close on; a block, a group or a control form ends with its bracket.
+ */
+function codeEnd(s: Scan, at: number): number {
+  const text = s.text;
+  const head = text.slice(at, at + 10);
+  const toLineEnd = STATEMENT.test(head);
+  let i = at + 1;
+  for (; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+    } else if (c === "/" && text[i + 1] === "/") break;
+    else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? text.length : end + 1;
+    } else if (c === "(" || c === "[" || c === "{") {
+      const close = closeOf(s, i);
+      if (close < 0) continue;
+      i = close;
+      if (toLineEnd) continue;
+      if (EXPRESSION.test(head)) return Math.min(text.length, i + 1);
+      if (c !== "(" && !/^[ \t]*else\b/u.test(text.slice(i + 1, i + 40))) return Math.min(text.length, i + 1);
+    } else if (c === ")" || c === "]" || c === "}" || c === "\n") break;
+  }
+  return at + text.slice(at, Math.min(i, text.length)).trimEnd().length;
+}
+
+/** The closing `$` of the formula opened at `at`, or -1. */
+function mathEnd(text: string, at: number): number {
+  for (let i = at + 1; i < text.length; i++) {
+    if (text[i] === "\\") i++;
+    else if (text[i] === '"') {
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+    } else if (text[i] === "$") return i;
+  }
+  return -1;
+}
+
+/** Whether the `*` or `_` at `i` stands inside a word, where it is a character. */
+const inWord = (text: string, i: number) => ALNUM.test(text[i - 1] ?? "") && ALNUM.test(text[i + 1] ?? "");
+
+/** The delimiter that closes the one at `at`: same paragraph, same brackets. */
+function closerOf(s: Scan, at: number): number {
+  const text = s.text;
+  const mark = text[at];
+  for (let i = at + 1; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\") i++;
+    else if (c === "`") {
+      const end = text.indexOf("`", i + 1);
+      if (end < 0) return -1;
+      i = end;
+    } else if (c === "#") {
+      while (/[\p{L}\p{N}_-]/u.test(text[i + 1] ?? "")) i++;
+    } else if (c === "[" || c === "(") {
+      const close = closeOf(s, i);
+      if (close >= 0) i = close;
+    } else if (c === "]") return -1;
+    else if (c === "\n" && /^[ \t]*(\n|$)/u.test(text.slice(i + 1, i + 200))) return -1;
+    else if (c === mark && !inWord(text, i)) return i;
+  }
+  return -1;
+}
+
+/** The markup in `from`..`to`, in order. */
+function markupOf(s: Scan, from = 0, to = s.text.length): Markup {
+  const text = s.text;
+  const out: Markup = { pieces: [], styled: [], pairs: [], code: [] };
+  const { pieces, styled, pairs } = out;
+  const piece = (a: number, b: number, kind: Piece["kind"], cls?: string, shown?: string) =>
+    pieces.push({ from: a, to: b, kind, cls, text: shown });
+  const closers = new Set<number>();
+  const frames = s.frames;
+  const open: Scan["frames"] = [];
+  let f = 0;
+  let r = 0;
+  let c = 0;
+  let number = 0;
+  let numbered = -1;
+  const re = new RegExp(CANDIDATE.source, CANDIDATE.flags);
+  re.lastIndex = from;
+  for (let m = re.exec(text); m && m.index < to; m = re.exec(text)) {
+    const i = m.index;
+    while (c < s.comments.length && s.comments[c].to <= i) c++;
+    if (c < s.comments.length && s.comments[c].from <= i) {
+      re.lastIndex = s.comments[c].to;
+      continue;
+    }
+    while (r < s.raws.length && s.raws[r].to <= i) r++;
+    const raw = s.raws[r];
+    if (raw && raw.from <= i) {
+      const source = text.slice(raw.from, raw.to);
+      const fence = /^(`+)/u.exec(source)?.[1].length ?? 0;
+      if (fence) {
+        const lead = fence >= 3 ? /^`+[^\n`]*\n?/u.exec(source)![0].length : fence;
+        const tail = source.length >= lead + fence && source.endsWith("`".repeat(fence)) ? fence : 0;
+        const a = raw.from + lead;
+        let b = raw.to - tail;
+        if (fence >= 3 && text[b - 1] === "\n" && b - 1 >= a) b--;
+        piece(raw.from, a, "hide");
+        if (b < raw.to) piece(b, raw.to, "hide");
+        if (b > a) styled.push({ from: a, to: b, cls: "pm-code" });
+      }
+      re.lastIndex = raw.to;
+      continue;
+    }
+    while (f < frames.length && frames[f].open < i) open.push(frames[f++]);
+    while (open.length && open[open.length - 1].close < i) open.pop();
+    const frame = open[open.length - 1];
+    if (frame && frame.ctx !== "content") continue;
+    if (m[0][0] === "\\" || m[0].startsWith("http")) continue;
+    const ch = text[i];
+    if (ch === "#") {
+      const head = text.slice(i, i + 10);
+      if (STATEMENT.test(head) || CONTROL.test(head) || EXPRESSION.test(head)) {
+        const end = codeEnd(s, i);
+        out.code.push({ from: i, to: end });
+        piece(i, end, "chip", "pm-setup", "\u2699");
+        re.lastIndex = end;
+      } else {
+        const name = /^#[\p{L}\p{N}_-]*/u.exec(text.slice(i, i + 200))![0];
+        re.lastIndex = i + name.length;
+      }
+    } else if (ch === "$") {
+      const end = mathEnd(text, i);
+      piece(i, end < 0 ? i + 1 : end + 1, "chip", "pm-opaque", "\u2211");
+      if (end >= 0) re.lastIndex = end + 1;
+    } else if (ch === "*" || ch === "_") {
+      if (inWord(text, i) || closers.has(i)) continue;
+      const end = closerOf(s, i);
+      if (end < 0) {
+        piece(i, i + 1, "chip", "pm-opaque", "\u25c7");
+        continue;
+      }
+      closers.add(end);
+      pairs.push({ open: i, close: end, mark: ch });
+      piece(i, i + 1, "hide");
+      piece(end, end + 1, "hide");
+      if (end > i + 1) styled.push({ from: i + 1, to: end, cls: ch === "*" ? "pm-bold" : "pm-italic" });
+    } else if (ch === "@") {
+      const ref = REF.exec(text.slice(i, i + 200));
+      if (ref) {
+        piece(i, i + ref[0].length, "chip", "pm-xref", "\u2197");
+        re.lastIndex = i + ref[0].length;
+      }
+    } else if (ch === "<") {
+      const label = LABEL.exec(text.slice(i, i + 200));
+      if (label) {
+        piece(i, i + label[0].length, "chip", "pm-anchor", "\u2691");
+        re.lastIndex = i + label[0].length;
+      }
+    } else if (ch === "~") {
+      piece(i, i + 1, "text", "pm-gap", "\u00a0");
+    } else if (ch !== "`") {
+      let after = i + m[0].length;
+      while (text[after] === " " || text[after] === "\t") after++;
+      let end = text.indexOf("\n", after);
+      if (end < 0) end = text.length;
+      if (frame && frame.close < end) end = frame.close;
+      if (ch === "=") {
+        piece(i, after, "marker", "pm-gap", "");
+        if (end > after) styled.push({ from: after, to: end, cls: `pm-h${Math.min(m[0].length, 3)}` });
+      } else if (ch === "/") {
+        const colon = text.indexOf(":", after);
+        if (colon < 0 || colon >= end) continue;
+        piece(i, after, "marker", "pm-gap", "");
+        styled.push({ from: after, to: colon, cls: "pm-bold" });
+        let gap = colon + 1;
+        while (text[gap] === " ") gap++;
+        piece(colon, gap, "text", "pm-gap", " \u2014 ");
+      } else {
+        // A numbered list counts on while its items follow one another.
+        const follows = numbered >= 0 && text.slice(numbered, i).split("\n").length <= 3;
+        if (ch === "+") {
+          number = follows ? number + 1 : 1;
+          numbered = i;
+        }
+        piece(i, after, "marker", "pm-gap", ch === "+" ? `${number}. ` : "\u2022 ");
+      }
+    }
+  }
+  pieces.sort((a, b) => a.from - b.from);
+  return out;
+}
+
+/** The paragraphs that hold `from`..`to`. */
+function paragraphs(text: string, from: number, to: number): [number, number] {
+  const before = text.lastIndexOf("\n\n", Math.max(0, from - 1));
+  const after = text.indexOf("\n\n", to);
+  return [before < 0 ? 0 : before + 2, after < 0 ? text.length : after];
+}
+
+/** A change to the source, as the writer's rules make them. */
+interface Change {
+  from: number;
+  to: number;
+  insert: string;
+  caret: number;
+}
+
+/**
+ * `o` mended so that it leaves no hidden construct broken: a `*…*` that would
+ * stop being one is written as its command or loses the delimiter left alone, a
+ * line marker no longer at the start of its line goes, and words are not run
+ * into a reference's name or a line of code.
+ *
+ * `before` and `after` are the scans of the text on either side of the change.
+ */
+export function mend(before: Scan, o: Change, after: (text: string) => Scan): Change {
+  const old = before.text;
+  const removed = old.slice(o.from, o.to);
+  let head = 0;
+  while (head < removed.length && head < o.insert.length && removed[head] === o.insert[head]) head++;
+  let tail = 0;
+  while (tail < removed.length - head && tail < o.insert.length - head && removed[removed.length - 1 - tail] === o.insert[o.insert.length - 1 - tail]) tail++;
+  const a = o.from + head;
+  const b = o.to - tail;
+  const delta = o.insert.length - removed.length;
+  if (a === b && delta === 0) return o;
+  const [lo, hi] = paragraphs(old, a, b);
+  const was = markupOf(before, lo, hi);
+  if (!was.pieces.length) return o;
+  const moved = (p: number) => (p < a ? p : p >= b ? p + delta : null);
+  let next = old.slice(0, o.from) + o.insert + old.slice(o.to);
+  const s = after(next);
+  const now = markupOf(s, ...paragraphs(next, lo, Math.max(lo, Math.min(next.length, hi + delta))));
+  const fixes: { from: number; to: number; insert: string }[] = [];
+  for (const p of was.pairs) {
+    const x = moved(p.open);
+    const y = moved(p.close);
+    if (x === null && y === null) continue;
+    if (x === null || y === null) {
+      const left = (x ?? y)!;
+      fixes.push({ from: left, to: left + 1, insert: "" });
+    } else if (y === x + 1) {
+      fixes.push({ from: x, to: y + 1, insert: "" });
+    } else if (!now.pairs.some((q) => q.open === x && q.close === y)) {
+      fixes.push({ from: x, to: x + 1, insert: p.mark === "*" ? "#הדגשה[" : "#נטוי[" });
+      fixes.push({ from: y, to: y + 1, insert: "]" });
+    }
+  }
+  for (const p of was.pieces) {
+    const x = moved(p.from);
+    const last = moved(p.to - 1);
+    if (x === null || last === null || last - x !== p.to - 1 - p.from) continue;
+    const y = last + 1;
+    if (p.kind === "marker" && !/(?:^|\[)[ \t]*$/u.test(next.slice(next.lastIndexOf("\n", x - 1) + 1, x))) {
+      fixes.push({ from: x, to: y, insert: "" });
+    } else if (p.cls === "pm-xref" && !now.pieces.some((q) => q.from === x && q.to === y)) {
+      fixes.push({ from: y, to: y, insert: "/**/" });
+    } else if (p.cls === "pm-setup") {
+      const rest = next.slice(y, next.indexOf("\n", y) < 0 ? next.length : next.indexOf("\n", y));
+      const had = old.slice(p.to, old.indexOf("\n", p.to) < 0 ? old.length : old.indexOf("\n", p.to));
+      if (rest !== had && /^[ \t]*[^\s\])}/]/u.test(rest)) fixes.push({ from: y, to: y, insert: "\n" });
+    }
+  }
+  if (!fixes.length) return o;
+  fixes.sort((p, q) => q.from - p.from || q.to - p.to);
+  let from = o.from;
+  let to = o.from + o.insert.length;
+  let caret = o.caret;
+  let grown = 0;
+  for (const x of fixes) {
+    from = Math.min(from, x.from);
+    to = Math.max(to, x.to);
+    next = next.slice(0, x.from) + x.insert + next.slice(x.to);
+    const by = x.insert.length - (x.to - x.from);
+    grown += by;
+    // Text put exactly at the caret goes behind it, except a line break.
+    if (x.to < o.caret || (x.to === o.caret && (x.from < x.to || x.insert === "\n"))) caret += by;
+    else if (x.from < o.caret && o.caret < x.to) caret = x.from;
+  }
+  return { from, to: to - delta, insert: next.slice(from, to + grown), caret };
+}
 
 // ---- prose mode ------------------------------------------------------------
 
@@ -330,7 +672,9 @@ const SELF_CLOSING: Record<string, { cls: string; text: string }> = {
 const SETUP_CHIP = "\u2699";
 const SETUP_CALL = /^הגדרות(_|$)|_config$/u;
 const DOCUMENT_WRAPPER = withAliases<boolean>({ מסמך: true });
-const SETUP_STATEMENT = /^#(let|set|show|import)\b/u;
+const LINK = withAliases<boolean>({ link: true });
+/** A call nothing here knows how to draw. Its words, if it has any, stay. */
+const OPAQUE = "\u25c7";
 
 const STYLE_NAMES = new WeakMap<Scan, ReadonlySet<string>>();
 
@@ -365,6 +709,20 @@ class MarkWidget extends WidgetType {
   ignoreEvent() {
     return false;
   }
+}
+
+const opaque = () => new MarkWidget("pm-opaque", OPAQUE);
+
+/** The replacement that draws a piece of shorthand or code. */
+function pieceDeco(p: Piece): Decoration {
+  const widget = p.kind === "hide" ? undefined : p.kind === "chip" ? new MarkWidget(p.cls!, p.text!) : new TextWidget(p.text!, p.cls!);
+  // A heading or list mark is taken off by one Backspace at the start of its words.
+  return Decoration.replace({ widget, unwrap: p.kind === "marker" });
+}
+
+/** The same piece in a table cell, which is drawn as HTML. */
+function pieceHtml(p: Piece): string {
+  return p.kind === "hide" ? "" : `<span class="${p.cls}">${escapeHtml(p.text ?? "")}</span>`;
 }
 
 /** Replaced spans of a prose drawing, which the caret steps over whole. */
@@ -807,16 +1165,34 @@ function renderInline(
    * and as the notes box's own head.
    */
   labelOf: ((n: Node) => string | undefined) | null = null,
+  markup: Markup = markupOf(s, from, to),
 ): string {
   const text = s.text;
   let out = "";
   let i = from;
+  const pieces = new Map(markup.pieces.map((p) => [p.from, p]));
+  const ends: number[] = [];
   while (i < to) {
+    while (ends.length && ends[ends.length - 1] <= i) {
+      ends.pop();
+      out += "</span>";
+    }
+    for (const m of markup.styled) {
+      if (m.from !== i || m.to > to) continue;
+      out += `<span class="${m.cls}">`;
+      ends.push(m.to);
+    }
+    const p = pieces.get(i);
+    if (p && p.to <= to) {
+      out += pieceHtml(p);
+      i = p.to;
+      continue;
+    }
     const n = s.byStart.get(i);
     if (n && attachedNote(n)) {
       const body = open?.(n) ? noteOpenBody(s, n) : null;
       if (body) {
-        out += renderInline(s, body.from, body.to, open, labelOf);
+        out += renderInline(s, body.from, body.to, open, labelOf, markup);
       } else {
         const label = labelOf?.(n) ?? "*";
         out += `<sup class="pm-fn">${escapeHtml(label)}</sup>`;
@@ -854,21 +1230,22 @@ function renderInline(
         i = Math.max(i + 1, n.to);
         continue;
       }
-      out += escapeHtml(text[i]);
-      i++;
+      // Anything else is a chip, never its source.
+      out += `<span class="pm-opaque">${OPAQUE}</span>`;
+      i = Math.max(i + 1, n.to);
       continue;
     }
     // Every body is part of the command's text: a gemara reference's second
     // body (`#גמרא[ברכות][ב.]`) was dropped inside a table cell while the body
     // view printed both.
     const inner = n.bodies
-      .map((body) => renderInline(s, body.from, body.to, open, labelOf))
+      .map((body) => renderInline(s, body.from, body.to, open, labelOf, markup))
       .join(" ");
     const tag = inlineTagOf(n, text);
     out += tag ? tag[0] + inner + tag[1] : inner;
     i = n.to;
   }
-  return out;
+  return out + "</span>".repeat(ends.length);
 }
 
 /**
@@ -1466,6 +1843,13 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
   /** The prose range of a note command, closed or still being typed. */
   const noteBody = (n: Node): { body: Group; closed: boolean; to: number } | null => noteBodyOf(doc, text, n);
 
+  // ---- shorthand and code ----
+  // Only a whole drawing has any: an edit in a paragraph that holds some draws
+  // the document again (`redrawn`). What a piece of code holds is under its chip.
+  const markup = around.whole ? markupOf(doc) : null;
+  const codeMask = new Uint8Array(size);
+  for (const c of markup?.code ?? []) paint(codeMask, c.from - base, c.to - base);
+
   // ---- footnote coverage ----
   // A footnote collapses to ONE numbered chip: a full-span `replace` over the
   // whole `#הערה[…]`. Anything nested inside it (bold, a list, another footnote,
@@ -1480,7 +1864,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
   const topFn: { from: number; to: number }[] = [];
   let fnCover = -1;
   for (const n of allCmds) {
-    if (!FOOTNOTE_NAMES.has(n.name)) continue;
+    if (!FOOTNOTE_NAMES.has(n.name) || codeMask[n.from - base] === 1) continue;
     const nb = noteBody(n);
     if (!nb) continue;
     const own = noteOwn(n.from, nb.to);
@@ -1505,7 +1889,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
   }
   const defMask = new Uint8Array(size);
   for (const p of defPlans) if (p.mode === "chip") paint(defMask, p.d.s.from - base, p.d.to - base);
-  const insideFootnote = (pos: number) => fnMask[pos - base] === 1 || defMask[pos - base] === 1;
+  const insideFootnote = (pos: number) => fnMask[pos - base] === 1 || defMask[pos - base] === 1 || codeMask[pos - base] === 1;
 
   // A mark written outside a note's body (an anchor's bold, colour, size or
   // quote) does not reach its words: a note is set in its own type, and only
@@ -1782,8 +2166,19 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
       continue;
     }
     const body = s.bodies[0];
-    let cls = proseClass(s) ?? (body && styles.has(s.name) ? "pm-custom" : null);
-    if (cls == null) continue;
+    const link = LINK[s.name] === true && !!s.args;
+    let cls = proseClass(s) ?? (link ? "pm-link" : body && styles.has(s.name) && attached(s) ? "pm-custom" : null);
+    // A list, a table and their rows are drawn above, or shown while edited.
+    if (cls == null && (((s.role === "list" || s.role === "table") && s.args) || s.parent?.role === "list" || s.role === "cell")) continue;
+    // Nothing knows this call: a chip for it, and its words as words.
+    const unknown = cls == null;
+    if (unknown && !(body && attached(s))) {
+      let end = attached(s) ? Math.max(s.nameTo, s.args ? s.args.to + 1 : 0) : s.nameTo;
+      end += /^(?:\.[\p{L}_][\p{L}\p{N}_-]*(?:\([^()\n]*\))?)*[;[]?/u.exec(text.slice(end, end + 200))![0].length;
+      ranges.push({ from: s.from, to: end, deco: Decoration.replace({ widget: opaque() }), side: 0 });
+      continue;
+    }
+    cls ??= "";
     // A heading written inside a note is rendered as a heading in the notes box
     // too; the box's rule that keeps a body heading mark off a note's text holds
     // only for a heading the note merely sits inside (`styles.css`).
@@ -1791,7 +2186,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
 
     // A formula carries its source in a string argument and has no body. In
     // prose mode it is the formula, not its command name and quotes (#406).
-    if (!body) {
+    if (!body || (link && !attached(s))) {
       if (!s.args) continue;
       const a = s.args;
       const quoted = text[a.from] === '"' && text[a.to - 1] === '"';
@@ -1817,6 +2212,8 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     // the second body's brackets sitting in the prose. Four commands, all four of
     // them the ones a sefer is actually written with.
     const last = s.bodies[s.bodies.length - 1];
+    if (unknown) ranges.push({ from: s.from, to: body.from, deco: Decoration.replace({ widget: opaque(), unwrap: true }), side: -1 });
+    else
     ranges.push({ from: s.from, to: body.from, deco: hide, side: -1 });
     ranges.push({ from: last.to, to: last.to + 1, deco: hide, side: 1 });
     for (let b = 0; b < s.bodies.length; b++) {
@@ -1832,7 +2229,7 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
           side: 0,
         });
       }
-      if (g.to > g.from) {
+      if (g.to > g.from && cls) {
         for (const part of markRanges(g.from, g.to, s)) {
           ranges.push({ from: part.from, to: part.to, deco: proseMark(cls, s, text), side: 0 });
         }
@@ -1865,19 +2262,22 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     }
   }
 
-  // ---- `#let` / `#set` / `#show` / `#import` lines: one chip each ----
-  // Only a statement that stands on one line and draws no call of its own; a
-  // longer one is left as it is rather than half covered.
-  for (const f of framesBetween(doc, w.from, w.to)) {
-    if (text[f.open] !== "#" || !SETUP_STATEMENT.test(text.slice(f.open, f.open + 8))) continue;
-    if (insideFootnote(f.open) || insideTable(f.open)) continue;
-    const comment = comments.find((c) => c.from > f.open && c.from <= f.close);
-    let end = Math.min(f.close, text.length);
-    if (comment) end = Math.min(end, comment.from);
-    end = f.open + text.slice(f.open, end).trimEnd().length;
-    if (text.slice(f.open, end).includes("\n")) continue;
-    if (nodesBetween(doc, f.open + 1, end).some((n) => n.hash)) continue;
-    ranges.push({ from: f.open, to: end, deco: Decoration.replace({ widget: new MarkWidget("pm-setup", SETUP_CHIP) }), side: 0 });
+  // ---- shorthand and code: drawn, or one chip, never their punctuation ----
+  // A call drawn as one chip has its content arguments under that chip.
+  const covered = new Uint8Array(markup?.pieces.length ? size : 0);
+  if (markup?.pieces.length) {
+    for (const r of ranges) if (r.from < r.to && r.deco.spec?.class === undefined) paint(covered, r.from - base, r.to - base);
+  }
+  for (const p of markup?.pieces ?? []) {
+    if (covered[p.from - base] === 1 || fnMask[p.from - base] === 1 || defMask[p.from - base] === 1 || insideTable(p.from)) continue;
+    ranges.push({ from: p.from, to: p.to, deco: pieceDeco(p), side: 0 });
+  }
+  for (const m of markup?.styled ?? []) {
+    if (insideFootnote(m.from) || insideTable(m.from)) continue;
+    const cls = m.cls.startsWith("pm-h") && around.inOpenNote(m.from) ? `${m.cls} pm-in-note` : m.cls;
+    for (const part of markRanges(m.from, m.to, { from: m.from } as Node)) {
+      ranges.push({ from: part.from, to: part.to, deco: Decoration.mark({ class: cls }), side: 0 });
+    }
   }
 
   // ---- escapes: the backslash is markup, the character is the writer's ----
@@ -2072,6 +2472,12 @@ function redrawn(prev: ProseValue, state: EditorState): ProseValue | null {
   )
     return null;
   const touch: { from: number; to: number }[] = [];
+
+  // Shorthand pairs up across a paragraph, so a paragraph that has any, before
+  // or after, is not drawn a stretch at a time.
+  for (const [s, end] of [[was.scan, oldTail], [doc, tail]] as const) {
+    if (markupOf(s, ...paragraphs(s.text, head, end)).pieces.length) return null;
+  }
 
   const before: Record<string, number> = {};
   for (const family in was.counted) before[family] = firstAtLeast(was.counted[family], head, itself);
