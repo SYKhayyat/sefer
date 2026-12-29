@@ -2,7 +2,7 @@
 // text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { aboveTheCall, listStart, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (marked) => {
@@ -90,4 +90,13 @@ export async function run() {
   const seen = [];
   for (let at = 0, i = 0; i < 4; i++) seen.push((at = step(walk, at, true)));
   check("right arrow never stops twice at one place", seen.join(), "1,2,10,12");
+
+  const listed = (marked) => {
+    const state = make(marked);
+    const made = listStart(state);
+    return made ? show(state.update(made).state) : null;
+  };
+  check("a dash and a space start a list", listed("\\- |"), "#bullets(\n  item[|],\n)");
+  check("in Hebrew, in Hebrew", listed("אלף\n\n1\\. |"), "אלף\n\n#ממוספרת(\n  פריט[|],\n)");
+  check("only at the start of a line", listed("אלף \\- |"), null);
 }

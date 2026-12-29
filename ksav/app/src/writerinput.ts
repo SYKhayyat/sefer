@@ -9,7 +9,8 @@
 //  - Enter starts a paragraph, Shift+Enter a line break the page also has (#161);
 //  - bold, italic and underline are switches (#163);
 //  - Backspace and Delete remove characters, not formatting (#164);
-//  - every arrow press moves on the screen (#165).
+//  - every arrow press moves on the screen (#165);
+//  - "- " and "1. " start a list, and Backspace or Undo gives them back (#166).
 //
 // It reads what is hidden from the writer's own drawing (`proseMode`), so there
 // is no second opinion about what is on the screen.
@@ -23,10 +24,11 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Direction, EditorView, keymap } from "@codemirror/view";
 import { isStyleCall, proseMode } from "./ksav-lang";
+import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, scan } from "./spans";
 import type { Node, Scan } from "./spans";
@@ -323,6 +325,35 @@ function typed(state: EditorState, from: number, to: number, text: string): One 
     if (end < doc.length && doc.slice(end + 1, lineEnd(doc, end + 1)).trim() && doc[end + 1] !== "#") tail = "\n";
   }
   return { from, to, insert: head + lit + tail, caret: from + head.length + lit.length };
+}
+
+// ---------------------------------------------------------------- lists as you type (#166)
+
+/**
+ * "- " or "1. " just typed at the start of a line becomes a list, or null.
+ *
+ * The source holds them escaped (they were literal text until the space), and
+ * the new item takes whatever else the line holds.
+ */
+export function listStart(state: EditorState): TransactionSpec | null {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  const pos = state.selection.main.head;
+  const start = lineStart(doc, pos);
+  const mark = /^(\\-|1\\\.) $/u.exec(doc.slice(start, pos));
+  if (!mark || frameAt(s, start)) return null;
+  // Under a line of prose it is that paragraph's line, not a new block.
+  const english = !/[\u0590-\u05ff]/u.test(doc);
+  const numbered = mark[1] !== "\\-";
+  const list = english ? (numbered ? "numbered" : "bullets") : numbered ? "ממוספרת" : "רשימה";
+  const open = `#${list}(\n  ${english ? "item" : "פריט"}[`;
+  const end = lineEnd(doc, pos);
+  return {
+    changes: { from: start, to: end, insert: open + doc.slice(pos, end) + "],\n)" },
+    selection: { anchor: start + open.length },
+    scrollIntoView: true,
+    userEvent: "input",
+  };
 }
 
 // ---------------------------------------------------------------- Enter
@@ -746,6 +777,14 @@ export function pasted(state: EditorState, text: string): string {
 
 // ---------------------------------------------------------------- the view
 
+const autoListed = StateEffect.define<null>();
+
+/** True right after a list was made as the writer typed: Backspace takes it back. */
+const justListed = StateField.define<boolean>({
+  create: () => false,
+  update: (on, tr) => (tr.effects.some((e) => e.is(autoListed)) ? true : on && !tr.docChanged && !tr.selection),
+});
+
 /** Caret moves and drops from elsewhere obey the same rule as the keys. */
 export const writerFilter = EditorState.transactionFilter.of((tr) => {
   if (!tr.startState.field(proseMode, false)) return tr;
@@ -787,6 +826,7 @@ export const writerFilter = EditorState.transactionFilter.of((tr) => {
 
 function press(view: EditorView, intent: Intent): boolean {
   if (!view.state.field(proseMode, false) || view.state.readOnly) return false;
+  if (intent.type === "backspace" && view.state.field(justListed, false)) return undo(view);
   const s = writerEdit(view.state, intent);
   if (!s) return false;
   if (s.changes || s.selection) view.dispatch(s);
@@ -810,13 +850,18 @@ function arrow(view: EditorView, toRight: boolean, extend: boolean): boolean {
 
 export const writerInput: Extension = [
   writerRules.of(true),
+  justListed,
   writerFilter,
   // Ahead of bracket pairing and every other input handler: what the writer
   // types is the text, nothing added. A composition is left to the browser.
   Prec.highest(
     EditorView.inputHandler.of((view, from, to, text) => {
       if (view.composing || !text) return false;
-      return press(view, { type: "type", text, from, to });
+      const took = press(view, { type: "type", text, from, to });
+      const list = took && text === " " ? listStart(view.state) : null;
+      // A step of its own, so one Undo gives back the characters as typed.
+      if (list) view.dispatch(list, { annotations: isolateHistory.of("full"), effects: autoListed.of(null) });
+      return took;
     }),
   ),
   // Above the structure keys, whose list operations wait for the engine and
