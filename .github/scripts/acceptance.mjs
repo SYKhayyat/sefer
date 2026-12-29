@@ -1070,6 +1070,14 @@ async function main() {
     // All at once, as a paste is: typed bracket by bracket, the writer closes
     // the note before its words are in it.
     insert: (text) => page.keyboard.insertText(text),
+    // Markup put into the document as source. Typing or pasting it into the
+    // writer view leaves those characters as text, which is what it is for.
+    insertSource: (text) =>
+      page.evaluate((source) => {
+        const view = document.querySelector(".cm-content").cmView.rootView.view;
+        view.dispatch(view.state.replaceSelection(source));
+        view.focus();
+      }, text),
     // Measured, like every other click in the run.
     //
     // The recipes were the last place still clicking blind, and a run caught it:

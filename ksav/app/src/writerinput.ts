@@ -25,7 +25,7 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
@@ -34,11 +34,9 @@ import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
+import { writerRules } from "./writerrules";
 
-export { proseMode };
-
-/** Whether the writer's input rules apply to this state. */
-export const writerRules = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+export { proseMode, writerRules };
 
 export type Intent =
   | { type: "type"; text: string; from?: number; to?: number }
@@ -433,7 +431,7 @@ function typed(state: EditorState, from: number, to: number, text: string): One 
     }
     if (!textPos(state, s, from)) from = to = place(state, from);
   }
-  let lit = literal(text, doc, from);
+  const lit = literal(text, doc, from);
   let head = glue(s, from, lit);
   let tail = "";
   // Text on an empty line is a paragraph of its own, not the end of the last.
@@ -1139,7 +1137,7 @@ function autoList(view: EditorView): void {
 }
 
 export const writerInput: Extension = [
-  writerRules.of(true),
+  writerRules.of({ switchOf, toggle: (state, name) => writerEdit(state, { type: "toggle", name }) }),
   justListed,
   softLines,
   composedText,
