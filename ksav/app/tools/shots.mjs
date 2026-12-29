@@ -41,9 +41,9 @@ const PREVIEW_PANES = {
 const NOTES_DOC = {
   en: `#h1[A chapter with notes]
 
-A paragraph with a note #footnote[The first note, with #bold[bold] words in it.] and more words #footnote[The second note, #italic[in italics].] before the end.
+A paragraph with a note #fnote[The first note, with #bold[bold] words in it.] and more words #fnote[The second note, #italic[in italics].] before the end.
 
-Another paragraph #footnote[A third note.] to finish.
+Another paragraph #fnote[A third note.] to finish.
 `,
   he: `#כותרת1[פרק עם הערות]
 
@@ -57,7 +57,7 @@ Another paragraph #footnote[A third note.] to finish.
 export function longDoc(lang) {
   const section = (n) =>
     lang === "en"
-      ? `#h2[Section ${n}]\n\n${"The quick brown fox jumps over the lazy dog, and the sentence carries on. ".repeat(6)}#footnote[A note on section ${n}.]\n`
+      ? `#h2[Section ${n}]\n\n${"The quick brown fox jumps over the lazy dog, and the sentence carries on. ".repeat(6)}#fnote[A note on section ${n}.]\n`
       : `#כותרת2[סעיף ${n}]\n\n${"זהו משפט ארוך שנכתב כדי למלא את השורה, והוא ממשיך עוד קצת הלאה. ".repeat(6)}#הערה[הערה על סעיף ${n}.]\n`;
   return Array.from({ length: 40 }, (_, i) => section(i + 1)).join("\n");
 }
@@ -200,6 +200,10 @@ async function main(out) {
       }
 
       await shot(page, "file", "The File page", async () => {
+        // The menu bar stays open after its last menu and lies over the File button.
+        if ((await page.locator("#shell-menubar").getAttribute("data-folded")) === "open") {
+          await page.click(".shell-menu-btn");
+        }
         await page.click(".ribbon-file");
         await page.waitForSelector("#backstage");
       });

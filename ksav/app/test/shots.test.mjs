@@ -22,7 +22,7 @@ export async function run() {
   notOk("a complete set says nothing is missing", page.includes("Not captured"));
   ok("a missing screen is named on the page", contactSheet([], ["en-preview.png: timed out"]).includes("en-preview.png"));
 
-  ok("the long document is long, with notes", longDoc("en").match(/#footnote\[/g)?.length === 40);
+  ok("the long document is long, with notes", longDoc("en").match(/#fnote\[/g)?.length === 40);
   ok("…in Hebrew too", longDoc("he").match(/#הערה\[/g)?.length === 40);
 
   const workflow = readFileSync(path.join(ROOT, ".github/workflows/deploy.yml"), "utf8").replace(/\r\n/g, "\n");
