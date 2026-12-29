@@ -29,7 +29,7 @@ import * as runtime from "./runtime";
 import { jumpTo } from "./runtime";
 import { contextBar } from "./contextbar";
 import { openPanel, togglePanel, panelHead, panelLede, overlayPanel, isPanelOpen, localise, rebuildOpenPanels } from "./panels";
-import { updateCounts } from "./wordcount";
+import { askWordTarget, updateCounts } from "./wordcount";
 import { settings, saveSettings, rules } from "./settings";
 import * as save from "./save";
 import { scheduleCompile, compileNow } from "./compile";
@@ -139,7 +139,14 @@ export function render() {
     // remove. `polite` rather than `assertive`: it must not interrupt typing.
     el("div", { class: "statusbar", role: "status", "aria-live": "polite" }, [
       el("span", { id: "status", class: "ok" }, [t("ready")]),
-      el("span", { id: "wordcount", class: "wordcount" }),
+      el("button", {
+        id: "wordcount",
+        class: "wordcount",
+        type: "button",
+        title: t("wordTarget"),
+        "data-i18n-title": "wordTarget",
+        onClick: () => void askWordTarget(),
+      }),
       el("span", {
         id: "engine-badge",
         class: "engine-badge",

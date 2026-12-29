@@ -115,6 +115,11 @@ export interface KsavDoc {
    */
   layout?: unknown;
   /**
+   * The word count the writer is aiming for (#159). Absent means no target.
+   * Kept in the library record; a `.ksav` file does not carry it.
+   */
+  wordTarget?: number;
+  /**
    * The document's text lives in the file it is bound to, not in this store.
    *
    * Desktop only (`kind: "tauri"`): there the file is a real path the writer
@@ -293,6 +298,17 @@ export async function rememberLayout(id: string, layout: unknown): Promise<void>
   if (nextRev) seenRev.set(id, nextRev);
 }
 
+/** Keep, or with `undefined` clear, a document's word target (#159). */
+export async function rememberWordTarget(id: string, wordTarget: number | undefined): Promise<void> {
+  let nextRev = 0;
+  await store.update<KsavDoc>(DOCS, id, (doc) => {
+    const { seen, rev, writer } = fieldStamp(id, doc);
+    if (seen) nextRev = rev;
+    return { ...doc, wordTarget, rev, writer };
+  });
+  if (nextRev) seenRev.set(id, nextRev);
+}
+
 export function newId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -409,6 +425,7 @@ export async function getDoc(id: string): Promise<KsavDoc | null> {
       // every machine: the direction is read off the text (`openFile`'s rule).
       config: parsed.config ?? { dir: await inferredDir(parsed.body) },
       ...(d.layout !== undefined ? { layout: d.layout } : {}),
+      ...(d.wordTarget ? { wordTarget: d.wordTarget } : {}),
     };
   }
   // Documents written before assets existed have no `assets` array.
@@ -632,6 +649,7 @@ function metadataRecord(doc: KsavDoc, updated: number): KsavDoc {
     updated,
     fileBacked: true,
     ...(doc.layout !== undefined ? { layout: doc.layout } : {}),
+    ...(doc.wordTarget ? { wordTarget: doc.wordTarget } : {}),
   };
 }
 
