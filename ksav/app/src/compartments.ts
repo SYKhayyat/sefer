@@ -38,7 +38,8 @@ import { scheduleCompile } from "./compile";
 import { t, tf, getLang } from "./i18n";
 import * as whitespace from "./whitespace";
 import { nikudKeymap } from "./nikud";
-import { proseMode, proseReveal, typeInsideArgument, writerAtomic, writerLastLine } from "./ksav-lang";
+import { proseMode, proseReveal, writerAtomic, writerLastLine } from "./ksav-lang";
+import { writerInput } from "./writerinput";
 import { quiet } from "./narrowing";
 import * as sefarim from "./sefarim";
 import { dirLang, docLang, insertSnippet, snippetTab } from "./insertion";
@@ -699,7 +700,7 @@ export function proseOrRaw(writer: boolean) {
   // `proseReveal` is the deferred half of a cursor move that owes a drawing
   // (#479), so the field and its plugin go in together; atomic scaffolding and
   // the note keys are the writer's.
-  return writer ? [proseMode, proseReveal, writerAtomic, writerLastLine, typeInsideArgument, writerKeys] : visibleBidiMarks(bidiMarkName);
+  return writer ? [proseMode, proseReveal, writerAtomic, writerLastLine, writerInput, writerKeys] : visibleBidiMarks(bidiMarkName);
 }
 
 /**
@@ -762,6 +763,8 @@ function ksavCompletions(context: CompletionContext): CompletionResult | null {
   while (at > 0 && isNameCh(line.charCodeAt(at - 1))) at--;
   if (at > 0 && line[at - 1] === "#") at--;
   if (line[at] !== "#") return null;
+  // `\#` is a character the writer typed, not the start of a command.
+  if (line[at - 1] === "\\") return null;
   const word = { from: at, to: context.pos, text: line.slice(at, context.pos) };
   if (word.from === word.to && !context.explicit) return null;
   const q = word.text.slice(1).toLowerCase();

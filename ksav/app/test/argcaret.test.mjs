@@ -1,40 +1,64 @@
-// Typing just past the hidden end of a list item or a table cell (#145): the
-// text goes inside the brackets, not into the call's arguments.
+// The writer's one input layer: where the caret stands (#145, #148), literal
+// text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, backIntoArgument, proseMode, typeInsideArgument } from "../.tmp-test/ksav-lang.mjs";
+import { aboveTheCall, literal, place, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
-export async function run() {
-  const at = (marked) => {
-    const pos = marked.indexOf("|");
-    const doc = marked.slice(0, pos) + marked.slice(pos + 1);
-    const to = backIntoArgument(doc, pos);
-    return to === null ? null : doc.slice(0, to) + "|" + doc.slice(to);
-  };
+const make = (marked) => {
+  const pos = marked.indexOf("|");
+  const doc = marked.slice(0, pos) + marked.slice(pos + 1);
+  return EditorState.create({ doc, selection: { anchor: pos }, extensions: [proseMode, writerFilter] });
+};
+const show = (state) => {
+  const d = state.doc.toString();
+  const h = state.selection.main.head;
+  return d.slice(0, h) + "|" + d.slice(h);
+};
+const after = (marked, intent) => {
+  const state = make(marked);
+  return show(state.update(writerEdit(state, intent)).state);
+};
+const moved = (marked) => {
+  const state = make(marked);
+  const d = state.doc.toString();
+  const h = place(state, state.selection.main.head);
+  return d.slice(0, h) + "|" + d.slice(h);
+};
 
-  check("after a list item's comma, the caret goes back inside it", at("#ממוספרת(\n  פריט[משנה #הערה[ב]],|\n)\n"), "#ממוספרת(\n  פריט[משנה #הערה[ב]|],\n)\n");
-  check("after a last item with no comma too", at("#רשימה(\n  פריט[אחרון]|\n)\n"), "#רשימה(\n  פריט[אחרון|]\n)\n");
-  check("and after a table cell and a space", at("#טבלה(עמודות: 2,\n  תא[אלף], |תא[בית],\n)\n"), "#טבלה(עמודות: 2,\n  תא[אלף|], תא[בית],\n)\n");
-  check("after ordinary marked text the caret stays", at("אמר #מודגש[כך],| ועוד\n"), null);
-  check("and after a note", at("גוף #הערה[כאן]|\n"), null);
+export async function run() {
+  check("after a list item's comma, the caret goes back inside it", moved("#ממוספרת(\n  פריט[משנה ב],|\n)\n"), "#ממוספרת(\n  פריט[משנה ב|],\n)\n");
+  check("the end of bold text is inside it", moved("אמר #הדגשה[כך]| ועוד\n"), "אמר #הדגשה[כך|] ועוד\n");
+  check("the start of a line takes the formatting after it", moved("|#הדגשה[כך] ועוד\n"), "#הדגשה[|כך] ועוד\n");
+  check("a separating line is not a place", moved("אלף\n|\nבית"), "אלף\n\n|בית");
 
   const list = "טקסט\n\n#רשימה(\n  פריט[א],\n)\n";
   const open = list.indexOf("(") + 1;
   check("the empty line above a list is above the call", aboveTheCall(list, open), list.indexOf("#"));
-  check("and above a table with named arguments", aboveTheCall("#טבלה(עמודות: 3,\n  תא[א],\n)\n", 16), 0);
   check("a call with its text on the same line is left alone", aboveTheCall("#מודגש(\nטקסט", 7), null);
-  const typed = EditorState.create({ doc: list, extensions: [proseMode, typeInsideArgument] })
-    .update({ changes: { from: open, insert: "ב" }, selection: { anchor: open + 1 }, userEvent: "input.type" });
-  check("typing there makes a paragraph above the list", typed.state.doc.toString(), "טקסט\n\nב\n#רשימה(\n  פריט[א],\n)\n");
-  check("with the caret after what was typed", typed.state.selection.main.head, list.indexOf("#") + 1);
 
-  for (const userEvent of ["input.type", "input.paste", "input.drop"]) {
-    const doc = "#רשימה(\n  פריט[א],\n)\n";
-    const pos = doc.indexOf("],") + 2;
-    const state = EditorState.create({ doc, extensions: [proseMode, typeInsideArgument] });
+  for (const userEvent of ["input.paste", "input.drop"]) {
+    const state = make("#רשימה(\n  פריט[א],|\n)\n");
+    const pos = state.selection.main.head;
     const tr = state.update({ changes: { from: pos, insert: "ב" }, selection: { anchor: pos + 1 }, userEvent });
-    check(`${userEvent} past the item lands inside it`, tr.state.doc.toString(), "#רשימה(\n  פריט[אב],\n)\n");
-    check(`${userEvent} leaves the caret after the text`, tr.state.selection.main.head, doc.indexOf("]") + 1);
+    check(`${userEvent} past the item lands inside it`, show(tr.state), "#רשימה(\n  פריט[אב|],\n)\n");
   }
+
+  check("brackets and hashes are text", literal("] # [", "", 0), "\\] \\# \\[");
+  check("a dash opening a line is text", literal("- a-b", "", 0), "\\- a-b");
+  check("a number and dot opening a line are text", literal("1. ", "", 0), "1\\. ");
+  check("a second slash opens no comment", literal("http://x", "", 0), "http:/\\/x");
+  check("a parenthesis after a call is not its argument", literal("(", "#הדגשה[א]", 9), "\\(");
+  check("pasted lines are paragraphs", literal("a\r\nb\n\nc", "", 0), "a\n\nb\n\nc");
+  check("typing a bracket writes it escaped", after("א |", { type: "type", text: "]" }), "א \\]|");
+  check("typing on a line under prose starts a paragraph", after("אלף\n|", { type: "type", text: "ב" }), "אלף\n\nב|");
+
+  check("Enter starts a paragraph", after("אלף|", { type: "enter" }), "אלף\n\n|");
+  check("and splits one", after("אל|ף", { type: "enter" }), "אל\n\n|ף");
+  check("at the end of bold it leaves the bold", after("#הדגשה[אלף|]", { type: "enter" }), "#הדגשה[אלף]\n\n|");
+  check("inside bold it splits the bold", after("#הדגשה[אל|ף]", { type: "enter" }), "#הדגשה[אל]\n\n#הדגשה[|ף]");
+  check("on an empty paragraph it does nothing", after("אלף\n\n|", { type: "enter" }), "אלף\n\n|");
+  check("in a list it splits the item", after("#רשימה(\n  פריט[א|ב],\n)", { type: "enter" }), "#רשימה(\n  פריט[א],\n  פריט[|ב],\n)");
+  check("on an empty item it ends the list", after("#רשימה(\n  פריט[א],\n  פריט[|],\n)", { type: "enter" }), "#רשימה(\n  פריט[א],\n)\n\n|");
+  check("Shift+Enter is a line break the page has", after("אלף|", { type: "lineBreak" }), "אלף\\\n|");
 }
