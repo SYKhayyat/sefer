@@ -1750,6 +1750,9 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
   height: auto; min-height: 0; max-height: 40vh; overflow-y: auto;
   box-shadow: 0 6px 16px rgb(0 0 0 / .18);
 }
+/* Set by `contextbar.ts` when hanging down would cover the line being typed:
+   the strip opens upward over the chrome instead (#150). */
+:root[data-context-strip="floating"] .context-bar.over-chrome { top: auto; bottom: 0; }
 .context-bar.open { visibility: visible; }
 .context-bar-label {
   font-size: 11px; color: var(--accent); font-weight: 600;

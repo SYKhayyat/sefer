@@ -57,7 +57,71 @@ async function inMode(setting) {
   }
 }
 
+// The same promise through the path a writer takes (#150): the caret goes into
+// a list or a table and out again, the strip fills and empties, and no line of
+// the text moves. A floating strip must also leave the caret's line uncovered,
+// including when that line is the first of the page.
+const STRUCTURES = {
+  list: "#רשימה(\n  פריט[א],\n  פריט[ב],\n)\nסוף",
+  table: "#טבלה(\n  עמודות: 2,\n  תא[א],\n  תא[ב],\n)\nסוף",
+};
+
+const SET = ({ doc, anchor }) => {
+  const v = document.querySelector(".cm-content").cmView.rootView.view;
+  v.focus();
+  v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: doc }, selection: { anchor } });
+};
+
+const MOVE = (anchor) => {
+  document.querySelector(".cm-content").cmView.rootView.view.dispatch({ selection: { anchor } });
+};
+
+const PLACE = () => {
+  const v = document.querySelector(".cm-content").cmView.rootView.view;
+  const bar = document.getElementById("context-bar").getBoundingClientRect();
+  const caret = v.coordsAtPos(v.state.selection.main.head);
+  return {
+    lineTop: Math.round(document.querySelector(".cm-line").getBoundingClientRect().top),
+    covered: bar.top < caret.bottom - 1 && bar.bottom > caret.top + 1,
+  };
+};
+
+async function withCaret(setting) {
+  const app = await openApp({ wait: 1500, writerView: true, engine: true, settings: { contextStrip: setting } });
+  if (app.skip) {
+    console.log(`SKIPPED contextstrip caret: ${app.skip}`);
+    ok("contextstrip caret: the built application is absent — the skip names why", /dist\/|chrom|browser|engine/iu.test(app.skip), app.skip);
+    return;
+  }
+  const { page, close } = app;
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const [name, doc] of Object.entries(STRUCTURES)) {
+      const inside = doc.indexOf("[א") + 2;
+      const outside = doc.length;
+      await page.evaluate(SET, { doc, anchor: outside });
+      await page.waitForSelector("#context-bar:not(.open)", { state: "attached", timeout: 5000 });
+      await page.waitForTimeout(500);
+      const before = await page.evaluate(PLACE);
+      await page.evaluate(MOVE, inside);
+      await page.waitForSelector("#context-bar.open", { timeout: 5000 });
+      await page.waitForTimeout(500);
+      const within = await page.evaluate(PLACE);
+      check(`${setting}: entering a ${name} does not move the text (#150)`, within.lineTop, before.lineTop);
+      ok(`${setting}: the strip in a ${name} does not cover the caret's line`, !within.covered);
+      await page.evaluate(MOVE, outside);
+      await page.waitForSelector("#context-bar:not(.open)", { state: "attached", timeout: 5000 });
+      const after = await page.evaluate(PLACE);
+      check(`${setting}: leaving a ${name} does not move the text (#150)`, after.lineTop, before.lineTop);
+    }
+  } finally {
+    await close();
+  }
+}
+
 export async function run() {
   await inMode("reserved");
   await inMode("floating");
+  await withCaret("reserved");
+  await withCaret("floating");
 }

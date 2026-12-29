@@ -136,6 +136,27 @@ function dropStaleContextBar(doc: string, pos: number): void {
   bar.dataset.pending = "1";
 }
 
+/**
+ * Open the strip, and keep a floating one off the line being typed (#150).
+ *
+ * The reserved strip has its own band, so it covers nothing. The floating one
+ * hangs over the top of the page, which is the line being typed whenever that
+ * line is up there; it then opens upward, over the chrome, instead. Measured
+ * from the host, which does not move with the strip, so the choice cannot
+ * flip back and forth between two draws.
+ */
+function showContextBar(bar: HTMLElement): void {
+  openPanel("context-bar");
+  if (document.documentElement?.dataset.contextStrip !== "floating") return;
+  const view = runtime.view;
+  const host = document.getElementById("context-host");
+  if (!view || !host || typeof view.coordsAtPos !== "function") return;
+  const line = view.coordsAtPos(view.state.selection.main.head);
+  if (!line) return;
+  const top = host.getBoundingClientRect().top;
+  bar.classList.toggle("over-chrome", line.top < top + bar.offsetHeight && line.bottom > top);
+}
+
 /** The drawing itself: one pass, when the caller is ready for the engine's answers. */
 function drawContextBar() {
   // Called from `onEditAnswer` as well as the caret listener, so it runs in a
@@ -252,7 +273,7 @@ function drawContextBar() {
           ),
         );
       }
-      openPanel("context-bar");
+      showContextBar(bar);
       return;
     }
     closePanel("context-bar");
@@ -301,7 +322,7 @@ function drawContextBar() {
     here.map(({ action, enabled }) => `${action.id}${enabled ? "+" : "-"}`).join(","),
   ].join("|");
   if (bar.dataset.signature === signature && bar.childElementCount) {
-    openPanel("context-bar");
+    showContextBar(bar);
     return;
   }
   bar.dataset.signature = signature;
@@ -388,7 +409,7 @@ function drawContextBar() {
     );
   }
   bar.replaceChildren(...children);
-  openPanel("context-bar");
+  showContextBar(bar);
 }
 
 // Which operations can act here is the engine's answer now (#444), and a miss
