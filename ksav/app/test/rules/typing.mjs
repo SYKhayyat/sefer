@@ -66,7 +66,17 @@ if (app.skip) {
   process.exit(1);
 }
 const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-await context.addInitScript(() => { localStorage.setItem("ksav.onboarded", "1"); localStorage.setItem("ksav.writerView", "0"); });
+// Code view, stated rather than left to the default: these are the keys as they
+// edit source. The writer view types literally and is covered by
+// `writerinput.test.mjs`.
+await context.addInitScript(() => {
+  localStorage.setItem("ksav.onboarded", "1");
+  localStorage.setItem("ksav.writerView", "0");
+  const s = JSON.parse(localStorage.getItem("ksav.settings") || "{}");
+  delete s.tabs;
+  s.panes = { kind: "leaf", id: "p1", view: { scope: { part: "file" }, mode: "source" }, link: { leader: null, mode: "unlinked" }, scrollTop: 0 };
+  localStorage.setItem("ksav.settings", JSON.stringify(s));
+});
 const errors = [];
 const page = await context.newPage();
 page.on("pageerror", (e) => errors.push(String(e.message ?? e).split("\n")[0]));

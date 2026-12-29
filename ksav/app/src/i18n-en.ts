@@ -1702,6 +1702,7 @@ export const EN: Dict = {
   "sc.zoomReset": "Back to 100%",
   "sc.snapshot": "Keep this version",
   "sc.thatFeltOff": "That felt off",
+  "sc.wordTarget": "Word target",
   feltTitle: "That felt off",
   feltAsk: "Saves a file on this computer with the window (including the text on screen), your last commands and interface settings. Nothing is sent anywhere. Note (optional):",
   feltSave: "Save",

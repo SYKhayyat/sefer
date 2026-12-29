@@ -27,6 +27,7 @@ export const TABLER: Readonly<Record<string, readonly (readonly [string, Readonl
   "bookmark": [["path",{"d":"M18 7v14l-6 -4l-6 4v-14a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4"}]],
   "bookmarks": [["path",{"d":"M15 10v11l-5 -3l-5 3v-11a3 3 0 0 1 3 -3h4a3 3 0 0 1 3 3"}],["path",{"d":"M11 3h5a3 3 0 0 1 3 3v11"}]],
   "camera": [["path",{"d":"M5 7h1a2 2 0 0 0 2 -2a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1a2 2 0 0 0 2 2h1a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-9a2 2 0 0 1 2 -2"}],["path",{"d":"M9 13a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"}]],
+  "check": [["path",{"d":"M5 12l5 5l10 -10"}]],
   "chevron-down": [["path",{"d":"M6 9l6 6l6 -6"}]],
   "chevron-up": [["path",{"d":"M6 15l6 -6l6 6"}]],
   "clipboard": [["path",{"d":"M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"}],["path",{"d":"M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2"}]],

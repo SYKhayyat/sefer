@@ -254,6 +254,13 @@ class CellEditor {
     return true;
   }
 
+  /** To one end of the document, out of whatever table this is. */
+  private toEnd(anchor: number): true {
+    this.outer.focus();
+    this.outer.dispatch({ selection: { anchor }, scrollIntoView: true, userEvent: "select" });
+    return true;
+  }
+
   /** Out of the table, to the text before or after it. */
   private leave(table: DrawnTable, forward: boolean): true {
     const end = this.outer.state.doc.length;
@@ -310,6 +317,9 @@ class CellEditor {
       return true;
     };
     return [
+      // The document's ends, not the cell's: standard keys would stop at the cell.
+      { key: "Mod-Home", run: () => this.toEnd(0) },
+      { key: "Mod-End", run: () => this.toEnd(this.outer.state.doc.length) },
       { key: "Tab", run: () => this.tab(1) },
       { key: "Shift-Tab", run: () => this.tab(-1) },
       { key: "Enter", run: broken, shift: broken },

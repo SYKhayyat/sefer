@@ -143,6 +143,7 @@ export function render() {
       el("span", { id: "status", class: "ok" }, [t("ready")]),
       el("button", {
         id: "wordcount",
+        "data-action": "wordTarget",
         class: "wordcount",
         type: "button",
         title: t("wordTarget"),

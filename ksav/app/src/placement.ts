@@ -408,6 +408,7 @@ export const ACTION_PLACE: Readonly<Record<string, Place>> = {
   help: { menu: "help", group: "helpGroup" },
   keysDrawer: { menu: "help", group: "helpGroup" },
   thatFeltOff: { menu: "help", group: "helpGroup" },
+  wordTarget: { menu: "view", group: "panes" },
 };
 
 /**
