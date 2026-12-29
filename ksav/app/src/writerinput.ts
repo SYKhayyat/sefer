@@ -1153,6 +1153,21 @@ const justListed = StateField.define<boolean>({
   update: (on, tr) => (tr.effects.some((e) => e.is(autoListed)) ? true : on && !tr.docChanged && !tr.selection),
 });
 
+/** `cutRange` for a raw span, which may name part of a call's scaffolding. */
+function cutSpan(s: Scan, from: number, to: number): One {
+  // Part of a call's scaffolding is all of it, which `cutRange` then keeps.
+  let a = from;
+  let b = to;
+  for (const n of s.nodes) {
+    const e = edges(n);
+    if (!e) continue;
+    for (const [x, y] of [[n.from, e.open], [e.close, n.to]]) {
+      if (a < y && b > x) [a, b] = [Math.min(a, x), Math.max(b, y)];
+    }
+  }
+  return cutRange(s, a, b);
+}
+
 /** `tr` with each span it removes taken out the way Delete takes a selection. */
 function cutWhole(tr: Transaction): Transaction | TransactionSpec {
   const s = scan(docTextOf(tr.startState.doc));
@@ -1164,17 +1179,7 @@ function cutWhole(tr: Transaction): Transaction | TransactionSpec {
   tr.changes.iterChanges((from, to, fromB, _toB, inserted) => {
     let o = { from, to, insert: inserted.toString() };
     if (from < to && !o.insert) {
-      // Part of a call's scaffolding is all of it, which `cutRange` then keeps.
-      let a = from;
-      let b = to;
-      for (const n of s.nodes) {
-        const e = edges(n);
-        if (!e) continue;
-        for (const [x, y] of [[n.from, e.open], [e.close, n.to]]) {
-          if (a < y && b > x) [a, b] = [Math.min(a, x), Math.max(b, y)];
-        }
-      }
-      const cut = tidy(cutRange(s, a, b), s.text);
+      const cut = tidy(cutSpan(s, from, to), s.text);
       kept ||= cut.from !== from || cut.to !== to || !!cut.insert;
       o = cut;
       if (caret < 0) caret = cut.caret;
@@ -1214,7 +1219,17 @@ export const writerFilter = EditorState.transactionFilter.of((tr) => {
   let caret = -1;
   tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
     let text = inserted.toString();
-    if (from === to && text.trim()) {
+    if (from < to) {
+      // Over a selection: it is taken out as Delete takes it, and the text
+      // goes where the caret is left.
+      const cut = cutSpan(s, from, to);
+      if (cut.from !== from || cut.to !== to || cut.insert) {
+        const at = cut.caret - cut.from;
+        caret = cut.caret + text.length;
+        text = cut.insert.slice(0, at) + text + cut.insert.slice(at);
+        ({ from, to } = cut);
+      }
+    } else if (text.trim()) {
       const above = aboveTheCall(s.text, from);
       if (above !== null) {
         from = to = above;

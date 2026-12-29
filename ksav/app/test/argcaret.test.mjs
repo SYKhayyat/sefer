@@ -200,4 +200,15 @@ export async function run() {
     check("a call over several lines is bolded inside", whole("#מרכז[\nאב\n]"), "#מרכז[\n#הדגשה[אב]\n]");
   }
 
+  // Paste or drop over a selection keeps the formatting that reaches outside it.
+  for (const userEvent of ["input.paste", "input.drop"]) {
+    const over = (doc, from, to) => {
+      const state = EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: [proseMode, writerFilter] });
+      return show(state.update({ changes: { from, to, insert: "ז" }, selection: { anchor: from + 1 }, userEvent }).state);
+    };
+    check(`${userEvent} over the start of bold keeps it closed`, over("אב #הדגשה[גד] הו", 1, 11), "א#הדגשה[ז|ד] הו");
+    check(`${userEvent} over the end of bold keeps it closed`, over("אב #הדגשה[גד] הו", 11, 15), "אב #הדגשה[גז|]ו");
+    check(`${userEvent} over plain words is as it was`, over("אבג", 1, 2), "אז|ג");
+  }
+
 }
