@@ -2518,10 +2518,11 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
 .writer-tools .tb-split > .tb-btn[data-action="editStyle"] { display: none; }
 .writer-tools .heading-number:placeholder-shown { display: none; }
 /* The ☰ menu bar is a pop-over row under the title row, not a row that pushes
-   the writer's toolbar and page down when it opens. */
+   the writer's toolbar and page down when it opens. It hangs below the tab row,
+   which holds the ☰ that closes it again. */
 header { position: relative; }
 .menubar[data-folded="open"] {
-  position: absolute; top: 36px; inset-inline: 10px; flex-basis: auto;
+  position: absolute; top: 72px; inset-inline: 10px; flex-basis: auto;
   display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px;
   background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
   box-shadow: 0 10px 24px rgb(0 0 0 / .16); z-index: calc(var(--z-drawer) + 2);
