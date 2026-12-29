@@ -173,7 +173,9 @@ const codeLines = (body) =>
 // of counting them itself, and `docswitch.ts` flattens through `docTextOf`.
 // 84 → 85: `tablecell.ts`, the editor inside a drawn cell (#209), which asks the
 // grammar how a new row is written.
-const READERS = 85;
+// 85 -> 86: `cliptext.ts`. A `copy` event cannot wait for the `format` service,
+// so Ctrl+C converts the selection here; the Copy commands ask the engine.
+const READERS = 86;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;

@@ -86,6 +86,7 @@ import type { Placement } from "./minimap";
 import { voidAction } from "./asyncaction";
 import { beginEdit } from "./editgate";
 import { EXPORTS } from "./header";
+import { copyMarkdown, copyOrg, copyPlain } from "./exports";
 import { openNotesChooser } from "./noteschooser";
 import { openFormula } from "./formulas";
 import { openSectionSetup } from "./sectionsetup";
@@ -229,6 +230,10 @@ export const BUILT_IN: { id: string; run: (v: EditorView) => boolean }[] = [
   { id: "cut", run: (v) => clipboardOut(v, "cut") },
   { id: "copy", run: (v) => clipboardOut(v, "copy") },
   { id: "paste", run: (v) => (voidAction("general", () => pasteInto(v)), true) },
+  // The selection, or the whole document, for somewhere else.
+  { id: "copyPlain", run: () => (voidAction("general", () => copyPlain()), true) },
+  { id: "copyOrg", run: () => (voidAction("general", () => copyOrg()), true) },
+  { id: "copyMarkdown", run: () => (voidAction("general", () => copyMarkdown()), true) },
   { id: "foldAll", run: (v) => foldAll(v) },
   { id: "unfoldAll", run: (v) => unfoldAll(v) },
   // Lock this pane to the section the caret is in, and let it out again. On the

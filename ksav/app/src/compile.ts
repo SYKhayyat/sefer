@@ -738,11 +738,12 @@ export async function compileForExport(
  */
 export async function reflowableHtml(
   override?: Partial<DocConfig>,
+  text = runtime.docText(),
 ): Promise<{ html: string | null; why: string }> {
   const backend = runtime.backend;
   if (!backend) return { html: null, why: "" };
   try {
-    const body = withPreamble(runtime.docText()).body;
+    const body = withPreamble(text).body;
     // No cast: `Backend.compile` already answers `CompileResult`, and writing a
     // smaller one out by hand here made this the one reader of the compile
     // answer that `wire.test.mjs` could not see (`#221`).
