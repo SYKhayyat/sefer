@@ -160,23 +160,21 @@ pub fn set_pin(
     // Read the file as it is now under the lock and apply this one pin to
     // that, rather than writing back the copy this window read: a second
     // window's pin on another base is not lost to the last writer.
-    let (next, ()) = girsa_personal::whole::update::<Pinned, ()>(
-        &path_in(personal),
-        |next| match work {
+    let (next, ()) =
+        girsa_personal::whole::update::<Pinned, ()>(&path_in(personal), |next| match work {
             Some(work) => {
                 next.of.insert(base.to_string(), work.to_string());
             }
             None => {
                 next.of.remove(base);
             }
-        },
-    )
-    .map_err(|e| {
-        ShelfError::Refused(refuse(
-            Code::ReadOnly,
-            format!("the pinned commentary could not be written: {e}"),
-        ))
-    })?;
+        })
+        .map_err(|e| {
+            ShelfError::Refused(refuse(
+                Code::ReadOnly,
+                format!("the pinned commentary could not be written: {e}"),
+            ))
+        })?;
     *pinned = next;
     Ok(work.map(str::to_string))
 }

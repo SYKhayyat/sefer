@@ -115,23 +115,21 @@ pub fn set_font(
         .map(ToString::to_string);
     // Apply this one sefer's font to the file as it is now, under the lock,
     // so a second window's font for another sefer is not lost.
-    let (next, ()) = girsa_personal::whole::update::<BookFonts, ()>(
-        &path_in(personal),
-        |next| match &chosen {
+    let (next, ()) =
+        girsa_personal::whole::update::<BookFonts, ()>(&path_in(personal), |next| match &chosen {
             Some(value) => {
                 next.of.insert(slug.to_string(), value.clone());
             }
             None => {
                 next.of.remove(slug);
             }
-        },
-    )
-    .map_err(|e| {
-        ShelfError::Refused(refuse(
-            Code::ReadOnly,
-            format!("the font for this sefer could not be written: {e}"),
-        ))
-    })?;
+        })
+        .map_err(|e| {
+            ShelfError::Refused(refuse(
+                Code::ReadOnly,
+                format!("the font for this sefer could not be written: {e}"),
+            ))
+        })?;
     *fonts = next;
     Ok(chosen)
 }
@@ -214,8 +212,14 @@ mod tests {
             Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
         let (mut one, _) = BookFonts::load(&personal);
         let (mut two, _) = BookFonts::load(&personal);
-        set_font(&shelf, &mut one, &personal, "bavli/berakhot", Some("David CLM"))
-            .expect("the first window chooses");
+        set_font(
+            &shelf,
+            &mut one,
+            &personal,
+            "bavli/berakhot",
+            Some("David CLM"),
+        )
+        .expect("the first window chooses");
         set_font(
             &shelf,
             &mut two,

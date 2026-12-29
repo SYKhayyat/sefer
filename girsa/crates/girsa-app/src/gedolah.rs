@@ -505,11 +505,11 @@ pub fn keep(
     }
     // Apply this one shelf's kept classes to the file as it is now, under the
     // lock, so a second window keeping classes for another shelf is not lost.
-    let (next, ()) = girsa_personal::whole::update::<Profiles, ()>(
-        &path_in(shelf.personal()),
-        |next| next.keep(key, keeping.kept.clone()),
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+    let (next, ()) =
+        girsa_personal::whole::update::<Profiles, ()>(&path_in(shelf.personal()), |next| {
+            next.keep(key, keeping.kept.clone())
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *profiles = next;
     let classes = on_this_sefer(shelf, &keeping.kept, &base_slug);
     workspace.adopt(base, key, classes);
@@ -595,11 +595,11 @@ pub fn choose(
         })
         .collect();
     // As `keep`: one shelf's choice applied to the file as it is now.
-    let (next, ()) = girsa_personal::whole::update::<Profiles, ()>(
-        &path_in(shelf.personal()),
-        |next| next.keep(key, kept),
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+    let (next, ()) =
+        girsa_personal::whole::update::<Profiles, ()>(&path_in(shelf.personal()), |next| {
+            next.keep(key, kept)
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *profiles = next;
     workspace.seat(base, key, classes.clone());
     Ok(classes)
@@ -621,10 +621,9 @@ pub fn forget(
 ) -> Result<bool, String> {
     // Forget on the file as it is now: another window's keep for a different
     // shelf is not renamed away by this window's stale copy.
-    let (next, had) = girsa_personal::whole::update::<Profiles, bool>(
-        &path_in(personal),
-        |next| next.forget(key),
-    )
+    let (next, had) = girsa_personal::whole::update::<Profiles, bool>(&path_in(personal), |next| {
+        next.forget(key)
+    })
     .map_err(|e| refuse(Code::ReadOnly, e))?;
     *profiles = next;
     workspace.unseat(key);
@@ -912,10 +911,8 @@ mod tests {
     fn two_windows_keeping_classes_for_different_shelves_keep_both() {
         // Both windows read the (empty) profiles file before either saved; the
         // second window's whole-file save dropped the first window's classes.
-        let dir = std::env::temp_dir().join(format!(
-            "girsa-gedolah-two-windows-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("girsa-gedolah-two-windows-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let (_, ()) = girsa_personal::whole::update::<Profiles, ()>(&path_in(&dir), |next| {
             next.keep("Talmud/Bavli", vec![kept("rashi")]);

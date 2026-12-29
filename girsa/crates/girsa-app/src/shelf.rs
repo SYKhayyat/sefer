@@ -1355,8 +1355,7 @@ impl Shelf {
         // move or rename is not lost to the last writer. A refused edit writes
         // nothing.
         let (next, ()) = girsa_personal::whole::try_update::<Arrangement, (), Refused>(
-            &path,
-            change,
+            &path, change,
         )
         .map_err(|e| match e {
             girsa_personal::whole::UpdateError::Refused(refused) => {

@@ -441,17 +441,16 @@ mod tests {
             "two-windows"
         ));
         let _ = std::fs::remove_dir_all(&personal);
-        let mut one = Shelf::open(girsa_fixture::shelf().root(), &personal)
-            .expect("the fixture shelf opens");
+        let mut one =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
         let mut two = Shelf::open(girsa_fixture::shelf().root(), &personal)
             .expect("a second window opens over the same layer");
-        write_book_note(&mut one, "bavli/berakhot", "note one")
-            .expect("the first window writes");
+        write_book_note(&mut one, "bavli/berakhot", "note one").expect("the first window writes");
         write_book_note(&mut two, "mishnah-berakhot", "note two")
             .expect("the second window writes");
 
-        let reopened = Shelf::open(girsa_fixture::shelf().root(), &personal)
-            .expect("the shelf reopens");
+        let reopened =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the shelf reopens");
         assert_eq!(reopened.book_note("bavli/berakhot"), "note one");
         assert_eq!(reopened.book_note("mishnah-berakhot"), "note two");
     }

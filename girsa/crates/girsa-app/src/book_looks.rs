@@ -164,16 +164,13 @@ pub fn set_look(
     };
     // Apply this one sefer's look to the file as it is now, under the lock,
     // so a second window's look for another sefer is not lost.
-    let (next, ()) = girsa_personal::whole::update::<BookLooks, ()>(
-        &path_in(personal),
-        |next| {
-            if look.is_empty() {
-                next.of.remove(slug);
-            } else {
-                next.of.insert(slug.to_string(), look.clone());
-            }
-        },
-    )
+    let (next, ()) = girsa_personal::whole::update::<BookLooks, ()>(&path_in(personal), |next| {
+        if look.is_empty() {
+            next.of.remove(slug);
+        } else {
+            next.of.insert(slug.to_string(), look.clone());
+        }
+    })
     .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,

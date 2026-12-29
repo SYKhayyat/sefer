@@ -513,13 +513,11 @@ pub fn set_side_by_side(
 ) -> Result<(), String> {
     // Apply this one setting to the file as it is now, under the lock: a
     // second window's language change is not lost to this window's stale copy.
-    let (next, ()) = girsa_personal::whole::update::<Languages, ()>(
-        &languages_path_in(personal),
-        |next| {
+    let (next, ()) =
+        girsa_personal::whole::update::<Languages, ()>(&languages_path_in(personal), |next| {
             next.side_by_side = on;
-        },
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(())
 }
@@ -541,16 +539,14 @@ pub fn add_language(
     code: &str,
 ) -> Result<(), String> {
     let code = known_language(root, code)?;
-    let (next, ()) = girsa_personal::whole::update::<Languages, ()>(
-        &languages_path_in(personal),
-        |next| {
+    let (next, ()) =
+        girsa_personal::whole::update::<Languages, ()>(&languages_path_in(personal), |next| {
             next.hidden.retain(|held| held.as_str() != code.as_str());
             if !next.chosen.contains(&code) {
                 next.chosen.push(code.clone());
             }
-        },
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(())
 }
@@ -571,18 +567,16 @@ pub fn remove_language(
     let Some(code) = translation::code_of(code) else {
         return Ok(false);
     };
-    let (next, had) = girsa_personal::whole::update::<Languages, bool>(
-        &languages_path_in(personal),
-        |next| {
+    let (next, had) =
+        girsa_personal::whole::update::<Languages, bool>(&languages_path_in(personal), |next| {
             let had = next.chosen.contains(&code);
             if had {
                 next.chosen.retain(|held| held.as_str() != code.as_str());
                 next.hidden.retain(|held| held.as_str() != code.as_str());
             }
             had
-        },
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(had)
 }
@@ -602,15 +596,13 @@ pub fn hide_language(
     code: &str,
 ) -> Result<(), String> {
     let code = known_language(root, code)?;
-    let (next, ()) = girsa_personal::whole::update::<Languages, ()>(
-        &languages_path_in(personal),
-        |next| {
+    let (next, ()) =
+        girsa_personal::whole::update::<Languages, ()>(&languages_path_in(personal), |next| {
             if !next.hidden.contains(&code) {
                 next.hidden.push(code.clone());
             }
-        },
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(())
 }
@@ -629,17 +621,15 @@ pub fn unhide_language(
     let Some(code) = translation::code_of(code) else {
         return Ok(false);
     };
-    let (next, had) = girsa_personal::whole::update::<Languages, bool>(
-        &languages_path_in(personal),
-        |next| {
+    let (next, had) =
+        girsa_personal::whole::update::<Languages, bool>(&languages_path_in(personal), |next| {
             let had = next.hidden.contains(&code);
             if had {
                 next.hidden.retain(|held| held.as_str() != code.as_str());
             }
             had
-        },
-    )
-    .map_err(|e| refuse(Code::ReadOnly, e))?;
+        })
+        .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(had)
 }
@@ -694,20 +684,16 @@ mod tests {
             "two-windows"
         ));
         let _ = std::fs::remove_dir_all(&personal);
-        let (_, ()) = girsa_personal::whole::update::<Languages, ()>(
-            &languages_path_in(&personal),
-            |next| {
+        let (_, ()) =
+            girsa_personal::whole::update::<Languages, ()>(&languages_path_in(&personal), |next| {
                 next.side_by_side = true;
-            },
-        )
-        .unwrap();
-        let (_, ()) = girsa_personal::whole::update::<Languages, ()>(
-            &languages_path_in(&personal),
-            |next| {
+            })
+            .unwrap();
+        let (_, ()) =
+            girsa_personal::whole::update::<Languages, ()>(&languages_path_in(&personal), |next| {
                 next.chosen.push("en".to_string());
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
 
         let (disk, trouble) = Languages::load(&personal);
         assert!(trouble.is_none());

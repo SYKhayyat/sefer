@@ -217,18 +217,19 @@ mod tests {
         // Both windows read the (empty) queue before either saved; the second
         // window's whole-file save dropped the first window's prioritisation.
         let dir = scratch("two-windows");
-        let (_, ()) = girsa_personal::whole::update::<OcrQueue, ()>(
-            &path_in(&dir),
-            |next| next.prioritise("scan/one"),
-        )
+        let (_, ()) = girsa_personal::whole::update::<OcrQueue, ()>(&path_in(&dir), |next| {
+            next.prioritise("scan/one")
+        })
         .unwrap();
-        let (_, ()) = girsa_personal::whole::update::<OcrQueue, ()>(
-            &path_in(&dir),
-            |next| next.prioritise("scan/two"),
-        )
+        let (_, ()) = girsa_personal::whole::update::<OcrQueue, ()>(&path_in(&dir), |next| {
+            next.prioritise("scan/two")
+        })
         .unwrap();
         let (disk, trouble) = OcrQueue::load(&dir);
         assert!(trouble.is_none());
-        assert_eq!(disk.order, vec!["scan/two".to_string(), "scan/one".to_string()]);
+        assert_eq!(
+            disk.order,
+            vec!["scan/two".to_string(), "scan/one".to_string()]
+        );
     }
 }

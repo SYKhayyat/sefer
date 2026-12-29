@@ -160,8 +160,8 @@ mod tests {
         })
         .expect("writes");
 
-        let disk: Pins = serde_json::from_slice(&std::fs::read(&path).expect("reads"))
-            .expect("parses");
+        let disk: Pins =
+            serde_json::from_slice(&std::fs::read(&path).expect("reads")).expect("parses");
         assert_eq!(disk.of.get("a").map(String::as_str), Some("first"));
         assert_eq!(disk.of.get("b").map(String::as_str), Some("second"));
     }

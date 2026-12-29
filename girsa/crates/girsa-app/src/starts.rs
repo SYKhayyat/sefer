@@ -124,23 +124,21 @@ pub fn set_start(
     }
     // Apply this one sefer's start to the file as it is now, under the lock,
     // so a second window's start for another sefer is not lost.
-    let (next, ()) = girsa_personal::whole::update::<Starts, ()>(
-        &path_in(personal),
-        |next| match &at {
+    let (next, ()) =
+        girsa_personal::whole::update::<Starts, ()>(&path_in(personal), |next| match &at {
             Some(place) => {
                 next.of.insert(slug.to_string(), place.clone());
             }
             None => {
                 next.of.remove(slug);
             }
-        },
-    )
-    .map_err(|e| {
-        ShelfError::Refused(refuse(
-            Code::ReadOnly,
-            format!("the start page could not be written: {e}"),
-        ))
-    })?;
+        })
+        .map_err(|e| {
+            ShelfError::Refused(refuse(
+                Code::ReadOnly,
+                format!("the start page could not be written: {e}"),
+            ))
+        })?;
     *starts = next;
     Ok(at)
 }

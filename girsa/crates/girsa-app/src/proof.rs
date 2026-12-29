@@ -228,24 +228,21 @@ pub fn set_level(
     // Apply this one page's level to the file as it is now, under the lock:
     // a second window marking another page is not overwritten by this
     // window's stale copy of the whole map.
-    let (next, ()) = girsa_personal::whole::update::<ProofLevels, ()>(
-        &path_in(personal),
-        |next| {
-            if level == 0 {
-                if let Some(book) = next.of.get_mut(slug) {
-                    book.remove(&page.to_string());
-                    if book.is_empty() {
-                        next.of.remove(slug);
-                    }
+    let (next, ()) = girsa_personal::whole::update::<ProofLevels, ()>(&path_in(personal), |next| {
+        if level == 0 {
+            if let Some(book) = next.of.get_mut(slug) {
+                book.remove(&page.to_string());
+                if book.is_empty() {
+                    next.of.remove(slug);
                 }
-            } else {
-                next.of
-                    .entry(slug.to_string())
-                    .or_default()
-                    .insert(page.to_string(), level);
             }
-        },
-    )
+        } else {
+            next.of
+                .entry(slug.to_string())
+                .or_default()
+                .insert(page.to_string(), level);
+        }
+    })
     .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,

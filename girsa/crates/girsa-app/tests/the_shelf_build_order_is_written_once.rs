@@ -571,7 +571,11 @@ fn laying_out_otzarlib_again_never_deletes_what_was_there() {
 
     lay_out();
     lay_out();
-    assert!(beside().is_empty(), "an unchanged shelf was copied: {:?}", beside());
+    assert!(
+        beside().is_empty(),
+        "an unchanged shelf was copied: {:?}",
+        beside()
+    );
 
     // A file the reader added is in the shelf that stands after every run.
     std::fs::write(out.join("mine.txt"), "one").unwrap();
@@ -583,7 +587,10 @@ fn laying_out_otzarlib_again_never_deletes_what_was_there() {
     let first = beside();
     assert_eq!(first.len(), 1, "{first:?}");
     assert!(said.contains(&first[0]), "not told where: {said}");
-    assert_eq!(std::fs::read_to_string(out.join("mine.txt")).unwrap(), "one");
+    assert_eq!(
+        std::fs::read_to_string(out.join("mine.txt")).unwrap(),
+        "one"
+    );
 
     // A second move in the same second must not land on the first.
     std::fs::write(books.join("שו''ת.txt"), "ענה שלישית\n").unwrap();

@@ -1634,11 +1634,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("session.json");
-        std::fs::write(
-            &path,
-            r#"{"writer":{"futureFlag":true},"look":{"later":2},"workspace":{"futureList":[1]}}"#,
-        )
-        .expect("writes");
+        // A real saved session, so the file loads, with keys a newer version
+        // might add inside each block.
+        let mut real = serde_json::to_value(Session::default()).expect("serializes");
+        real["writer"]["futureFlag"] = serde_json::json!(true);
+        real["look"]["later"] = serde_json::json!(2);
+        real["workspace"]["futureList"] = serde_json::json!([1]);
+        std::fs::write(&path, real.to_string()).expect("writes");
 
         let (session, _) = Session::load(&path);
         session.save(&path).expect("saves");

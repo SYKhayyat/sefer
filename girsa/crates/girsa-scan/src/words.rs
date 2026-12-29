@@ -156,10 +156,7 @@ impl Words {
             // save replace it. Kept aside where it can still be opened.
             Err(e) => {
                 let where_it_went = girsa_personal::beside::keep_aside(&fixes_path);
-                trouble.push(format!(
-                    "{}: {e} — {where_it_went}",
-                    fixes_path.display()
-                ));
+                trouble.push(format!("{}: {e} — {where_it_went}", fixes_path.display()));
             }
         }
 
@@ -347,11 +344,11 @@ impl Words {
         // overwritten (`open` already moved a damaged or unreadable one aside).
         // A correction that will not save is not held in memory either: the
         // map is replaced only once the write has landed.
-        let (next, ()) = girsa_personal::whole::update::<BTreeMap<usize, Vec<Fix>>, ()>(
-            &path,
-            |fixes| fixes.entry(page).or_default().push(fix),
-        )
-        .map_err(WordsError::io(&path))?;
+        let (next, ()) =
+            girsa_personal::whole::update::<BTreeMap<usize, Vec<Fix>>, ()>(&path, |fixes| {
+                fixes.entry(page).or_default().push(fix)
+            })
+            .map_err(WordsError::io(&path))?;
         self.fixes = next;
         Ok(())
     }
@@ -369,7 +366,6 @@ impl Words {
     pub fn fixes_count(&self) -> usize {
         self.fixes.values().map(Vec::len).sum()
     }
-
 }
 
 /// What is left to read of one scan.
