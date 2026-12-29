@@ -517,10 +517,28 @@ export function composed(state: EditorState): TransactionSpec | null {
   };
 }
 
+/**
+ * A selection that crosses formatting, taken out before an input method
+ * composes over it (#217): the browser would delete what is drawn and take the
+ * hidden markup with it, unevenly. Null when a plain deletion is the same thing.
+ */
+export function composingOver(state: EditorState): TransactionSpec | null {
+  const main = state.selection.main;
+  if (main.empty || state.readOnly || !state.field(proseMode, false)) return null;
+  const o = cutRange(scan(docTextOf(state.doc)), main.from, main.to);
+  if (!o.insert && o.from === main.from && o.to === main.to) return null;
+  return spec(o, "input.type");
+}
+
 /** Long enough for the browser to hand over the composition's last change. */
 const COMPOSITION_SETTLE_MS = 80;
 
-const afterComposition = EditorView.domEventHandlers({
+const aroundComposition = EditorView.domEventHandlers({
+  compositionstart: (_e, view) => {
+    const s = composingOver(view.state);
+    if (s) view.dispatch(s);
+    return false;
+  },
   compositionend: (_e, view) => {
     setTimeout(() => {
       // Another word has begun: its own end comes back here for both.
@@ -1370,7 +1388,7 @@ export const writerInput: Extension = [
   justListed,
   softLines,
   composedText,
-  afterComposition,
+  aroundComposition,
   writerFilter,
   // Ahead of bracket pairing and every other input handler: what the writer
   // types is the text, nothing added. A composition is left to the browser,

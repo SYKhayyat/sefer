@@ -15,6 +15,7 @@ import { EditorState } from "@codemirror/state";
 import * as notenav from "../.tmp-test/notenav.mjs";
 import * as notes from "../.tmp-test/notes.mjs";
 import { minimalChange } from "../.tmp-test/diff.mjs";
+import { composingOver } from "../.tmp-test/writerinput.mjs";
 import { stubEdits, settledEdits } from "./fakeedits.mjs";
 import { inline, install } from "./noterows.mjs";
 
@@ -71,6 +72,20 @@ function outside(scaffold, stops) {
 }
 
 export async function run() {
+  // Composing over a selection that crosses formatting (#217): it is taken out
+  // whole-handed first, so the input method never deletes markup itself.
+  {
+    const doc = "one #bold[two] three";
+    const over = (anchor, head) => {
+      const state = EditorState.create({ doc, selection: { anchor, head }, extensions: [proseMode] });
+      const s = composingOver(state);
+      return s && state.update(s).state.doc.toString();
+    };
+    check("composing into bold keeps its brackets", over(1, 12), "o#bold[o] three");
+    check("composing out of bold keeps its brackets", over(11, 17), "one #bold[t]ree");
+    check("composing over plain words is left to the browser", over(0, 3), null);
+  }
+
   // A note typed by hand is left as written until the caret leaves it (#479).
   {
     const start = EditorState.create({ doc: "א #הערה", selection: { anchor: 7 }, extensions: [proseMode] });
