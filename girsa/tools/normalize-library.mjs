@@ -44,9 +44,10 @@
 // that is not accounted for.
 
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { replaceShelf, unused } from "./replace-shelf.mjs";
 
 const SEFORIM = "אוצריא";
 const argv = process.argv.slice(2);
@@ -56,7 +57,7 @@ const words = argv.filter((a) => !a.startsWith("--"));
 if (words.length < 2) {
   console.error(`usage: node tools/normalize-library.mjs <out-dir> <library>... [--dry-run]
 
-  <out-dir>   where the one library is written. It is replaced each run.
+  <out-dir>   where the one library is written. A folder already there is renamed aside.
   <library>   a tree that holds ${SEFORIM}/ — repeat it as often as you have them.
 
 The first library wins a tie on names, because it is the one whose titles
@@ -168,7 +169,7 @@ if (all.length === 0) {
 //
 // The tracked copy under `docs/shelf/` is the one that matters, and it is read
 // first: the rulings took reading fifty pairs by hand, they are the most
-// expensive thing in this repository, and the output directory is wiped every
+// expensive thing in this repository, and the output directory is replaced every
 // run. A machine that clones this tree and runs `build-a-shelf --union` gets
 // the same 8,743 works as the machine that did the reading, because the rulings
 // are in git and not in `libraries/`.
@@ -447,10 +448,12 @@ if (dryRun) {
   process.exit(0);
 }
 
-rmSync(out, { recursive: true, force: true });
-mkdirSync(join(out, SEFORIM), { recursive: true });
+// Written beside `out` and swapped in at the end: nothing there is deleted (#210).
+mkdirSync(dirname(out), { recursive: true });
+const fresh = unused(`${out}.new`);
+mkdirSync(join(fresh, SEFORIM), { recursive: true });
 for (const file of live) {
-  const target = join(out, SEFORIM, file.under);
+  const target = join(fresh, SEFORIM, file.under);
   mkdirSync(dirname(target), { recursive: true });
   copyFileSync(file.path, target);
 }
@@ -461,7 +464,7 @@ for (const file of live) {
 for (const library of libraries) {
   const metadata = join(library, "metadata.json");
   if (existsSync(metadata)) {
-    copyFileSync(metadata, join(out, "metadata.json"));
+    copyFileSync(metadata, join(fresh, "metadata.json"));
     report.metadata_from = relative(process.cwd(), metadata);
     break;
   }
@@ -476,7 +479,7 @@ for (const library of libraries) {
   if (!existsSync(links)) continue;
   let taken = 0;
   for (const name of readdirSync(links)) {
-    const target = join(out, "links", name);
+    const target = join(fresh, "links", name);
     if (existsSync(target)) continue;
     mkdirSync(dirname(target), { recursive: true });
     cpSync(join(links, name), target);
@@ -485,14 +488,14 @@ for (const library of libraries) {
   report.by_library[`${relative(process.cwd(), library)}/links`] = taken;
 }
 
-writeFileSync(join(out, "union-report.json"), `${JSON.stringify(report, null, 2)}\n`);
-writeFileSync(join(out, "near-misses.json"), `${JSON.stringify(nearMisses, null, 2)}\n`);
-writeFileSync(join(out, "manifest.json"), `${JSON.stringify(report.manifest, null, 2)}\n`);
-writeFileSync(join(out, "versions.json"), `${JSON.stringify(versions, null, 2)}\n`);
-// Written back, not left as whatever survived: the output directory is wiped
-// each run, and the rulings live in it. (They were read before the wipe, so a
-// run used them and then deleted them — which is how 22 decisions became one.)
-writeFileSync(aliasPath, `${JSON.stringify(aliases, null, 2)}\n`);
+writeFileSync(join(fresh, "union-report.json"), `${JSON.stringify(report, null, 2)}\n`);
+writeFileSync(join(fresh, "near-misses.json"), `${JSON.stringify(nearMisses, null, 2)}\n`);
+writeFileSync(join(fresh, "manifest.json"), `${JSON.stringify(report.manifest, null, 2)}\n`);
+writeFileSync(join(fresh, "versions.json"), `${JSON.stringify(versions, null, 2)}\n`);
+// Written back with the run. A `docs/shelf/aliases.json` that is tracked is
+// written where it is; otherwise the rulings go into the new output folder.
+writeFileSync(aliasPath === tracked ? tracked : join(fresh, "aliases.json"), `${JSON.stringify(aliases, null, 2)}\n`);
+replaceShelf(fresh, out);
 console.log(`   ${live.size} works in ${out}/${SEFORIM}`);
 console.log(`   report      ${join(out, "union-report.json")}`);
 console.log(`   questions   ${join(out, "near-misses.json")}  (answer in ${aliasPath})`);
