@@ -124,6 +124,8 @@ export interface DocConfig {
   engine?: Engine;
   /** What an export does with a construct its engine cannot print (Q2). */
   unprintable?: Unprintable;
+  /** ConTeXt: lists inside notes set solid, so the notes stay with their markers. */
+  context_tight_note_lists?: boolean;
   /** Emit the PDF accessibility tree. On by default, as in Typst. */
   pdf_tagged?: boolean;
   /**

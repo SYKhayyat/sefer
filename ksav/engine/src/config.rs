@@ -60,6 +60,9 @@ pub struct DocConfig {
     /// What a build does with a feature `engine` cannot print (Q2): stop and
     /// say so, or leave it out with a warning.
     pub unprintable: crate::model::Unprintable,
+    /// ConTeXt only: set the lists inside notes solid, so a long note can break
+    /// across pages and stay with its marker. The pages come out tighter.
+    pub context_tight_note_lists: bool,
     pub font: String,
     pub size_pt: f64,
     pub margin_cm: f64,
@@ -241,6 +244,7 @@ impl Default for DocConfig {
             spec_refusals: Vec::new(),
             engine: crate::model::Engine::Typst,
             unprintable: crate::model::Unprintable::Stop,
+            context_tight_note_lists: true,
             font: "Frank Ruhl Hofshi".to_string(),
             size_pt: 12.0,
             margin_cm: 2.5,
@@ -1165,6 +1169,9 @@ impl DocConfig {
                             .into(),
                 }),
             }
+        }
+        if let Some(t) = v.get("context_tight_note_lists").and_then(|x| x.as_bool()) {
+            cfg.context_tight_note_lists = t;
         }
         if let Some(o) = v.get("prevent_orphans").and_then(|x| x.as_bool()) {
             cfg.prevent_orphans = o;

@@ -16,6 +16,7 @@ import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, proseMode, prose
 import type { DrawnTable } from "./ksav-lang";
 import { settings } from "./settings";
 import * as spell from "./spell";
+import { voidAction } from "./asyncaction";
 import { openSpellMenu, spellTip } from "./spellcheck";
 import { cellWords, step, writerEdit, writerInput } from "./writerinput";
 
@@ -223,7 +224,8 @@ class CellEditor {
     const m = pos == null ? null : spell.misspellingUnder(inner, pos);
     if (!m) return false;
     e.preventDefault();
-    void openSpellMenu({ ...m, start: this.on.from + m.start }, e.clientX, e.clientY);
+    const found = { ...m, start: this.on.from + m.start };
+    voidAction("general", () => openSpellMenu(found, e.clientX, e.clientY));
     return true;
   }
 

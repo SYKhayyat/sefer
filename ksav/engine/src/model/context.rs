@@ -140,6 +140,7 @@ fn body_text_mapped(
         channels,
         depth: 0,
         parallel_depth: 0,
+        tight_note_lists: setup.context_tight_note_lists,
         hoisted: Vec::new(),
         refs: 0,
         note_series: Vec::new(),
@@ -384,6 +385,7 @@ struct Writer<'a> {
     /// How deep inside a parallel pair the writer is; inside a pair a table
     /// cannot be a nested tabulate, so it is a Natural TABLE instead.
     parallel_depth: usize,
+    tight_note_lists: bool,
     /// The texts of notes written inside the outermost note, in order, to be
     /// written after it.
     hoisted: Vec<Tex>,
@@ -730,10 +732,17 @@ impl Writer<'_> {
             BlockKind::Contents(_) => self.put(&tex!["\\completecontent"]),
             BlockKind::Index(index) => self.index(index),
             BlockKind::List(list) => {
-                let kind = match list.kind {
-                    ListKind::Bullet => "",
-                    ListKind::Numbered => "[n]",
-                    ListKind::HebrewNumbered => "[hebrewnumerals]",
+                // In a note, the space between items leaves the note splitter
+                // nowhere to break nested lists: the note cannot continue
+                // across the page, and it and every later note drift pages
+                // past their markers (#214). Set such lists solid.
+                let kind = match (list.kind, self.tight_note_lists && self.depth > 0) {
+                    (ListKind::Bullet, false) => "",
+                    (ListKind::Bullet, true) => "[packed,nowhite]",
+                    (ListKind::Numbered, false) => "[n]",
+                    (ListKind::Numbered, true) => "[n,packed,nowhite]",
+                    (ListKind::HebrewNumbered, false) => "[hebrewnumerals]",
+                    (ListKind::HebrewNumbered, true) => "[hebrewnumerals,packed,nowhite]",
                 };
                 self.put(&tex!["\\startitemize", kind, "\n"]);
                 for entry in &list.items {

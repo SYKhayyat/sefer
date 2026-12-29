@@ -750,6 +750,7 @@ export function buildSettingsDrawer(): HTMLElement {
       ["stop", t("unprintable.stop")],
       ["omit", t("unprintable.omit")],
     ]),
+    checkRow("contextTightNoteLists", "context_tight_note_lists"),
     el("div", { class: "set-note" }, [t("engineNote")]),
     compatPanel(),
     texPanel(),

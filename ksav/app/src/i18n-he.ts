@@ -1083,6 +1083,7 @@ export const HE: Dict = {
   computeEngineTitle: "מנוע החישוב",
   engine: "מנוע",
   unprintable: "מה שהמנוע אינו יכול להדפיס",
+  contextTightNoteLists: "ConTeXt: רשימות צפופות בהערות",
   "unprintable.stop": "לעצור ולומר מדוע",
   "unprintable.omit": "להשמיט ולפרט",
   engineNote: "התצוגה המקדימה היא תמיד Typst. ייצוא PDF מדפיס במנוע זה; LuaLaTeX דורש TeX Live במחשב.",

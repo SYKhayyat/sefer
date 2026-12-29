@@ -1064,6 +1064,7 @@ export const EN: Dict = {
   computeEngineTitle: "compute engine",
   engine: "Engine",
   unprintable: "What the engine cannot print",
+  contextTightNoteLists: "ConTeXt: set lists in notes tight",
   "unprintable.stop": "Stop and say why",
   "unprintable.omit": "Leave it out and list it",
   engineNote: "The preview is always Typst. Export PDF prints with this engine; LuaLaTeX needs TeX Live on this machine.",
