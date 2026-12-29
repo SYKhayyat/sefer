@@ -985,7 +985,11 @@ function toggledOver(state: EditorState, name: string, same: (n: Node) => boolea
   // calls that reach outside it, and line breaks.
   const cuts: { from: number; to: number }[] = [];
   for (const n of s.nodes) {
-    if (n.to <= from || n.from >= to || (n.from >= from && n.to <= to)) continue;
+    if (n.to <= from || n.from >= to) continue;
+    // A call taken whole is wrapped whole, unless it runs over several lines.
+    // A list's item or a table's cell is not a call of its own to wrap.
+    const part = n.role === "item" || n.role === "cell";
+    if (!part && n.from >= from && n.to <= to && !doc.slice(n.from, n.to).includes("\n")) continue;
     const list = n.role === "list" && n.args;
     if (!list && !n.bodies.length) continue;
     cuts.push({ from: n.from, to: list ? n.args!.from : n.bodies[0].from });
@@ -994,6 +998,9 @@ function toggledOver(state: EditorState, name: string, same: (n: Node) => boolea
   for (const m of doc.slice(from, to).matchAll(/(?:\\?\n[ \t,]*)+/gu)) {
     cuts.push({ from: from + m.index, to: from + m.index + m[0].length });
   }
+  // Nor is a comment text, nor the commas and space between a list's items.
+  for (const c of s.comments) if (c.from < to && c.to > from) cuts.push(c);
+  for (let i = from; i < to; i++) if (listFiller(s, i)) cuts.push({ from: i, to: i + 1 });
   cuts.sort((a, b) => a.from - b.from);
   const pieces: { from: number; to: number }[] = [];
   let p = from;

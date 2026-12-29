@@ -191,4 +191,13 @@ export async function run() {
   check("Backspace does not join a paragraph into a comment", after("אלף // x\n\n|בית", back), "אלף // x\n|בית");
   check("nor does Delete", after("אלף // x|\n\nבית", del), "אלף // x|\nבית");
 
+  // Bold over a selection wraps words only, never the source that holds them.
+  {
+    const whole = (doc) => selected(doc, 0, doc.length);
+    check("a comment is not wrapped", selected("א // x\nב", 2, 8), "א // x\n#הדגשה[ב]");
+    check("a whole list is bolded item by item", whole("#רשימה(\n  פריט[אב],\n  פריט[גד],\n)"), "#רשימה(\n  פריט[#הדגשה[אב]],\n  פריט[#הדגשה[גד]],\n)");
+    check("the comma between items stays a comma", selected("#רשימה(\n  פריט[אב],\n  פריט[גד],\n)", 16, 28), "#רשימה(\n  פריט[א#הדגשה[ב]],\n  פריט[#הדגשה[ג]ד],\n)");
+    check("a call over several lines is bolded inside", whole("#מרכז[\nאב\n]"), "#מרכז[\n#הדגשה[אב]\n]");
+  }
+
 }
