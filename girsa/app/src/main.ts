@@ -1019,6 +1019,14 @@ async function goToCitation(reference: string): Promise<void> {
         return;
       }
     }
+    // #202: with no sefer to offer it in, a bare location is still a question
+    // about which sefer. `citeOpen` below could only fail on it.
+    if (intent.what === "ask") {
+      const said = fill("unreadWhichSefer", { typed: intent.about ?? reference });
+      if (navbox.isOpen) navbox.offer(said, []);
+      else announce(said, true);
+      return;
+    }
     if (intent.what === "sheet") {
       await sheetview.show(intent.refs);
       if (intent.unread.length > 0) announce(saidUnread(intent.unread), true);
