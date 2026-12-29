@@ -27,7 +27,7 @@
 import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Direction, EditorView, keymap } from "@codemirror/view";
-import { isStyleCall, proseMode } from "./ksav-lang";
+import { cellEditing, cellHolding, drawnTableAt, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, scan } from "./spans";
@@ -56,11 +56,21 @@ interface Hidden {
   chip: boolean;
 }
 
+/** Whether `pos` is in a cell of the table at `from`, and so is the caret. */
+function inEditedCell(state: EditorState, from: number, pos: number): boolean {
+  if (!state.facet(cellEditing)) return false;
+  const table = drawnTableAt(state, from);
+  const main = state.selection.main;
+  return !!table && cellHolding(table, main.from, main.to) >= 0 && cellHolding(table, pos, pos) >= 0;
+}
+
 /** The replaced spans of the drawing that touch `pos`. */
 function hiddenAt(state: EditorState, pos: number): Hidden[] {
   const out: Hidden[] = [];
   state.field(proseMode, false)?.deco.between(pos, pos, (from, to, value) => {
     if (!value.point || to <= from) return;
+    // The cell being edited in place is words, not part of a drawn chip.
+    if (value.spec.widget instanceof TableWidget && inEditedCell(state, from, pos)) return;
     // A widget whose source ends with `[` is an opening (a list bullet, the
     // setup head, the gap between two bodies), not a thing of its own.
     const chip = !!value.spec.widget && state.doc.sliceString(to - 1, to) !== "[";

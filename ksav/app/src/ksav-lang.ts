@@ -7,7 +7,7 @@
 
 import { EditorView, ViewPlugin, Decoration, ViewUpdate, WidgetType, keymap } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { Annotation, ChangeDesc, EditorState, Prec, RangeSetBuilder, StateEffect, StateField, Transaction, type RangeSet } from "@codemirror/state";
+import { Annotation, ChangeDesc, EditorState, Facet, Prec, RangeSetBuilder, StateEffect, StateField, Transaction, type RangeSet } from "@codemirror/state";
 import type { EditorSelection, TransactionSpec } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
 import { foldService, codeFolding } from "@codemirror/language";
@@ -978,15 +978,61 @@ function tableHtml(model: TableModel): string {
   return html + "</tbody></table>";
 }
 
+/**
+ * Whether drawn cells are edited in place (`tablecell.ts`, the writer in a real
+ * view). Off, a table with the caret in it shows its source.
+ */
+export const cellEditing = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
+/** A drawn cell's words. Offsets from the start of the table's widget. */
+interface CellSpan {
+  from: number;
+  to: number;
+}
+
+/** Whether a cell's words sit between brackets of their own, so literal typing is safe. */
+const bracketed = (text: string, c: CellSpan) => text[c.from - 1] === "[" && text[c.to] === "]";
+
+/** A drawn table as the cell editor needs it, in document positions. */
+export interface DrawnTable {
+  from: number;
+  to: number;
+  cols: number;
+  cells: (CellSpan & { span: number; editable: boolean })[];
+}
+
+/** The drawn table whose widget starts at `at`, or that holds `at`. */
+export function drawnTableAt(state: EditorState, at: number): DrawnTable | null {
+  let found: DrawnTable | null = null;
+  state.field(proseMode, false)?.deco.between(at, at, (from, to, value) => {
+    const w = value.spec.widget;
+    if (!(w instanceof TableWidget) || at < from || at > to) return;
+    const text = docTextOf(state.doc);
+    const cells = w.cells.map((c) => {
+      const abs = { from: from + c.from, to: from + c.to };
+      return { ...abs, span: c.span, editable: bracketed(text, abs) };
+    });
+    found = { from, to, cols: w.cols, cells };
+  });
+  return found;
+}
+
+/** The index of the editable cell that holds the whole of `from`–`to`, or -1. */
+export function cellHolding(table: DrawnTable, from: number, to: number): number {
+  return table.cells.findIndex((c) => c.editable && c.from <= from && to <= c.to);
+}
+
 // A widget that renders a Ksav table as an HTML grid in prose mode. A table
 // that owns whole lines is a block (`block: true`); one written mid-line, or
 // inside the body of a note the notes box is reading, is replaced inline and
 // keeps its place in the sentence — left raw it printed `#טבלה(… תא[א] …)`.
-class TableWidget extends WidgetType {
+export class TableWidget extends WidgetType {
   constructor(
     readonly html: string,
     readonly block = true,
-    readonly cells: readonly { from: number; to: number }[] = [],
+    /** Offsets from the widget's start: an edit above moves the widget, not these. */
+    readonly cells: readonly (CellSpan & { span: number })[] = [],
+    readonly cols = 2,
   ) {
     super();
   }
@@ -994,6 +1040,7 @@ class TableWidget extends WidgetType {
     return (
       o.html === this.html &&
       o.block === this.block &&
+      o.cols === this.cols &&
       o.cells.length === this.cells.length &&
       o.cells.every((c, i) => c.from === this.cells[i].from && c.to === this.cells[i].to)
     );
@@ -1003,25 +1050,53 @@ class TableWidget extends WidgetType {
     d.className = this.block ? "pm-table-wrap" : "pm-table-wrap pm-table-inline";
     d.title = "לחצו כדי לערוך · click to edit";
     d.innerHTML = this.html;
-    // "Click to edit" has to mean it: clicking a drawn cell puts the caret at
-    // the start of that cell's source, which opens the table for editing in
-    // prose mode instead of leaving the caret on top of the widget.
-    d.querySelectorAll("th, td").forEach((cell, i) => {
-      const at = this.cells[i]?.from ?? null;
-      if (at === null) return;
+    WIDGET_OF.set(d, this);
+    // "Click to edit" has to mean it: clicking a drawn cell puts the caret in
+    // that cell's words.
+    d.querySelectorAll<HTMLElement>("th, td").forEach((cell, i) => {
       cell.addEventListener("mousedown", (e) => {
+        // A cell already being edited handles its own clicks.
+        if (cell.querySelector(".pm-cell-editor")) return;
+        const at = WIDGET_OF.get(d)?.cells[i];
+        if (!at) return;
         e.preventDefault();
+        const from = view.posAtDOM(d);
+        if (view.state.facet(cellEditing)) {
+          // No user event: the writer's caret filter must leave this where it is.
+          view.dispatch({ selection: { anchor: from + at.to } });
+          cell.dispatchEvent(new CustomEvent("pm-cell-click", { bubbles: true, detail: { x: e.clientX, y: e.clientY } }));
+          return;
+        }
         view.focus();
-        view.dispatch({ selection: { anchor: at }, scrollIntoView: true, userEvent: "select" });
+        view.dispatch({ selection: { anchor: from + at.from }, scrollIntoView: true, userEvent: "select" });
       });
     });
     return d;
   }
-  // Let clicks through to the editor so the cursor lands on the table.
-  ignoreEvent() {
-    return false;
+  /** Keep the DOM, and so the cell editor inside it, while the grid's shape holds. */
+  updateDOM(dom: HTMLElement) {
+    if (dom.tagName !== (this.block ? "DIV" : "SPAN")) return false;
+    const next = document.createElement("div");
+    next.innerHTML = this.html;
+    const was = dom.querySelectorAll<HTMLTableCellElement>(":scope > table > tbody > tr > *");
+    const now = next.querySelectorAll<HTMLTableCellElement>(":scope > table > tbody > tr > *");
+    if (was.length !== now.length) return false;
+    if ([...was].some((c, i) => c.tagName !== now[i].tagName || c.colSpan !== now[i].colSpan)) return false;
+    was.forEach((cell, i) => {
+      if (!cell.querySelector(":scope > .pm-cell-editor")) cell.innerHTML = now[i].innerHTML;
+    });
+    WIDGET_OF.set(dom, this);
+    return true;
+  }
+  // Let clicks through to the editor so the cursor lands on the table; what
+  // happens inside a cell editor is that editor's alone.
+  ignoreEvent(e: Event) {
+    return !!(e.target as HTMLElement | null)?.closest?.(".pm-cell-editor");
   }
 }
+
+/** The widget each drawn table's DOM currently stands for. */
+const WIDGET_OF = new WeakMap<HTMLElement, TableWidget>();
 
 /** What prose mode holds in its StateField: the decorations, plus the spans
  *  whose visibility depends on the cursor — the note being typed in (#479) —
@@ -1495,19 +1570,31 @@ function drawStretch(state: EditorState, doc: Scan, w: Stretch, around: Surround
     const to = block ? endLine.to : n.to;
     const model = parseTable(doc, n, noteOpenHere, (note) => noteLabelAt(numbering, note.from));
     const html = tableHtml(model);
-    const cells = model.cells;
-    // A table with the caret in it is being edited, not read: show its source
-    // for the cell to be typed into, the way a note being typed is shown whole.
-    if (!tableEditing(from, to)) {
+    const cells = model.cells.map((c) => ({ from: c.from - from, to: c.to - from, span: c.span }));
+    // With cells edited in place the grid stays while the selection is in one
+    // cell's words; only the machinery between them opens the source.
+    const inPlace = state.facet(cellEditing) && model.cells.length > 0;
+    const inCell = (r: { from: number; to: number }) => model.cells.some((c) => bracketed(text, c) && c.from <= r.from && r.to <= c.to);
+    // A table with the caret in it is otherwise being edited, not read: show its
+    // source, the way a note being typed is shown whole.
+    const open = tableEditing(from, to) && !(inPlace && state.selection.ranges.every((r) => r.to < from || r.from > to || inCell(r)));
+    if (!open) {
       ranges.push({
         from,
         to,
-        deco: Decoration.replace({ widget: new TableWidget(html, block, cells), block }),
+        deco: Decoration.replace({ widget: new TableWidget(html, block, cells, model.cols), block }),
         side: 0,
       });
     }
     tableSpans.push({ from, to });
-    if (to > from + 1) around.touch?.push({ from: from + 1, to: to - 1 });
+    // What flips the drawing: entering the table, or in place, leaving the
+    // words of its cells.
+    let gap = from + 1;
+    for (const c of inPlace ? model.cells.filter((c) => bracketed(text, c)) : []) {
+      if (c.from - 1 >= gap) around.touch?.push({ from: gap, to: c.from - 1 });
+      gap = Math.max(gap, c.to + 1);
+    }
+    if (to - 1 >= gap) around.touch?.push({ from: gap, to: to - 1 });
   }
   const tableMask = new Uint8Array(size);
   for (const s of tableSpans) paint(tableMask, s.from - base, s.to + 1 - base); // [from, to]
