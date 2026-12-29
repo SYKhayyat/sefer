@@ -503,12 +503,20 @@ fn title_of(text: &str, c: &Call, heading: Option<&Heading>) -> String {
         .map(|&(a, b)| &text[a..b])
         .collect::<Vec<_>>()
         .join(" ");
-    let joined = joined.trim();
-    if joined.is_empty() {
-        text[c.from..c.to].trim().to_string()
+    if joined.trim().is_empty() {
+        shown_title(&text[c.from..c.to])
     } else {
-        joined.to_string()
+        shown_title(&joined)
     }
+}
+
+/// A title as it is read: its words, with no markup.
+fn shown_title(source: &str) -> String {
+    let source = source.trim();
+    if !source.contains(['#', '*', '_', '$', '\\', '<', '@', '~', '-']) {
+        return source.to_string();
+    }
+    crate::clip::words(source).replace('\n', " ")
 }
 
 fn line_start(text: &str, pos: usize) -> usize {
@@ -552,6 +560,18 @@ pub fn outline_request(input: &str) -> Reply {
         }
     }
     Reply::ok(json!({ "rows": rows }))
+}
+
+#[cfg(test)]
+mod title_tests {
+    #[test]
+    fn a_heading_is_titled_by_its_words() {
+        let reply = super::outline_request(
+            &serde_json::json!({ "text": "#כותרת1[פתיחה #הדגשה[חשובה]]\n" }).to_string(),
+        );
+        let v: serde_json::Value = serde_json::from_str(&reply.json()).unwrap();
+        assert_eq!(v["rows"][0]["title"], "פתיחה חשובה");
+    }
 }
 
 // ---------------------------------------------------------------- the marks
@@ -2940,7 +2960,7 @@ fn section_range(text: &str, facts: &Facts, calls: &[Call], title: &str) -> Opti
             .title_groups
             .first()
             .map_or("", |&(a, b)| text[a..b].trim());
-        found == title
+        found == title || shown_title(found) == title
     })?;
     let end = hs
         .iter()

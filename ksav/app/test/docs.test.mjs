@@ -398,10 +398,15 @@ export async function run() {
 
   // ------------------------------------------------------------ pure helpers
   {
-    check("a heading becomes the title", docs.guessTitle("= פרק א\nגוף", "—"), "פרק א");
-    check("#שער becomes the title", docs.guessTitle("#שער[ספר הזכרון]", "—"), "ספר הזכרון");
-    check("a comment is not the title", docs.guessTitle("// note\nשורה", "—"), "שורה");
-    check("an empty document falls back", docs.guessTitle("   ", "—"), "—");
+    const engine = (rows, words = "") => ({ outline: async () => rows, words: async () => words });
+    const rows = [
+      { level: 1, title: "פרק א" },
+      { level: 0, title: "ספר הזכרון" },
+    ];
+    check("#שער is preferred", await docs.guessTitle("x", "—", engine(rows)), "ספר הזכרון");
+    check("then a first-level heading", await docs.guessTitle("x", "—", engine([rows[0]])), "פרק א");
+    check("then the first words", await docs.guessTitle("x", "—", engine([], "\nשורה\nעוד")), "שורה");
+    check("an empty document falls back", await docs.guessTitle("   ", "—", engine([])), "—");
 
     check("a document without assets serialises as plain text", docs.serializeDoc({ body: "טקסט", assets: [] }), "טקסט");
 

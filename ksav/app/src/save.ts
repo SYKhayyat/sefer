@@ -20,7 +20,7 @@ import * as files from "./files";
 import { el, noticeHost } from "./dom";
 import { t } from "./i18n";
 import * as runtime from "./runtime";
-import { settings } from "./settings";
+import { docConfig, settings } from "./settings";
 import { troubleSaid } from "./diagnostics";
 import * as watch from "./watch";
 import * as crash from "./crash";
@@ -237,6 +237,21 @@ interface SaveTarget {
   binding: files.FileBinding | null;
 }
 
+/** The title the engine reads in `body`; the fallback when it cannot be asked. */
+async function titleOf(body: string): Promise<string> {
+  const backend = runtime.backend;
+  if (!backend || !body.trim()) return t("untitled");
+  try {
+    return await docs.guessTitle(body, t("untitled"), {
+      outline: (text) => backend.outline(text),
+      words: async (text) => (await backend.clip(text, undefined, docConfig())).text ?? "",
+    });
+  } catch {
+    // silent: a title can wait; the save must not
+    return t("untitled");
+  }
+}
+
 function queueSave(opts: { force?: boolean }, target: SaveTarget | null): Promise<boolean> {
   clearTimeout(saveTimer);
   if (!runtime.currentDoc) return savePending;
@@ -248,7 +263,7 @@ function queueSave(opts: { force?: boolean }, target: SaveTarget | null): Promis
     // A document the writer never renamed takes its title from its own first
     // heading, so the library is readable either way.
     if (doc.title === t("untitled")) {
-      const guess = docs.guessTitle(doc.body, t("untitled"));
+      const guess = await titleOf(doc.body);
       if (guess && guess !== t("untitled")) {
         doc.title = guess;
         updateTitleBar();
