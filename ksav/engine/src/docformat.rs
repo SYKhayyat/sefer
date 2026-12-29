@@ -2318,6 +2318,22 @@ impl OrgCtx {
                     inner.push(lines[j].trim_end().to_string());
                     j += 1;
                 }
+                // A list in a quote is a list, read the way a note's is.
+                if begin == "quote"
+                    && self.depth < MAX_ORG_NOTE_DEPTH
+                    && inner.iter().any(|l| list_item_of(l).is_some())
+                {
+                    self.depth += 1;
+                    let quoted = self.definition_body(&inner);
+                    self.depth -= 1;
+                    blocks.push(format!(
+                        "{}{quoted}{}",
+                        marked("#ציטוט[\n"),
+                        marked("\n]")
+                    ));
+                    i = j + 1;
+                    continue;
+                }
                 let prose: Vec<String> = inner.iter().map(|l| self.raw_ksav(l)).collect();
                 let block = match begin.as_str() {
                     "quote" => format!(
@@ -3087,6 +3103,10 @@ fn from_org(text: &str) -> Value {
                 j += 1;
             }
             let block = match begin.as_str() {
+                "quote" if body.iter().any(|l| list_item_of(l).is_some()) => {
+                    let quoted = ctx.definition_body(&body);
+                    format!("#ציטוט[\n{}\n]", escape_marked(&quoted))
+                }
                 "src" | "example" => format!(
                     "#קוד[{}]",
                     body.iter()
@@ -5357,6 +5377,30 @@ mod tests {
             assert_eq!(out, again, "{body}");
             assert!(body.contains("פריט[b]"), "{body}");
             assert!(!body.contains("- b"), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_list_in_an_org_quote_stays_a_list() {
+        for org in [
+            "#+begin_quote\n- a\n  - b\n#+end_quote\n",
+            "- x\n  #+begin_quote\n  - a\n    - b\n  #+end_quote\n",
+        ] {
+            let body = convert("org", "ksav", org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains("#ציטוט[\n#רשימה("), "{body}");
+            assert!(body.contains("פריט[b]"), "{body}");
+            let out = convert("ksav", "org", &body)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let again = convert("org", "ksav", &out)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(body, again, "{out}");
         }
     }
 }
