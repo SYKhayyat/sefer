@@ -533,3 +533,61 @@ fn laying_out_otzarlib_reports_the_kinds_it_cannot_shelve() {
     );
     assert!(said.contains("placed 1 seforim"), "{said}");
 }
+
+/// #184: the shelf folder may hold the reader's own files. Laying out again
+/// moves a differing folder aside whole, and leaves an identical one alone.
+#[test]
+fn laying_out_otzarlib_again_never_deletes_what_was_there() {
+    let root = repo();
+    let scratch = std::env::temp_dir().join(format!("girsa-aside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let books = scratch.join("checkout/ספרים/תשובות/ראשונים");
+    std::fs::create_dir_all(&books).unwrap();
+    std::fs::write(books.join("שו''ת.txt"), "ענה\n").unwrap();
+    let out = scratch.join("shelf");
+    let lay_out = || {
+        let run = Command::new("node")
+            .arg(root.join("tools/lay-out-otzarlib.mjs"))
+            .arg(scratch.join("checkout"))
+            .arg(&out)
+            .output()
+            .expect("node runs the layout tool");
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8_lossy(&run.stdout).into_owned()
+    };
+    let beside = || {
+        let mut names: Vec<_> = std::fs::read_dir(&scratch)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("shelf."))
+            .collect();
+        names.sort();
+        names
+    };
+
+    lay_out();
+    lay_out();
+    assert!(beside().is_empty(), "an unchanged shelf was copied: {:?}", beside());
+
+    std::fs::write(out.join("mine.txt"), "one").unwrap();
+    let said = lay_out();
+    let first = beside();
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(said.contains(&first[0]), "not told where: {said}");
+    assert!(!out.join("mine.txt").exists());
+
+    // A second move in the same second must not land on the first.
+    std::fs::write(out.join("mine.txt"), "two").unwrap();
+    lay_out();
+    let mut kept: Vec<_> = beside()
+        .iter()
+        .map(|n| std::fs::read_to_string(scratch.join(n).join("mine.txt")).unwrap())
+        .collect();
+    kept.sort();
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert_eq!(kept, ["one", "two"]);
+}

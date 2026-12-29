@@ -14,7 +14,7 @@
 
 import { readFileSync } from "node:fs";
 import { check, ok, notOk } from "./harness.mjs";
-import { Following, Latest } from "../.tmp-test/latest.mjs";
+import { dropIfStill, Following, Latest } from "../.tmp-test/latest.mjs";
 
 /** A promise that resolves when told to. */
 function held() {
@@ -26,6 +26,13 @@ function held() {
 }
 
 export async function run() {
+  // #205: a failed open must not remove what a newer one put in its place.
+  const kept = new Map([[1, "newer"]]);
+  notOk("a superseded failure owns nothing", dropIfStill(kept, 1, "older"));
+  ok("and the newer entry stays", kept.get(1) === "newer");
+  ok("a current failure is its own to report", dropIfStill(kept, 1, "newer"));
+  notOk("and its entry goes", kept.has(1));
+
   // ---------------------------------------------------- the bug, reproduced
 
   {
