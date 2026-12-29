@@ -2480,8 +2480,11 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
    firstlook's #345 measures that the text does not move as the caret walks
    into a heading, a list or a table and the strip opens. Hiding the closed
    band made the text drop 39px each time it appeared. */
-/* One pane in the clean view needs no strip saying "BODY · WRITER · FOLLOWS NONE". */
-#app:has(.writer-ribbon) main > .pane:only-child > .pane-head { display: none; }
+/* One pane in the clean view needs no strip saying "BODY · WRITER · FOLLOWS NONE".
+   Its band stays in the layout all the same: the first footnote opens the notes
+   pane, both panes then show their strips, and a band that only appeared then
+   moved the line being typed down (#208). */
+#app:has(.writer-ribbon) main > .pane:only-child > .pane-head { visibility: hidden; }
 #app:has(.writer-ribbon) .pane-head > :not(.pane-picker):not(.pane-btn) { display: none; }
 #app:has(.writer-ribbon) .pane-head .pane-no { display: none; }
 /* The clean view's editor is a page with a measure, not a full-bleed band. */
