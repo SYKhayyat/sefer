@@ -522,6 +522,26 @@ export const CHECKS = [
     command: ["node", "test/rules/uat-uatedit.mjs"],
     why: "The owner found a footnote bug within a second of using the app: unit tests only try cases somebody thought of, and a writer types into a list or a table before the engine's answer arrives.",
   },
+  {
+    id: "browser-invisible",
+    group: "browser",
+    tree: "editor",
+    name: "no construct shows its markup in the writing view, its outline, a copy or a drag",
+    cwd: "app",
+    needs: WASM_BUNDLE,
+    command: ["node", "test/rules/invisible.mjs"],
+    why: "Markup leaked by one construct at a time, each found by looking (docs/markup-invisible.md, #239).",
+  },
+  {
+    id: "browser-uatinvisible",
+    group: "browser",
+    tree: "editor",
+    name: "editing in the writing view keeps the source whole and out of sight",
+    cwd: "app",
+    needs: WASM_BUNDLE,
+    command: ["node", "test/rules/uat-uatinvisible.mjs"],
+    why: "Composition, find and replace, and cell selection each showed or broke the source (#217, #233, #212).",
+  },
   // The corpus the rule checks read over: the table in `corpus.mjs`, the page
   // that says what each document is for, and the folder, held to each other in
   // both directions, plus the size budget that keeps the clone quick (#365).
@@ -1295,6 +1315,8 @@ export const CHECK_LIMITS = {
   "browser-noteswriter": 540, // 195.1s
   "browser-uatnotes": 780, // 295.4s
   "browser-uatedit": 120, // 19.0s
+  "browser-invisible": 180,
+  "browser-uatinvisible": 300,
   "editor-corpus": 120, // 0.0s
   "editor-mutants": 3600, // 735.1s sharded, about 32 minutes whole
   "editor-uat": 120, // 0.1s

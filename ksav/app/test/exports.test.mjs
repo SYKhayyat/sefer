@@ -469,8 +469,8 @@ export async function run() {
         statusText(),
       );
       ok(
-        "and each warning is on the status detail with its line and feature",
-        statusDetail().includes("3: note channel") && statusDetail().includes("image"),
+        "and each warning is on the status detail by feature, with no line number",
+        statusDetail().includes("note channel") && !statusDetail().includes("3:") && statusDetail().includes("image"),
         statusDetail(),
       );
     }
@@ -585,7 +585,7 @@ export async function run() {
             DICTS.he.exportWarnings
               .replace("{0}", captured.downloads[0].name)
               .replace("{1}", "1"),
-          ) && statusDetail().includes("2: #טבלה"),
+          ) && statusDetail().includes("טבלה") && !/#|2:/.test(statusDetail()),
           `${statusText()} / ${statusDetail()}`,
         );
 

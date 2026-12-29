@@ -26,6 +26,8 @@ import * as layouts from "./layouts";
 import * as tabs from "./tabs";
 import { el, glyphBtn } from "./dom";
 import * as runtime from "./runtime";
+import { shownWords } from "./boxsearch";
+import { proseMode } from "./ksav-lang";
 import { jumpTo } from "./runtime";
 import { contextBar } from "./contextbar";
 import { openPanel, togglePanel, panelHead, panelLede, overlayPanel, isPanelOpen, localise, rebuildOpenPanels } from "./panels";
@@ -42,7 +44,7 @@ import { retargetPanes, buildTabStrip, refreshTabStrip } from "./tabstrip";
 import { applyPageView } from "./layoutpicker";
 import { nameMarks } from "./changes";
 import { offsetOf, setErrorLines } from "./errorlines";
-import { onGoToLine, onMarkLines, rewordDiagnostics, toggleWarnings } from "./diagview";
+import { onGoToLine, onMarkLines, onWordsAtLine, rewordDiagnostics, toggleWarnings } from "./diagview";
 import { writerViewOn } from "./writerview";
 import { buildNikudBar } from "./nikud";
 import { buildHelpPanel } from "./help";
@@ -441,6 +443,14 @@ export function render() {
   // Every source pane carries the mark, not only the focused one: when the
   // notes box is a pane of its own, the error inside a note may be drawn there
   // while the leader pane holds the body (#464).
+  onWordsAtLine((line) => {
+    const state = runtime.view?.state;
+    if (!state?.field(proseMode, false) || line > state.doc.lines) return "";
+    const { from, to } = state.doc.line(line);
+    return shownWords(state)
+      .map((p) => p.at.map((at, i) => (at >= from && at < to ? p.text[i] : "")).join(""))
+      .join(" ");
+  });
   onMarkLines((lines) => {
     for (const v of sourceViews()) v.dispatch({ effects: setErrorLines.of(lines) });
   });

@@ -696,7 +696,7 @@ jobs:
             checks: browser-noteswriter browser-typing browser-uatnotes
             engine: false
           - part: extras
-            checks: browser-interference browser-undoable browser-scroll browser-uatedit browser-toggles browser-popups
+            checks: browser-interference browser-undoable browser-scroll browser-uatedit browser-toggles browser-popups browser-invisible browser-uatinvisible
             engine: false
     # A push runs the browser legs that fit in the 15-minute budget; the
     # browser-slow legs wait for the schedule and live in `wasm-nightly` below.

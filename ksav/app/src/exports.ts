@@ -8,7 +8,7 @@
 // reader cannot edit. Markdown and plain text want neither and go straight from
 // the source. The clipboard Word route is the one HTML paste left, and it says so.
 
-import type { DocConfig, DocxAnswer, EpubAnswer, OdtAnswer, ShemosRules, ShemosStyle } from "./api";
+import type { BuildGap, Diagnostic, DocConfig, DocxAnswer, Engine, EpubAnswer, OdtAnswer, ShemosRules, ShemosStyle } from "./api";
 import { bracketAnalysis, brackets } from "./edits";
 import { carryAttribute } from "./carried";
 import { asGiven, engineForms } from "./outward";
@@ -27,6 +27,9 @@ import { PAPERS, paperName } from "./engine.gen";
 import { saveExportAs } from "./files";
 import type { MultiExportFormat, ProducedFormat } from "./exportmany";
 import { troubleSaid } from "./diagnostics";
+import { ENGINE_NAMES, spoken } from "./compat";
+import { plainSaid } from "./diagview";
+import { writerViewOn } from "./writerview";
 import { voidAction } from "./asyncaction";
 import { zip } from "./zip";
 import { t, tf } from "./i18n";
@@ -324,7 +327,7 @@ export async function exportPdf() {
     // unembeddable font, a missing title — and "compile error" over the top of
     // that reason is the least useful thing this could say. The engine already
     // sends the reason down; the only work here is not throwing it away.
-    const why = res?.diagnostics?.find((d) => d.severity === "error")?.message;
+    const why = reasonSaid(res?.diagnostics?.find((d) => d.severity === "error"));
     runtime.setStatus(why ? `${t("compileError")} — ${why}` : t("compileError"), "err");
     return;
   }
@@ -342,7 +345,7 @@ export async function exportPdf() {
   await handOver(runtime.fileStem() + ".pdf", new Blob([bytes], { type: "application/pdf" }));
   // Dropped tags on a page-range export, and anything else the export chose to
   // do rather than fail over — worth a line, since the file is already on disk.
-  const note = res.diagnostics?.find((d) => d.severity === "warning")?.message;
+  const note = reasonSaid(res.diagnostics?.find((d) => d.severity === "warning"));
   if (note) runtime.setStatus(`⚠ ${note}`, "warn");
   else await warnIfHealed();
 }
@@ -360,15 +363,13 @@ async function exportByEngine() {
   if (!res) return;
   const refused = res.report.filter((g) => g.kind === "refused");
   const approximate = res.report.filter((g) => g.kind === "approximate");
-  const listed = res.report
-    .map((g) => `${g.line}: ${g.kind === "refused" ? "✗" : "≈"} ${g.feature}${g.detail ? ` — ${g.detail}` : ""}: ${g.why}`)
-    .join("\n");
+  const listed = gapLines(res.report, res.engine);
   if (!res.ok || !res.pdf_base64) {
     if (res.cancelled) return;
     const why = res.install
       ? tf("engineMissing", res.engine)
-      : (res.errors?.[0] ?? t("compileError"));
-    const errors = [...(res.errors ?? []), ...(res.missing?.length ? [tf("engineLacks", res.missing.join(", "))] : [])];
+      : (engineErrors(res.errors)[0] ?? t("compileError"));
+    const errors = [...engineErrors(res.errors), ...(res.missing?.length ? [tf("engineLacks", res.missing.join(", "))] : [])];
     runtime.setStatus(`✗ ${why}`, "err", [errors.join("\n"), listed].filter(Boolean).join("\n\n") || undefined);
     return;
   }
@@ -401,7 +402,7 @@ export async function exportLatex() {
   const res = await buildForExport("source", "latex");
   if (!res) return;
   if (!res.ok || !res.files) {
-    runtime.setStatus(`✗ ${res.errors?.[0] ?? t("compileError")}`, "err");
+    runtime.setStatus(`✗ ${engineErrors(res.errors)[0] ?? t("compileError")}`, "err");
     return;
   }
   const encoder = new TextEncoder();
@@ -460,7 +461,7 @@ export async function exportTypst() {
   // A chapter that could not be resolved is a hole in the file. It is the one
   // thing that can go wrong here, so it is said before the file lands rather
   // than discovered by whoever opens it.
-  const why = res.diagnostics?.find((d) => d.severity === "error")?.message;
+  const why = reasonSaid(res.diagnostics?.find((d) => d.severity === "error"));
   if (why) {
     runtime.setStatus(`${t("compileError")} — ${why}`, "err");
     return;
@@ -496,7 +497,7 @@ export async function exportTypstCompact() {
   await flushSaves();
   const res = await sourceForExport(true);
   if (!res) return;
-  const why = res.diagnostics?.find((d) => d.severity === "error")?.message;
+  const why = reasonSaid(res.diagnostics?.find((d) => d.severity === "error"));
   if (why) {
     runtime.setStatus(`${t("compileError")} — ${why}`, "err");
     return;
@@ -685,9 +686,32 @@ function reasonOf(res: { error?: string } | null | undefined): string {
 
 /** One warning per line, with the source line when the node carried a span. */
 function warningLines(warnings: readonly { feature: string; detail: string; line?: number }[]): string {
-  return warnings
-    .map((w) => `${w.line ? `${w.line}: ` : ""}${w.feature} — ${w.detail}`)
+  if (!writerViewOn()) {
+    return warnings.map((w) => `${w.line ? `${w.line}: ` : ""}${w.feature} — ${w.detail}`).join("\n");
+  }
+  // No line numbers and no command marks; what then reads the same is said once.
+  return [...new Set(warnings.map((w) => `${w.feature.replace(/#/g, "")} — ${w.detail}`))].join("\n");
+}
+
+/** What an engine leaves out or prints differently, one row a place. */
+function gapLines(report: readonly BuildGap[], engine: Engine): string {
+  if (writerViewOn()) return [...new Set(report.map((g) => spoken(g, ENGINE_NAMES[engine])))].join("\n");
+  return report
+    .map((g) => `${g.line}: ${g.kind === "refused" ? "✗" : "≈"} ${g.feature}${g.detail ? ` — ${g.detail}` : ""}: ${g.why}`)
     .join("\n");
+}
+
+/** A compile diagnostic, as the view in use words it. */
+function reasonSaid(d: Diagnostic | undefined): string | undefined {
+  if (!d || !writerViewOn()) return d?.message;
+  // Only the compiler's own words are rephrased. A message without them is
+  // ours, written for a writer, and names what went wrong.
+  return d.raw ? plainSaid(d) : d.message.replace(/#/g, "");
+}
+
+/** A TeX engine's own errors quote its source by line: the code view's to read. */
+function engineErrors(errors: string[] | undefined): string[] {
+  return writerViewOn() ? [] : (errors ?? []);
 }
 
 /** The document request the export services read, with its assets and parts. */
@@ -1038,15 +1062,13 @@ async function preparePdf(): Promise<ProducedFormat> {
     if (!res) throw new Error(t("networkError"));
     const refused = res.report.filter((g) => g.kind === "refused");
     const approximate = res.report.filter((g) => g.kind === "approximate");
-    const listed = res.report
-      .map((g) => `${g.line}: ${g.kind === "refused" ? "✗" : "≈"} ${g.feature}${g.detail ? ` — ${g.detail}` : ""}: ${g.why}`)
-      .join("\n");
+    const listed = gapLines(res.report, res.engine);
     if (!res.ok || !res.pdf_base64) {
       if (res.cancelled) throw new Error(t("exportFailed"));
       const why = res.install
         ? tf("engineMissing", res.engine)
-        : (res.errors?.[0] ?? t("compileError"));
-      const errors = [...(res.errors ?? []), ...(res.missing?.length ? [tf("engineLacks", res.missing.join(", "))] : [])];
+        : (engineErrors(res.errors)[0] ?? t("compileError"));
+      const errors = [...engineErrors(res.errors), ...(res.missing?.length ? [tf("engineLacks", res.missing.join(", "))] : [])];
       throw new Error([why, ...errors].filter(Boolean).join(" — "));
     }
     const gaps = refused.length + approximate.length;
@@ -1061,10 +1083,10 @@ async function preparePdf(): Promise<ProducedFormat> {
   }
   const res = await compileForExport(exportConfig(rangeText ? { pdf_pages: rangeText } : {}));
   if (!res?.pdf_base64) {
-    const why = res?.diagnostics?.find((d) => d.severity === "error")?.message;
+    const why = reasonSaid(res?.diagnostics?.find((d) => d.severity === "error"));
     throw new Error(why ? `${t("compileError")} — ${why}` : t("compileError"));
   }
-  const note = res.diagnostics?.find((d) => d.severity === "warning")?.message;
+  const note = reasonSaid(res.diagnostics?.find((d) => d.severity === "warning"));
   return {
     files: [{ name, bytes: base64Bytes(res.pdf_base64), mime: "application/pdf" }],
     said: tf("exported", name),
@@ -1140,7 +1162,7 @@ async function prepareLatex(): Promise<ProducedFormat> {
   const res = await buildForExport("source", "latex");
   if (!res) throw new Error(t("networkError"));
   if (!res.ok || !res.files) {
-    throw new Error(res.errors?.[0] ?? t("compileError"));
+    throw new Error(engineErrors(res.errors)[0] ?? t("compileError"));
   }
   const encoder = new TextEncoder();
   const entries = res.files.map((f) => ({
@@ -1224,7 +1246,7 @@ function compactTypstName(stem: string, preludeName: string, multi: boolean): st
 async function prepareTypst(compact: boolean): Promise<ProducedFormat> {
   const res = await sourceForExport(compact);
   if (!res) throw new Error(t("networkError"));
-  const why = res.diagnostics?.find((d) => d.severity === "error")?.message;
+  const why = reasonSaid(res.diagnostics?.find((d) => d.severity === "error"));
   if (why) throw new Error(`${t("compileError")} — ${why}`);
   const stem = runtime.fileStem();
   const preludeName = res.prelude_name ?? "";
@@ -1316,7 +1338,7 @@ export function doPrint(): void | Promise<void> {
   return (async () => {
     const res = await compileForExport(override);
     if (!res?.pages_svg?.length) {
-      const why = res?.diagnostics?.find((d) => d.severity === "error")?.message;
+      const why = reasonSaid(res?.diagnostics?.find((d) => d.severity === "error"));
       runtime.setStatus(why ? `${t("compileError")} — ${why}` : t("compileError"), "err");
       w.document.write(`<p dir="auto">${escapeAttr(why ?? t("compileError"))}</p>`);
       w.document.close();

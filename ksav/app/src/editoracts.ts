@@ -30,6 +30,7 @@ import * as runtime from "./runtime";
 import { setStatus, editDoc } from "./runtime";
 import { docTextOf } from "./spans";
 import { cellEditing, cellHolding, drawnTableAt } from "./ksav-lang";
+import { newRow } from "./tablecell";
 import { t, tf } from "./i18n";
 import { updateContextBar } from "./contextbar";
 import * as structure from "./structure";
@@ -323,6 +324,24 @@ function selectSteppedCell(view: EditorView, action: structure.StructureAction):
 }
 
 /**
+ * Next cell in a table's last cell adds a row, as Tab does there (`tablecell.ts`).
+ * The registry only walks the cells a table already has.
+ */
+function addRowFromLastCell(view: EditorView, action: structure.StructureAction): boolean {
+  if (action.id !== "table.nextCell" || !view.state.facet(cellEditing) || view.state.readOnly) return false;
+  const at = view.state.selection.main.head;
+  const table = drawnTableAt(view.state, at);
+  if (!table || cellHolding(table, at, at) !== table.cells.length - 1) return false;
+  const row = newRow(view.state, table);
+  if (!row) return false;
+  view.dispatch(row);
+  view.focus();
+  scheduleCompile();
+  requestAnimationFrame(updateContextBar);
+  return true;
+}
+
+/**
  * Run one registry operation at the caret (`sticky`: at the position a sticky
  * ribbon is acting on).
  *
@@ -333,6 +352,7 @@ function selectSteppedCell(view: EditorView, action: structure.StructureAction):
 export function runStructureAction(action: structure.StructureAction, sticky = false): boolean {
   if (!runtime.view) return false;
   noteAction(action.id);
+  if (addRowFromLastCell(runtime.view, action)) return true;
   const doc = docTextOf(runtime.view.state.doc);
   const caret = runtime.view.state.selection.main.from;
   const pos = sticky ? (structure.structureNear(doc, caret)?.pos ?? caret) : caret;

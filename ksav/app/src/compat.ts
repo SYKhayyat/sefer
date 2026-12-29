@@ -25,7 +25,7 @@ import { writerViewOn } from "./writerview";
 const ENGINES: Engine[] = ["typst", "latex", "context"];
 
 /** The engine's name as a writer knows it — the same names the picker uses. */
-const ENGINE_NAMES: Record<Engine, string> = {
+export const ENGINE_NAMES: Record<Engine, string> = {
   typst: "Typst",
   latex: "LuaLaTeX",
   context: "ConTeXt",
@@ -89,7 +89,7 @@ export function render(a: CompatAnswer): HTMLElement[] {
 }
 
 /** One gap as the writing view says it: no line, command or markup. */
-function spoken(g: BuildGap, engine: string): string {
+export function spoken(g: BuildGap, engine: string): string {
   const name = getLang() === "he" ? g.name_he : g.name_en;
   const thing = g.what === "command" && name ? tf("compatThing.commandNamed", name) : t(`compatThing.${g.what}`);
   const said = tf(g.kind === "refused" ? "compatCannot" : "compatDiffers", engine, thing);

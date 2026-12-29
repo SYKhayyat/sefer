@@ -139,6 +139,46 @@ fn assemble(doc: &str, part: &str) -> String {
     pieces.join("\n\n")
 }
 
+/// `x^2` as x² and `a_1` as a₁: a power or index of digits, alone or in
+/// brackets. Anything richer stays as the writer typed it.
+fn scripted(math: &str) -> String {
+    const UP: [char; 10] = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+    const DOWN: [char; 10] = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
+    let mut out = String::new();
+    let mut rest = math;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        let table = match c {
+            '^' => &UP,
+            '_' => &DOWN,
+            _ => {
+                out.push(c);
+                continue;
+            }
+        };
+        let (inner, bracketed) = match rest.strip_prefix('(') {
+            Some(inner) => (inner, true),
+            None => (rest, false),
+        };
+        let digits = inner.len() - inner.trim_start_matches(|d: char| d.is_ascii_digit()).len();
+        let closed = !bracketed || inner[digits..].starts_with(')');
+        // `x^2.5` and `x^2y` are not a plain number.
+        let more =
+            !bracketed && inner[digits..].starts_with(|d: char| d.is_alphanumeric() || d == '.');
+        if digits == 0 || !closed || more {
+            out.push(c);
+            continue;
+        }
+        out.extend(
+            inner[..digits]
+                .bytes()
+                .map(|d| table[usize::from(d - b'0')]),
+        );
+        rest = &inner[digits + usize::from(bracketed)..];
+    }
+    out
+}
+
 /// The raw Typst a writer may type, rewritten as what the two writers read.
 /// Without this they print it as source: statements and code blocks, labels,
 /// references, mathematics, shorthands, term lists, nested marker lists and
@@ -155,7 +195,7 @@ impl Reading<'_> {
             SyntaxKind::Label | SyntaxKind::Ref => String::new(),
             SyntaxKind::Equation => {
                 let whole = node.full_text();
-                crate::escape::content(whole.trim_matches('$').trim())
+                crate::escape::content(&scripted(whole.trim_matches('$').trim()))
             }
             SyntaxKind::Shorthand => match node.full_text().as_str() {
                 "--" => "\u{2013}".to_string(),
@@ -164,6 +204,26 @@ impl Reading<'_> {
                 "~" => "\u{a0}".to_string(),
                 other => other.to_string(),
             },
+            // Code is shown without its backticks and language tag.
+            SyntaxKind::Raw => {
+                node.cast::<typst::syntax::ast::Raw>()
+                    .map_or_else(String::new, |raw| {
+                        raw.lines()
+                            .map(|line| crate::escape::content(line.get()))
+                            .collect::<Vec<_>>()
+                            .join("#linebreak()")
+                    })
+            }
+            // Shorthand headings and marks, as the commands they stand for.
+            SyntaxKind::Heading => {
+                let depth = node
+                    .children()
+                    .find(|c| c.kind() == SyntaxKind::HeadingMarker)
+                    .map_or(1, |c| c.len().min(6));
+                self.marked(&format!("כותרת{depth}"), node)
+            }
+            SyntaxKind::Strong => self.marked("הדגשה", node),
+            SyntaxKind::Emph => self.marked("נטוי", node),
             // A term and its description, as a paragraph of their own.
             SyntaxKind::TermItem => {
                 let rest: String = node.children().skip(1).map(|c| self.node(c)).collect();
@@ -172,6 +232,16 @@ impl Reading<'_> {
             _ if node.children().len() == 0 => node.full_text().to_string(),
             _ => self.children(node),
         }
+    }
+
+    /// The words inside a shorthand, under the command that means the same.
+    fn marked(&self, command: &str, node: &SyntaxNode) -> String {
+        let inner: String = node
+            .children()
+            .filter(|c| c.kind() == SyntaxKind::Markup)
+            .map(|c| self.node(c))
+            .collect();
+        format!("#{command}[{}]", inner.trim_end())
     }
 
     fn children(&self, node: &SyntaxNode) -> String {
@@ -275,11 +345,10 @@ impl Reading<'_> {
                 Some(file) if self.pictures.contains(&file.as_str()) => return None,
                 _ => String::new(),
             },
-            // Typst's own functions, which the prelude does not name: their
-            // words are what is printed.
-            _ if callee.is_ascii() && crate::model::vocab::spelled(&callee).is_none() => {
-                bodies.concat()
-            }
+            // Typst's own functions and the writer's own commands, which the
+            // prelude does not name: their words are what another application
+            // gets, never the call.
+            _ if crate::model::vocab::spelled(&callee).is_none() => bodies.concat(),
             _ => return None,
         })
     }
@@ -341,15 +410,70 @@ pub(crate) struct Found {
     pub from: usize,
     pub words: String,
     pub markup: String,
+    /// The two sides to put around the source when formatting splits the
+    /// words, or `None` where only the words as written can be replaced.
+    pub around: Option<(String, String)>,
+}
+
+/// The smallest run of whole constructs of the markup holding `from..to`.
+fn covering(node: &SyntaxNode, at: usize, from: usize, to: usize) -> Option<(usize, usize)> {
+    let mut child_at = at;
+    let mut first = None;
+    let mut hash = None;
+    for child in node.children() {
+        let end = child_at + child.len();
+        // One child holds it all: the run is looked for further in.
+        if child_at <= from && to <= end {
+            if let Some(inner) = covering(child, child_at, from, to) {
+                return Some(inner);
+            }
+        }
+        if node.kind() == SyntaxKind::Markup {
+            // Plain text is cut where the words are; a construct is taken whole.
+            let text = matches!(child.kind(), SyntaxKind::Text | SyntaxKind::Space);
+            if child_at <= from && from < end {
+                // A call starts at its `#`, a sibling of the call.
+                first = Some(if text { from } else { hash.unwrap_or(child_at) });
+            }
+            if child_at < to && to <= end {
+                return first.map(|a| (a, if text { to } else { end }));
+            }
+        }
+        hash = (child.kind() == SyntaxKind::Hash).then_some(child_at);
+        child_at = end;
+    }
+    None
+}
+
+/// Where `wanted` stands across formatting in `source`: the prose runs read as
+/// one line, and each match mapped back to the source that holds it.
+fn split_occurrences(source: &str, runs: &[(usize, usize)], wanted: &str) -> Vec<(usize, usize)> {
+    let mut prose = String::new();
+    let mut starts = Vec::new();
+    for &(a, b) in runs {
+        starts.push((prose.len(), a));
+        prose.push_str(&source[a..b]);
+    }
+    // A start belongs to the run it opens, an end to the run it closes.
+    let in_source = |at: usize, end: bool| {
+        let &(in_prose, a) = starts.iter().rev().find(|s| s.0 < at + usize::from(!end))?;
+        Some(a + at - in_prose)
+    };
+    occurrences(&prose, wanted)
+        .into_iter()
+        .filter_map(|(x, y)| Some((in_source(x, false)?, in_source(y, true)?)))
+        .collect()
 }
 
 /// Make each replacement in `source` where the same words stand in `shown`, its
-/// plain text. One that markup splits is left alone: the source is not lost to
-/// a link.
+/// plain text. Words that formatting splits are wrapped whole, when the source
+/// around them prints exactly those words; otherwise they are left alone: the
+/// source is not lost to a link.
 pub(crate) fn place(source: &str, shown: &str, found: &[Found]) -> String {
     let mut runs = Vec::new();
-    prose_runs(&typst::syntax::parse(source), 0, &mut runs);
-    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+    let tree = typst::syntax::parse(source);
+    prose_runs(&tree, 0, &mut runs);
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for f in found {
         let at = shown
             .char_indices()
@@ -359,16 +483,21 @@ pub(crate) fn place(source: &str, shown: &str, found: &[Found]) -> String {
             .iter()
             .filter(|&&(from, _)| from < at)
             .count();
-        let here = runs
-            .iter()
-            .flat_map(|&(a, b)| {
-                occurrences(&source[a..b], &f.words)
-                    .into_iter()
-                    .map(move |(x, y)| (a + x, a + y))
-            })
-            .nth(nth);
-        if let Some((from, to)) = here {
-            edits.push((from, to, f.markup.as_str()));
+        let Some((from, to)) = split_occurrences(source, &runs, &f.words)
+            .into_iter()
+            .nth(nth)
+        else {
+            continue;
+        };
+        if runs.iter().any(|&(a, b)| a <= from && to <= b) {
+            edits.push((from, to, f.markup.clone()));
+        } else if let Some((open, close)) = &f.around {
+            let one_line = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some((a, b)) = covering(&tree, 0, from, to) {
+                if one_line(&words(&source[a..b])) == one_line(&f.words) {
+                    edits.push((a, b, format!("{open}{}{close}", &source[a..b])));
+                }
+            }
         }
     }
     edits.sort_by_key(|e| std::cmp::Reverse(e.0));
@@ -376,7 +505,7 @@ pub(crate) fn place(source: &str, shown: &str, found: &[Found]) -> String {
     let mut limit = source.len();
     for (from, to, markup) in edits {
         if to <= limit {
-            out.replace_range(from..to, markup);
+            out.replace_range(from..to, &markup);
             limit = from;
         }
     }
@@ -509,11 +638,73 @@ mod tests {
             from,
             words: "ברכות ב".to_string(),
             markup: "LINK".to_string(),
+            around: None,
         };
         assert_eq!(
             place(source, &shown, &[found]),
             "עיין #הדגשה[היטב] LINK ועוד #ציון(\"ברכות ב\")"
         );
+    }
+
+    fn wrapped(source: &str, cited: &str) -> String {
+        let shown = words(source);
+        let from = shown[..shown.find(cited).expect("cited")].chars().count();
+        let found = Found {
+            from,
+            words: cited.to_string(),
+            markup: "LINK".to_string(),
+            around: Some(("<".to_string(), ">".to_string())),
+        };
+        place(source, &shown, &[found])
+    }
+
+    #[test]
+    fn words_that_formatting_splits_are_wrapped_whole() {
+        assert_eq!(
+            wrapped("עיין ברכות #הדגשה[ב] שם", "ברכות ב"),
+            "עיין <ברכות #הדגשה[ב]> שם"
+        );
+        assert_eq!(
+            wrapped("#הדגשה[ברכות] ב שם", "ברכות ב"),
+            "<#הדגשה[ברכות] ב> שם"
+        );
+        assert_eq!(
+            wrapped("#הדגשה[עיין ברכות ב]", "ברכות ב"),
+            "#הדגשה[עיין LINK]"
+        );
+        // Wrapping the whole bold would cite a word Girsa did not name.
+        let more = "ברכות #הדגשה[ב היטב]";
+        assert_eq!(wrapped(more, "ברכות ב"), more);
+    }
+
+    #[test]
+    fn shorthand_headings_and_marks_copy_as_words() {
+        let (text, html) = both("= ראש <a>\n\nאלף *בולט* _נטוי_ `קוד`\n\n```rs\nשורה\n```");
+        assert!(!text.contains(['=', '*', '_', '`']), "{text}");
+        assert!(
+            text.contains("קוד") && text.contains("שורה") && !text.contains("rs"),
+            "{text}"
+        );
+        assert!(
+            html.contains("<h1") && html.contains("<strong>בולט</strong>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_command_copies_as_its_words() {
+        let (text, html) = both("אלף #פקודה_לא_ידועה(3)[בית] #אחרת(4) גימל");
+        assert!(!text.contains('#') && !html.contains('#'), "{text} {html}");
+        assert!(
+            text.contains("בית") && html.contains("בית"),
+            "{text} {html}"
+        );
+    }
+
+    #[test]
+    fn a_plain_power_is_copied_as_a_power() {
+        let (text, _) = both("$x^2 + a_1 + y^(10) + z^n + 2^2.5$");
+        assert_eq!(text, "x² + a₁ + y¹⁰ + z^n + 2^2.5");
     }
 
     /// Every construct #232 named, and no source punctuation in either form.

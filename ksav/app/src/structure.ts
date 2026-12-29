@@ -50,6 +50,7 @@ import { listEdit, noteFlow, onEditAnswer, remembered, rememberedNow, shelfState
 import * as heads from "./headings";
 import { atPos, inBody } from "./spans";
 import { canonicalName } from "./mode";
+import { writerViewOn } from "./writerview";
 import { opensNoteBody } from "./note-commands";
 
 /** One item of a list, and where it stands in its list. */
@@ -1056,6 +1057,8 @@ function tableCaret(
   return {
     enabled(ctx) {
       if (!ctx.table()) return false;
+      // In the writing view, forward from the last cell adds a row, as Tab does.
+      if (args().by === 1 && writerViewOn()) return true;
       return ask(ctx.doc, ctx.pos)?.can === true;
     },
     run(doc, pos) {

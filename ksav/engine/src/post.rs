@@ -685,13 +685,20 @@ pub fn linkify(prose: &str) -> Result<String, String> {
         .found
         .iter()
         .filter(|link| link.to <= chars.len() && link.from < link.to)
-        .map(|link| crate::clip::Found {
-            from: link.from,
-            words: chars[link.from..link.to].iter().collect(),
-            markup: crate::escape::backticks(&girsa_ksav::live_citation(
-                &link.text,
-                &link.reference,
-            )),
+        .map(|link| {
+            // The same citation around the writer's own source, for one that
+            // formatting splits: an empty one, opened before its `]`.
+            let mut open = girsa_ksav::live_citation("", &link.reference);
+            let close = open.split_off(open.len() - 1);
+            crate::clip::Found {
+                from: link.from,
+                words: chars[link.from..link.to].iter().collect(),
+                markup: crate::escape::backticks(&girsa_ksav::live_citation(
+                    &link.text,
+                    &link.reference,
+                )),
+                around: Some((crate::escape::backticks(&open), close)),
+            }
         })
         .collect();
     Ok(crate::clip::place(prose, &shown, &links))

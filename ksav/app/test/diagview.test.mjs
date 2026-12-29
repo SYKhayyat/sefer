@@ -16,6 +16,7 @@
 import { check, ok, notOk, installChrome } from "./harness.mjs";
 import { getLang, setLang } from "../.tmp-test/i18n.mjs";
 import {
+  onWordsAtLine,
   preambleLines,
   lineInDocument,
   show,
@@ -108,7 +109,10 @@ export async function run() {
       const s = show(stray, 0, true);
       notOk(`no markup in the writer view (${lang})`, /[#\[\]]/.test(s.detail), s.detail);
       notOk(`one language (${lang})`, s.detail.includes(" · "), s.detail);
-      ok(`it says where (${lang})`, s.detail.includes("3") && !s.detail.includes("3:5"), s.detail);
+      notOk(`no line number (${lang})`, /[0-9]/.test(s.detail), s.detail);
+      onWordsAtLine((line) => (line === 3 ? "  one two three four five six seven  " : ""));
+      ok(`it says where, in words (${lang})`, show(stray, 0, true).detail.includes("one two three four five six…"), show(stray, 0, true).detail);
+      onWordsAtLine(() => "");
     }
     setLang("en");
     ok(
