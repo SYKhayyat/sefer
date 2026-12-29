@@ -86,6 +86,19 @@ export async function run() {
     view.close();
     await view.show();
     check("and reach the disk when it takes them", disk.get("a"), "the old words and new ones");
+
+    box.value = "typed just before closing the window";
+    box.fire("input");
+    check("closing the window may go ahead", await view.beforeClose(), true);
+    check("after the pending words reach the disk", disk.get("a"), box.value);
+
+    unwritable = true;
+    box.value = "words the disk refuses";
+    box.fire("input");
+    view.close();
+    check("a close that would lose words is held once", await view.beforeClose(), false);
+    ok("with the drawer open on them", view.isOpen);
+    check("and the next one is not held hostage", await view.beforeClose(), true);
   } finally {
     globalThis.document = realDocument;
     globalThis.window = realWindow;

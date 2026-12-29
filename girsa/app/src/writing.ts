@@ -31,6 +31,8 @@ export class WritingView {
   private saving: number | null = null;
   /** The box holds words the disk has not taken yet. */
   private unsaved = false;
+  /** A close has already been held once for words that would not save. */
+  private heldOpen = false;
   /** Saves run one after another, in the order they were asked for. Two
    * overlapping `buffer_save` calls race on the file, and the older text can
    * land last — losing what the reader typed after the newer save. */
@@ -172,6 +174,18 @@ export class WritingView {
     await this.save();
   }
 
+  /** The window is about to close: write what is pending, and say whether it
+   * may go. Words the disk refused hold the close once, with the drawer open on
+   * them and the reason said; a second close goes ahead, so a full disk cannot
+   * trap the reader in the window. */
+  async beforeClose(): Promise<boolean> {
+    await this.flush();
+    if (!this.unsaved || this.heldOpen) return true;
+    this.heldOpen = true;
+    this.element.classList.add("is-open");
+    return false;
+  }
+
   /** Whether the "open in Ksav" button is offered — presence, again: never
    * offer what would fail (spec.md §10.6). */
   setKsav(presence: Presence): void {
@@ -267,6 +281,7 @@ export class WritingView {
         // A stale save's answer belongs to a document the drawer has left.
         if (this.name !== name) return;
         if (this.box.value === text) this.unsaved = false;
+        this.heldOpen = false;
         this.note.title = path;
         this.note.textContent = say("writingSaved");
         clearTrouble(this.note);

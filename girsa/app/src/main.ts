@@ -11,6 +11,7 @@ import {
   connect,
   isShell,
   whenAskedToOpen,
+  whenWindowCloses,
   whenAskedToSearch,
   pickFolder,
   pickFiles,
@@ -333,6 +334,9 @@ async function main(): Promise<void> {
   // The drawer asks the window for a source, because which pane is focused is
   // the window's business and not the drawer's.
   writing.onSourceWanted(sourceForBuffer);
+  // The drawer saves on a timer, so closing the window inside it would lose the
+  // last words typed (#216).
+  void whenWindowCloses(() => writing.beforeClose());
   // Your own layer (W27). The drawer asks the window where to go and how to
   // ask a question again, for the same reason the links panel does: which pane
   // is focused is the window's business.

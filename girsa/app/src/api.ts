@@ -3272,6 +3272,16 @@ export async function whenAskedToSearch(handler: (phrase: string) => void): Prom
   await listen<string>("girsa://search", (event) => handler(event.payload));
 }
 
+/** Run `mayClose` when the window is asked to close, and keep the window if it
+ * answers no. Tauri waits for the answer before destroying the window. */
+export async function whenWindowCloses(mayClose: () => Promise<boolean>): Promise<void> {
+  if (!invoke) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow().onCloseRequested(async (event) => {
+    if (!(await mayClose())) event.preventDefault();
+  });
+}
+
 /** Progress from a lane job — bringing a model in, or embedding (W30).
  *
  * Both jobs run on their own thread in the shell and report here, because §9.9
