@@ -1149,6 +1149,12 @@ body.dragging-pane * { cursor: grabbing !important; }
 .pm-tbl th, .pm-tbl td {
   border: 1px solid var(--line); padding: 6px 10px; text-align: start; vertical-align: top;
 }
+/* The cell being edited in place (`tablecell.ts`): an editor that reads as the
+   cell. Under `#app` and doubled, to beat the page's own editor box. */
+#app .pm-tbl .pm-cell-editor .cm-editor { background: transparent; height: auto; min-height: 0; outline: none; margin: 0; padding: 0; box-shadow: none; border: 0; width: auto; max-width: none; }
+#app .pm-tbl .pm-cell-editor .cm-scroller { overflow: visible; font: inherit; line-height: inherit; padding: 0; }
+#app .pm-tbl .pm-cell-editor .cm-content { padding: 0; margin: 0; min-height: 1lh; min-width: 2ch; max-width: none; font: inherit; }
+#app .pm-tbl .pm-cell-editor .cm-line { padding: 0; }
 .pm-tbl th { background: var(--accent-soft); font-weight: 700; }
 .pm-tbl code { font-family: var(--mono); font-size: 0.9em; }
 

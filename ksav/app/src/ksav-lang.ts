@@ -1098,6 +1098,17 @@ export class TableWidget extends WidgetType {
 /** The widget each drawn table's DOM currently stands for. */
 const WIDGET_OF = new WeakMap<HTMLElement, TableWidget>();
 
+/** Draw a cell of `wrap` again, after its editor is gone. */
+export function restoreCell(wrap: HTMLElement, cell: HTMLElement): void {
+  const widget = WIDGET_OF.get(wrap);
+  const cells = [...wrap.querySelectorAll(":scope > table > tbody > tr > *")];
+  const i = cells.indexOf(cell);
+  if (!widget || i < 0) return;
+  const next = document.createElement("div");
+  next.innerHTML = widget.html;
+  cell.innerHTML = next.querySelectorAll(":scope > table > tbody > tr > *")[i]?.innerHTML ?? "";
+}
+
 /** What prose mode holds in its StateField: the decorations, plus the spans
  *  whose visibility depends on the cursor — the note being typed in (#479) —
  *  which lets a pure selection move skip the whole recompute when nothing
