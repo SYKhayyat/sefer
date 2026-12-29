@@ -265,6 +265,11 @@ impl Dialect {
         let pad = NEST_PAD.to_string().repeat(marker.chars().count());
         let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
         let mut body = String::new();
+        let first = lines[0].trim_start_matches(NEST_PAD);
+        if first.starts_with("• ") || list_item_of(first).is_some() {
+            body.push('\n');
+            body.push_str(&pad);
+        }
         for (k, line) in lines.iter().enumerate() {
             if line.is_empty() {
                 // A blank line before a nested item only loosens the list.
@@ -816,7 +821,8 @@ fn line_is_blank(out: &str) -> bool {
         if b == b'\n' {
             break;
         }
-        if b != b' ' && b != b'\t' {
+        // U+200E and U+200F are E2 80 8E and E2 80 8F.
+        if b != b' ' && b != b'\t' && !matches!(b, 0xE2 | 0x80 | 0x8E | 0x8F) {
             blank = false;
             break;
         }
@@ -1631,7 +1637,10 @@ impl<'a> Walk<'a> {
                             ),
                         );
                     }
-                    out.push_str(&self.dialect.emphasis(kind, &text));
+                    match self.org_source_block(&node, kind, &text) {
+                        Some(block) => out.push_str(&block),
+                        None => out.push_str(&self.dialect.emphasis(kind, &text)),
+                    }
                 }
                 out.push_str(&after);
             } else if canon == "מקביל" {
@@ -1750,6 +1759,50 @@ impl<'a> Walk<'a> {
                 .collect::<Vec<_>>()
                 .join(" "),
         }
+    }
+
+    /// Code of more than one line, standing on lines of its own, is an Org
+    /// source block. Written as `~…~` it came back as prose holding the two
+    /// tildes. A block is literal, so the escapes the walk wrote are taken off.
+    fn org_source_block(&mut self, node: &Node, kind: &str, text: &str) -> Option<String> {
+        if self.dialect != Dialect::Org || kind != "code" || !text.contains("\\\\\n") {
+            return None;
+        }
+        let before = self.text[..node.from].rsplit('\n').next().unwrap_or("");
+        let after = self.text[node.to..].split('\n').next().unwrap_or("");
+        if !before.trim().is_empty() || !after.trim_matches([' ', ']', ')', ',']).is_empty() {
+            return None;
+        }
+        // Walked again because `inner` trims the first line's indentation.
+        let &(from, to) = node.bodies.first()?;
+        let walked = self
+            .walk(from, to, None, false)
+            .replace("\\\\\n\n", "\\\\\n");
+        let mut lines = Vec::new();
+        for line in walked.split("\\\\\n") {
+            let mut plain = String::new();
+            let mut chars = line.chars().peekable();
+            while let Some(c) = chars.next() {
+                match chars.peek() {
+                    Some(&next) if c == '\\' && ORG_ESCAPABLE.contains(next) => {
+                        plain.push(next);
+                        chars.next();
+                    }
+                    _ => plain.push(c),
+                }
+            }
+            if plain.trim_start().to_lowercase().starts_with("#+end_") {
+                return None;
+            }
+            // A list item around the block trims its lines.
+            let code = plain.trim_start_matches(' ');
+            let indent = NEST_PAD.to_string().repeat(plain.len() - code.len());
+            lines.push(format!("{indent}{code}"));
+        }
+        Some(format!(
+            "\n#+begin_src\n{}\n#+end_src\n",
+            lines.join("\n")
+        ))
     }
 
     fn inner(&mut self, node: &Node, between: bool) -> String {
@@ -2238,6 +2291,17 @@ impl OrgCtx {
                 i += 1;
                 continue;
             }
+            // A drawer or a comment indented under an item, or inside a note,
+            // says nothing on the page; both were read as the words of it.
+            if let Some(end) = drawer_end(lines, i) {
+                self.drop_(DROPPED_PROPERTY_DRAWERS);
+                i = end + 1;
+                continue;
+            }
+            if is_comment(line) {
+                i += 1;
+                continue;
+            }
             // A block inside a note. The Org writer indents a note's
             // continuation lines and the reader strips that indent before
             // calling here, so a `#+begin_quote` in a note is a real block:
@@ -2253,6 +2317,22 @@ impl OrgCtx {
                 {
                     inner.push(lines[j].trim_end().to_string());
                     j += 1;
+                }
+                // A list in a quote is a list, read the way a note's is.
+                if begin == "quote"
+                    && self.depth < MAX_ORG_NOTE_DEPTH
+                    && inner.iter().any(|l| list_item_of(l).is_some())
+                {
+                    self.depth += 1;
+                    let quoted = self.definition_body(&inner);
+                    self.depth -= 1;
+                    blocks.push(format!(
+                        "{}{quoted}{}",
+                        marked("#ציטוט[\n"),
+                        marked("\n]")
+                    ));
+                    i = j + 1;
+                    continue;
                 }
                 let prose: Vec<String> = inner.iter().map(|l| self.raw_ksav(l)).collect();
                 let block = match begin.as_str() {
@@ -2415,6 +2495,8 @@ impl OrgCtx {
                 || table_row(l).is_some()
                 || keyword_line(l).is_some()
                 || is_rule(l)
+                || is_comment(l)
+                || drawer_end(children, k).is_some()
             {
                 break;
             }
@@ -2425,10 +2507,9 @@ impl OrgCtx {
         // Keyword and comment lines say nothing on the page, indented or not.
         let mut rest: Vec<&String> = Vec::new();
         for l in &children[k..] {
-            let t = l.trim_start();
             if keyword_line(l).is_some() {
                 self.drop_(DROPPED_KEYWORD_LINES);
-            } else if t != "#" && !t.starts_with("# ") {
+            } else if !is_comment(l) {
                 rest.push(l);
             }
         }
@@ -2441,9 +2522,11 @@ impl OrgCtx {
             return format!("{head} {}", flat.join(" "));
         }
         // A blank line before a further paragraph is a paragraph break; before
-        // a nested list it is only spacing.
+        // a nested list, a table or a block it is only spacing.
         let next = rest.iter().find(|l| !l.trim().is_empty());
-        let gap = if rest[0].trim().is_empty() && next.is_some_and(|l| list_item_of(l).is_none()) {
+        let gap = if rest[0].trim().is_empty() && next.is_some_and(|l| {
+            list_item_of(l).is_none() && begin_block(l).is_none() && table_row(l).is_none()
+        }) {
             "\n\n"
         } else {
             "\n"
@@ -2469,6 +2552,9 @@ impl OrgCtx {
         self.depth += 1;
         let blocks = self.definition_body(&inner);
         self.depth -= 1;
+        if blocks.is_empty() {
+            return head;
+        }
         format!("{head}{gap}{blocks}")
     }
 
@@ -2748,11 +2834,18 @@ fn find_fn_close(s: &str) -> Option<usize> {
 /// One list line: its indent, whether it is numbered, the text after the
 /// marker, and — for a numbered one — the number the writer wrote.
 fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
-    let indent = line.len() - line.trim_start().len();
-    let t = line.trim_start();
+    // Hebrew editors put a direction mark in front of a line. It is not white
+    // space, so a marked list was read as one run-on paragraph.
+    let marked = line.trim_start_matches(|c: char| c.is_whitespace() || is_bidi_control(c));
+    let indent = line[..line.len() - marked.len()]
+        .chars()
+        .filter(|&c| !is_bidi_control(c))
+        .map(char::len_utf8)
+        .sum();
+    let t = marked;
     for bullet in ['-', '+', '*'] {
         if let Some(rest) = t.strip_prefix(bullet) {
-            if rest.starts_with(char::is_whitespace) {
+            if rest.is_empty() && bullet != '*' || rest.starts_with(char::is_whitespace) {
                 if bullet == '*' && indent == 0 {
                     return None;
                 }
@@ -2764,13 +2857,37 @@ fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
     if !digits.is_empty() {
         let after = &t[digits.len()..];
         if let Some(rest) = after.strip_prefix('.').or_else(|| after.strip_prefix(')')) {
-            if rest.starts_with(char::is_whitespace) {
+            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
                 let number = digits.parse::<usize>().ok().filter(|&n| n >= 1);
                 return Some((indent, true, rest.trim_start().to_string(), number));
             }
         }
     }
     None
+}
+
+fn is_comment(line: &str) -> bool {
+    let t = line.trim();
+    t == "#" || t.starts_with("# ")
+}
+
+/// The `:END:` line of a drawer opening at `at`. Only a drawer that ends is one.
+fn drawer_end(lines: &[String], at: usize) -> Option<usize> {
+    let named = |l: &str, name: &str| l.trim().eq_ignore_ascii_case(name);
+    let open = &lines[at];
+    if !named(open, ":PROPERTIES:") && !named(open, ":LOGBOOK:") {
+        return None;
+    }
+    (at + 1..lines.len()).find(|&k| named(&lines[k], ":END:"))
+}
+
+/// The width of a line's indentation, direction marks not counted.
+fn indent_of(line: &str) -> usize {
+    line.chars()
+        .take_while(|&c| c.is_whitespace() || is_bidi_control(c))
+        .filter(|&c| !is_bidi_control(c))
+        .map(char::len_utf8)
+        .sum()
 }
 
 /// Org ends a list at two blank lines, not one. After the blank line at `at`,
@@ -2787,7 +2904,7 @@ fn list_goes_on(lines: &[String], at: usize, ordered: bool) -> bool {
 /// is kept whole whatever its own lines are indented by. Returns them with the
 /// index of the first line that is not the item's.
 fn item_children(lines: &[String], from: usize, indent: usize) -> (Vec<String>, usize) {
-    let deeper = |l: &str| !l.trim().is_empty() && l.len() - l.trim_start().len() > indent;
+    let deeper = |l: &str| !l.trim().is_empty() && indent_of(l) > indent;
     let mut out: Vec<String> = Vec::new();
     let mut j = from;
     while j < lines.len() {
@@ -2986,6 +3103,10 @@ fn from_org(text: &str) -> Value {
                 j += 1;
             }
             let block = match begin.as_str() {
+                "quote" if body.iter().any(|l| list_item_of(l).is_some()) => {
+                    let quoted = ctx.definition_body(&body);
+                    format!("#ציטוט[\n{}\n]", escape_marked(&quoted))
+                }
                 "src" | "example" => format!(
                     "#קוד[{}]",
                     body.iter()
@@ -5177,5 +5298,109 @@ mod tests {
         assert_eq!(body("1. a\n\n2. b\n").matches("#ממוספרת(").count(), 1);
         assert_eq!(body("1. a\n\n\n2. b\n").matches("#ממוספרת(").count(), 2);
         assert_eq!(body("1. a\n\n1. b\n").matches("#ממוספרת(").count(), 2);
+    }
+
+    #[test]
+    fn a_list_whose_lines_open_with_a_direction_mark_is_still_a_list() {
+        let org = "\u{200f}- א\n\u{200f}- ב\n  \u{200f}- ג\n\u{200f}1. ד\n";
+        let body = convert("org", "ksav", org)["body"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(body.matches("#רשימה(").count(), 2, "{body}");
+        assert_eq!(body.matches("#ממוספרת(").count(), 1, "{body}");
+        for item in ["פריט[א]", "פריט[ג]", "פריט[ד]"] {
+            assert!(body.contains(item), "{body}");
+        }
+        let prose = convert("ksav", "org", "\u{200f}- לא רשימה\n");
+        let back = convert("org", "ksav", prose["text"].as_str().unwrap());
+        assert!(!back["body"].as_str().unwrap().contains("#רשימה("), "{back}");
+    }
+
+    #[test]
+    fn a_drawer_or_comment_under_a_list_item_is_not_its_words() {
+        for org in [
+            "- a\n  :PROPERTIES:\n  :X: 1\n  :END:\n- b\n",
+            "- a\n  :LOGBOOK:\n  x\n  :END:\n- b\n",
+            "- a\n  # comment\n- b\n",
+        ] {
+            let body = convert("org", "ksav", org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains("פריט[a],\n  פריט[b],"), "{body}");
+        }
+    }
+
+    #[test]
+    fn code_of_several_lines_survives_the_org_round_trip_as_a_block() {
+        for org in [
+            "#+begin_src\n  x_y = [1]\n    - z\n#+end_src\n",
+            "- a\n  #+begin_src\n    x\n      y\n  #+end_src\n- b\n",
+        ] {
+            let body = convert("org", "ksav", org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let out = convert("ksav", "org", &body)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(!out.contains('~'), "{out}");
+            let again = convert("org", "ksav", &out)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(body, again, "{out}");
+        }
+    }
+
+    #[test]
+    fn an_empty_item_and_an_item_that_is_only_a_list_keep_the_list_shape() {
+        for text in [
+            "#רשימה(פריט[#רשימה(פריט[b],)],)\n",
+            "#רשימה(פריט[], פריט[b],)\n",
+            "#ממוספרת(פריט[], פריט[b],)\n",
+        ] {
+            let out = convert("ksav", "org", text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let body = convert("org", "ksav", &out)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let again = convert("ksav", "org", &body)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(out, again, "{body}");
+            assert!(body.contains("פריט[b]"), "{body}");
+            assert!(!body.contains("- b"), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_list_in_an_org_quote_stays_a_list() {
+        for org in [
+            "#+begin_quote\n- a\n  - b\n#+end_quote\n",
+            "- x\n  #+begin_quote\n  - a\n    - b\n  #+end_quote\n",
+        ] {
+            let body = convert("org", "ksav", org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains("#ציטוט[\n#רשימה("), "{body}");
+            assert!(body.contains("פריט[b]"), "{body}");
+            let out = convert("ksav", "org", &body)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let again = convert("org", "ksav", &out)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(body, again, "{out}");
+        }
     }
 }
