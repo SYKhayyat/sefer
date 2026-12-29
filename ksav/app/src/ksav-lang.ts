@@ -1014,7 +1014,7 @@ export interface DrawnTable {
 export function drawnTableAt(state: EditorState, at: number): DrawnTable | null {
   let found: DrawnTable | null = null;
   state.field(proseMode, false)?.deco.between(at, at, (from, to, value) => {
-    const w = value.spec.widget;
+    const w = value.spec.widget as unknown;
     if (!(w instanceof TableWidget) || at < from || at > to) return;
     const text = docTextOf(state.doc);
     const cells = w.cells.map((c) => {

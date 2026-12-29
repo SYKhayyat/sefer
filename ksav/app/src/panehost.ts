@@ -158,10 +158,11 @@ export function renderPanes() {
     if (view) {
       view.scrollDOM.scrollTop = at;
       // The pixels restored from the old box are not the line the caret sat on:
-      // a pane opening beside the body reflows every line. If the caret was in
-      // view before the arrangement changed and the same offset now leaves it
-      // off screen, bring it back.
-      if (wasCaretInView.get(pane.id) && !caretInView(view)) {
+      // a pane opening beside the body reflows every line. So a caret that was
+      // in view is asked for again. Asking whether it is still in view would be
+      // answered from before the reflow; the scroll is worked out after it, and
+      // is no move at all for a caret already on screen.
+      if (wasCaretInView.get(pane.id)) {
         view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main.head) });
       }
     }

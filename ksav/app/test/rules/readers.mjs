@@ -136,7 +136,9 @@ const MODEL_OF_VIEW = 0; // 15 at the split; #442, #443 and #444 each retired so
 // 34 → 35: `styleapply.ts`, what the font and size boxes wrap at the caret.
 // 35 → 36: `writerinput.ts`, the writer view's typing rules. They answer on
 // every key, so they read the scan in hand rather than asking over the wire.
-const READERS = 36; // A new reader is red until it is classified; a retired one lowers this.
+// 36 → 34: `wordcount.ts` and `writerinput.ts` draw now (the target's bar, the
+// drawn space), so they are renderers and left this group.
+const READERS = 34; // A new reader is red until it is classified; a retired one lowers this.
 
 record(
   `at most ${MODEL_OF_VIEW} modules of the view hold part of the model`,
