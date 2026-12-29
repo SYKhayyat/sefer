@@ -573,13 +573,14 @@ the reasoning, not the reference, and this file is long enough.
   tooltip lists each with its source line.
   The menu item is `Word (.docx)`, the file is `.docx`, and the MIME type is
   `application/vnd.openxmlformats-officedocument.wordprocessingml.document`.
-  **Copy with formatting (Word)** is the remaining HTML route: it pastes Typst's
-  reflowable HTML into an open Word document and says that is what it copied.
+  **Copy with formatting (Word)** is the remaining HTML route: it puts the
+  `/clip` HTML in a Word envelope and says that is what it copied.
 - **Copy and paste** - Copy and cut in the writer view put formatted
   HTML and clean text on the clipboard, with no Ksav markup, and pasting back
-  into Ksav restores the source. The code view copies source. The Edit menu and
-  palette copy the selection (or the whole document) as plain text, Org or
-  Markdown. Held by `app/test/cliptext.test.mjs` and
+  into Ksav restores the source. Both come from the engine (`/clip`); until it
+  answers, the clipboard holds the source. The code view copies source. The Edit
+  menu and palette copy the selection (or the whole document) as plain text, Org
+  or Markdown. Held by the tests in `engine/src/clip.rs` and
   `app/test/rules/copypaste.mjs`.
 - **ODT and EPUB export** — the same document model written as an OpenDocument
   text (`.odt`) and an EPUB 3 book (`.epub`) through `/odt` and `/epub`, with the
@@ -1225,6 +1226,7 @@ registry**, `engine/src/services.rs`, and none of them keeps a list of its own:
 | `headingedit` | `POST /headingedit` | `{text, pos?, op, …}` → every heading rule: promote, demote, set the level, move or delete a section with its subsections, unwrap or make a heading, the level a new heading takes, the contents call's depth, whether a heading enters the contents, and which of these the caret can run (#444) |
 | `narrowing` | `POST /narrowing` | `{text, op, scope?, caret?, id?}` → the span of the notes a scope takes, or the note pinned with an id (#442) |
 | `styles` | `POST /styles` | `{text, op, pos?, name?, taken?}` → the custom styles a document defines, the one a caret is in, or whether a name may be used for one (#442) |
+| `clip` | `POST /clip` | `{body, part?, …DocConfig, assets?, parts?}` → `{ok, text, html}` — what another application is handed: plain words and HTML with no markup, for `part` of `body` with the setup and deferred note bodies it needs, or for all of it |
 | `format` | `POST /format` | `{from, to, text}` → the document in another dialect — `ksav` out to `markdown`, `plaintext` or `org`, and `org` back in (#442) |
 | `listedit` | `POST /listedit` | `{text, op, pos?, …}` → what Enter, Tab and Backspace mean in a list: add, split, break, indent, outdent, move, set the kind, delete, make a list (#444) |
 | `tableedit` | `POST /tableedit` | `{text, op, pos?, …}` → the table around a caret, its grid, every structural row and column edit, and which of them the caret can run (#444) |
