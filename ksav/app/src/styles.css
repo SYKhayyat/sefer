@@ -1486,7 +1486,7 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
   border-top: 1px solid var(--muted); height: 0;
 }
 .pm-blank { border-bottom: 1px solid var(--ink); }
-.pm-pagebreak, .pm-toc, .pm-apparatus, .pm-anchor, .pm-xref, .pm-image, .pm-setup {
+.pm-pagebreak, .pm-toc, .pm-apparatus, .pm-anchor, .pm-xref, .pm-image, .pm-setup, .pm-opaque {
   color: var(--muted); font-size: .85em; letter-spacing: .05em;
 }
 .pm-pagebreak { display: inline-block; width: 100%; text-align: center; }
@@ -1498,7 +1498,7 @@ p.note-caveat.blocks { background: var(--warn-soft, var(--accent-soft)); font-we
   display: inline-block; border: 1px dashed var(--line); border-radius: 5px;
   padding: 1px 7px; background: var(--bg);
 }
-.pm-anchor, .pm-xref, .pm-image, .pm-setup {
+.pm-anchor, .pm-xref, .pm-image, .pm-setup, .pm-opaque {
   border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: var(--bg);
 }
 .pm-custom { color: inherit; }
@@ -2553,3 +2553,7 @@ header { position: relative; }
 .nl-editor { display: block; }
 .cm-editor.nl-row-editor { height: auto; }
 .nl-row-editor .cm-scroller { overflow: visible; }
+
+.pm-link {
+  text-decoration: underline;
+}

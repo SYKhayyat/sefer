@@ -29,7 +29,7 @@ import { Annotation, ChangeSet, EditorSelection, EditorState, Facet, findCluster
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, isInlineCall, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
+import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, isInlineCall, isStyleCall, mend, proseMode, TableWidget } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
@@ -56,6 +56,8 @@ interface Hidden {
   to: number;
   /** A widget that stands for something (a note, a table): deleted whole. */
   chip: boolean;
+  /** A heading or list mark, or an unknown call's opening: Backspace takes it off. */
+  unwrap: boolean;
 }
 
 /** Whether `pos` is in a cell of the table at `from`, and so is the caret. */
@@ -75,8 +77,9 @@ function hiddenAt(state: EditorState, pos: number): Hidden[] {
     if (value.spec.widget instanceof TableWidget && inEditedCell(state, from, pos)) return;
     // A widget whose source ends with `[` is an opening (a list bullet, the
     // setup head, the gap between two bodies), not a thing of its own.
-    const chip = !!value.spec.widget && state.doc.sliceString(to - 1, to) !== "[";
-    out.push({ from, to, chip });
+    const unwrap = !!value.spec.unwrap;
+    const chip = !unwrap && !!value.spec.widget && state.doc.sliceString(to - 1, to) !== "[";
+    out.push({ from, to, chip, unwrap });
   });
   return out;
 }
@@ -399,18 +402,23 @@ interface One {
 /** An edit these rules worked out themselves: the filter below leaves it be. */
 const ownEdit = Annotation.define<boolean>();
 
-const spec = (o: One, userEvent: string): TransactionSpec => ({
-  annotations: ownEdit.of(true),
-  changes: { from: o.from, to: o.to, insert: o.insert },
-  selection: { anchor: o.caret },
-  scrollIntoView: true,
-  userEvent,
-});
+function spec(state: EditorState, o: One, userEvent: string): TransactionSpec {
+  const mended = mend(scan(docTextOf(state.doc)), o, scan);
+  return {
+    annotations: ownEdit.of(true),
+    changes: { from: mended.from, to: mended.to, insert: mended.insert },
+    selection: { anchor: mended.caret },
+    scrollIntoView: true,
+    userEvent,
+  };
+}
 
 /** The source edit that types `text` over `from`..`to`. */
 function typed(state: EditorState, from: number, to: number, text: string): One {
   const s = scan(docTextOf(state.doc));
   const doc = s.text;
+  // Raw text is printed as it is written: nothing in it is escaped.
+  if (from === to && s.raws.some((r) => r.from < from && from < r.to)) return { from, to, insert: text, caret: from + text.length };
   if (from !== to) {
     const taken = cutRange(s, from, to);
     const cut = state.changes({ from: taken.from, to: taken.to, insert: taken.insert });
@@ -806,6 +814,14 @@ function intoList(s: Scan, q: number, p: number): One | null {
 /** Whether a `//` comment runs up to `pos`, the end of its line. */
 const inLineComment = (s: Scan, pos: number) => s.comments.some((c) => c.from < pos && pos <= c.to && s.text.startsWith("//", c.from));
 
+/** A heading or list mark, or a call around words, taken off them. */
+function unwrapped(s: Scan, h: Hidden): One {
+  const call = s.nodes.find((n) => n.from === h.from && n.bodies.length);
+  if (!call) return { from: h.from, to: h.to, insert: "", caret: h.from };
+  const words = call.bodies.map((b) => s.text.slice(b.from, b.to)).join(" ");
+  return { from: h.from, to: call.bodies[call.bodies.length - 1].to + 1, insert: words, caret: h.from };
+}
+
 /** Backspace at `pos`. Null leaves the key to the note and table handlers. */
 function backspaced(state: EditorState, s: Scan, pos: number): One | null | "nothing" {
   const doc = s.text;
@@ -813,6 +829,7 @@ function backspaced(state: EditorState, s: Scan, pos: number): One | null | "not
   for (;;) {
     const h = hiddenAt(state, p).find((x) => x.from < p && p <= x.to && !x.chip);
     if (h) {
+      if (h.unwrap) return unwrapped(s, h);
       const item = s.nodes.find((n) => n.role === "item" && n.from === h.from && n.bodies[0]?.from === h.to);
       if (item) return unbullet(s, item);
       p = h.from;
@@ -907,10 +924,10 @@ export function writerEdit(state: EditorState, intent: Intent): TransactionSpec 
       : (intent.type === "backspace" ? backspaced : deleted)(state, s, main.head);
     if (o === null) return null;
     if (o === "nothing") return {};
-    return spec(o, intent.type === "backspace" ? "delete.backward" : "delete.forward");
+    return spec(state, o, intent.type === "backspace" ? "delete.backward" : "delete.forward");
   }
   if (intent.type === "type") {
-    return spec(typed(state, intent.from ?? main.from, intent.to ?? main.to, intent.text), "input.type");
+    return spec(state, typed(state, intent.from ?? main.from, intent.to ?? main.to, intent.text), "input.type");
   }
   if (intent.type === "toggle") return toggled(state, intent.name);
   // A selection is deleted first, and the key then acts on what is left.
@@ -954,7 +971,7 @@ function toggledAt(state: EditorState, name: string, same: (n: Node) => boolean)
   if (!textPos(state, s, pos)) pos = place(state, pos);
   const chain = around(s, pos);
   const at = chain.map((c) => same(c.n)).lastIndexOf(true);
-  const done = (o: One) => spec(o, "input");
+  const done = (o: One) => spec(state, o, "input");
   const move = (caret: number): TransactionSpec => ({ selection: { anchor: caret }, scrollIntoView: true });
   if (at < 0) {
     // Just past the end of this formatting: back into it.
