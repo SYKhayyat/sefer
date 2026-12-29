@@ -71,7 +71,18 @@ export async function run() {
   check("on an empty paragraph it does nothing", after("אלף\n\n|", { type: "enter" }), "אלף\n\n|");
   check("in a list it splits the item", after("#רשימה(\n  פריט[א|ב],\n)", { type: "enter" }), "#רשימה(\n  פריט[א],\n  פריט[|ב],\n)");
   check("on an empty item it ends the list", after("#רשימה(\n  פריט[א],\n  פריט[|],\n)", { type: "enter" }), "#רשימה(\n  פריט[א],\n)\n\n|");
-  check("Shift+Enter is a line break the page has", after("אלף|", { type: "lineBreak" }), "אלף\\\n|");
+  {
+    // The note is open only where the writer has just typed; elsewhere it is a chip.
+    const start = make("#רשימה(\n  פריט[#הערה[|ב]],\n)");
+    const at = start.selection.main.head;
+    const open = start.update({ changes: { from: at, insert: "א" }, selection: { anchor: at + 1 }, userEvent: "input.type" }).state;
+    check(
+      "Enter in a note in an item does not split the list",
+      show(open.update(writerEdit(open, { type: "enter" })).state),
+      "#רשימה(\n  פריט[#הערה[א\n\n|ב]],\n)",
+    );
+  }
+  check("Shift+Enter is a line break the page has",after("אלף|", { type: "lineBreak" }), "אלף\\\n|");
 
   const bold = { type: "toggle", name: "הדגשה" };
   check("bold on", after("א |", bold), "א #הדגשה[|]");
