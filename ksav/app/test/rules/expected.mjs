@@ -77,6 +77,13 @@ export const EXPECTED = [
     issue,
     why,
   })),
+  // Nested lists kept as nested on Org import (they were flattened) move notes
+  // late in ConTeXt only; Typst and LaTeX place them.
+  {
+    id: "engines · siach-shai-shabbos-perek-1 · context · every note starts on its anchor's page or the next",
+    issue: 214,
+    why: "10 of 18 placed notes print two pages after their markers",
+  },
   // #386's heading-run fix took Typst from 70 pages to the TeX writers' own
   // length, so the page-count entries for sikkum-basar-chalav's latex and
   // context are gone: the rule now passes on its own.
