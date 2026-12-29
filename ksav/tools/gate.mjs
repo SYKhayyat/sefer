@@ -1265,7 +1265,7 @@ export const CHECK_LIMITS = {
   "editor-lex": 120, // 0.2s
   "editor-types": 120, // 4.7s
   "editor-lint": 120, // 10.6s
-  "editor-suite": 360, // 142.0s
+  "editor-suite": 720, // 317.5s in deploy, 2026-12-28; 142.0s before the newer browser tests
   "browser-suite": 660, // 242.3s
   "browser-surfaces": 120, // 19.8s
   "browser-firstminute": 120, // 21.9s
