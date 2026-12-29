@@ -3,7 +3,7 @@
 
 import { check, ok, notOk } from "./harness.mjs";
 import { cellEditing, cellHolding, drawnTableAt, proseMode } from "../.tmp-test/ksav-lang.mjs";
-import { cellAcross, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
+import { cellAcross, cellMisspellings, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
 import { writerEdit, writerRules } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
@@ -41,6 +41,12 @@ export async function run() {
     const next = state.update(writerEdit(state, { type: "type", text: "]" })).state;
     check("a bracket typed in a cell is a character", next.doc.toString(), doc.replace("[ב]", "[ב\\]]"));
     ok("…and the table is still drawn", !!drawnTableAt(next, table));
+  }
+
+  // The cell shows the document's squiggles, at its own offsets.
+  {
+    const list = [{ start: 2, len: 3, word: "abc" }, { start: 12, len: 4, word: "teh " }, { start: 30, len: 2, word: "xx" }];
+    check("only the cell's, shifted", JSON.stringify(cellMisspellings(list, 10, 20)), JSON.stringify([{ start: 2, len: 4, word: "teh " }]));
   }
 
   // Moving between cells.

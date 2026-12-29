@@ -14,6 +14,9 @@ import type { ViewUpdate } from "@codemirror/view";
 import { standardKeymap } from "@codemirror/commands";
 import { cellEditing, cellHolding, drawnTableAt, proseMode, proseReveal, restoreCell, writerAtomic } from "./ksav-lang";
 import type { DrawnTable } from "./ksav-lang";
+import { settings } from "./settings";
+import * as spell from "./spell";
+import { openSpellMenu, spellTip } from "./spellcheck";
 import { step, writerEdit, writerInput } from "./writerinput";
 
 // ---------------------------------------------------------------- moving between cells
@@ -64,6 +67,13 @@ export function newRow(state: EditorState, table: DrawnTable): TransactionSpec |
     selection: { anchor: at + (hash ? 1 : 2) + cell.length - 1 },
     userEvent: "input",
   };
+}
+
+// ---------------------------------------------------------------- spelling
+
+/** The document's squiggles that lie in `from`..`to`, in the cell's own offsets. */
+export function cellMisspellings(list: readonly spell.Misspelling[], from: number, to: number): spell.Misspelling[] {
+  return list.filter((m) => m.start >= from && m.start + m.len <= to).map((m) => ({ ...m, start: m.start - from }));
 }
 
 // ---------------------------------------------------------------- the editor in the cell
@@ -150,6 +160,7 @@ class CellEditor {
     if (!this.on) {
       this.on = this.mount(wrap, cell, text, selection, from);
       if (hadFocus || this.outer.hasFocus) this.on.view.focus();
+      this.spelling(from, to);
       return;
     }
     this.on.from = from;
@@ -168,6 +179,27 @@ class CellEditor {
     } else if (!inner.state.selection.main.eq(selection.main)) {
       inner.dispatch({ selection, annotations: fromDocument.of(true) });
     }
+    this.spelling(from, to);
+  }
+
+  /** The cell's squiggles are the document's: checked once, drawn in both. */
+  private spelling(from: number, to: number) {
+    const inner = this.on!.view;
+    const want = cellMisspellings(this.outer.state.field(spell.misspellings, false) ?? [], from, to);
+    const have = inner.state.field(spell.misspellings);
+    const same = want.length === have.length && want.every((m, i) => m.start === have[i].start && m.len === have[i].len);
+    if (!same) inner.dispatch({ effects: spell.setMisspellings.of(want), annotations: fromDocument.of(true) });
+  }
+
+  /** A right-click on a squiggle in the cell: the menu, on the document's word. */
+  private suggest(e: MouseEvent, inner: EditorView): boolean {
+    if (!settings.spellcheck || !this.on) return false;
+    const pos = inner.posAtCoords({ x: e.clientX, y: e.clientY });
+    const m = pos == null ? null : spell.misspellingUnder(inner, pos);
+    if (!m) return false;
+    e.preventDefault();
+    void openSpellMenu({ ...m, start: this.on.from + m.start }, e.clientX, e.clientY);
+    return true;
   }
 
   /** The document's focus came back while a cell is being edited. */
@@ -191,6 +223,10 @@ class CellEditor {
           proseReveal,
           writerAtomic,
           writerInput,
+          spell.misspellings,
+          spell.spellDecorations,
+          spell.spellTooltip(spellTip),
+          EditorView.domEventHandlers({ contextmenu: (e, v) => this.suggest(e, v) }),
           keymap.of([
             ...standardKeymap,
             // Everything else is the app's: undo, bold, save, the menus' keys.

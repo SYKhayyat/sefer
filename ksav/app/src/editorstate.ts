@@ -42,11 +42,10 @@ import { deferredNotes } from "./deferred-editor";
 import { troubleSaid } from "./diagnostics";
 import { errorLineDecorations, errorLines } from "./errorlines";
 import { focusCompartment, focusExtension } from "./focus";
-import { t, tf } from "./i18n";
+import { t } from "./i18n";
 import { DEFAULT_INDENT, indentView } from "./indent";
 import { isPlainClick } from "./jump";
 import { trackCaret } from "./keepcaret";
-import { hintFor } from "./keyhint";
 import { FOLD_OPEN } from "./hiding";
 import { ksavFold, ksavFolding, ksavHighlighter } from "./ksav-lang";
 import { minimapExtension } from "./minimap";
@@ -63,7 +62,7 @@ import * as keymodes from "./keymodes";
 import { docConfig, settings } from "./settings";
 import { sourceNoteMarks } from "./sourcenote-lint";
 import { docTextOf } from "./spans";
-import { openSpellMenu } from "./spellcheck";
+import { openSpellMenu, spellTip } from "./spellcheck";
 import { searchPhrases } from "./starter";
 import { tagDim } from "./tagdim";
 import { tagSelectExtension } from "./tagselect";
@@ -107,10 +106,7 @@ function drawingExtensions(): Extension[] {
     deferredNotes,
     bidiSupport(() => (docConfig().dir === "ltr" ? "ltr" : "rtl")),
     spell.spellDecorations,
-    spell.spellTooltip((m) => {
-      const which = m.lang === "en" ? t("spellLexEn") : t("spellLexHe");
-      return tf("spellTip", which, hintFor("spellSuggest"));
-    }),
+    spell.spellTooltip(spellTip),
     errorLineDecorations,
     changeGutter,
     changeHighlight,
