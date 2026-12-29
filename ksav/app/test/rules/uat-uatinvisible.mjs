@@ -121,6 +121,51 @@ try {
     record("the panel starts with the selected words", got === "one two", JSON.stringify(got));
   });
 
+  const TABLE = "start\n\n#טבלה(עמודות: 2, תא[alpha], תא[beta], תא[gamma], תא[delta])\n\nend";
+  const middle = async (page, i) => {
+    const b = await page.locator(".pm-table-wrap > table > tbody > tr > *").nth(i).boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const drag = async (page, a, b) => {
+    await page.mouse.move(...(await middle(page, a)));
+    await page.mouse.down();
+    await page.mouse.move(...(await middle(page, b)), { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+  };
+  const marked = (page) => page.evaluate(`[...document.querySelectorAll(".pm-cell-selected")].map((c) => c.textContent).join()`);
+  for (const [name, editing] of [["a drawn table", false], ["the cell being edited", true]]) {
+    await check(`drag from ${name}`, TABLE, async (w) => {
+      if (editing) {
+        await w.page.mouse.click(...(await middle(w.page, 1)));
+        await w.page.waitForSelector(".pm-cell-editor");
+      }
+      await drag(w.page, 1, 3);
+      record(`drag from ${name} selects whole cells`, (await marked(w.page)) === "beta,delta", await marked(w.page));
+      const shown = await w.shown();
+      record(`drag from ${name} shows no source`, !/[#\[]/u.test(shown), JSON.stringify(shown));
+      await w.page.keyboard.press("Delete");
+      await w.page.waitForTimeout(300);
+      const got = await w.doc();
+      record(`Delete empties the cells dragged over (${name})`, got === TABLE.replace("beta", "").replace("delta", ""), JSON.stringify(got));
+    });
+  }
+  await check("Shift+click", TABLE, async (w) => {
+    await w.page.mouse.click(...(await middle(w.page, 0)));
+    await w.page.waitForSelector(".pm-cell-editor");
+    await w.page.keyboard.down("Shift");
+    await w.page.mouse.click(...(await middle(w.page, 1)));
+    await w.page.keyboard.up("Shift");
+    await w.page.waitForTimeout(400);
+    record("Shift+click selects the cells between", (await marked(w.page)) === "alpha,beta", await marked(w.page));
+    await w.page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await w.page.keyboard.press("Control+c");
+    const clip = await w.page.evaluate("navigator.clipboard.readText()");
+    record("copying cells gives their words", clip.replace(/\r/g, "") === "alpha\tbeta", JSON.stringify(clip));
+    await w.page.keyboard.type("x");
+    await w.page.waitForTimeout(300);
+    record("typing goes into the first cell", (await w.doc()) === TABLE.replace("alpha", "x"), JSON.stringify(await w.doc()));
+  });
 } finally {
   await app.browser.close();
   app.server.close();

@@ -41,6 +41,7 @@ import { nikudKeymap } from "./nikud";
 import { proseMode, proseReveal, writerAtomic, writerLastLine } from "./ksav-lang";
 import { pasteSource, writerInput } from "./writerinput";
 import { tableCells } from "./tablecell";
+import { cellSelection } from "./cellselect";
 import { quiet } from "./narrowing";
 import * as sefarim from "./sefarim";
 import { dirLang, docLang, insertSnippet, snippetTab } from "./insertion";
@@ -701,7 +702,7 @@ export function proseOrRaw(writer: boolean) {
   // `proseReveal` is the deferred half of a cursor move that owes a drawing
   // (#479), so the field and its plugin go in together; atomic scaffolding and
   // the note keys are the writer's.
-  return writer ? [proseMode, proseReveal, writerAtomic, writerLastLine, writerInput, writerKeys, tableCells] : [visibleBidiMarks(bidiMarkName), pasteSource];
+  return writer ? [proseMode, proseReveal, writerAtomic, writerLastLine, [cellSelection, writerInput], writerKeys, tableCells] : [visibleBidiMarks(bidiMarkName), pasteSource];
 }
 
 /**

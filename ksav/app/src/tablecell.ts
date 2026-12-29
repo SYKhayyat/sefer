@@ -6,6 +6,7 @@
 // the document's selection follows the cell's caret, so the ribbon, the app's
 // keys and undo all act on the right place.
 
+import { gridOf, selectedCells } from "./cellselect";
 import { docTextOf } from "./spans";
 import { Annotation, EditorSelection, EditorState, Prec } from "@codemirror/state";
 import type { Extension, Transaction, TransactionSpec } from "@codemirror/state";
@@ -30,17 +31,7 @@ export function nextCell(table: DrawnTable, i: number, by: 1 | -1): number {
 
 /** The editable cell in the row above (-1) or below (1) cell `i`, in the same column, or -1. */
 export function cellAcross(table: DrawnTable, i: number, by: 1 | -1): number {
-  const at: { row: number; col: number; span: number }[] = [];
-  let row = 0;
-  let col = 0;
-  for (const c of table.cells) {
-    at.push({ row, col, span: c.span });
-    col += c.span;
-    if (col >= table.cols) {
-      row++;
-      col = 0;
-    }
-  }
+  const at = gridOf(table);
   const here = at[i];
   return at.findIndex(
     (c, j) => c.row === here.row + by && c.col <= here.col && here.col < c.col + c.span && table.cells[j].editable,
@@ -152,6 +143,8 @@ class CellEditor {
   /** The table and cell the document's selection is in. */
   private where(): { table: DrawnTable; i: number } | null {
     const { from, to } = this.outer.state.selection.main;
+    // Whole cells are selected: no one of them is being written in.
+    if (this.outer.state.field(selectedCells, false)) return null;
     const table = drawnTableAt(this.outer.state, from);
     if (!table) return null;
     const i = cellHolding(table, from, to);
