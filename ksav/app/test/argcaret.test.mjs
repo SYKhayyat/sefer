@@ -4,6 +4,7 @@
 import { check } from "./harness.mjs";
 import { aboveTheCall, composed, composedText, listStart, literal, place, step, proseMode, softBreaks, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
 import { scan } from "../.tmp-test/spans.mjs";
+import { forwardedEdit } from "../.tmp-test/ksav-lang.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (marked) => {
@@ -43,6 +44,15 @@ export async function run() {
     const pos = state.selection.main.head;
     const tr = state.update({ changes: { from: pos, insert: "ב" }, selection: { anchor: pos + 1 }, userEvent });
     check(`${userEvent} past the item lands inside it`, show(tr.state), "#רשימה(\n  פריט[אב|],\n)\n");
+  }
+
+  // A paste forwarded from the notes box names a place inside the note, which
+  // the writer view draws as a marker. Moving it would put the text outside.
+  {
+    const state = make("א #הערה[שורה |שנייה] ב");
+    const at = state.selection.main.head;
+    const tr = state.update({ changes: { from: at, insert: "ג" }, annotations: forwardedEdit.of(true), userEvent: "input.paste" });
+    check("a forwarded paste stays inside its note", tr.state.doc.toString(), "א #הערה[שורה גשנייה] ב");
   }
 
   check("brackets and hashes are text", literal("] # [", "", 0), "\\] \\# \\[");

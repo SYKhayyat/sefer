@@ -29,7 +29,7 @@ import { ChangeSet, EditorSelection, EditorState, findClusterBreak, Prec, StateE
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
-import { cellEditing, cellHolding, drawnTableAt, isInlineCall, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
+import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, isInlineCall, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
@@ -1076,6 +1076,9 @@ export const writerFilter = EditorState.transactionFilter.of((tr) => {
     const p = place(tr.startState, sel.head, sel.head >= tr.startState.selection.main.head);
     return p === sel.head ? tr : [tr, { selection: { anchor: p }, sequential: true }];
   }
+  // An edit forwarded from the notes box already names its exact place, which is
+  // inside the note; moving it would put the text outside.
+  if (tr.annotation(forwardedEdit)) return tr;
   if (!tr.isUserEvent("input.paste") && !tr.isUserEvent("input.drop")) return tr;
   const s = scan(docTextOf(tr.startState.doc));
   const changes: { from: number; to: number; insert: string }[] = [];
