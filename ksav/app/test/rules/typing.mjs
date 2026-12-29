@@ -36,6 +36,12 @@
 //      goes in as its plain text, and an HTML-only one puts in no tag;
 //   9. nothing threw.
 //
+// Then a second window with the pane in writer mode, where the keys type text
+// rather than source (#148): Enter starts a paragraph, does nothing on an empty
+// one, splits or ends a list; Shift+Enter breaks the line; Enter and Ctrl+Enter
+// inside a note keep one note; brackets, `#` and a leading dash are literal; a
+// paste goes in once, as plain text, and one undo removes it.
+//
 // # mutants: verified 2026-12-14 —
 //
 //   `lists.ts`: `canSplitItem` says yes inside a note in a bullet, so Enter
@@ -65,24 +71,27 @@ if (app.skip) {
   console.log(`✗ typing: no app to open: ${app.skip}`);
   process.exit(1);
 }
-const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
-// Code view, stated rather than left to the default: these are the keys as they
-// edit source. The writer view types literally and is covered by
-// `writerinput.test.mjs`.
-await context.addInitScript(() => {
-  localStorage.setItem("ksav.onboarded", "1");
-  localStorage.setItem("ksav.writerView", "0");
-  const s = JSON.parse(localStorage.getItem("ksav.settings") || "{}");
-  delete s.tabs;
-  s.panes = { kind: "leaf", id: "p1", view: { scope: { part: "file" }, mode: "source" }, link: { leader: null, mode: "unlinked" }, scrollTop: 0 };
-  localStorage.setItem("ksav.settings", JSON.stringify(s));
-});
 const errors = [];
-const page = await context.newPage();
-page.on("pageerror", (e) => errors.push(String(e.message ?? e).split("\n")[0]));
-page.on("dialog", (d) => void d.accept().catch(() => {}));
-await page.goto(app.origin, { waitUntil: "networkidle" });
-await page.waitForTimeout(1500);
+/** A window whose one pane draws the file in `mode`. */
+async function openPane(mode) {
+  const context = await app.browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: "block" });
+  await context.addInitScript((mode) => {
+    localStorage.setItem("ksav.onboarded", "1");
+    localStorage.setItem("ksav.writerView", mode === "writer" ? "1" : "0");
+    const s = JSON.parse(localStorage.getItem("ksav.settings") || "{}");
+    delete s.tabs;
+    s.panes = { kind: "leaf", id: "p1", view: { scope: { part: "file" }, mode }, link: { leader: null, mode: "unlinked" }, scrollTop: 0 };
+    localStorage.setItem("ksav.settings", JSON.stringify(s));
+  }, mode);
+  const page = await context.newPage();
+  page.on("pageerror", (e) => errors.push(String(e.message ?? e).split("\n")[0]));
+  page.on("dialog", (d) => void d.accept().catch(() => {}));
+  await page.goto(app.origin, { waitUntil: "networkidle" });
+  await page.waitForTimeout(1500);
+  return { context, page };
+}
+// The code view first: these are the keys as they edit source.
+let { context, page } = await openPane("source");
 
 /** Put `text` in the source pane with the caret where `at` says, and focus it. */
 // `typed`: the writer has just been typing at the caret, which is how the caret
@@ -338,6 +347,72 @@ try {
     await page.waitForTimeout(300);
     const d = await doc();
     record("the paste button pastes the clipboard at the caret, once", clicked && d === `ראשון ${CLIP}שני`, clicked ? JSON.stringify(d) : "no visible paste button");
+  }
+  // The writer view: the same keys, typing text.
+  await context.close();
+  ({ context, page } = await openPane("writer"));
+  // The pane really is the writer's: a command's scaffolding is not drawn.
+  {
+    await put("#הדגשה[מילה] ועוד", 0);
+    const shown = await page.locator("[data-pane] .cm-content").first().innerText();
+    record("writer: the pane draws no markup", !shown.includes("#"), JSON.stringify(shown));
+  }
+  const key = async (name, text, at, k, ok, typed = false) => {
+    await put(text, at, typed);
+    await page.keyboard.press(k);
+    const d = await doc();
+    record(`writer: ${name}`, ok(d), JSON.stringify(d));
+  };
+  await key("Enter in a paragraph starts a new paragraph, no list item", "ראשון שני", 6, "Enter", (d) => /^ראשון ?\n\nשני$/u.test(d));
+  await key("Enter on an empty paragraph does nothing", "ראשון\n\n\n\nשני", 7, "Enter", (d) => d === "ראשון\n\n\n\nשני");
+  {
+    const text = "#רשימה(פריט[ראשון שני])";
+    await key("Enter in a list item splits it", text, text.indexOf("שני"), "Enter", (d) => count(d, "פריט[") === 2);
+  }
+  {
+    const text = "#רשימה(\n  פריט[ראשון],\n  פריט[],\n)";
+    await key("Enter on an empty item ends the list", text, text.indexOf("[]") + 1, "Enter", (d) => count(d, "פריט[") === 1 && /\)\n\n$/u.test(d));
+  }
+  await key("Shift+Enter breaks the line", "ראשון שני", 6, "Shift+Enter", (d) => /^ראשון ?\\\nשני$/u.test(d));
+  for (const [where, text, at, bullets] of [
+    ["a paragraph", "טקסט #הערה[אחת שתיים] סוף", "שתיים", 0],
+    ["a bullet", "#רשימה(פריט[דבר #הערה[הערה פנימית] עוד])", "פנימית", 1],
+  ]) {
+    const whole = (d) => count(d, "#הערה[") === 1 && count(d, "[") === count(d, "]") && count(d, "פריט") === bullets;
+    const inside = (d) => whole(d) && /#הערה\[[^\]]*\n\n[^\]]*\]/u.test(d);
+    await key(`Enter inside a note in ${where} keeps one whole note`, text, text.indexOf(at), "Enter", whole, true);
+    await key(`Ctrl+Enter inside a note in ${where} starts a paragraph inside it`, text, text.indexOf(at), "Control+Enter", inside, true);
+  }
+  for (const [typedText, start, want] of [
+    ["[", "מילה ", "מילה \\["],
+    ["]", "מילה ", "מילה \\]"],
+    ["(", "מילה ", "מילה ("],
+    ["{", "מילה ", "מילה {"],
+    ["#", "מילה ", "מילה \\#"],
+    ["-", "", "\\-"],
+  ]) {
+    await put(start, start.length);
+    await page.keyboard.type(typedText);
+    const d = await doc();
+    record(`writer: ${typedText} typed is literal text`, d === want, JSON.stringify(d));
+  }
+  for (const [name, plain, html, want] of [
+    ["a paste goes in at the caret, once", CLIP, undefined, `ראשון ${CLIP}שני`],
+    [
+      "a paste from Word goes in as its plain text, CRLF lines as paragraphs",
+      "מילים חדשות\r\nשורה שנייה",
+      '<p class="MsoNormal"><b>מילים</b>&nbsp;חדשות</p><p class="MsoNormal">שורה&nbsp;שנייה</p>',
+      "ראשון מילים חדשות\n\nשורה שנייהשני",
+    ],
+    ["pasted markup is literal text", "#x [a]", undefined, "ראשון \\#x \\[a\\]שני"],
+  ]) {
+    await put("ראשון שני", 6);
+    await paste(plain, html);
+    const d = await doc();
+    record(`writer: ${name}`, d === want, JSON.stringify(d));
+    await page.keyboard.press("Control+z");
+    const back = await doc();
+    record(`writer: …and one undo removes it (${name})`, back === "ראשון שני", JSON.stringify(back));
   }
 } catch (e) {
   record("the run finished", false, String(e?.message ?? e).split("\n")[0]);
