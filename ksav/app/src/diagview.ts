@@ -213,6 +213,11 @@ export function onGoToLine(fn: (line: number, column: number | null) => void) {
   goToLine = fn;
 }
 
+/** Take the writer to a line of the open document, for a panel that names one. */
+export function goTo(line: number): void {
+  goToLine(line, null);
+}
+
 /**
  * Installed by the shell: go to a line in an *included* document.
  *

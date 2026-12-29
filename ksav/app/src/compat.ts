@@ -14,10 +14,12 @@
 // has nothing to show until the first answer arrives.
 
 import type { BuildGap, CompatAnswer, Engine } from "./api";
+import { goTo } from "./diagview";
 import { el } from "./dom";
-import { t, tf } from "./i18n";
+import { getLang, t, tf } from "./i18n";
 import * as runtime from "./runtime";
 import { docConfig } from "./settings";
+import { writerViewOn } from "./writerview";
 
 /** The engines in the order the picker offers them. */
 const ENGINES: Engine[] = ["typst", "latex", "context"];
@@ -62,8 +64,8 @@ async function refreshCompat(): Promise<void> {
  *
  * The portability line first — which engines refuse nothing — then one row per
  * engine: the engine's name and either "prints this document as written" or
- * its gaps, each with its line, whether it is refused or approximated, what it
- * is, and the reason in a sentence.
+ * its gaps. The code view names each by line, kind, feature and reason; the
+ * writing view by the words at the place and what the engine does there.
  */
 export function render(a: CompatAnswer): HTMLElement[] {
   const out: HTMLElement[] = [];
@@ -79,11 +81,38 @@ export function render(a: CompatAnswer): HTMLElement[] {
     out.push(
       el("div", { class: "compat-engine", "data-engine": engine }, [
         el("div", { class: "compat-engine-name" }, [name]),
-        gaps.length ? gapList(gaps) : el("div", { class: "set-note compat-clean" }, [tf("compatClean", name)]),
+        gaps.length ? (writerViewOn() ? placedList(gaps, name) : gapList(gaps)) : el("div", { class: "set-note compat-clean" }, [tf("compatClean", name)]),
       ]),
     );
   }
   return out;
+}
+
+/** One gap as the writing view says it: no line, command or markup. */
+function spoken(g: BuildGap, engine: string): string {
+  const name = getLang() === "he" ? g.name_he : g.name_en;
+  const thing = g.what === "command" && name ? tf("compatThing.commandNamed", name) : t(`compatThing.${g.what}`);
+  const said = tf(g.kind === "refused" ? "compatCannot" : "compatDiffers", engine, thing);
+  if (!g.words) return tf("compatGapStart", said);
+  return tf(g.after ? "compatAfterWords" : "compatGapWords", g.words, said);
+}
+
+/** The writing view's rows. Each goes to its place; a repeated sentence is one row. */
+function placedList(gaps: BuildGap[], engine: string): HTMLElement {
+  const rows = new Map<string, BuildGap>();
+  for (const g of gaps) {
+    const said = spoken(g, engine);
+    if (!rows.has(said)) rows.set(said, g);
+  }
+  return el(
+    "ul",
+    { class: "compat-gaps" },
+    [...rows].map(([said, g]) => {
+      const go = el("button", { type: "button", class: "diag diag-go" }, [said]);
+      go.addEventListener("click", () => goTo(g.line));
+      return el("li", { class: `compat-gap compat-gap-${g.kind}` }, [go]);
+    }),
+  );
 }
 
 function gapList(gaps: BuildGap[]): HTMLElement {

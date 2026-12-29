@@ -57,6 +57,14 @@ const answer = (over = {}) => ({
 export async function run() {
   setLang("en");
   const restore = fakeDom();
+  // The technical wording is the code view's; the writing view is read below.
+  const hadStore = globalThis.localStorage;
+  const store = new Map([["ksav.writerView", "0"]]);
+  Object.defineProperty(globalThis, "localStorage", {
+    value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) },
+    configurable: true,
+    writable: true,
+  });
   try {
     let out = compat.render(answer());
     ok("a plain document: the portability line names all three", text(out).includes("Printed as written by Typst, LuaLaTeX, ConTeXt"));
@@ -92,7 +100,26 @@ export async function run() {
     out = compat.render(answer());
     ok("Hebrew: the report is in Hebrew", text(out).includes("נדפס ככתיבתו"));
     ok("Hebrew: the engine names stay their own names", text(out).includes("Typst") && text(out).includes("ConTeXt"));
+
+    store.clear();
+    const placed = gap({ what: "command", words: "שלום לכם", after: false, name_he: "נוסחה", name_en: "Formula", feature: "#נוסחה with 1 positional argument", why: "give it one with \\ksavdefine in a #לטך block" });
+    const coded = gap({ what: "source", words: "ראשון", after: true, line: 7, kind: "approximate" });
+    for (const [lang, cannot, after, thing] of [
+      ["en", "LuaLaTeX cannot print", "after", "Formula"],
+      ["he", "LuaLaTeX אינו מדפיס", "אחרי", "נוסחה"],
+    ]) {
+      setLang(lang);
+      out = compat.render(answer({ engines: { typst: [], latex: [placed, coded, coded], context: [] } }));
+      const rows = out.flatMap(all).filter((n) => String(n.className).startsWith("compat-gap "));
+      const said = rows.map(textOf);
+      check(`writing view (${lang}): the same sentence twice is said once`, rows.length, 2);
+      ok(`writing view (${lang}): names the place by its words`, said[0].includes("“שלום לכם”"));
+      ok(`writing view (${lang}): says what cannot be printed`, said[0].includes(cannot) && said[0].includes(thing));
+      ok(`writing view (${lang}): a place without words is named by those before it`, said[1].includes(`${after} “ראשון”`));
+      ok(`writing view (${lang}): no command, markup or line number`, said.every((s) => !/[#\\]|\d|\bline\b|שורה/.test(s)));
+    }
   } finally {
     restore();
+    Object.defineProperty(globalThis, "localStorage", { value: hadStore, configurable: true, writable: true });
   }
 }

@@ -1043,6 +1043,14 @@ export interface BuildGap {
   line: number;
   from: number;
   to: number;
+  /** The kind of thing, for a reader who is not shown markup. */
+  what: string;
+  /** The words naming the place: its own, or those before it when `after`. */
+  words: string;
+  after: boolean;
+  /** The command's description, when the gap is about one. */
+  name_he: string | null;
+  name_en: string | null;
 }
 
 /**

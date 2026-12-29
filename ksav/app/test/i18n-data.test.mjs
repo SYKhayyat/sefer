@@ -24,6 +24,18 @@ export function run() {
   );
   check("every translation entry is a non-empty string", invalid, []);
 
+  // Settings hints, style notes and status messages are read in the writing
+  // view, where the document's markup is not shown (#234).
+  const spoken = [
+    "documentStyleNote", "linkedInterweaveNote", "linkedHeadingsNote", "linkedHeadingsSettingNote",
+    "renumberNote", "styleNotesNote", "sourceMotionsNote", "customCommandsLabel", "entitySelected",
+    "entityUnwrapped", "entityRemoved", "entityKeepsNothing", "noteConverted",
+  ];
+  const markup = [HE, EN].flatMap((dict) =>
+    spoken.filter((key) => /#|\/\/|\\|type by hand|מקלידים ביד|\bsource\b|מקור/.test(dict[key])),
+  );
+  check("hints and notes speak in words", markup, []);
+
   setLang("en");
   check("t still reads the English shelf", t("appName"), EN.appName);
   check("tf still interpolates data from the English shelf", tf("msg.named", "one", "two"), "one: two");

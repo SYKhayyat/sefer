@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 
-use crate::model::capability::{portable, Report, Support};
+use crate::model::capability::{portable, Feature, Report, Support};
 use crate::model::Unprintable;
 use crate::model::{latex, Document, Engine};
 use crate::services::Reply;
@@ -147,6 +147,45 @@ fn fnv(text: &str) -> u64 {
         })
 }
 
+/// How many words name a place in the report.
+const PLACE_WORDS: usize = 5;
+
+/// The words a byte range of the document shows.
+fn words_of(body: &str, from: usize, to: usize) -> Vec<String> {
+    let at = |b: usize| crate::docnodes::byte_to_utf16(body, b.min(body.len()));
+    crate::words::words(body, at(from), at(to))
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The kind of thing a feature is, for a reader who is not shown markup, and
+/// the command it is about. The writing view words the kind itself.
+fn spoken_of(feature: &Feature) -> (&'static str, Option<&'static str>) {
+    match feature {
+        Feature::Command(c) | Feature::Signature { command: c, .. } => ("command", Some(c)),
+        Feature::Own { vocab: Some(c), .. } => ("command", Some(c)),
+        Feature::Own { vocab: None, .. } => ("own", None),
+        Feature::Note
+        | Feature::NestedNote
+        | Feature::Channel(_)
+        | Feature::NoteColumns(_)
+        | Feature::ChannelOption(_)
+        | Feature::EntryHead { .. }
+        | Feature::BalancedSeries { .. } => ("note", None),
+        Feature::Region(_) | Feature::ShowRegion => ("region", None),
+        Feature::Parallel { .. } => ("parallel", None),
+        Feature::Table | Feature::TableSpan => ("table", None),
+        Feature::Setting(_) => ("setting", None),
+        Feature::Foreign(_) => ("foreign", None),
+        Feature::Argument(_) => ("value", None),
+        Feature::CentralKnee => ("knee", None),
+        Feature::TypstSource => ("source", None),
+        _ => ("other", None),
+    }
+}
+
 /// The report, as the client shows it: one row per construct the engine does
 /// not print as written, with its line in the document.
 fn report(doc: &Document, body: &str, engine: Engine) -> Vec<serde_json::Value> {
@@ -168,7 +207,30 @@ fn report(doc: &Document, body: &str, engine: Engine) -> Vec<serde_json::Value> 
                 Support::Approximate(how) => ("approximate", how),
                 Support::Native => return None,
             };
+            let (what, command) = spoken_of(&gap.feature);
+            // Code and escape blocks have no words a page shows, so they are
+            // placed by the words before them.
+            let own = if matches!(what, "source" | "foreign") {
+                Vec::new()
+            } else {
+                words_of(body, gap.span.from, gap.span.to)
+            };
+            let after = own.is_empty();
+            let words = if after {
+                let before = words_of(body, 0, gap.span.from);
+                before[before.len().saturating_sub(PLACE_WORDS)..].join(" ")
+            } else {
+                let cut = if own.len() > PLACE_WORDS { "…" } else { "" };
+                own[..own.len().min(PLACE_WORDS)].join(" ") + cut
+            };
+            let entry =
+                command.and_then(|he| crate::commands::COMMANDS.iter().find(|c| c.he == he));
             Some(serde_json::json!({
+                "what": what,
+                "words": words,
+                "after": after,
+                "name_he": entry.map(|c| c.desc_he),
+                "name_en": entry.map(|c| c.desc_en),
                 "kind": kind,
                 "feature": gap.feature.to_string(),
                 "detail": gap.detail,

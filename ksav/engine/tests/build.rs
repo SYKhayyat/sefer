@@ -297,6 +297,35 @@ fn the_report_lists_each_engines_gaps_with_their_line() {
     }
 }
 
+/// Each row also carries what a writer can be told without markup: the words
+/// at the place, and for a command, its description in both languages.
+#[test]
+fn the_report_points_at_a_place_by_its_words() {
+    let body = "#כותרת1[ראשון]\n\n#let x = 1\n\nשלום\n";
+    let out = report(json!({ "body": body }));
+    let gap = out["engines"]["latex"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["kind"] == "refused")
+        .unwrap()
+        .clone();
+    assert_eq!(gap["what"], "source", "{out}");
+    // The place has no words of its own, so it is named by those before it.
+    assert_eq!(gap["words"], "ראשון", "{out}");
+    assert_eq!(gap["after"], true, "{out}");
+
+    let out = report(json!({ "body": "שלום #נוסחה[x] לכם\n" }));
+    let gap = &out["engines"]["latex"].as_array().unwrap()[0];
+    assert_eq!(gap["what"], "command", "{out}");
+    assert!(gap["words"].as_str().unwrap().starts_with("שלום"), "{out}");
+    assert_eq!(gap["after"], false, "{out}");
+    for key in ["name_he", "name_en"] {
+        let name = gap[key].as_str().unwrap_or_default();
+        assert!(!name.is_empty() && !name.contains('#'), "{key}: {out}");
+    }
+}
+
 /// The report is `/build`'s own table: the gaps it lists for the document's
 /// engine are the gaps a build answers with, row for row.
 #[test]
