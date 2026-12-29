@@ -2,7 +2,8 @@
 // text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, composed, composedText, listStart, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { aboveTheCall, composed, composedText, listStart, literal, place, step, proseMode, softBreaks, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { scan } from "../.tmp-test/spans.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (marked) => {
@@ -116,4 +117,18 @@ export async function run() {
   check("composed markup is made literal", compose("א |", "#", "#ב"), "א \\#ב|");
   check("composed words are left alone", compose("א |", "ב", "בג"), "א בג|");
   check("composed on a line under prose, a paragraph", compose("אלף\n|", "ב"), "אלף\n\nב|");
+
+  // A single newline the page prints as a space is drawn as one.
+  const soft = (doc) => softBreaks(scan(doc)).map((r) => r.from).join();
+  check("two lines of prose are one", soft("אלף\nבית"), "3");
+  check("with the second one's indentation", JSON.stringify(softBreaks(scan("a\n  b"))), JSON.stringify([{ from: 1, to: 4 }]));
+  check("beside formatting too", soft("#הדגשה[א]\n#נטוי[ב]"), "9");
+  check("a paragraph break stays", soft("a\n\nb"), "");
+  check("a line break stays", soft("a\\\nb"), "");
+  check("a heading stays", soft("= a\nb\n= c"), "");
+  check("a list's lines stay", soft("a\n#רשימה(\n  פריט[א],\n)\nb"), "");
+  check("a code block's lines stay", soft("```\na\nb\n```"), "");
+  check("Enter at a drawn space splits there", after("אלף|\nבית", { type: "enter" }), "אלף\n\n|בית");
+  check("and after it", after("אלף\n|בית", { type: "enter" }), "אלף\n\n|בית");
+  check("Shift+Enter there is one line break", after("אלף|\nבית", { type: "lineBreak" }), "אלף\\\n|בית");
 }

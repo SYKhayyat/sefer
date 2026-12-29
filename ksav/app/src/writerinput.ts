@@ -10,7 +10,8 @@
 //  - bold, italic and underline are switches (#163);
 //  - Backspace and Delete remove characters, not formatting (#164);
 //  - every arrow press moves on the screen (#165);
-//  - "- " and "1. " start a list, and Backspace or Undo gives them back (#166).
+//  - "- " and "1. " start a list, and Backspace or Undo gives them back (#166);
+//  - a single newline in prose is drawn as the space the page has (#161).
 //
 // It reads what is hidden from the writer's own drawing (`proseMode`), so there
 // is no second opinion about what is on the screen.
@@ -26,8 +27,9 @@
 
 import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
-import { Direction, EditorView, keymap } from "@codemirror/view";
-import { isStyleCall, proseMode } from "./ksav-lang";
+import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
+import type { DecorationSet } from "@codemirror/view";
+import { isInlineCall, isStyleCall, proseMode } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, scan } from "./spans";
@@ -93,6 +95,113 @@ function escapedAt(doc: string, pos: number): boolean {
   while (doc[pos - 1 - n] === "\\") n++;
   return n % 2 === 1;
 }
+
+// ---------------------------------------------------------------- soft newlines (#161)
+
+/** A line that opens a block of its own: heading, list marker, raw, label. */
+const BLOCK_LINE = /^(=+(\s|$)|[-+/]\s|\d+\.\s|```|<[\p{L}\p{N}_:.-]+>|\/\/)/u;
+/** A line that the line after it never continues. */
+const CLOSED_LINE = /^(=+\s|[-+/]\s|\d+\.\s|\/\/|#(let|set|show|import|include)\b)/u;
+
+/**
+ * The newlines in `from`..`to` that the page prints as a space: both lines are
+ * running text of one paragraph. Each span is the newline and the next line's
+ * indentation. Where it is not certain, the line stays broken.
+ */
+export function softBreaks(s: Scan, from = 0, to = s.text.length): { from: number; to: number }[] {
+  const doc = s.text;
+  const out: { from: number; to: number }[] = [];
+  const first = doc.indexOf("\n", from);
+  if (first < 0 || first >= to) return out;
+  // Where a call that is not running text begins and ends.
+  const inline = new Set<number>();
+  const blockEnds = new Set<number>();
+  for (const n of s.nodes) {
+    if (!n.hash) continue;
+    if (isInlineCall(n)) inline.add(n.from);
+    else blockEnds.add(n.to);
+  }
+  const quiet = [...s.comments, ...s.raws].sort((a, b) => a.from - b.from);
+  const open: Scan["frames"] = [];
+  let f = 0;
+  let q = 0;
+  for (let p = first; p >= 0 && p < to; p = doc.indexOf("\n", p + 1)) {
+    while (f < s.frames.length && s.frames[f].open < p) open.push(s.frames[f++]);
+    while (open.length && open[open.length - 1].close < p) open.pop();
+    if (open.length && doc[open[open.length - 1].open] !== "[") continue;
+    while (q < quiet.length && quiet[q].to <= p) q++;
+    if (q < quiet.length && quiet[q].from <= p) continue;
+    const before = doc.slice(lineStart(doc, p), p).trimEnd();
+    const after = doc.slice(p + 1, lineEnd(doc, p + 1));
+    const next = after.trimStart();
+    const head = before.trimStart();
+    if (!head || !next.trim()) continue;
+    // An odd run of backslashes is a line break the page has.
+    if (escapedAt(before, before.length)) continue;
+    if (CLOSED_LINE.test(head) || BLOCK_LINE.test(next)) continue;
+    if (/[[(,]$/u.test(head) && !escapedAt(before, before.length - 1)) continue;
+    if (/^[\])]/u.test(next) || head.endsWith("```")) continue;
+    const start = p + 1 + (after.length - next.length);
+    if (next.startsWith("#") && !inline.has(start)) continue;
+    const end = lineStart(doc, p) + before.length;
+    if (blockEnds.has(end) || (before.endsWith(";") && blockEnds.has(end - 1))) continue;
+    out.push({ from: p, to: start });
+  }
+  return out;
+}
+
+const isSoft = (s: Scan, p: number) => s.text[p] === "\n" && softBreaks(s, p, p + 1).length > 0;
+
+class SpaceWidget extends WidgetType {
+  eq(): boolean {
+    return true;
+  }
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.textContent = " ";
+    return span;
+  }
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+const softSpace = Decoration.replace({ widget: new SpaceWidget() });
+
+const spacesIn = (state: EditorState, from: number, to: number) =>
+  softBreaks(scan(docTextOf(state.doc)), from, to).map((r) => softSpace.range(r.from, r.to));
+
+/**
+ * The file keeps its newlines; only the drawing joins them. Kept apart from the
+ * prose drawing, so `hiddenAt` still sees these as places the caret can stand.
+ */
+export const softLines = StateField.define<DecorationSet>({
+  create: (state) => Decoration.set(spacesIn(state, 0, state.doc.length)),
+  update(was, tr) {
+    if (!tr.docChanged) return was;
+    let lo = Infinity;
+    let hi = -1;
+    tr.changes.iterChangedRanges((_a, _b, from, to) => {
+      lo = Math.min(lo, from);
+      hi = Math.max(hi, to);
+    });
+    const doc = tr.state.doc;
+    // The lines the edit is on, and one to each side: a join reads both.
+    const from = doc.line(Math.max(1, doc.lineAt(lo).number - 1)).from;
+    const to = doc.line(Math.min(doc.lines, doc.lineAt(hi).number + 1)).to;
+    return was.map(tr.changes).update({
+      filterFrom: from,
+      filterTo: to,
+      filter: () => false,
+      add: spacesIn(tr.state, Math.max(0, from - 1), to + 1),
+      sort: true,
+    });
+  },
+  provide: (f) => [
+    EditorView.decorations.from(f),
+    EditorView.atomicRanges.of((view) => view.state.field(f)),
+  ],
+});
 
 // ---------------------------------------------------------------- where text may go
 
@@ -425,7 +534,8 @@ export function listStart(state: EditorState): TransactionSpec | null {
   const pos = state.selection.main.head;
   const start = lineStart(doc, pos);
   const mark = /^(\\-|1\\\.) $/u.exec(doc.slice(start, pos));
-  if (!mark || frameAt(s, start)) return null;
+  // A line drawn as the rest of the one above starts no list.
+  if (!mark || frameAt(s, start) || (start && isSoft(s, start - 1))) return null;
   const english = !/[\u0590-\u05ff]/u.test(doc);
   const numbered = mark[1] !== "\\-";
   const list = english ? (numbered ? "numbered" : "bullets") : numbered ? "ממוספרת" : "רשימה";
@@ -488,7 +598,11 @@ function entered(state: EditorState, pos: number): One | null {
   }
   const close = "]".repeat(styles.length);
   const open = styles.map((c) => openerOf(s, c.n)).join("");
-  return { from: p, to: p, insert: close + "\n\n" + open, caret: p + close.length + 2 + open.length };
+  // Beside a newline drawn as a space, that space is what Enter splits at.
+  const under = !styles.length && isSoft(s, lineStart(doc, p) - 1) && !doc.slice(lineStart(doc, p), p).trim();
+  const a = under ? lineStart(doc, p) - 1 : p;
+  const b = !styles.length && isSoft(s, p) ? p + 1 : p;
+  return { from: a, to: b, insert: close + "\n\n" + open, caret: a + close.length + 2 + open.length };
 }
 
 /** Enter inside a list item: split it, or end the list on an empty one. */
@@ -521,6 +635,9 @@ function enteredItem(s: Scan, pos: number, chain: { n: Node; body: { from: numbe
 function broken(state: EditorState, pos: number): One {
   const s = scan(docTextOf(state.doc));
   if (!textPos(state, s, pos)) pos = place(state, pos);
+  // Where a newline is already drawn as a space, it becomes the break.
+  if (isSoft(s, pos)) return { from: pos, to: pos, insert: "\\", caret: pos + 2 };
+  if (pos && isSoft(s, pos - 1)) return { from: pos - 1, to: pos - 1, insert: "\\", caret: pos + 1 };
   return { from: pos, to: pos, insert: "\\\n", caret: pos + 2 };
 }
 
@@ -943,6 +1060,7 @@ function autoList(view: EditorView): void {
 export const writerInput: Extension = [
   writerRules.of(true),
   justListed,
+  softLines,
   composedText,
   afterComposition,
   writerFilter,
