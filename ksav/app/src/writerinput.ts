@@ -327,6 +327,90 @@ function typed(state: EditorState, from: number, to: number, text: string): One 
   return { from, to, insert: head + lit + tail, caret: from + head.length + lit.length };
 }
 
+// ---------------------------------------------------------------- composition (#162)
+
+/**
+ * IME and mobile keyboards write into the DOM themselves, and an edit made
+ * under a composition breaks it. So composed text goes into the source as it
+ * comes, its place is remembered here, and it is made literal once the
+ * composition is over.
+ */
+const composedDone = StateEffect.define<null>();
+
+export const composedText = StateField.define<readonly { from: number; to: number }[]>({
+  create: () => [],
+  update(was, tr) {
+    if (tr.effects.some((e) => e.is(composedDone))) return [];
+    if (!tr.docChanged) return was;
+    const all = was.map((r) => ({ from: tr.changes.mapPos(r.from, 1), to: tr.changes.mapPos(r.to, -1) }));
+    if (tr.isUserEvent("input.type.compose")) {
+      tr.changes.iterChanges((_a, _b, from, to) => all.push({ from, to }));
+    }
+    all.sort((a, b) => a.from - b.from);
+    const out: { from: number; to: number }[] = [];
+    for (const r of all) {
+      if (r.to <= r.from) continue;
+      const last = out[out.length - 1];
+      if (last && r.from <= last.to) last.to = Math.max(last.to, r.to);
+      else out.push({ ...r });
+    }
+    return out;
+  },
+});
+
+/** What a finished composition leaves to be made literal, or null. */
+export function composed(state: EditorState): TransactionSpec | null {
+  const ranges = state.field(composedText, false);
+  if (!ranges?.length) return null;
+  let now = state;
+  let changes = state.changes([]);
+  // Last first, so the earlier ranges stay where they were.
+  for (let i = ranges.length - 1; i >= 0; i--) {
+    let { from } = ranges[i];
+    const { to } = ranges[i];
+    const doc = docTextOf(now.doc);
+    // Composed straight after a backslash: that character is escaped already.
+    if (escapedAt(doc, from)) from++;
+    if (from >= to) continue;
+    const base = now.update({ changes: { from, to }, selection: { anchor: from } }).state;
+    const o = typed(base, from, from, doc.slice(from, to));
+    const want = base.update({ changes: { from: o.from, to: o.to, insert: o.insert } }).state.doc.toString();
+    if (want === doc) continue;
+    let a = 0;
+    while (a < doc.length && doc[a] === want[a]) a++;
+    let b = 0;
+    while (b < doc.length - a && b < want.length - a && doc[doc.length - 1 - b] === want[want.length - 1 - b]) b++;
+    const step = now.changes({ from: a, to: doc.length - b, insert: want.slice(a, want.length - b) });
+    const caret = now.selection.main.head === to ? o.caret : undefined;
+    now = now.update({ changes: step, selection: caret === undefined ? undefined : { anchor: caret } }).state;
+    changes = changes.compose(step);
+  }
+  return {
+    changes,
+    selection: changes.empty ? undefined : now.selection,
+    effects: composedDone.of(null),
+    // Joins the composition's own undo step.
+    userEvent: "input.type",
+  };
+}
+
+/** Long enough for the browser to hand over the composition's last change. */
+const COMPOSITION_SETTLE_MS = 80;
+
+const afterComposition = EditorView.domEventHandlers({
+  compositionend: (_e, view) => {
+    setTimeout(() => {
+      // Another word has begun: its own end comes back here for both.
+      if (view.composing || view.compositionStarted || view.state.readOnly) return;
+      const s = composed(view.state);
+      if (!s) return;
+      view.dispatch(s);
+      if (/ $/u.test(view.state.sliceDoc(0, view.state.selection.main.head))) autoList(view);
+    }, COMPOSITION_SETTLE_MS);
+    return false;
+  },
+});
+
 // ---------------------------------------------------------------- lists as you type (#166)
 
 /**
@@ -850,19 +934,26 @@ function arrow(view: EditorView, toRight: boolean, extend: boolean): boolean {
   return true;
 }
 
+/** A step of its own, so one Undo gives back the characters as typed. */
+function autoList(view: EditorView): void {
+  const list = listStart(view.state);
+  if (list) view.dispatch(list, { annotations: isolateHistory.of("full"), effects: autoListed.of(null) });
+}
+
 export const writerInput: Extension = [
   writerRules.of(true),
   justListed,
+  composedText,
+  afterComposition,
   writerFilter,
   // Ahead of bracket pairing and every other input handler: what the writer
-  // types is the text, nothing added. A composition is left to the browser.
+  // types is the text, nothing added. A composition is left to the browser,
+  // and made literal when it ends.
   Prec.highest(
     EditorView.inputHandler.of((view, from, to, text) => {
       if (view.composing || !text) return false;
       const took = press(view, { type: "type", text, from, to });
-      const list = took && text === " " ? listStart(view.state) : null;
-      // A step of its own, so one Undo gives back the characters as typed.
-      if (list) view.dispatch(list, { annotations: isolateHistory.of("full"), effects: autoListed.of(null) });
+      if (took && text === " ") autoList(view);
       return took;
     }),
   ),

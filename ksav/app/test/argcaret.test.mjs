@@ -2,7 +2,7 @@
 // text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, listStart, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { aboveTheCall, composed, composedText, listStart, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (marked) => {
@@ -99,4 +99,21 @@ export async function run() {
   check("a dash and a space start a list", listed("\\- |"), "#bullets(\n  item[|],\n)");
   check("in Hebrew, in Hebrew", listed("אלף\n\n1\\. |"), "אלף\n\n#ממוספרת(\n  פריט[|],\n)");
   check("only at the start of a line", listed("אלף \\- |"), null);
+
+  // A composition writes raw characters; its end makes them literal.
+  const compose = (marked, ...words) => {
+    let state = make(marked);
+    state = EditorState.create({ doc: state.doc, selection: state.selection, extensions: [proseMode, writerFilter, composedText] });
+    let from = state.selection.main.head;
+    let to = from;
+    for (const w of words) {
+      // Each update carries the whole word so far.
+      state = state.update({ changes: { from, to, insert: w }, selection: { anchor: from + w.length }, userEvent: "input.type.compose" }).state;
+      to = from + w.length;
+    }
+    return show(state.update(composed(state) ?? {}).state);
+  };
+  check("composed markup is made literal", compose("א |", "#", "#ב"), "א \\#ב|");
+  check("composed words are left alone", compose("א |", "ב", "בג"), "א בג|");
+  check("composed on a line under prose, a paragraph", compose("אלף\n|", "ב"), "אלף\n\nב|");
 }
