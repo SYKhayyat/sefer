@@ -703,20 +703,79 @@ function cutRange(s: Scan, from: number, to: number): One {
   return { from, to, insert: text(kept), caret: from + text(kept.slice(0, lead)).length };
 }
 
-/** The bullet at the start of an item, Backspaced: the item joins what is above. */
+/**
+ * Backspace at the start of an item: only its bullet or number goes, as in
+ * Word. The words stay where they are as a paragraph, and the items on either
+ * side stay lists. The next Backspace joins the paragraph to what is above.
+ */
 function unbullet(s: Scan, item: Node): One | null {
   const doc = s.text;
   const list = item.parent;
   if (!list || list.role !== "list") return null;
   const items = list.children.filter((c) => c.role === "item" && c.bodies[0]);
   const i = items.indexOf(item);
-  if (i > 0) return gone(items[i - 1].bodies[0].to, item.bodies[0].from);
+  const head = doc.slice(list.from, items[0].from);
+  const kept = (some: Node[]) => (some.length ? head + some.map((c) => doc.slice(c.from, c.to)).join(",\n  ") + ",\n)" : "");
+  const before = kept(items.slice(0, i));
+  const after = kept(items.slice(i + 1));
   const words = doc.slice(item.bodies[0].from, item.bodies[0].to);
-  const rest = items.slice(1);
-  const tail = rest.length ? doc.slice(list.from, item.from) + doc.slice(rest[0].from, list.to) : "";
-  const above = list.from > 0 && isProse(doc.slice(lineStart(doc, list.from - 1), list.from - 1)) ? "\n" : "";
-  const insert = above + words + (tail ? "\n\n" + tail : "");
-  return { from: list.from, to: list.to, insert, caret: list.from + above.length };
+  // A blank line wherever the words would otherwise run into prose beside them.
+  let lead = before ? before + "\n\n" : "";
+  if (!before) {
+    const start = lineStart(doc, list.from);
+    if (doc.slice(start, list.from).trim()) lead = "\n\n";
+    else if (start > 0 && isProse(doc.slice(lineStart(doc, start - 1), start - 1))) lead = "\n";
+  }
+  let tail = after ? "\n\n" + after : "";
+  if (!after && words.trim()) {
+    const end = lineEnd(doc, list.to);
+    if (doc.slice(list.to, end).trim()) tail = "\n\n";
+    else if (doc.slice(end + 1, lineEnd(doc, end + 1)).trim()) tail = "\n";
+  }
+  return { from: list.from, to: list.to, insert: lead + words + tail, caret: list.from + lead.length };
+}
+
+/**
+ * The paragraph starting at `p`, joined to the end of the list item above it
+ * (`q` is where the list ends). Null when what starts at `p` is not running
+ * text, or no list ends there.
+ */
+function intoList(s: Scan, q: number, p: number): One | null {
+  const doc = s.text;
+  let list = s.nodes.find((n) => n.role === "list" && !!n.args && n.to === q);
+  if (!list) return null;
+  let end = lineEnd(doc, p);
+  const first = doc.slice(p, end).trimStart();
+  if (BLOCK_LINE.test(first)) return null;
+  if (first.startsWith("#") && !s.nodes.some((n) => n.from === end - first.length && isInlineCall(n))) return null;
+  // The whole paragraph goes, however many lines of the file it is written on.
+  while (end < doc.length && (isSoft(s, end) || escapedAt(doc, end))) end = lineEnd(doc, end + 1);
+  const top = list;
+  let body: { from: number; to: number } | undefined;
+  while (list) {
+    const item: Node | undefined = list.children.filter((c) => c.role === "item" && c.bodies[0]).pop();
+    if (!item) break;
+    body = item.bodies[0];
+    const last: number = body.from + doc.slice(body.from, body.to).trimEnd().length;
+    const from: number = body.from;
+    list = s.nodes.find((n) => n.role === "list" && !!n.args && n.from >= from && n.to === last);
+  }
+  if (!body) return null;
+  let rest = doc.slice(p, end);
+  // A line comment or a last backslash would take the closing bracket with it.
+  if (s.comments.some((c) => c.from >= p && c.from < end) || escapedAt(doc, end)) rest += "\n";
+  // The same list carrying on below (one an unbulleted item split) is one
+  // list again, so its numbers carry on.
+  const items = (n: Node) => n.children.filter((c) => c.role === "item" && c.bodies[0]);
+  const head = (n: Node) => doc.slice(n.from, items(n)[0]?.from);
+  const at = end + /^\s*/u.exec(doc.slice(end, end + 200))![0].length;
+  const next = s.nodes.find((n) => n.role === "list" && !!n.args && n.from === at);
+  if (next && items(next).length && head(next) === head(top)) {
+    const insert = rest + doc.slice(body.to, items(top).pop()!.to) + ",\n  ";
+    return { from: body.to, to: items(next)[0].from, insert, caret: body.to };
+  }
+  const insert = rest + doc.slice(body.to, q) + (end === doc.length ? "\n" : "");
+  return { from: body.to, to: end, insert, caret: body.to };
 }
 
 /** Backspace at `pos`. Null leaves the key to the note and table handlers. */
@@ -748,12 +807,15 @@ function backspaced(state: EditorState, s: Scan, pos: number): One | null | "not
   const breaks = doc.slice(q, p).split("\n").length - 1;
   // An empty paragraph between two others goes alone.
   if (breaks >= 4) return gone(p - 2, p);
+  // Under a list, a paragraph joins the last item.
+  const joined = breaks <= 2 ? intoList(s, q, p) : null;
+  if (joined) return joined;
   const end = lineEnd(doc, p);
   const rest = doc.slice(p, end);
   const prev = doc.slice(lineStart(doc, q), q);
   if (!rest.trim() || isProse(prev) || !prev.trim()) return gone(q, p);
-  // Under a heading the words join it; under a list or a table they stay a
-  // paragraph, and only the extra space goes.
+  // Under a heading the words join it; under a table they stay a paragraph,
+  // and only the extra space goes.
   if (/^#(כותרת|h[1-6])/u.test(prev.trim()) && prev.trim().endsWith("]")) {
     return { from: q - 1, to: end, insert: rest + "]", caret: q - 1 };
   }

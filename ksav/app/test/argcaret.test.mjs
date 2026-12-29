@@ -83,7 +83,10 @@ export async function run() {
   check("the last letter takes the empty formatting with it", after("א #הדגשה[ב|]", back), "א |");
   check("an escaped character goes whole", after("א\\]|", back), "א|");
   check("Backspace joins two paragraphs", after("אלף\n\n|בית", back), "אלף|בית");
-  check("at an item's start it joins the one above", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back), "#רשימה(\n  פריט[א|ב],\n)");
+  const unbulleted = after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back);
+  check("at an item's start only the bullet goes", unbulleted, "#רשימה(\n  פריט[א],\n)\n\n|ב");
+  check("and the next Backspace joins the line above", after(unbulleted, back), "#רשימה(\n  פריט[א|ב],\n)\n");
+  check("a middle item leaves a list on each side", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n  פריט[ג],\n)", back), "#רשימה(\n  פריט[א],\n)\n\n|ב\n\n#רשימה(\n  פריט[ג],\n)");
   check("a selection across bold keeps it whole", selected("אב #הדגשה[גד] הו", 1, 11, back), "א#הדגשה[ד] הו");
 
   // Every press moves on the screen: across a bold word, one letter a press.
@@ -131,4 +134,6 @@ export async function run() {
   check("Enter at a drawn space splits there", after("אלף|\nבית", { type: "enter" }), "אלף\n\n|בית");
   check("and after it", after("אלף\n|בית", { type: "enter" }), "אלף\n\n|בית");
   check("Shift+Enter there is one line break", after("אלף|\nבית", { type: "lineBreak" }), "אלף\\\n|בית");
+  const split = after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n  פריט[ג],\n)", back);
+  check("joining again makes one list", after(split, back), "#רשימה(\n  פריט[א|ב],\n  פריט[ג],\n)");
 }
