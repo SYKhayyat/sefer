@@ -816,7 +816,8 @@ fn line_is_blank(out: &str) -> bool {
         if b == b'\n' {
             break;
         }
-        if b != b' ' && b != b'\t' {
+        // U+200E and U+200F are E2 80 8E and E2 80 8F.
+        if b != b' ' && b != b'\t' && !matches!(b, 0xE2 | 0x80 | 0x8E | 0x8F) {
             blank = false;
             break;
         }
@@ -2238,6 +2239,17 @@ impl OrgCtx {
                 i += 1;
                 continue;
             }
+            // A drawer or a comment indented under an item, or inside a note,
+            // says nothing on the page; both were read as the words of it.
+            if let Some(end) = drawer_end(lines, i) {
+                self.drop_(DROPPED_PROPERTY_DRAWERS);
+                i = end + 1;
+                continue;
+            }
+            if is_comment(line) {
+                i += 1;
+                continue;
+            }
             // A block inside a note. The Org writer indents a note's
             // continuation lines and the reader strips that indent before
             // calling here, so a `#+begin_quote` in a note is a real block:
@@ -2415,6 +2427,8 @@ impl OrgCtx {
                 || table_row(l).is_some()
                 || keyword_line(l).is_some()
                 || is_rule(l)
+                || is_comment(l)
+                || drawer_end(children, k).is_some()
             {
                 break;
             }
@@ -2425,10 +2439,9 @@ impl OrgCtx {
         // Keyword and comment lines say nothing on the page, indented or not.
         let mut rest: Vec<&String> = Vec::new();
         for l in &children[k..] {
-            let t = l.trim_start();
             if keyword_line(l).is_some() {
                 self.drop_(DROPPED_KEYWORD_LINES);
-            } else if t != "#" && !t.starts_with("# ") {
+            } else if !is_comment(l) {
                 rest.push(l);
             }
         }
@@ -2469,6 +2482,9 @@ impl OrgCtx {
         self.depth += 1;
         let blocks = self.definition_body(&inner);
         self.depth -= 1;
+        if blocks.is_empty() {
+            return head;
+        }
         format!("{head}{gap}{blocks}")
     }
 
@@ -2748,8 +2764,15 @@ fn find_fn_close(s: &str) -> Option<usize> {
 /// One list line: its indent, whether it is numbered, the text after the
 /// marker, and — for a numbered one — the number the writer wrote.
 fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
-    let indent = line.len() - line.trim_start().len();
-    let t = line.trim_start();
+    // Hebrew editors put a direction mark in front of a line. It is not white
+    // space, so a marked list was read as one run-on paragraph.
+    let marked = line.trim_start_matches(|c: char| c.is_whitespace() || is_bidi_control(c));
+    let indent = line[..line.len() - marked.len()]
+        .chars()
+        .filter(|&c| !is_bidi_control(c))
+        .map(char::len_utf8)
+        .sum();
+    let t = marked;
     for bullet in ['-', '+', '*'] {
         if let Some(rest) = t.strip_prefix(bullet) {
             if rest.starts_with(char::is_whitespace) {
@@ -2773,6 +2796,30 @@ fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
     None
 }
 
+fn is_comment(line: &str) -> bool {
+    let t = line.trim();
+    t == "#" || t.starts_with("# ")
+}
+
+/// The `:END:` line of a drawer opening at `at`. Only a drawer that ends is one.
+fn drawer_end(lines: &[String], at: usize) -> Option<usize> {
+    let named = |l: &str, name: &str| l.trim().eq_ignore_ascii_case(name);
+    let open = &lines[at];
+    if !named(open, ":PROPERTIES:") && !named(open, ":LOGBOOK:") {
+        return None;
+    }
+    (at + 1..lines.len()).find(|&k| named(&lines[k], ":END:"))
+}
+
+/// The width of a line's indentation, direction marks not counted.
+fn indent_of(line: &str) -> usize {
+    line.chars()
+        .take_while(|&c| c.is_whitespace() || is_bidi_control(c))
+        .filter(|&c| !is_bidi_control(c))
+        .map(char::len_utf8)
+        .sum()
+}
+
 /// Org ends a list at two blank lines, not one. After the blank line at `at`,
 /// does the same list go on? A number that starts again at 1 is a new list.
 fn list_goes_on(lines: &[String], at: usize, ordered: bool) -> bool {
@@ -2787,7 +2834,7 @@ fn list_goes_on(lines: &[String], at: usize, ordered: bool) -> bool {
 /// is kept whole whatever its own lines are indented by. Returns them with the
 /// index of the first line that is not the item's.
 fn item_children(lines: &[String], from: usize, indent: usize) -> (Vec<String>, usize) {
-    let deeper = |l: &str| !l.trim().is_empty() && l.len() - l.trim_start().len() > indent;
+    let deeper = |l: &str| !l.trim().is_empty() && indent_of(l) > indent;
     let mut out: Vec<String> = Vec::new();
     let mut j = from;
     while j < lines.len() {
@@ -5177,5 +5224,37 @@ mod tests {
         assert_eq!(body("1. a\n\n2. b\n").matches("#ממוספרת(").count(), 1);
         assert_eq!(body("1. a\n\n\n2. b\n").matches("#ממוספרת(").count(), 2);
         assert_eq!(body("1. a\n\n1. b\n").matches("#ממוספרת(").count(), 2);
+    }
+
+    #[test]
+    fn a_list_whose_lines_open_with_a_direction_mark_is_still_a_list() {
+        let org = "\u{200f}- א\n\u{200f}- ב\n  \u{200f}- ג\n\u{200f}1. ד\n";
+        let body = convert("org", "ksav", org)["body"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(body.matches("#רשימה(").count(), 2, "{body}");
+        assert_eq!(body.matches("#ממוספרת(").count(), 1, "{body}");
+        for item in ["פריט[א]", "פריט[ג]", "פריט[ד]"] {
+            assert!(body.contains(item), "{body}");
+        }
+        let prose = convert("ksav", "org", "\u{200f}- לא רשימה\n");
+        let back = convert("org", "ksav", prose["text"].as_str().unwrap());
+        assert!(!back["body"].as_str().unwrap().contains("#רשימה("), "{back}");
+    }
+
+    #[test]
+    fn a_drawer_or_comment_under_a_list_item_is_not_its_words() {
+        for org in [
+            "- a\n  :PROPERTIES:\n  :X: 1\n  :END:\n- b\n",
+            "- a\n  :LOGBOOK:\n  x\n  :END:\n- b\n",
+            "- a\n  # comment\n- b\n",
+        ] {
+            let body = convert("org", "ksav", org)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert!(body.contains("פריט[a],\n  פריט[b],"), "{body}");
+        }
     }
 }
