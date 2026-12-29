@@ -106,10 +106,19 @@ interface Mounted {
 class CellEditor {
   private on: Mounted | null = null;
   private writing = false;
+  /** The cell had the keyboard before the grid was drawn again under it. */
+  private held = false;
+
   constructor(readonly outer: EditorView) {
     outer.dom.addEventListener("pm-cell-click", this.click);
     outer.contentDOM.addEventListener("focus", this.focused);
     outer.requestMeasure({ read: () => null, write: () => queueMicrotask(() => this.sync()) });
+  }
+
+  // Before the drawing changes: a cell taken off the page has lost the focus
+  // by the time `sync` looks, and the keyboard would be left nowhere.
+  update() {
+    this.held = !!this.on?.view.hasFocus;
   }
 
   destroy() {
@@ -160,7 +169,10 @@ class CellEditor {
     const at = this.where();
     const wrap = at && this.wrapAt(at.table.from);
     const cell = wrap?.querySelectorAll<HTMLElement>(":scope > table > tbody > tr > *")[at!.i];
-    const hadFocus = !!this.on?.view.hasFocus;
+    // Held, unless the focus has since gone to something the writer chose.
+    const lost = this.held && (!document.activeElement || document.activeElement === document.body);
+    const hadFocus = !!this.on?.view.hasFocus || lost;
+    this.held = false;
     if (this.on && this.on.cell !== cell) this.unmount();
     if (!at || !wrap || !cell) {
       if (hadFocus) this.outer.focus();
