@@ -193,8 +193,9 @@ fn resolve_reading(
     known: &[String],
     level_words: &[String],
 ) -> Resolution {
+    let typed = as_typed(citation);
     // A citation quoted or bracketed in prose arrives with its wrappers on.
-    let citation = trim_token_punctuation(citation.trim());
+    let citation = trim_token_punctuation(typed.trim());
     if citation.is_empty() {
         return Resolution::Unresolved;
     }
@@ -264,6 +265,17 @@ fn resolve_reading(
         return Resolution::from_candidates(refs);
     }
 
+    // `מסכת ברכות` and `גמ' ברכות` name `ברכות`. Only asked once no title
+    // matched the words as written, so a sefer really called by them keeps them.
+    let head = normalize(words[0]);
+    if words.len() > 1 && WORDS_BEFORE_A_NAME.iter().any(|w| normalize(w) == head) {
+        let rest = words[1..].join(" ");
+        let found = resolve_reading(lexicon, &rest, context, reading, known, level_words);
+        if found != Resolution::Unresolved {
+            return found;
+        }
+    }
+
     // No title at all. If the reader is standing in a sefer, a bare address is
     // a citation into it — "see se'if 5".
     if let (Some(work), Some(here)) = (&context.work, &context.address) {
@@ -278,6 +290,30 @@ fn resolve_reading(
     }
 
     Resolution::Unresolved
+}
+
+/// Said in front of a sefer's name without being part of it.
+const WORDS_BEFORE_A_NAME: [&str; 3] = ["מסכת", "גמ'", "גמרא"];
+
+/// What was typed or pasted, without what the keyboard or the paste added:
+/// direction marks, and a gershayim typed as two gereshes (`ע''א`, which the
+/// numeral reader took for a number in the thousands).
+fn as_typed(citation: &str) -> String {
+    let mut out = String::with_capacity(citation.len());
+    for c in citation
+        .chars()
+        .filter(|c| !girsa_hebrew::is_bidi_control(*c))
+    {
+        if girsa_hebrew::is_geresh(c)
+            && out.chars().next_back().is_some_and(girsa_hebrew::is_geresh)
+        {
+            out.pop();
+            out.push('\u{05F4}');
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Complete a partial address against where the reader is standing.
@@ -329,6 +365,13 @@ fn parse_span(
     // called `1-Exodus`, which is a different ref with the same spelling.
     for (at, mark) in rest.match_indices(crate::reference::RANGE_MARKS) {
         let (from, to) = rest.split_at(at);
+        // `ב ע"א-ע"ב`: the far end names a side of the daf the near end named.
+        if let Some(span) = to_the_other_side(
+            parse_address(from, reading, known, level_words),
+            &to[mark.len()..],
+        ) {
+            return Some(span);
+        }
         let (Some(from), Some(to)) = (
             parse_address(from, reading, known, level_words),
             parse_address(&to[mark.len()..], reading, known, level_words),
@@ -347,6 +390,30 @@ fn parse_span(
         });
     }
     Some((parse_address(rest, reading, known, level_words)?, None))
+}
+
+/// The span from a daf to the side of it that `to` names, when `to` is an
+/// amud written out and nothing else.
+fn to_the_other_side(from: Option<Address>, to: &str) -> Option<(Address, Option<Address>)> {
+    let to = normalize(to);
+    let (_, amud) = AMUD_MARKERS.iter().find(|(marker, _)| *marker == to)?;
+    let from = from?;
+    let (last, head) = from.levels().split_last()?;
+    let daf = last.as_str();
+    if crate::daf::parse(daf).as_deref() != Some(daf) {
+        return None;
+    }
+    let mut levels = head.to_vec();
+    levels.push(Level::canonical(format!(
+        "{}{amud}",
+        daf.trim_end_matches(['a', 'b'])
+    )));
+    let to = Address::new(levels);
+    Some(if from == to {
+        (from, None)
+    } else {
+        (from, Some(to))
+    })
 }
 
 /// Words that name a division rather than being part of the address.
@@ -677,6 +744,17 @@ fn parse_address(
         // name. Every citation in `the_words_the_corpus_uses_for_a_level_are_read_as_labels`
         // is the first shape, which is what makes this safe: a label with a
         // number after it is still a label.
+        // `ס"ק` is se'if katan when a siman stands before it and a number
+        // after it.
+        if normalized == "ס\"ק"
+            && !levels.is_empty()
+            && tokens
+                .get(nth + 1)
+                .is_some_and(|next| is_numbered(next.trim()))
+        {
+            continue;
+        }
+
         // A token the daf reader accepts is a daf and nothing else: `רמז.`
         // (daf 247a) normalizes to `רמז`, which is also a section word, and
         // the label branch used to eat it before the daf branch ever saw it.
