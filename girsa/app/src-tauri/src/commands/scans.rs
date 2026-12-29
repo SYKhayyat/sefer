@@ -831,9 +831,13 @@ pub(crate) fn scan_queue_prioritise(
             }
         }
         let personal = state.personal.clone();
-        let mut next = state.ocr_queue.clone();
-        next.prioritise(&slug);
-        next.save(&personal).map_err(|e| {
+        // Apply this one prioritisation to the queue file as it is now, under
+        // the lock, so a second window's queue change is not lost.
+        let (next, ()) = girsa_personal::whole::update::<girsa_app::ocrqueue::OcrQueue, ()>(
+            &girsa_app::ocrqueue::path_in(&personal),
+            |next| next.prioritise(&slug),
+        )
+        .map_err(|e| {
             girsa_app::trouble::refuse(
                 girsa_app::trouble::Code::ReadOnly,
                 format!("the OCR queue could not be written: {e}"),
@@ -861,9 +865,13 @@ pub(crate) fn scan_queue_pause(
     {
         let mut state = shared.lock().map_err(|_| State::poisoned())?;
         let personal = state.personal.clone();
-        let mut next = state.ocr_queue.clone();
-        next.paused = paused;
-        next.save(&personal).map_err(|e| {
+        let (next, ()) = girsa_personal::whole::update::<girsa_app::ocrqueue::OcrQueue, ()>(
+            &girsa_app::ocrqueue::path_in(&personal),
+            |next| {
+                next.paused = paused;
+            },
+        )
+        .map_err(|e| {
             girsa_app::trouble::refuse(
                 girsa_app::trouble::Code::ReadOnly,
                 format!("the OCR queue could not be written: {e}"),

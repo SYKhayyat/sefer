@@ -225,21 +225,28 @@ pub fn set_level(
             format!("there is no proof level {level}"),
         )));
     }
-    let mut next = levels.clone();
-    if level == 0 {
-        if let Some(book) = next.of.get_mut(slug) {
-            book.remove(&page.to_string());
-            if book.is_empty() {
-                next.of.remove(slug);
+    // Apply this one page's level to the file as it is now, under the lock:
+    // a second window marking another page is not overwritten by this
+    // window's stale copy of the whole map.
+    let (next, ()) = girsa_personal::whole::update::<ProofLevels, ()>(
+        &path_in(personal),
+        |next| {
+            if level == 0 {
+                if let Some(book) = next.of.get_mut(slug) {
+                    book.remove(&page.to_string());
+                    if book.is_empty() {
+                        next.of.remove(slug);
+                    }
+                }
+            } else {
+                next.of
+                    .entry(slug.to_string())
+                    .or_default()
+                    .insert(page.to_string(), level);
             }
-        }
-    } else {
-        next.of
-            .entry(slug.to_string())
-            .or_default()
-            .insert(page.to_string(), level);
-    }
-    next.save(personal).map_err(|e| {
+        },
+    )
+    .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,
             format!("the proof status for this scan could not be written: {e}"),
@@ -545,6 +552,28 @@ mod tests {
         assert_eq!(on_second[0].rare, "כככ");
         assert!(on_second[0].word.is_none(), "no reading, no word position");
         assert!(suspects_on_page(&queue, &sefer, Some(&read), &slug, 0).is_empty());
+    }
+
+    #[test]
+    fn two_windows_marking_different_pages_keep_both_marks() {
+        // Both windows read the (empty) file before either saved; the second
+        // window's save rewrote the whole map from its stale copy and the
+        // first page's mark was gone.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-proof-{}-{}",
+            std::process::id(),
+            "two-windows"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let (mut one, _) = ProofLevels::load(&personal);
+        let (mut two, _) = ProofLevels::load(&personal);
+        set_level(&mut one, &personal, "user/scan", 1, 2, 10).expect("the first window marks");
+        set_level(&mut two, &personal, "user/scan", 2, 1, 10).expect("the second window marks");
+
+        let (disk, trouble) = ProofLevels::load(&personal);
+        assert!(trouble.is_none(), "{trouble:?}");
+        assert_eq!(disk.level("user/scan", 1), 2);
+        assert_eq!(disk.level("user/scan", 2), 1);
     }
 
     #[test]

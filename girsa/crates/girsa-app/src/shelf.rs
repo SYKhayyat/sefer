@@ -539,10 +539,21 @@ impl Shelf {
         if self.work(slug).is_none() {
             return Err(ShelfError::NoSuchWork(slug.to_string()));
         }
-        let mut next = self.book_notes.clone();
-        next.set(slug, note);
-        next.save(&self.personal)
-            .map_err(|e| ShelfError::Refused(refuse(Code::ReadOnly, e)))?;
+        // Apply this one note to the file as it is now under the lock, rather
+        // than writing back the copy this window read: a second window's note
+        // on another sefer is not lost.
+        let said = note.trim();
+        let (next, ()) = girsa_personal::whole::update::<BookNotes, ()>(
+            &crate::book::path_in(&self.personal),
+            |next| {
+                if said.is_empty() {
+                    next.of.remove(slug);
+                } else {
+                    next.of.insert(slug.to_string(), said.to_string());
+                }
+            },
+        )
+        .map_err(|e| ShelfError::Refused(refuse(Code::ReadOnly, e)))?;
         self.book_notes = next;
         Ok(())
     }
@@ -1338,13 +1349,24 @@ impl Shelf {
         &mut self,
         change: impl FnOnce(&mut Arrangement) -> Result<(), Refused>,
     ) -> Result<(), ShelfError> {
-        let mut next = self.arrangement.clone();
-        change(&mut next).map_err(|e| ShelfError::Refused(e.to_string()))?;
-        next.save(&self.arrangement_path())
-            .map_err(|source| ShelfError::Io {
-                path: self.arrangement_path().display().to_string(),
+        let path = self.arrangement_path();
+        // Apply the edit to the arrangement as it is on disk now, under the
+        // lock, rather than saving this window's stale copy: a second window's
+        // move or rename is not lost to the last writer. A refused edit writes
+        // nothing.
+        let (next, ()) = girsa_personal::whole::try_update::<Arrangement, (), Refused>(
+            &path,
+            change,
+        )
+        .map_err(|e| match e {
+            girsa_personal::whole::UpdateError::Refused(refused) => {
+                ShelfError::Refused(refused.to_string())
+            }
+            girsa_personal::whole::UpdateError::Io(source) => ShelfError::Io {
+                path: path.display().to_string(),
                 source,
-            })?;
+            },
+        })?;
         self.arrangement = next;
         Ok(())
     }
