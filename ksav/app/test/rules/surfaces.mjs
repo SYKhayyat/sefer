@@ -42,6 +42,9 @@ const NO_KEY = {
   cut: "the browser's own Ctrl+X, which the editor leaves alone",
   copy: "the browser's own Ctrl+C",
   paste: "the browser's own Ctrl+V",
+  copyPlain: "a copy into another application, reached from the Edit menu and palette",
+  copyOrg: "a copy into another application, reached from the Edit menu and palette",
+  copyMarkdown: "a copy into another application, reached from the Edit menu and palette",
   wordTarget: "set once per document, from the count in the status bar",
   // The registry commands that deliberately ship without a default chord (#362).
   renumber: "a structural/source edit offered by the context bar and the menu beside the structure it changes",

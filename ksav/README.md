@@ -573,8 +573,14 @@ the reasoning, not the reference, and this file is long enough.
   tooltip lists each with its source line.
   The menu item is `Word (.docx)`, the file is `.docx`, and the MIME type is
   `application/vnd.openxmlformats-officedocument.wordprocessingml.document`.
-  **Copy for Word** is the remaining HTML route: it pastes Typst's reflowable
-  HTML into an open Word document and says that is what it copied.
+  **Copy with formatting (Word)** is the remaining HTML route: it pastes Typst's
+  reflowable HTML into an open Word document and says that is what it copied.
+- **Copy and paste** - Copy and cut in the writer view put formatted
+  HTML and clean text on the clipboard, with no Ksav markup, and pasting back
+  into Ksav restores the source. The code view copies source. The Edit menu and
+  palette copy the selection (or the whole document) as plain text, Org or
+  Markdown. Held by `app/test/cliptext.test.mjs` and
+  `app/test/rules/copypaste.mjs`.
 - **ODT and EPUB export** — the same document model written as an OpenDocument
   text (`.odt`) and an EPUB 3 book (`.epub`) through `/odt` and `/epub`, with the
   same warnings list for constructs their format has no equivalent for. The ODT

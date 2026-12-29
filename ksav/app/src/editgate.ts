@@ -15,6 +15,7 @@
 // When the last pending edit settles the events are replayed in the order they
 // were pressed, against the document the edit left behind.
 
+import { CARRIED_TYPE } from "./cliptext";
 import {
   deleteCharBackward,
   deleteCharForward,
@@ -38,7 +39,7 @@ type Queued =
       altKey: boolean;
       metaKey: boolean;
     }
-  | { kind: "paste"; text: string }
+  | { kind: "paste"; text: string; html: string; own: string }
   | { kind: "beforeinput"; inputType: string; data: string | null }
   | { kind: "compose"; text: string };
 
@@ -166,7 +167,9 @@ function install(): void {
       e.preventDefault();
       e.stopImmediatePropagation();
       const text = e.clipboardData?.getData("text/plain") ?? "";
-      queue.push({ kind: "paste", text });
+      const html = e.clipboardData?.getData("text/html") ?? "";
+      const own = e.clipboardData?.getData(CARRIED_TYPE) ?? "";
+      queue.push({ kind: "paste", text, html, own });
     },
     true,
   );
@@ -293,18 +296,20 @@ function replayKey(q: Extract<Queued, { kind: "key" }>): void {
  * synthetic paste event goes through the same handler the writer's Ctrl+V
  * does, and that handler is the one that knows about a packet.
  */
-function replayPaste(text: string): void {
+function replayPaste(text: string, html: string, own: string): void {
   const view = runtime.view;
   if (!view) return;
   const data = new DataTransfer();
   data.setData("text/plain", text);
+  if (html) data.setData("text/html", html);
+  if (own) data.setData(CARRIED_TYPE, own);
   const ev = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
   if (view.contentDOM.dispatchEvent(ev)) insertText(text);
 }
 
 function replay(q: Queued): void {
   if (q.kind === "paste") {
-    replayPaste(q.text);
+    replayPaste(q.text, q.html, q.own);
     return;
   }
   if (q.kind === "beforeinput") {

@@ -35,6 +35,8 @@ import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
 import { writerRules } from "./writerrules";
+import { carried, carry, fragment, rendered } from "./cliptext";
+import * as runtime from "./runtime";
 
 export { proseMode, writerRules };
 
@@ -1151,6 +1153,71 @@ export function pasted(state: EditorState, text: string): string {
   return literal(plain.replace(/\n+$/u, ""), doc, at).replace(/\n\n/gu, "\\\n");
 }
 
+// ---------------------------------------------------------------- the clipboard
+
+/** The selection, or with nothing selected the caret's line, as source that stands by itself. */
+export function selected(state: EditorState): { source: string; line: boolean } {
+  let ranges: { from: number; to: number }[] = state.selection.ranges.filter((r) => !r.empty);
+  const line = !ranges.length;
+  if (line) ranges = [...new Set(state.selection.ranges.map((r) => state.doc.lineAt(r.head)))];
+  const s = scan(docTextOf(state.doc));
+  return { source: ranges.map((r) => balanced(s, r.from, r.to)).join(state.lineBreak), line };
+}
+
+/**
+ * Copy and cut from the writer: formatted and clean text for every other
+ * application, and the source beside them for Ksav. CodeMirror's own handler
+ * would put the markup in the text.
+ */
+function toClipboard(e: ClipboardEvent, view: EditorView, cut: boolean): boolean {
+  if (!e.clipboardData) return false;
+  const { source, line } = selected(view.state);
+  if (!source) return false;
+  // A table cell and a note hold their own words; a deferred body is in the document.
+  const doc = docTextOf((runtime.view ?? view).state.doc);
+  const dir = view.textDirection === Direction.RTL ? "rtl" : "ltr";
+  const made = carry(source, rendered(fragment(doc, source)), dir, line);
+  e.preventDefault();
+  e.clipboardData.clearData();
+  e.clipboardData.setData("text/plain", made.plain);
+  e.clipboardData.setData("text/html", made.html);
+  e.clipboardData.setData(made.type, made.data);
+  if (cut && !view.state.readOnly) {
+    const { state } = view;
+    const changes = line
+      ? [...new Set(state.selection.ranges.map((r) => state.doc.lineAt(r.head)))].map((l) => ({
+          from: l.from,
+          to: Math.min(state.doc.length, l.to + 1),
+        }))
+      : state.selection.ranges.filter((r) => !r.empty).map((r) => ({ from: r.from, to: r.to }));
+    view.dispatch({ changes, userEvent: "delete.cut", scrollIntoView: true });
+  }
+  return true;
+}
+
+/** A paste of what Ksav copied writes the source that was copied, in either view. */
+export const pasteSource: Extension = Prec.highest(
+  EditorView.domEventHandlers({
+    paste(e, view) {
+      const got = e.clipboardData && carried(e.clipboardData);
+      if (!got || view.state.readOnly) return false;
+      e.preventDefault();
+      // A cell holds lines, not paragraphs.
+      const text = view.state.facet(cellWords) ? got.source.replace(/\n+$/u, "").replace(/\n\n/gu, "\\\n") : got.source;
+      const main = view.state.selection.main;
+      const spec =
+        got.line && main.empty
+          ? {
+              changes: { from: view.state.doc.lineAt(main.head).from, insert: `${text}\n` },
+              selection: { anchor: main.head + text.length + 1 },
+            }
+          : view.state.replaceSelection(text);
+      view.dispatch({ ...spec, userEvent: "input.paste", scrollIntoView: true });
+      return true;
+    },
+  }),
+);
+
 // ---------------------------------------------------------------- the view
 
 const autoListed = StateEffect.define<null>();
@@ -1292,6 +1359,13 @@ function autoList(view: EditorView): void {
 }
 
 export const writerInput: Extension = [
+  pasteSource,
+  Prec.highest(
+    EditorView.domEventHandlers({
+      copy: (e, view) => toClipboard(e, view, false),
+      cut: (e, view) => toClipboard(e, view, true),
+    }),
+  ),
   writerRules.of({ switchOf, toggle: (state, name) => writerEdit(state, { type: "toggle", name }) }),
   justListed,
   softLines,

@@ -10,6 +10,8 @@
 
 import type { DocConfig, DocxAnswer, EpubAnswer, OdtAnswer, ShemosRules, ShemosStyle } from "./api";
 import { bracketAnalysis, brackets } from "./edits";
+import { carryAttribute, fragment, rendered, setupOf } from "./cliptext";
+import { selected } from "./writerinput";
 import {
   buildForExport,
   compileForExport,
@@ -842,13 +844,61 @@ export async function exportEpub() {
  * already-open Word document. It says it is an HTML paste; the file route is
  * the real `.docx`.
  */
+/**
+ * What a Copy command is about: the selection, made whole, or else the whole
+ * document. `input` is that as a document of its own, under the setup of the one
+ * it came from.
+ */
+function copySubject(): { source: string; input: string } {
+  const doc = runtime.docText();
+  const view = runtime.view;
+  if (!view?.state.selection?.ranges.some((r) => !r.empty)) return { source: doc, input: doc };
+  const { source } = selected(view.state);
+  const setup = setupOf(doc).filter((s) => !source.includes(s));
+  return { source, input: [...setup, fragment(doc, source)].join("\n\n") };
+}
+
+async function toClipboardAs(text: string, said: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    runtime.setStatus(said, "ok");
+  } catch {
+    runtime.setStatus(t("copyFailed"), "warn");
+  }
+}
+
+/** Words alone: the engine's reading, or without an engine this side's. */
+export async function copyPlain() {
+  runtime.closeMenus();
+  const { input } = copySubject();
+  const text = (runtime.backend && (await inDialect(input, "plaintext"))) || rendered(input).plain;
+  await toClipboardAs(text, t("copiedPlain"));
+}
+
+export async function copyOrg() {
+  runtime.closeMenus();
+  const text = await inDialect(copySubject().input, "org");
+  if (text !== null) await toClipboardAs(text, t("copiedOrg"));
+}
+
+export async function copyMarkdown() {
+  runtime.closeMenus();
+  const text = await inDialect(copySubject().input, "markdown");
+  if (text !== null) await toClipboardAs(text, t("copiedMarkdown"));
+}
+
 export async function copyForWord() {
   runtime.closeMenus();
-  const { html, why } = await reflowableHtml(exportConfig());
+  const { source, input } = copySubject();
+  const { html, why } = await reflowableHtml(exportConfig(), input);
   if (!html) return wordUnavailable(why);
   const { inner, styles } = splitHtml(html);
-  const full = wordEnvelope(inner, styles);
-  const plain = await inDialect(runtime.docText(), "plaintext");
+  // Pasted back into Ksav it is the source again, not Word's reading of it.
+  const full = wordEnvelope(inner, styles).replace(
+    '<div class="WordSection1">',
+    () => `<div class="WordSection1" ${carryAttribute(source)}>`,
+  );
+  const plain = await inDialect(input, "plaintext");
   if (plain === null) return;
   try {
     await navigator.clipboard.write([

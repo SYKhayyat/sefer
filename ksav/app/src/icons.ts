@@ -40,6 +40,9 @@ export const ICON_OF: Readonly<Record<string, IconId>> = {
   paste: "clipboard",
   cut: "scissors",
   copy: "copy",
+  copyPlain: "copy",
+  copyOrg: "copy",
+  copyMarkdown: "copy",
   find: "search",
   replace: "replace",
   // Font
