@@ -203,6 +203,9 @@ export class BookView {
     this.body.replaceChildren();
   }
 
+  /** The note box last drawn, and the stored note it was drawn from. */
+  private noteBox: { slug: string; input: HTMLTextAreaElement; stored: string } | null = null;
+
   private draw(book: Book): void {
     const body = document.createElement("div");
     body.className = "book-content";
@@ -389,6 +392,12 @@ export class BookView {
       placeholder: say("bookNoteHint"),
       value: book.note,
     });
+    // A note typed and not saved outlives the redraw.
+    const was = this.noteBox;
+    if (was && was.slug === book.work.slug && was.input.value !== was.stored) {
+      input.value = was.input.value;
+    }
+    this.noteBox = { slug: book.work.slug, input, stored: book.note };
     const save = button(say("bookNoteSave"), say("bookNoteSave"), () =>
       this.saveNote(input.value, book.work.slug),
     );
