@@ -244,6 +244,35 @@ pub struct Session {
     /// stored (#140).
     #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
     unknown: BTreeMap<String, serde_json::Value>,
+    /// The same, for keys inside the blocks named in [`NESTED_BLOCKS`]: where
+    /// each one stood and what it said (#168).
+    #[serde(skip)]
+    nested_unknown: Vec<(Vec<String>, serde_json::Value)>,
+}
+
+/// The blocks whose unknown keys are carried from load to save.
+const NESTED_BLOCKS: [&str; 3] = ["writer", "look", "workspace"];
+
+/// Keys `read` holds that `known` — the same object after a round through this
+/// build's types — does not. Objects only; a list may be reordered before the
+/// next save, so nothing inside one is matched up.
+fn dropped(
+    read: &serde_json::Value,
+    known: &serde_json::Value,
+    at: &mut Vec<String>,
+    out: &mut Vec<(Vec<String>, serde_json::Value)>,
+) {
+    let (Some(read), Some(known)) = (read.as_object(), known.as_object()) else {
+        return;
+    };
+    for (key, value) in read {
+        at.push(key.clone());
+        match known.get(key) {
+            Some(kept) => dropped(value, kept, at, out),
+            None => out.push((at.clone(), value.clone())),
+        }
+        at.pop();
+    }
 }
 
 /// Read the `writer` block field by field so a wrong-typed Ksav value costs
@@ -665,6 +694,7 @@ impl Default for Session {
             export_into: None,
             writer: Writer::default(),
             unknown: BTreeMap::new(),
+            nested_unknown: Vec::new(),
         }
     }
 }
@@ -725,6 +755,9 @@ impl Session {
                 Some(Self::keep_aside(path, &e.to_string())),
             ),
         };
+        if noted.is_none() {
+            session.remember_nested(&body);
+        }
         session.sane();
         if noted.is_none() {
             let discarded = ksav_settings::session_discards(&body);
@@ -885,11 +918,47 @@ impl Session {
         session
     }
 
+    /// Note what `body` says inside the known blocks that this build drops.
+    fn remember_nested(&mut self, body: &str) {
+        let (Ok(read), Ok(known)) = (
+            serde_json::from_str::<serde_json::Value>(body),
+            serde_json::to_value(&*self),
+        ) else {
+            return;
+        };
+        for block in NESTED_BLOCKS {
+            if let (Some(read), Some(known)) = (read.get(block), known.get(block)) {
+                let mut at = vec![block.to_string()];
+                dropped(read, known, &mut at, &mut self.nested_unknown);
+            }
+        }
+    }
+
+    /// What [`Session::save`] writes: this session, with the nested keys it
+    /// could not read put back where their block still stands.
+    fn to_json(&self) -> Result<serde_json::Value, serde_json::Error> {
+        let mut out = serde_json::to_value(self)?;
+        for (at, value) in &self.nested_unknown {
+            let Some((key, parents)) = at.split_last() else {
+                continue;
+            };
+            let parent = parents
+                .iter()
+                .try_fold(&mut out, |node, step| node.get_mut(step.as_str()));
+            if let Some(parent) = parent.and_then(serde_json::Value::as_object_mut) {
+                parent.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        Ok(out)
+    }
+
     /// # Errors
     ///
     /// If the directory cannot be made or the file cannot be written.
     pub fn save(&self, path: &Path) -> Result<(), std::io::Error> {
-        let body = serde_json::to_vec_pretty(self)
+        let body = self
+            .to_json()
+            .and_then(|value| serde_json::to_vec_pretty(&value))
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         // Beside and renamed over. This used to be written on **every scroll
         // event** — the sentence above this one said so as a statement of fact
@@ -1553,6 +1622,33 @@ mod tests {
             value.get("nikud").is_none(),
             "the retired key is still not written back"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_keys_inside_known_blocks_survive_a_save() {
+        let dir = std::env::temp_dir().join(format!(
+            "girsa-app-session-nested-unknown-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("session.json");
+        std::fs::write(
+            &path,
+            r#"{"writer":{"futureFlag":true},"look":{"later":2},"workspace":{"next":[1]}}"#,
+        )
+        .expect("writes");
+
+        let (session, _) = Session::load(&path);
+        session.save(&path).expect("saves");
+
+        let value: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("reads"))
+                .expect("valid JSON");
+        assert_eq!(value["writer"]["futureFlag"], true);
+        assert_eq!(value["look"]["later"], 2);
+        assert_eq!(value["workspace"]["next"], serde_json::json!([1]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
