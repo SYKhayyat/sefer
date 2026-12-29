@@ -4,7 +4,7 @@
 import { check, ok, notOk } from "./harness.mjs";
 import { cellEditing, cellHolding, drawnTableAt, proseMode } from "../.tmp-test/ksav-lang.mjs";
 import { cellAcross, cellMisspellings, forwarded, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
-import { writerEdit, writerRules } from "../.tmp-test/writerinput.mjs";
+import { cellWords, pasted, writerEdit, writerRules } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (doc, pos = 0) =>
@@ -56,6 +56,14 @@ export async function run() {
     check("a paste keeps its name", forwarded([by("input.paste")]).userEvent, "input.paste");
     check("typing stays typing", forwarded([by("input")]).userEvent, "input.type");
     check("a deletion stays one", forwarded([by("delete.backward")]).userEvent, "delete");
+  }
+
+  // A cell holds no paragraphs: pasted lines are line breaks.
+  {
+    const state = select(make(doc), b + 1);
+    const cell = EditorState.create({ doc: "ב", selection: { anchor: 1 }, extensions: [cellWords.of(true)] });
+    check("pasted lines in a cell", pasted(cell, "one\r\n\r\n- two\n"), "one\\\n\\- two");
+    check("…and paragraphs outside one", pasted(state, "one\ntwo"), "one\n\ntwo");
   }
 
   // Moving between cells.

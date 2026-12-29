@@ -25,7 +25,7 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorSelection, EditorState, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
 import type { DecorationSet } from "@codemirror/view";
@@ -1040,6 +1040,9 @@ function toggled(state: EditorState, name: string): TransactionSpec {
 
 let copied = "";
 
+/** Set on the editor of a table cell, whose words hold no paragraphs. */
+export const cellWords = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
 /** Whether `text` is source whose brackets all close. */
 function whole(text: string): boolean {
   const s = scan(text);
@@ -1054,7 +1057,10 @@ export function pasted(state: EditorState, text: string): string {
   const plain = text.replace(/\r\n?/gu, "\n");
   if (plain === copied && whole(plain)) return plain;
   const at = state.selection.main.from;
-  return literal(plain, docTextOf(state.doc), at);
+  const doc = docTextOf(state.doc);
+  if (!state.facet(cellWords)) return literal(plain, doc, at);
+  // In a cell each line is a line break, as Enter is there.
+  return literal(plain.replace(/\n+$/u, ""), doc, at).replace(/\n\n/gu, "\\\n");
 }
 
 // ---------------------------------------------------------------- the view

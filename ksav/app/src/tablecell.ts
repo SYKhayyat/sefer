@@ -17,7 +17,7 @@ import type { DrawnTable } from "./ksav-lang";
 import { settings } from "./settings";
 import * as spell from "./spell";
 import { openSpellMenu, spellTip } from "./spellcheck";
-import { step, writerEdit, writerInput } from "./writerinput";
+import { cellWords, step, writerEdit, writerInput } from "./writerinput";
 
 // ---------------------------------------------------------------- moving between cells
 
@@ -106,7 +106,6 @@ interface Mounted {
 class CellEditor {
   private on: Mounted | null = null;
   private writing = false;
-
   constructor(readonly outer: EditorView) {
     outer.dom.addEventListener("pm-cell-click", this.click);
     outer.contentDOM.addEventListener("focus", this.focused);
@@ -237,6 +236,7 @@ class CellEditor {
           proseReveal,
           writerAtomic,
           writerInput,
+          cellWords.of(true),
           spell.misspellings,
           spell.spellDecorations,
           spell.spellTooltip(spellTip),
