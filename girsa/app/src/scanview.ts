@@ -816,6 +816,12 @@ export class ScanView {
         const onPage = this.page;
         try {
           const words = await api.scanFix(this.slug, onPage, index, says);
+          // The word is saved whatever the reader is looking at now, so the
+          // queue is told before any of the checks below (#201). A candidate
+          // the queue sent the reader to is closed by the queue's own
+          // callback; one found by clicking the page is closed here.
+          if (after) await after();
+          else if (waiting.length > 0) await this.decide(waiting, "fixed");
           // A reader who turned the page while the correction was being
           // written keeps the page they turned to: these are the old page's
           // words, and putting them on this page would put every rectangle on
@@ -828,10 +834,6 @@ export class ScanView {
           this.drawMarks();
           this.paintText();
           this.paintRegion();
-          // A candidate the queue sent the reader to is closed by the queue's
-          // own callback; one found by clicking the page is closed here.
-          if (after) await after();
-          else if (waiting.length > 0) await this.decide(waiting, "fixed");
         } catch (e) {
           if (ticket.current() && onPage === this.page) sayTrouble(this.note, e, "fix");
         }
