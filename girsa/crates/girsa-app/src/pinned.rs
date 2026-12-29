@@ -157,25 +157,28 @@ pub fn set_pin(
             )));
         }
     }
-    let mut next = pinned.clone();
-    let saved = match work {
-        Some(work) => {
-            next.of.insert(base.to_string(), work.to_string());
-            Some(work.to_string())
-        }
-        None => {
-            next.of.remove(base);
-            None
-        }
-    };
-    next.save(personal).map_err(|e| {
+    // Read the file as it is now under the lock and apply this one pin to
+    // that, rather than writing back the copy this window read: a second
+    // window's pin on another base is not lost to the last writer.
+    let (next, ()) = girsa_personal::whole::update::<Pinned, ()>(
+        &path_in(personal),
+        |next| match work {
+            Some(work) => {
+                next.of.insert(base.to_string(), work.to_string());
+            }
+            None => {
+                next.of.remove(base);
+            }
+        },
+    )
+    .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,
             format!("the pinned commentary could not be written: {e}"),
         ))
     })?;
     *pinned = next;
-    Ok(saved)
+    Ok(work.map(str::to_string))
 }
 
 #[cfg(test)]
@@ -296,6 +299,48 @@ mod tests {
         assert_eq!(
             pinned_first(&pinned, "bavli/berakhot", rows, |_| false),
             vec!["tosafot", "rashi", "ramban", "rashba"]
+        );
+    }
+
+    #[test]
+    fn two_windows_pinning_different_seforim_keep_both_pins() {
+        // Both windows read the file before either wrote; the second window's
+        // save wrote its whole stale copy back and the first window's pin was
+        // gone. The change is applied to the file as it is now, so both pins
+        // are on disk.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-pinned-{}-{}",
+            std::process::id(),
+            "two-windows"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+        let (mut one, _) = Pinned::load(&personal);
+        let (mut two, _) = Pinned::load(&personal);
+        set_pin(
+            &shelf,
+            &mut one,
+            &personal,
+            "bavli/berakhot",
+            Some("bavli/rashi-on-berakhot"),
+        )
+        .expect("the first window pins");
+        set_pin(
+            &shelf,
+            &mut two,
+            &personal,
+            "mishnah-berakhot",
+            Some("bartenura-on-mishnah-berakhot"),
+        )
+        .expect("the second window pins");
+
+        let (disk, trouble) = Pinned::load(&personal);
+        assert!(trouble.is_none(), "{trouble:?}");
+        assert_eq!(disk.at("bavli/berakhot"), Some("bavli/rashi-on-berakhot"));
+        assert_eq!(
+            disk.at("mishnah-berakhot"),
+            Some("bartenura-on-mishnah-berakhot")
         );
     }
 

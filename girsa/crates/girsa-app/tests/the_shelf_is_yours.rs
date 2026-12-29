@@ -367,3 +367,42 @@ fn fingerprint(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     }
     out
 }
+
+#[test]
+fn two_windows_arranging_the_shelf_keep_both_edits() {
+    // Both windows read shelf.json before either saved; the second window's
+    // whole-file save dropped the first window's move.
+    let (corpus, personal) = scratch("girsa-shelf-two-windows");
+    catalogue(&corpus, SHAS);
+    let mut one = Shelf::open(&corpus, &personal).expect("the shelf opens");
+    let mut two =
+        Shelf::open(&corpus, &personal).expect("a second window opens over the same layer");
+    one.edit(|a| {
+        a.put_work("bavli/berakhot", "תלמוד/בבלי/סדר מועד");
+        Ok(())
+    })
+    .expect("the first window moves a sefer");
+    two.edit(|a| {
+        a.put_work("bavli/shabbat", "תלמוד/בבלי/סדר זרעים");
+        Ok(())
+    })
+    .expect("the second window moves another sefer");
+
+    let reopened = Shelf::open(&corpus, &personal).expect("the shelf reopens");
+    assert_eq!(
+        reopened
+            .arrangement()
+            .works
+            .get("bavli/berakhot")
+            .map(String::as_str),
+        Some("תלמוד/בבלי/סדר מועד")
+    );
+    assert_eq!(
+        reopened
+            .arrangement()
+            .works
+            .get("bavli/shabbat")
+            .map(String::as_str),
+        Some("תלמוד/בבלי/סדר זרעים")
+    );
+}

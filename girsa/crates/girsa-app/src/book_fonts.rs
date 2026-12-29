@@ -113,16 +113,20 @@ pub fn set_font(
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToString::to_string);
-    let mut next = fonts.clone();
-    match &chosen {
-        Some(value) => {
-            next.of.insert(slug.to_string(), value.clone());
-        }
-        None => {
-            next.of.remove(slug);
-        }
-    }
-    next.save(personal).map_err(|e| {
+    // Apply this one sefer's font to the file as it is now, under the lock,
+    // so a second window's font for another sefer is not lost.
+    let (next, ()) = girsa_personal::whole::update::<BookFonts, ()>(
+        &path_in(personal),
+        |next| match &chosen {
+            Some(value) => {
+                next.of.insert(slug.to_string(), value.clone());
+            }
+            None => {
+                next.of.remove(slug);
+            }
+        },
+    )
+    .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,
             format!("the font for this sefer could not be written: {e}"),
@@ -194,6 +198,37 @@ mod tests {
         .to_string();
         assert_eq!(crate::trouble::named(&said), Some(Code::NoSefer));
         assert!(fonts.of.is_empty());
+    }
+
+    #[test]
+    fn two_windows_choosing_fonts_for_different_seforim_keep_both_fonts() {
+        // Both windows read the file before either wrote; the second window's
+        // whole-file save dropped the first window's choice.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-book-fonts-{}-{}",
+            std::process::id(),
+            "two-windows"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+        let (mut one, _) = BookFonts::load(&personal);
+        let (mut two, _) = BookFonts::load(&personal);
+        set_font(&shelf, &mut one, &personal, "bavli/berakhot", Some("David CLM"))
+            .expect("the first window chooses");
+        set_font(
+            &shelf,
+            &mut two,
+            &personal,
+            "mishnah-berakhot",
+            Some("Frank Ruehl CLM"),
+        )
+        .expect("the second window chooses");
+
+        let (disk, trouble) = BookFonts::load(&personal);
+        assert!(trouble.is_none(), "{trouble:?}");
+        assert_eq!(disk.at("bavli/berakhot"), Some("David CLM"));
+        assert_eq!(disk.at("mishnah-berakhot"), Some("Frank Ruehl CLM"));
     }
 
     #[test]

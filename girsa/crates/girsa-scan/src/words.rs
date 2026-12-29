@@ -336,24 +336,23 @@ impl Words {
     ///
     /// If the personal layer will not write.
     pub fn fix(&mut self, page: usize, fix: Fix) -> Result<(), WordsError> {
-        self.fixes.entry(page).or_default().push(fix);
-        if let Err(e) = self.save_fixes() {
-            // A correction that will not save is not held in memory either —
-            // the same rule every other store in the personal layer keeps, so
-            // that what is on the screen and what is on the disk are the same
-            // corrections.
-            let emptied = match self.fixes.get_mut(&page) {
-                Some(held) => {
-                    held.pop();
-                    held.is_empty()
-                }
-                None => false,
-            };
-            if emptied {
-                self.fixes.remove(&page);
-            }
-            return Err(e);
-        }
+        let Some(path) = self.fixes_path.clone() else {
+            self.fixes.entry(page).or_default().push(fix);
+            return Ok(());
+        };
+        // Read the fixes file as it is now under the lock and add this one
+        // correction to that, rather than writing back this window's copy of
+        // the whole map: a second window's correction on another page is not
+        // lost. A file that will not read is an error here and is not
+        // overwritten (`open` already moved a damaged or unreadable one aside).
+        // A correction that will not save is not held in memory either: the
+        // map is replaced only once the write has landed.
+        let (next, ()) = girsa_personal::whole::update::<BTreeMap<usize, Vec<Fix>>, ()>(
+            &path,
+            |fixes| fixes.entry(page).or_default().push(fix),
+        )
+        .map_err(WordsError::io(&path))?;
+        self.fixes = next;
         Ok(())
     }
 
@@ -371,28 +370,6 @@ impl Words {
         self.fixes.values().map(Vec::len).sum()
     }
 
-    fn save_fixes(&self) -> Result<(), WordsError> {
-        let Some(path) = &self.fixes_path else {
-            return Ok(());
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(WordsError::io(dir))?;
-        }
-        let body = serde_json::to_string_pretty(&self.fixes)
-            .map_err(|e| WordsError::Malformed(e.to_string()))?;
-        // Beside and renamed over, not written in place. `fs::write` truncates:
-        // a crash, a full disk or a killed process inside the window leaves a
-        // scan's whole correction list empty where every fixed word was, with
-        // nothing anywhere saying it happened. Every other file in the personal
-        // layer goes beside-and-renames for this reason.
-        let temp = path.with_extension("json.writing");
-        std::fs::write(&temp, body).map_err(WordsError::io(&temp))?;
-        if let Err(e) = std::fs::rename(&temp, path) {
-            let _ = std::fs::remove_file(&temp);
-            return Err(WordsError::io(path)(e));
-        }
-        Ok(())
-    }
 }
 
 /// What is left to read of one scan.
@@ -787,6 +764,22 @@ not json at all
             path.join("fixes.json").is_file(),
             "the next correction lands"
         );
+    }
+
+    #[test]
+    fn two_windows_correcting_different_pages_keep_both_corrections() {
+        // Both windows opened the fixes file before either wrote; the second
+        // window's whole-map save dropped the first window's correction.
+        let dir = scratch("fixes-two-windows");
+        let (mut one, _) = Words::open(&dir, "user/x");
+        let (mut two, _) = Words::open(&dir, "user/x");
+        one.fix(7, one_fix()).expect("the first window corrects");
+        two.fix(9, one_fix()).expect("the second window corrects");
+
+        let (disk, trouble) = Words::open(&dir, "user/x");
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(disk.fixes(7).len(), 1);
+        assert_eq!(disk.fixes(9).len(), 1);
     }
 
     #[test]

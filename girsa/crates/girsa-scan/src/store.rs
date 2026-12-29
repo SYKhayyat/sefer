@@ -179,18 +179,20 @@ impl Scans {
     /// layer keeps (`girsa_note::Marks::add` says it in so many words). This
     /// was the one that mutated first and saved second.
     pub fn declare(&mut self, slug: &str, paging: Paging) -> Result<(), StoreError> {
-        let previous = self.by_slug.insert(slug.to_string(), paging);
-        if let Err(e) = self.save() {
-            match previous {
-                Some(kept) => {
-                    self.by_slug.insert(slug.to_string(), kept);
-                }
-                None => {
-                    self.by_slug.remove(slug);
-                }
-            }
-            return Err(e);
+        if self.path.as_os_str().is_empty() {
+            self.by_slug.insert(slug.to_string(), paging);
+            return Ok(());
         }
+        // Read the file as it is now under the lock and apply this one mapping
+        // to that, rather than writing back this window's copy of the whole
+        // map: a second window's mapping for another scan is not lost. A file
+        // that will not read is an error here and is not overwritten (`open`
+        // already moved a damaged one aside).
+        let _held = girsa_personal::lock::hold(&self.path);
+        let mut next = Self::on_disk(&self.path)?;
+        next.insert(slug.to_string(), paging);
+        Self::write_map(&self.path, &next)?;
+        self.by_slug = next;
         Ok(())
     }
 
@@ -203,29 +205,30 @@ impl Scans {
     /// from the other end: a forgetting that will not save leaves the mapping
     /// held, because the disk still has it.
     pub fn forget(&mut self, slug: &str) -> Result<bool, StoreError> {
-        let Some(paging) = self.by_slug.remove(slug) else {
-            return Ok(false);
-        };
-        if let Err(e) = self.save() {
-            self.by_slug.insert(slug.to_string(), paging);
-            return Err(e);
+        if self.path.as_os_str().is_empty() {
+            return Ok(self.by_slug.remove(slug).is_some());
         }
-        Ok(true)
+        let _held = girsa_personal::lock::hold(&self.path);
+        let mut next = Self::on_disk(&self.path)?;
+        let had = next.remove(slug).is_some();
+        if had {
+            Self::write_map(&self.path, &next)?;
+        }
+        self.by_slug = next;
+        Ok(had)
     }
 
     fn save(&self) -> Result<(), StoreError> {
         if self.path.as_os_str().is_empty() {
             return Ok(());
         }
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|source| StoreError::Io {
-                path: dir.display().to_string(),
-                source,
-            })?;
-        }
+        Self::write_map(&self.path, &self.by_slug)
+    }
+
+    /// Write a whole map, beside and renamed over.
+    fn write_map(path: &Path, by_slug: &BTreeMap<String, Paging>) -> Result<(), StoreError> {
         let file = File {
-            scans: self
-                .by_slug
+            scans: by_slug
                 .iter()
                 .map(|(slug, paging)| (slug.clone(), Written::of(paging)))
                 .collect(),
@@ -236,16 +239,32 @@ impl Scans {
         // through leaves the mappings it had rather than half of one. The rule
         // every file in the personal layer follows — see `girsa_fix::Layer`;
         // this one was the odd file out until W27's sibling sweep.
-        let io = |path: &std::path::Path| {
-            let path = path.display().to_string();
-            move |source| StoreError::Io {
-                path: path.clone(),
-                source,
+        girsa_personal::beside::write(path, body).map_err(|source| StoreError::Io {
+            path: path.display().to_string(),
+            source,
+        })
+    }
+
+    /// The mappings on disk now, without the damage handling `open` does: an
+    /// update refuses rather than overwrite a file it cannot read.
+    fn on_disk(path: &Path) -> Result<BTreeMap<String, Paging>, StoreError> {
+        let body = match std::fs::read(path) {
+            Ok(body) => body,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
+            Err(source) => {
+                return Err(StoreError::Io {
+                    path: path.display().to_string(),
+                    source,
+                });
             }
         };
-        let temp = self.path.with_extension("json.writing");
-        std::fs::write(&temp, body).map_err(io(&temp))?;
-        std::fs::rename(&temp, &self.path).map_err(io(&self.path))
+        let file: File = serde_json::from_slice(&body)
+            .map_err(|e| StoreError::Malformed(format!("{}: {e}", path.display())))?;
+        let mut by_slug = BTreeMap::new();
+        for (slug, written) in file.scans {
+            by_slug.insert(slug, written.into_paging()?);
+        }
+        Ok(by_slug)
     }
 }
 
@@ -370,6 +389,36 @@ mod tests {
                 to: None
             })
         );
+    }
+
+    #[test]
+    fn two_windows_declaring_mappings_for_different_scans_keep_both() {
+        // Both windows opened the file before either wrote; the second window's
+        // whole-map save dropped the first window's mapping.
+        let dir = scratch("two-windows");
+        let (mut one, _) = Scans::open(&dir);
+        let (mut two, _) = Scans::open(&dir);
+        let first = Paging::declare(
+            Some("bavli/berakhot".to_string()),
+            Scheme::Amud,
+            vec![Anchor::written(5, "ב.").expect("an anchor")],
+        )
+        .expect("a mapping");
+        let second = Paging::declare(
+            Some("bavli/shabbat".to_string()),
+            Scheme::Amud,
+            vec![Anchor::written(3, "ב.").expect("an anchor")],
+        )
+        .expect("a mapping");
+        one.declare("user/berakhot-vilna", first.clone())
+            .expect("the first window saves");
+        two.declare("user/shabbat-vilna", second.clone())
+            .expect("the second window saves");
+
+        let (disk, trouble) = Scans::open(&dir);
+        assert!(trouble.is_empty(), "{trouble:?}");
+        assert_eq!(disk.of("user/berakhot-vilna"), Some(&first));
+        assert_eq!(disk.of("user/shabbat-vilna"), Some(&second));
     }
 
     #[test]

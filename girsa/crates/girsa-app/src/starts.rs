@@ -122,25 +122,27 @@ pub fn set_start(
             )));
         }
     }
-    let mut next = starts.clone();
-    let saved = match &at {
-        Some(place) => {
-            next.of.insert(slug.to_string(), place.clone());
-            Some(place.clone())
-        }
-        None => {
-            next.of.remove(slug);
-            None
-        }
-    };
-    next.save(personal).map_err(|e| {
+    // Apply this one sefer's start to the file as it is now, under the lock,
+    // so a second window's start for another sefer is not lost.
+    let (next, ()) = girsa_personal::whole::update::<Starts, ()>(
+        &path_in(personal),
+        |next| match &at {
+            Some(place) => {
+                next.of.insert(slug.to_string(), place.clone());
+            }
+            None => {
+                next.of.remove(slug);
+            }
+        },
+    )
+    .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,
             format!("the start page could not be written: {e}"),
         ))
     })?;
     *starts = next;
-    Ok(saved)
+    Ok(at)
 }
 
 /// The declared start page for a sefer, or `None` when it opens at the last
@@ -247,6 +249,45 @@ mod tests {
             .to_string();
         assert_eq!(crate::trouble::named(&said), Some(Code::NoSefer));
         assert!(starts.of.is_empty());
+    }
+
+    #[test]
+    fn two_windows_declaring_starts_for_different_seforim_keep_both() {
+        // Both windows read the file before either wrote; the second window's
+        // whole-file save dropped the first window's start.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-starts-{}-{}",
+            std::process::id(),
+            "two-windows"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+        let (mut one, _) = Starts::load(&personal);
+        let (mut two, _) = Starts::load(&personal);
+        let berakhot_start = id("bavli/berakhot", 9);
+        let mishnah = id("mishnah-berakhot", 3);
+        set_start(
+            &shelf,
+            &mut one,
+            &personal,
+            "bavli/berakhot",
+            Some(berakhot_start.clone()),
+        )
+        .expect("the first window declares");
+        set_start(
+            &shelf,
+            &mut two,
+            &personal,
+            "mishnah-berakhot",
+            Some(mishnah.clone()),
+        )
+        .expect("the second window declares");
+
+        let (disk, trouble) = Starts::load(&personal);
+        assert!(trouble.is_none(), "{trouble:?}");
+        assert_eq!(disk.at("bavli/berakhot"), Some(&berakhot_start));
+        assert_eq!(disk.at("mishnah-berakhot"), Some(&mishnah));
     }
 
     #[test]

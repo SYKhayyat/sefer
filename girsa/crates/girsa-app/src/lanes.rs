@@ -511,9 +511,15 @@ pub fn set_side_by_side(
     languages: &mut Languages,
     on: bool,
 ) -> Result<(), String> {
-    let mut next = languages.clone();
-    next.side_by_side = on;
-    next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
+    // Apply this one setting to the file as it is now, under the lock: a
+    // second window's language change is not lost to this window's stale copy.
+    let (next, ()) = girsa_personal::whole::update::<Languages, ()>(
+        &languages_path_in(personal),
+        |next| {
+            next.side_by_side = on;
+        },
+    )
+    .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(())
 }
@@ -535,12 +541,16 @@ pub fn add_language(
     code: &str,
 ) -> Result<(), String> {
     let code = known_language(root, code)?;
-    let mut next = languages.clone();
-    next.hidden.retain(|held| *held != code);
-    if !next.chosen.contains(&code) {
-        next.chosen.push(code);
-    }
-    next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
+    let (next, ()) = girsa_personal::whole::update::<Languages, ()>(
+        &languages_path_in(personal),
+        |next| {
+            next.hidden.retain(|held| held.as_str() != code.as_str());
+            if !next.chosen.contains(&code) {
+                next.chosen.push(code.clone());
+            }
+        },
+    )
+    .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(())
 }
@@ -561,14 +571,19 @@ pub fn remove_language(
     let Some(code) = translation::code_of(code) else {
         return Ok(false);
     };
-    let mut next = languages.clone();
-    let had = next.chosen.contains(&code);
-    if had {
-        next.chosen.retain(|held| *held != code);
-        next.hidden.retain(|held| *held != code);
-        next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
-        *languages = next;
-    }
+    let (next, had) = girsa_personal::whole::update::<Languages, bool>(
+        &languages_path_in(personal),
+        |next| {
+            let had = next.chosen.contains(&code);
+            if had {
+                next.chosen.retain(|held| held.as_str() != code.as_str());
+                next.hidden.retain(|held| held.as_str() != code.as_str());
+            }
+            had
+        },
+    )
+    .map_err(|e| refuse(Code::ReadOnly, e))?;
+    *languages = next;
     Ok(had)
 }
 
@@ -587,11 +602,15 @@ pub fn hide_language(
     code: &str,
 ) -> Result<(), String> {
     let code = known_language(root, code)?;
-    let mut next = languages.clone();
-    if !next.hidden.contains(&code) {
-        next.hidden.push(code);
-    }
-    next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
+    let (next, ()) = girsa_personal::whole::update::<Languages, ()>(
+        &languages_path_in(personal),
+        |next| {
+            if !next.hidden.contains(&code) {
+                next.hidden.push(code.clone());
+            }
+        },
+    )
+    .map_err(|e| refuse(Code::ReadOnly, e))?;
     *languages = next;
     Ok(())
 }
@@ -610,13 +629,18 @@ pub fn unhide_language(
     let Some(code) = translation::code_of(code) else {
         return Ok(false);
     };
-    let mut next = languages.clone();
-    let had = next.hidden.contains(&code);
-    if had {
-        next.hidden.retain(|held| *held != code);
-        next.save(personal).map_err(|e| refuse(Code::ReadOnly, e))?;
-        *languages = next;
-    }
+    let (next, had) = girsa_personal::whole::update::<Languages, bool>(
+        &languages_path_in(personal),
+        |next| {
+            let had = next.hidden.contains(&code);
+            if had {
+                next.hidden.retain(|held| held.as_str() != code.as_str());
+            }
+            had
+        },
+    )
+    .map_err(|e| refuse(Code::ReadOnly, e))?;
+    *languages = next;
     Ok(had)
 }
 
@@ -652,4 +676,42 @@ pub fn language_choices(root: &Path, languages: &Languages) -> Loaded<Vec<Langua
             .collect();
         (file.version().to_string(), rows)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use super::*;
+
+    #[test]
+    fn two_windows_changing_different_language_settings_keep_both() {
+        // Both windows read the (empty) languages file before either saved;
+        // the second window's whole-file save dropped the first window's
+        // change. Each change is applied to the file as it is now.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-lanes-{}-{}",
+            std::process::id(),
+            "two-windows"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let (_, ()) = girsa_personal::whole::update::<Languages, ()>(
+            &languages_path_in(&personal),
+            |next| {
+                next.side_by_side = true;
+            },
+        )
+        .unwrap();
+        let (_, ()) = girsa_personal::whole::update::<Languages, ()>(
+            &languages_path_in(&personal),
+            |next| {
+                next.chosen.push("en".to_string());
+            },
+        )
+        .unwrap();
+
+        let (disk, trouble) = Languages::load(&personal);
+        assert!(trouble.is_none());
+        assert!(disk.side_by_side);
+        assert_eq!(disk.chosen, vec!["en".to_string()]);
+    }
 }

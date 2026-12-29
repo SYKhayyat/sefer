@@ -162,13 +162,19 @@ pub fn set_look(
         paper: chosen_paper,
         column_ch: chosen_width,
     };
-    let mut next = looks.clone();
-    if look.is_empty() {
-        next.of.remove(slug);
-    } else {
-        next.of.insert(slug.to_string(), look.clone());
-    }
-    next.save(personal).map_err(|e| {
+    // Apply this one sefer's look to the file as it is now, under the lock,
+    // so a second window's look for another sefer is not lost.
+    let (next, ()) = girsa_personal::whole::update::<BookLooks, ()>(
+        &path_in(personal),
+        |next| {
+            if look.is_empty() {
+                next.of.remove(slug);
+            } else {
+                next.of.insert(slug.to_string(), look.clone());
+            }
+        },
+    )
+    .map_err(|e| {
         ShelfError::Refused(refuse(
             Code::ReadOnly,
             format!("the look for this sefer could not be written: {e}"),
@@ -271,6 +277,57 @@ mod tests {
         .to_string();
         assert_eq!(crate::trouble::named(&said), Some(Code::NoSuch));
         assert!(looks.of.is_empty());
+    }
+
+    #[test]
+    fn two_windows_choosing_looks_for_different_seforim_keep_both() {
+        // Both windows read the file before either wrote; the second window's
+        // whole-file save dropped the first window's look.
+        let personal = std::env::temp_dir().join(format!(
+            "girsa-book-looks-{}-{}",
+            std::process::id(),
+            "two-windows"
+        ));
+        let _ = std::fs::remove_dir_all(&personal);
+        let shelf =
+            Shelf::open(girsa_fixture::shelf().root(), &personal).expect("the fixture shelf opens");
+        let (mut one, _) = BookLooks::load(&personal);
+        let (mut two, _) = BookLooks::load(&personal);
+        set_look(
+            &shelf,
+            &mut one,
+            &personal,
+            "bavli/berakhot",
+            Some("sepia"),
+            Some(44),
+        )
+        .expect("the first window chooses");
+        set_look(
+            &shelf,
+            &mut two,
+            &personal,
+            "mishnah-berakhot",
+            Some("night"),
+            None,
+        )
+        .expect("the second window chooses");
+
+        let (disk, trouble) = BookLooks::load(&personal);
+        assert!(trouble.is_none(), "{trouble:?}");
+        assert_eq!(
+            disk.at("bavli/berakhot"),
+            Some(&BookLook {
+                paper: Some("sepia".into()),
+                column_ch: Some(44),
+            })
+        );
+        assert_eq!(
+            disk.at("mishnah-berakhot"),
+            Some(&BookLook {
+                paper: Some("night".into()),
+                column_ch: None,
+            })
+        );
     }
 
     #[test]

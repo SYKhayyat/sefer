@@ -44,6 +44,7 @@ pub mod log;
 pub mod shared;
 pub mod store;
 pub mod who;
+pub mod whole;
 
 pub use beside::write as write_beside;
 pub use log::{is_tombstone, replay, since, Live, Log, LogError, Since};
