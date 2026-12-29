@@ -117,6 +117,20 @@ try {
     JSON.stringify(got),
   );
 
+  // Dragging out: the data is there when `dragstart` returns.
+  await put(SOURCE);
+  await press("Control+a");
+  await page.waitForTimeout(2000);
+  const dragged = await page.evaluate(() => {
+    const data = new DataTransfer();
+    const at = document.querySelector("[data-pane] .cm-content");
+    at.dispatchEvent(new DragEvent("dragstart", { dataTransfer: data, bubbles: true, cancelable: true }));
+    const out = { plain: data.getData("text/plain"), html: data.getData("text/html") };
+    at.dispatchEvent(new DragEvent("dragend", { dataTransfer: data, bubbles: true }));
+    return out;
+  });
+  record("a drag hands over words and formatting", clean(dragged.plain) && dragged.plain.includes("בית") && /<(b|strong)>/u.test(dragged.html), JSON.stringify(dragged));
+
   // The buttons, where the browser refuses `execCommand`.
   for (const how of ["Copy", "Cut"]) {
     await put(SOURCE);

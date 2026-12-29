@@ -27,16 +27,16 @@
 
 import { Annotation, ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
-import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
-import type { DecorationSet } from "@codemirror/view";
+import { Decoration, Direction, EditorView, keymap, ViewPlugin, WidgetType } from "@codemirror/view";
+import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, isInlineCall, isStyleCall, proseMode, TableWidget } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
 import { writerRules } from "./writerrules";
-import { carried } from "./carried";
-import { handOver } from "./outward";
+import { carried, carryAttribute } from "./carried";
+import { handOver, prepare, prepared, unprepare } from "./outward";
 
 export { proseMode, writerRules };
 
@@ -1145,6 +1145,8 @@ function whole(text: string): boolean {
  */
 export function pasted(state: EditorState, text: string): string {
   const plain = text.replace(/\r\n?/gu, "\n");
+  // A drag within the writer moves the source, not the words handed out.
+  if (dragged.text && plain === dragged.text.replace(/\r\n?/gu, "\n")) return dragged.source;
   if (plain === copied && whole(plain)) return plain;
   const at = state.selection.main.from;
   const doc = docTextOf(state.doc);
@@ -1225,6 +1227,67 @@ export function buttonClipboard(view: EditorView, cut: boolean): boolean {
   });
   return true;
 }
+
+// ---------------------------------------------------------------- dragging out
+
+/** The text of the drag in progress, and the source it stands for. */
+let dragged = { text: "", source: "" };
+
+/**
+ * The words a drag hands another application. The engine's, if it has answered;
+ * else the words as drawn; else, when part of the selection is not drawn, the
+ * source, so that nothing is left out.
+ */
+function dragText(view: EditorView, source: string): string {
+  const ready = prepared(source);
+  if (ready) return ready.plain;
+  const { from, to } = view.state.selection.main;
+  const drawn = window.getSelection()?.toString() ?? "";
+  return drawn && view.viewport.from <= from && to <= view.viewport.to ? drawn : source;
+}
+
+const dragOut: Extension = [
+  EditorView.domEventHandlers({
+    mousedown(_e, view) {
+      if (view.state.selection.ranges.some((r) => !r.empty)) prepare(selected(view.state).source);
+      return false;
+    },
+    // CodeMirror sets the plain text after this, through the filter below.
+    dragstart(e, view) {
+      if (!e.dataTransfer || view.state.selection.main.empty) return false;
+      const { source } = selected(view.state);
+      dragged = { text: dragText(view, source), source };
+      const ready = prepared(source);
+      const html = ready ? ready.html : "";
+      e.dataTransfer.setData("text/html", `<div ${carryAttribute(source)}>${html || escapeText(dragged.text)}</div>`);
+      return false;
+    },
+    dragend() {
+      dragged = { text: "", source: "" };
+      return false;
+    },
+  }),
+  ViewPlugin.fromClass(
+    class {
+      private timer: ReturnType<typeof setTimeout> | undefined;
+      update(u: ViewUpdate) {
+        if (u.docChanged) unprepare();
+        if (!u.selectionSet && !u.docChanged) return;
+        clearTimeout(this.timer);
+        const length = u.state.selection.ranges.reduce((n, r) => n + r.to - r.from, 0);
+        // A very large one is asked for only as the button goes down on it:
+        // the engine would be busy with it at every Ctrl+A.
+        if (!length || length > 20_000) return;
+        this.timer = setTimeout(() => prepare(selected(u.view.state).source), 300);
+      }
+      destroy() {
+        clearTimeout(this.timer);
+      }
+    },
+  ),
+];
+
+const escapeText = (s: string) => s.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
 
 /** A paste of what Ksav copied writes the source that was copied, in either view. */
 export const pasteSource: Extension = Prec.highest(
@@ -1433,6 +1496,8 @@ export const writerInput: Extension = [
     ]),
   ),
   EditorView.clipboardInputFilter.of((text, state) => pasted(state, text)),
-  EditorView.clipboardOutputFilter.of((text, state) => (copied = copyText(state, text))),
+  // Only a drag reaches this: copy and cut are handled above.
+  EditorView.clipboardOutputFilter.of((text, state) => (copied = dragged.text || copyText(state, text))),
   writes.of(true),
+  dragOut,
 ];

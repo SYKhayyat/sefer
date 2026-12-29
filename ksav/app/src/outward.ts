@@ -100,3 +100,33 @@ export function handOver(source: string, shape: Shape, data: DataTransfer | null
     return null;
   }
 }
+
+// ---------------------------------------------------------------- dragging out
+//
+// Drag data must be there when `dragstart` returns, so the engine is asked
+// while the selection rests (and as the button goes down on it).
+
+let ready: { source: string; forms: Forms } | null = null;
+let asked = "";
+
+/** Ask for the forms of `source`, for a drag that may follow. */
+export function prepare(source: string): void {
+  if (!source || source === asked) return;
+  asked = source;
+  void engineForms(source).then((forms) => {
+    if (asked !== source) return;
+    if (forms) ready = { source, forms };
+    else asked = "";
+  });
+}
+
+/** The forms already in hand for `source`. A later edit makes `prepare` ask again. */
+export function prepared(source: string): Forms | null {
+  return ready?.source === source ? ready.forms : null;
+}
+
+/** The document changed: what was prepared may describe a note that moved. */
+export function unprepare(): void {
+  ready = null;
+  asked = "";
+}
