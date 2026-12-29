@@ -2,7 +2,7 @@
 // text (#162), and Enter (#161).
 
 import { check } from "./harness.mjs";
-import { aboveTheCall, literal, place, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
+import { aboveTheCall, literal, place, step, proseMode, writerEdit, writerFilter } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
 const make = (marked) => {
@@ -84,4 +84,10 @@ export async function run() {
   check("Backspace joins two paragraphs", after("אלף\n\n|בית", back), "אלף|בית");
   check("at an item's start it joins the one above", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back), "#רשימה(\n  פריט[א|ב],\n)");
   check("a selection across bold keeps it whole", selected("אב #הדגשה[גד] הו", 1, 11, back), "א#הדגשה[ד] הו");
+
+  // Every press moves on the screen: across a bold word, one letter a press.
+  const walk = make("|א #הדגשה[ב] ג");
+  const seen = [];
+  for (let at = 0, i = 0; i < 4; i++) seen.push((at = step(walk, at, true)));
+  check("right arrow never stops twice at one place", seen.join(), "1,2,10,12");
 }

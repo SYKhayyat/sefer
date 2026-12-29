@@ -8,7 +8,8 @@
 //  - typed and pasted characters are literal text (#162);
 //  - Enter starts a paragraph, Shift+Enter a line break the page also has (#161);
 //  - bold, italic and underline are switches (#163);
-//  - Backspace and Delete remove characters, not formatting (#164).
+//  - Backspace and Delete remove characters, not formatting (#164);
+//  - every arrow press moves on the screen (#165).
 //
 // It reads what is hidden from the writer's own drawing (`proseMode`), so there
 // is no second opinion about what is on the screen.
@@ -22,9 +23,9 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorState, Facet, findClusterBreak, Prec, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { Direction, EditorView, keymap } from "@codemirror/view";
 import { isStyleCall, proseMode } from "./ksav-lang";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, scan } from "./spans";
@@ -188,6 +189,37 @@ export function place(state: EditorState, pos: number, forward = true): number {
     return null;
   };
   return look(forward ? 1 : -1) ?? look(forward ? -1 : 1) ?? pos;
+}
+
+/**
+ * One arrow press from `head` (#165): raw moves are taken until the caret is
+ * drawn somewhere else, then put where #148 says. `move` is one raw move; the
+ * view passes its own, which knows the direction of the text.
+ */
+export function step(state: EditorState, head: number, forward: boolean, move?: (pos: number) => number): number {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  const next =
+    move ??
+    ((p: number) => {
+      const h = hiddenAt(state, p).find((x) => (forward ? x.from === p : x.to === p));
+      return h ? (forward ? h.to : h.from) : findClusterBreak(doc, p, forward);
+    });
+  // One place on the screen, however many positions in the source.
+  const spot = (p: number) => left(state, p);
+  const start = spot(head);
+  let at = head;
+  for (let i = 0; i < 200; i++) {
+    let to = next(at);
+    if (to === at) return head;
+    const inside = hiddenAt(state, to).find((h) => h.from < to && to < h.to);
+    if (inside) to = to > at ? inside.to : inside.from;
+    const ahead = to > at;
+    at = to;
+    if (spot(at) === start || !stop(state, s, at)) continue;
+    return place(state, at, ahead);
+  }
+  return head;
 }
 
 // ---------------------------------------------------------------- literal text
@@ -761,6 +793,21 @@ function press(view: EditorView, intent: Intent): boolean {
   return true;
 }
 
+function arrow(view: EditorView, toRight: boolean, extend: boolean): boolean {
+  if (!view.state.field(proseMode, false)) return false;
+  const main = view.state.selection.main;
+  // A plain arrow over a selection collapses it, as it always did.
+  if (!extend && !main.empty) return false;
+  const forward = toRight !== (view.textDirectionAt(main.head) === Direction.RTL);
+  const head = step(view.state, main.head, forward, (p) => view.moveByChar(EditorSelection.cursor(p), forward).head);
+  view.dispatch({
+    selection: extend ? EditorSelection.range(main.anchor, head) : EditorSelection.cursor(head),
+    scrollIntoView: true,
+    userEvent: "select",
+  });
+  return true;
+}
+
 export const writerInput: Extension = [
   writerRules.of(true),
   writerFilter,
@@ -779,6 +826,8 @@ export const writerInput: Extension = [
       { key: "Enter", run: (v) => press(v, { type: "enter" }), shift: (v) => press(v, { type: "lineBreak" }) },
       { key: "Backspace", run: (v) => press(v, { type: "backspace" }), shift: (v) => press(v, { type: "backspace" }) },
       { key: "Delete", run: (v) => press(v, { type: "delete" }) },
+      { key: "ArrowLeft", run: (v) => arrow(v, false, false), shift: (v) => arrow(v, false, true) },
+      { key: "ArrowRight", run: (v) => arrow(v, true, false), shift: (v) => arrow(v, true, true) },
     ]),
   ),
   EditorView.clipboardInputFilter.of((text, state) => pasted(state, text)),
