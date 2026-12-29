@@ -3,7 +3,7 @@
 
 import { check, ok, notOk } from "./harness.mjs";
 import { cellEditing, cellHolding, drawnTableAt, proseMode } from "../.tmp-test/ksav-lang.mjs";
-import { cellAcross, cellMisspellings, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
+import { cellAcross, cellMisspellings, forwarded, newRow, nextCell } from "../.tmp-test/tablecell.mjs";
 import { writerEdit, writerRules } from "../.tmp-test/writerinput.mjs";
 import { EditorState } from "@codemirror/state";
 
@@ -47,6 +47,15 @@ export async function run() {
   {
     const list = [{ start: 2, len: 3, word: "abc" }, { start: 12, len: 4, word: "teh " }, { start: 30, len: 2, word: "xx" }];
     check("only the cell's, shifted", JSON.stringify(cellMisspellings(list, 10, 20)), JSON.stringify([{ start: 2, len: 4, word: "teh " }]));
+  }
+
+  // A paste in a cell is a paste to the document too: an undo step of its own.
+  {
+    const state = make(doc);
+    const by = (userEvent) => state.update({ changes: { from: 0, insert: "x" }, userEvent });
+    check("a paste keeps its name", forwarded([by("input.paste")]).userEvent, "input.paste");
+    check("typing stays typing", forwarded([by("input")]).userEvent, "input.type");
+    check("a deletion stays one", forwarded([by("delete.backward")]).userEvent, "delete");
   }
 
   // Moving between cells.

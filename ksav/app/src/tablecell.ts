@@ -8,11 +8,11 @@
 
 import { docTextOf } from "./spans";
 import { Annotation, EditorSelection, EditorState, Prec } from "@codemirror/state";
-import type { Extension, TransactionSpec } from "@codemirror/state";
+import type { Extension, Transaction, TransactionSpec } from "@codemirror/state";
 import { Direction, EditorView, keymap, runScopeHandlers, ViewPlugin } from "@codemirror/view";
 import type { ViewUpdate } from "@codemirror/view";
 import { standardKeymap } from "@codemirror/commands";
-import { cellEditing, cellHolding, drawnTableAt, proseMode, proseReveal, restoreCell, writerAtomic } from "./ksav-lang";
+import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, proseMode, proseReveal, restoreCell, writerAtomic } from "./ksav-lang";
 import type { DrawnTable } from "./ksav-lang";
 import { settings } from "./settings";
 import * as spell from "./spell";
@@ -67,6 +67,20 @@ export function newRow(state: EditorState, table: DrawnTable): TransactionSpec |
     selection: { anchor: at + (hash ? 1 : 2) + cell.length - 1 },
     userEvent: "input",
   };
+}
+
+// ---------------------------------------------------------------- what kind of edit
+
+/**
+ * How an edit made in the cell is told to the document. A paste or a drop keeps
+ * its name, so that it is an undo step of its own as it is in the text; the
+ * cell has already placed it, so the document's caret filter is told to leave it.
+ */
+export function forwarded(transactions: readonly Transaction[]): Pick<TransactionSpec, "userEvent" | "annotations"> {
+  for (const userEvent of ["input.paste", "input.drop"]) {
+    if (transactions.some((tr) => tr.isUserEvent(userEvent))) return { userEvent, annotations: forwardedEdit.of(true) };
+  }
+  return { userEvent: transactions.some((tr) => tr.isUserEvent("delete")) ? "delete" : "input.type" };
 }
 
 // ---------------------------------------------------------------- spelling
@@ -262,7 +276,6 @@ class CellEditor {
     const changes: { from: number; to: number; insert: string }[] = [];
     u.changes.iterChanges((a, b, _c, _d, insert) => changes.push({ from: on.from + a, to: on.from + b, insert: insert.toString() }));
     const main = u.state.selection.main;
-    const deleting = u.transactions.some((tr) => tr.isUserEvent("delete"));
     this.writing = true;
     try {
       this.outer.dispatch({
@@ -270,7 +283,7 @@ class CellEditor {
         selection: EditorSelection.single(on.from + main.anchor, on.from + main.head),
         // A selection move carries no user event: the document's caret filter
         // must leave the caret where the cell put it.
-        userEvent: u.docChanged ? (deleting ? "delete" : "input.type") : undefined,
+        ...(u.docChanged ? forwarded(u.transactions) : {}),
       });
     } finally {
       this.writing = false;
