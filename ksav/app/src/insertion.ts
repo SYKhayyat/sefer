@@ -33,6 +33,8 @@
 // and a compile that had nothing to compile overwrites it with `✓ 3 עמ׳` a few
 // milliseconds later.
 
+import { switchOf, writerEdit, writerRules } from "./writerinput";
+import { rememberInsertedEmptyStyle } from "./styleapply";
 import type { EditorView } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import type { InsertEditAnswer } from "./api";
@@ -309,6 +311,17 @@ async function insertSnippetNow(rawSnippet: string): Promise<boolean> {
   const v = runtime.view;
   if (!v) return false;
   const first = v.state.selection.main;
+
+  // In the writer, bold, italic and underline are switches (#163).
+  const mark = v.state.facet(writerRules) ? switchOf(translated(rawSnippet, dirLang())) : null;
+  if (mark) {
+    const length = v.state.doc.length;
+    v.dispatch(writerEdit(v.state, { type: "toggle", name: mark }), { annotations: isolateHistory.of("full") });
+    if (first.empty) rememberInsertedEmptyStyle(v, v.state.selection.main.head - mark.length - 2, length);
+    v.focus();
+    requestAnimationFrame(() => runtime.refreshContextBar());
+    return true;
+  }
 
   // A note is a layout, and the pure rules already know one when they see it
   // (`notes.noteFor`). Answering that here — before the engine's plan is

@@ -61,4 +61,17 @@ export async function run() {
   check("in a list it splits the item", after("#רשימה(\n  פריט[א|ב],\n)", { type: "enter" }), "#רשימה(\n  פריט[א],\n  פריט[|ב],\n)");
   check("on an empty item it ends the list", after("#רשימה(\n  פריט[א],\n  פריט[|],\n)", { type: "enter" }), "#רשימה(\n  פריט[א],\n)\n\n|");
   check("Shift+Enter is a line break the page has", after("אלף|", { type: "lineBreak" }), "אלף\\\n|");
+
+  const bold = { type: "toggle", name: "הדגשה" };
+  check("bold on", after("א |", bold), "א #הדגשה[|]");
+  check("the second press leaves the bold", after("#הדגשה[אלף|]", bold), "#הדגשה[אלף]|");
+  check("and a third goes back in", after("#הדגשה[אלף]|", bold), "#הדגשה[אלף|]");
+  check("in the middle it splits", after("#הדגשה[אל|ף]", bold), "#הדגשה[אל]|#הדגשה[ף]");
+  const selected = (doc, from, to) => {
+    const state = EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: [proseMode] });
+    return state.update(writerEdit(state, bold)).state.doc.toString();
+  };
+  check("a selection is made bold", selected("אלף בית", 0, 3), "#הדגשה[אלף] בית");
+  check("and bold again is made plain", selected("#הדגשה[אלף] בית", 7, 10), "אלף בית");
+  check("part of a bold run is made plain", selected("#הדגשה[אבג]", 8, 9), "#הדגשה[א]ב#הדגשה[ג]");
 }

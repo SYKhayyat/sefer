@@ -6,7 +6,8 @@
 // of rules answers where the caret really is and what a key means:
 //
 //  - typed and pasted characters are literal text (#162);
-//  - Enter starts a paragraph, Shift+Enter a line break the page also has (#161).
+//  - Enter starts a paragraph, Shift+Enter a line break the page also has (#161);
+//  - bold, italic and underline are switches (#163).
 //
 // It reads what is hidden from the writer's own drawing (`proseMode`), so there
 // is no second opinion about what is on the screen.
@@ -36,7 +37,9 @@ export const writerRules = Facet.define<boolean, boolean>({ combine: (v) => v.so
 export type Intent =
   | { type: "type"; text: string; from?: number; to?: number }
   | { type: "enter" }
-  | { type: "lineBreak" };
+  | { type: "lineBreak" }
+  /** `name` is the command to write: bold, italic or underline, either spelling. */
+  | { type: "toggle"; name: string };
 
 // ---------------------------------------------------------------- what is hidden
 
@@ -364,6 +367,7 @@ export function writerEdit(state: EditorState, intent: Intent): TransactionSpec 
   if (intent.type === "type") {
     return spec(typed(state, intent.from ?? main.from, intent.to ?? main.to, intent.text), "input.type");
   }
+  if (intent.type === "toggle") return toggled(state, intent.name);
   // A selection is deleted first, and the key then acts on what is left.
   const cut: ChangeSet = state.changes(main.empty ? [] : { from: main.from, to: main.to });
   const after = main.empty
@@ -374,6 +378,136 @@ export function writerEdit(state: EditorState, intent: Intent): TransactionSpec 
   if (!o) return main.empty ? {} : { changes: cut, selection: { anchor: pos }, userEvent: "delete.selection" };
   const next = after.changes({ from: o.from, to: o.to, insert: o.insert });
   return { changes: cut.compose(next), selection: { anchor: o.caret }, scrollIntoView: true, userEvent: "input" };
+}
+
+// ---------------------------------------------------------------- the switches (#163)
+
+const SWITCHES = [
+  ["הדגשה", "bold"],
+  ["נטוי", "italic"],
+  ["קו_תחתון", "uline", "underline"],
+];
+
+/** The command a snippet switches, when it is one of the three switches. */
+export function switchOf(snippet: string): string | null {
+  const name = /^#([^\s[\]()|]+)\[\|\]$/u.exec(snippet.trim())?.[1];
+  return name && SWITCHES.some((s) => s.includes(name)) ? name : null;
+}
+
+interface Change {
+  from: number;
+  to?: number;
+  insert?: string;
+}
+
+/** The switch pressed with nothing selected. */
+function toggledAt(state: EditorState, name: string, same: (n: Node) => boolean): TransactionSpec {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  let pos = state.selection.main.head;
+  if (!textPos(state, s, pos)) pos = place(state, pos);
+  const chain = around(s, pos);
+  const at = chain.map((c) => same(c.n)).lastIndexOf(true);
+  const done = (o: One) => spec(o, "input");
+  const move = (caret: number): TransactionSpec => ({ selection: { anchor: caret }, scrollIntoView: true });
+  if (at < 0) {
+    // Just past the end of this formatting: back into it.
+    const closed = s.nodes.find((n) => same(n) && n.to === pos && n.bodies.length === 1);
+    if (closed) return move(closed.bodies[0].to);
+    const open = `${glue(s, pos, "#") ? ";" : ""}#${name}[`;
+    return done({ from: pos, to: pos, insert: open + "]", caret: pos + open.length });
+  }
+  const { n, body } = chain[at];
+  const inner = chain.slice(at + 1).filter((c) => c.n.bodies.length === 1 && isStyleCall(c.n));
+  if (body.from === body.to) return done({ from: n.from, to: n.to, insert: "", caret: n.from });
+  const opens = inner.map((c) => openerOf(s, c.n)).join("");
+  const closes = "]".repeat(inner.length);
+  // Nothing but closing brackets to one side: step out of that side.
+  const outside = /^\]*$/u.test(doc.slice(pos, body.to)) ? n.to : /^(?:#[^\s#()[\]]+\[)*$/u.test(doc.slice(body.from, pos)) ? n.from : null;
+  if (outside !== null) {
+    if (!inner.length) return move(outside);
+    return done({ from: outside, to: outside, insert: opens + closes, caret: outside + opens.length });
+  }
+  const head = closes + "]" + opens;
+  return done({ from: pos, to: pos, insert: head + closes + openerOf(s, n) + opens, caret: pos + head.length });
+}
+
+/** The switch pressed over a selection: off where all of it is on, else on. */
+function toggledOver(state: EditorState, name: string, same: (n: Node) => boolean): TransactionSpec {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  let { from, to } = state.selection.main;
+  if (escapedAt(doc, from)) from--;
+  if (escapedAt(doc, to)) to++;
+  // What the selection only half covers is cut around: the scaffolding of
+  // calls that reach outside it, and line breaks.
+  const cuts: { from: number; to: number }[] = [];
+  for (const n of s.nodes) {
+    if (n.to <= from || n.from >= to || (n.from >= from && n.to <= to)) continue;
+    const list = n.role === "list" && n.args;
+    if (!list && !n.bodies.length) continue;
+    cuts.push({ from: n.from, to: list ? n.args!.from : n.bodies[0].from });
+    cuts.push({ from: list ? n.args!.to : n.bodies[n.bodies.length - 1].to, to: n.to });
+  }
+  for (const m of doc.slice(from, to).matchAll(/(?:\\?\n[ \t,]*)+/gu)) {
+    cuts.push({ from: from + m.index, to: from + m.index + m[0].length });
+  }
+  cuts.sort((a, b) => a.from - b.from);
+  const pieces: { from: number; to: number }[] = [];
+  let p = from;
+  for (const c of [...cuts, { from: to, to }]) {
+    let a = p;
+    let b = Math.min(c.from, to);
+    while (a < b && /\s/u.test(doc[a])) a++;
+    while (b > a && /\s/u.test(doc[b - 1])) b--;
+    if (a < b) pieces.push({ from: a, to: b });
+    p = Math.max(p, c.to);
+  }
+  if (!pieces.length) return {};
+  const marks = s.nodes.filter((n) => same(n) && n.bodies.length === 1);
+  const on = (x: { from: number; to: number }) =>
+    marks.some((n) => (n.bodies[0].from <= x.from && x.to <= n.bodies[0].to) || (n.from === x.from && n.to === x.to));
+  const changes: Change[] = [];
+  if (pieces.every(on)) {
+    for (const n of marks) {
+      const body = n.bodies[0];
+      if (n.to <= from || n.from >= to) continue;
+      let a = Math.max(from, body.from);
+      let b = Math.min(to, body.to);
+      // A call inside is not cut in two: the edge moves round it.
+      for (const m of s.nodes) {
+        if (m.from <= n.from || m.to > body.to) continue;
+        if (m.from < a && a < m.to) a = m.from;
+        if (m.from < b && b < m.to) b = m.to;
+      }
+      if (a >= b) continue;
+      changes.push(a > body.from ? { from: a, insert: "]" } : { from: n.from, to: body.from });
+      changes.push(b < body.to ? { from: b, insert: openerOf(s, n) } : { from: body.to, to: n.to });
+    }
+  } else {
+    for (const x of pieces) {
+      if (on(x)) continue;
+      changes.push({ from: x.from, insert: `#${name}[` });
+      for (const n of marks) {
+        if (n.from < x.from || n.to > x.to) continue;
+        changes.push({ from: n.from, to: n.bodies[0].from }, { from: n.bodies[0].to, to: n.to });
+      }
+      changes.push({ from: x.to, insert: "]" });
+    }
+  }
+  const set = state.changes(changes);
+  return {
+    changes: set,
+    selection: { anchor: set.mapPos(pieces[0].from, 1), head: set.mapPos(pieces[pieces.length - 1].to, -1) },
+    scrollIntoView: true,
+    userEvent: "input",
+  };
+}
+
+function toggled(state: EditorState, name: string): TransactionSpec {
+  const names = SWITCHES.find((s) => s.includes(name)) ?? [name];
+  const same = (n: Node) => names.includes(n.name);
+  return (state.selection.main.empty ? toggledAt : toggledOver)(state, name, same);
 }
 
 // ---------------------------------------------------------------- paste
