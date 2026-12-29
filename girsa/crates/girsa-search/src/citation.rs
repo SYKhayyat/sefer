@@ -194,6 +194,11 @@ impl Landing {
 /// [`girsa_ref::Address::parse`] because it may be a section's name, and a bare
 /// word is a search for a word and not a question about a place.
 fn bare_address(typed: &str) -> Option<Address> {
+    // A paste from mixed-direction text carries marks nothing on screen shows.
+    let typed: String = typed
+        .chars()
+        .filter(|c| !girsa_hebrew::is_bidi_control(*c))
+        .collect();
     let typed = typed.trim();
     if typed.is_empty() || typed.split_whitespace().count() != 1 {
         return None;

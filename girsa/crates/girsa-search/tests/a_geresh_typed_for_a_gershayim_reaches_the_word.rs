@@ -121,3 +121,11 @@ fn a_geresh_typed_for_a_gershayim_still_reaches_the_word() {
     // And a bare word still reaches the punctuated spelling.
     assert_eq!(total(&bar, "שוע", Mode::Smart), 1);
 }
+
+#[test]
+fn a_gershayim_typed_as_two_gereshes_is_a_gershayim() {
+    let root = shelf("girsa-two-gereshes");
+    let bar = bar(&root);
+    assert_eq!(total(&bar, "שו''ע", Mode::ToratEmet), 1);
+    assert_eq!(total(&bar, "שו׳׳ע", Mode::ToratEmet), 1);
+}
