@@ -265,6 +265,11 @@ impl Dialect {
         let pad = NEST_PAD.to_string().repeat(marker.chars().count());
         let lines: Vec<&str> = text.split('\n').map(str::trim).collect();
         let mut body = String::new();
+        let first = lines[0].trim_start_matches(NEST_PAD);
+        if first.starts_with("• ") || list_item_of(first).is_some() {
+            body.push('\n');
+            body.push_str(&pad);
+        }
         for (k, line) in lines.iter().enumerate() {
             if line.is_empty() {
                 // A blank line before a nested item only loosens the list.
@@ -2824,7 +2829,7 @@ fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
     let t = marked;
     for bullet in ['-', '+', '*'] {
         if let Some(rest) = t.strip_prefix(bullet) {
-            if rest.starts_with(char::is_whitespace) {
+            if rest.is_empty() && bullet != '*' || rest.starts_with(char::is_whitespace) {
                 if bullet == '*' && indent == 0 {
                     return None;
                 }
@@ -2836,7 +2841,7 @@ fn list_item_of(line: &str) -> Option<(usize, bool, String, Option<usize>)> {
     if !digits.is_empty() {
         let after = &t[digits.len()..];
         if let Some(rest) = after.strip_prefix('.').or_else(|| after.strip_prefix(')')) {
-            if rest.starts_with(char::is_whitespace) {
+            if rest.is_empty() || rest.starts_with(char::is_whitespace) {
                 let number = digits.parse::<usize>().ok().filter(|&n| n >= 1);
                 return Some((indent, true, rest.trim_start().to_string(), number));
             }
@@ -5327,6 +5332,31 @@ mod tests {
                 .unwrap()
                 .to_string();
             assert_eq!(body, again, "{out}");
+        }
+    }
+
+    #[test]
+    fn an_empty_item_and_an_item_that_is_only_a_list_keep_the_list_shape() {
+        for text in [
+            "#רשימה(פריט[#רשימה(פריט[b],)],)\n",
+            "#רשימה(פריט[], פריט[b],)\n",
+            "#ממוספרת(פריט[], פריט[b],)\n",
+        ] {
+            let out = convert("ksav", "org", text)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let body = convert("org", "ksav", &out)["body"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let again = convert("ksav", "org", &body)["text"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            assert_eq!(out, again, "{body}");
+            assert!(body.contains("פריט[b]"), "{body}");
+            assert!(!body.contains("- b"), "{body}");
         }
     }
 }
