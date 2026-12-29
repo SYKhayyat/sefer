@@ -1385,6 +1385,8 @@ export const HE: Dict = {
   "mode.page": "עמוד (כמו Word)",
   "mode.source": "קוד בלבד",
   words: "מילים",
+  wordTarget: "יעד מילים",
+  wordTargetPrompt: "כמה מילים לכתוב במסמך הזה (ריק — בלי יעד)",
   chars: "תווים",
   outline: "מפת מסמך",
   nikud: "ניקוד",

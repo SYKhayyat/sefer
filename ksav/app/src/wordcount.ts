@@ -3,6 +3,9 @@
 // Its own module because switching documents and drawing the window both ask for
 // it, and neither may import the other.
 
+import { rememberWordTarget } from "./docs";
+import { el as make } from "./dom";
+import { askText } from "./formmodal";
 import { t } from "./i18n";
 import * as runtime from "./runtime";
 import { docTextOf } from "./spans";
@@ -44,7 +47,47 @@ async function countNow() {
 let last: { words: number; chars: number } | null = null;
 
 function drawCounts(el: HTMLElement) {
-  if (last) el.textContent = `${last.words} ${t("words")} · ${last.chars} ${t("chars")}`;
+  if (!last) return;
+  const target = runtime.currentDoc?.wordTarget;
+  const words = target ? `${last.words} / ${target}` : `${last.words}`;
+  el.textContent = `${words} ${t("words")} · ${last.chars} ${t("chars")}`;
+  // Off until set (#159): no target, no bar.
+  if (!target) return;
+  el.append(
+    make("progress", {
+      class: "wordtarget",
+      max: String(target),
+      value: String(Math.min(last.words, target)),
+      "aria-label": t("wordTarget"),
+    }),
+  );
+}
+
+/**
+ * What the writer typed into the target box: a whole number, `null` to clear the
+ * target (empty or zero), or `undefined` for something that is neither.
+ */
+export function parseTarget(typed: string): number | null | undefined {
+  const digits = typed.replace(/[\s,]/g, "");
+  if (!/^\d*$/.test(digits)) return undefined;
+  const n = Number(digits);
+  if (!Number.isSafeInteger(n)) return undefined;
+  return n === 0 ? null : n;
+}
+
+/** Ask for the open document's word target; the count in the status bar opens it. */
+export async function askWordTarget(): Promise<void> {
+  // The document the question was asked about, whatever is open by the answer.
+  const doc = runtime.currentDoc;
+  if (!doc) return;
+  const typed = await askText(t("wordTargetPrompt"), doc.wordTarget ? String(doc.wordTarget) : "", {
+    title: t("wordTarget"),
+  });
+  const target = typed === null ? undefined : parseTarget(typed);
+  if (target === undefined) return;
+  doc.wordTarget = target ?? undefined;
+  relabelCounts();
+  await rememberWordTarget(doc.id, doc.wordTarget);
 }
 
 /** The count's words in the language now on; the numbers are unchanged. */

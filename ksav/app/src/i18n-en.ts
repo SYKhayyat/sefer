@@ -1361,6 +1361,8 @@ export const EN: Dict = {
   "mode.page": "Page (like Word)",
   "mode.source": "Source only",
   words: "words",
+  wordTarget: "Word target",
+  wordTargetPrompt: "Words to aim for in this document (empty for no target)",
   chars: "chars",
   outline: "Document map",
   nikud: "Nikud",
