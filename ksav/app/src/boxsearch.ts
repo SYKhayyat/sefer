@@ -213,7 +213,7 @@ export function boxFindPrevious(view: EditorView): boolean {
 }
 
 /** Replace the match at the selection and step to the next one in the box. */
-function boxReplaceNext(view: EditorView): boolean {
+export function boxReplaceNext(view: EditorView): boolean {
   const ranges = boxRanges(narrowedTo(view.state));
   if (view.state.readOnly) return false;
   const query = getSearchQuery(view.state);
@@ -234,9 +234,12 @@ function boxReplaceNext(view: EditorView): boolean {
   const after = nextFrom(matches, m.from, m.to, true);
   const delta = insert.length - (m.to - m.from);
   const shift = after && after.from >= m.to ? delta : 0;
+  // Offsets in the document as it is after the change.
+  const selection = after ? EditorSelection.single(after.from + shift, after.to + shift) : undefined;
   view.dispatch({
     changes: { from: m.from, to: m.to, insert },
-    selection: after ? EditorSelection.single(after.from + shift, after.to + shift) : undefined,
+    selection,
+    effects: selection ? EditorView.scrollIntoView(selection.main, { y: "center" }) : [],
     userEvent: "input.replace",
   });
   return true;

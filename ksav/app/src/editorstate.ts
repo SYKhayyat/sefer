@@ -316,7 +316,9 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
             changes: { from: r.from, to: r.to, insert: text },
             range: EditorSelection.cursor(r.from + text.length),
           })),
-          { userEvent: "input.paste", annotations: Transaction.time.of(pastedAt) },
+          // Our own dispatch, so nothing scrolls to the caret unless asked: a
+          // long paste left it below the viewport (#207).
+          { userEvent: "input.paste", scrollIntoView: true, annotations: Transaction.time.of(pastedAt) },
         );
         // Where it landed: past a hidden `]` it is moved inside (`writerFilter`).
         const from = v.state.selection.main.head - text.length;
@@ -347,6 +349,7 @@ export function buildExtensions(writer: boolean, deps: StateDeps): Extension[] {
             v.dispatch({
               changes: { from, to: from + text.length, insert: markup },
               selection: { anchor: from + markup.length },
+              scrollIntoView: true,
               userEvent: "input.type.source-paste",
               annotations: Transaction.time.of(pastedAt + 1),
             });

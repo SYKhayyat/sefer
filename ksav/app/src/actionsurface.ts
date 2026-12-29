@@ -654,7 +654,11 @@ async function pasteInto(view: EditorView): Promise<void> {
   }
   const ev = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
   if (view.contentDOM.dispatchEvent(ev)) {
-    view.dispatch({ ...view.state.replaceSelection(data.getData("text/plain")), annotations: isolateHistory.of("full") });
+    view.dispatch({
+      ...view.state.replaceSelection(data.getData("text/plain")),
+      scrollIntoView: true,
+      annotations: isolateHistory.of("full"),
+    });
   }
 }
 

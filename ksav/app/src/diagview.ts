@@ -54,6 +54,8 @@ export interface Shown {
    * messages at eighty columns and those newlines are not the writer's.
    */
   detail: string;
+  /** The preamble lines `line` was counted past, kept so it can be worded again. */
+  offset: number;
   /** Set for the writer view, which hides the compiler's own words. */
   plain?: boolean;
 }
@@ -175,14 +177,14 @@ export function show(d: Diagnostic, offset: number, writer = false): Shown {
   // sefer "line 12" is not a location.
   const where = !at && !fromPart ? "" : `${d.file ? `${d.file} · ` : ""}${at}${at ? " · " : ""}`;
   if (!writer) {
-    return { d, line, column, said: where + shorten(d.message), detail: where + onOneLine(d.message) };
+    return { d, offset, line, column, said: where + shorten(d.message), detail: where + onOneLine(d.message) };
   }
   // The writer view: no column, which counts characters that view does not show.
   const sentence = plainSaid(d);
   const chapter = d.file ? `${d.file} · ` : "";
   const detail =
     chapter + (line == null ? sentence : tf("diagPlainAt", String(line), sentence));
-  return { d, line, column, said: shorten(detail), detail, plain: true };
+  return { d, offset, line, column, said: shorten(detail), detail, plain: true };
 }
 
 export function shown(diags: Diagnostic[], offset: number, writer = false): Shown[] {
@@ -335,6 +337,26 @@ let warningsOpen = false;
 /** What was last drawn, so the badge can draw it again, opened or closed. */
 let drawn: { into: HTMLElement; list: Shown[] } | null = null;
 
+/** A compile that never answered, and how to word it. */
+let failed: { into: HTMLElement; say: () => string } | null = null;
+
+/** Say in the problems region that the compile request itself failed. */
+export function drawFailure(into: HTMLElement, say: () => string, raw: string): void {
+  clearWarningCount();
+  failed = { into, say };
+  into.textContent = say();
+  into.title = raw; // the machine's own string, one hover away
+}
+
+/**
+ * Word what is on screen again, after the interface language or the writer view
+ * changed: the sentences were built when the compile answered (#189).
+ */
+export function rewordDiagnostics(writer: boolean): void {
+  if (failed) failed.into.textContent = failed.say();
+  else if (drawn) drawDiagnostics(drawn.into, drawn.list.map((s) => show(s.d, s.offset, writer)));
+}
+
 /** The badge was pressed: open the warnings, or put them away. */
 export function toggleWarnings(): void {
   warningsOpen = !warningsOpen;
@@ -364,6 +386,7 @@ function drawBadge(count: number): void {
  */
 export function clearWarningCount(): void {
   drawn = null;
+  failed = null;
   drawBadge(0);
 }
 
@@ -390,6 +413,7 @@ export function drawDiagnostics(into: HTMLElement, list: Shown[]) {
   // A failed request leaves its own string on the hover; it is not about this.
   into.removeAttribute("title");
   drawn = { into, list };
+  failed = null;
   // Per diagnostic, not per set. Dismissal used to be one signature over the
   // whole list, so fixing an unrelated error changed the set and brought every
   // waved-away warning back with it — which is the same defect as the line

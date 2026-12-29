@@ -8,10 +8,11 @@
 
 import { check, ok } from "./harness.mjs";
 import { EditorState } from "@codemirror/state";
-import { SearchQuery, getSearchQuery, search } from "@codemirror/search";
+import { SearchQuery, getSearchQuery, search, setSearchQuery } from "@codemirror/search";
 import {
   applySearchDefaults,
   boxRanges,
+  boxReplaceNext,
   boxReplacePlan,
   matchesInRanges,
   nextBoxMatch,
@@ -67,6 +68,25 @@ export async function run() {
   check("...the body is untouched", next.slice(0, bodyFrom + 10), doc.slice(0, bodyFrom + 10));
   ok("...and the note's word is replaced", next.includes("#הערה[מילה אחרת]"));
   ok("...while the body still has the original", next.startsWith("פתיחה בטקסט עם מילה ייחודית."));
+
+  // Replace steps to the next match and brings it into view (#206).
+  {
+    let st = EditorState.create({ doc: "aa\nbb\naa", selection: { anchor: 0, head: 2 }, extensions: [search()] });
+    st = st.update({ effects: setSearchQuery.of(new SearchQuery({ search: "aa", replace: "cccc" })) }).state;
+    const specs = [];
+    const fake = {
+      state: st,
+      dispatch(spec) {
+        specs.push(spec);
+        this.state = this.state.update(spec).state;
+      },
+    };
+    boxReplaceNext(fake);
+    const sel = fake.state.selection.main;
+    check("replace selects the next match where it now is", [sel.from, sel.to], [8, 10]);
+    const target = [specs[0].effects].flat()[0]?.value?.range;
+    check("...and asks for it to be scrolled into view", [target?.from, target?.to], [8, 10]);
+  }
 
   // A query that matches only the body leaves zero changes and one outside.
   const onlyBody = boxReplacePlan(state, new SearchQuery({ search: "פתיחה", replace: "סוף" }), boxRanges(span));
