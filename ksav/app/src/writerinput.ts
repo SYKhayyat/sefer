@@ -747,6 +747,27 @@ function cutRange(s: Scan, from: number, to: number): One {
 }
 
 /**
+ * `from`..`to` replaced by `text` as a find and replace of the writer's words
+ * means it (#233): literal text, the formatting reaching outside kept, and a
+ * note or table standing inside the phrase kept after the new words.
+ */
+export function replaceWords(state: EditorState, from: number, to: number, text: string): One {
+  const s = scan(docTextOf(state.doc));
+  const doc = s.text;
+  const o = cutRange(s, from, to);
+  let chips = "";
+  state.field(proseMode, false)?.deco.between(from, to, (a, b, value) => {
+    if (value.point && value.spec.widget && a >= from && b <= to && b > a && doc[b - 1] !== "[") chips += doc.slice(a, b);
+  });
+  const next = doc.slice(0, o.from) + o.insert + doc.slice(o.to);
+  const lit = literal(text, next, o.caret);
+  const words = glue(scan(next), o.caret, lit) + lit;
+  const c = o.caret - o.from;
+  const made = { from: o.from, to: o.to, insert: o.insert.slice(0, c) + words + chips + o.insert.slice(c), caret: o.caret + words.length };
+  return text ? made : tidy(made, doc);
+}
+
+/**
  * Backspace at the start of an item: only its bullet or number goes, as in
  * Word. The words stay where they are as a paragraph, and the items on either
  * side stay lists. The next Backspace joins the paragraph to what is above.

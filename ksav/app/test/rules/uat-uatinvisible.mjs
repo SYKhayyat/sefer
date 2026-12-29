@@ -88,6 +88,39 @@ try {
       record(`undo after composing ${name}`, (await w.doc()) === DOC, JSON.stringify(await w.doc()));
     });
   }
+
+  const panel = async (page, find, replace) => {
+    await page.keyboard.press("Control+f");
+    await page.locator(".cm-search input[name=search]").pressSequentially(find);
+    await page.locator(".cm-search input[name=search]").press("Enter");
+    if (replace !== undefined) await page.locator(".cm-search input[name=replace]").pressSequentially(replace);
+    await page.waitForTimeout(300);
+  };
+  const selected = (page) => page.evaluate(`(()=>{const v=${VIEW};const m=v.state.selection.main;return v.state.sliceDoc(m.from,m.to)})()`);
+  await check("find across formatting", DOC, async (w) => {
+    await panel(w.page, "one two three");
+    const got = await selected(w.page);
+    record("find across formatting", got === "one #bold[two] three", JSON.stringify(got));
+  });
+  await check("find a command name", DOC, async (w) => {
+    await panel(w.page, "italic");
+    const got = await selected(w.page);
+    record("a command name is not found", got === "", JSON.stringify(got));
+  });
+  await check("replace all", "#bold[a bold b] bold", async (w) => {
+    await panel(w.page, "bold", "x");
+    await w.page.locator(".cm-search button[name=replaceAll]").click();
+    await w.page.waitForTimeout(300);
+    record("replace all leaves the commands alone", (await w.doc()) === "#bold[a x b] x", JSON.stringify(await w.doc()));
+  });
+  await check("find the selection", DOC, async (w) => {
+    await w.select(0, 14);
+    await w.page.keyboard.press("Control+f");
+    await w.page.waitForTimeout(300);
+    const got = await w.page.locator(".cm-search input[name=search]").inputValue();
+    record("the panel starts with the selected words", got === "one two", JSON.stringify(got));
+  });
+
 } finally {
   await app.browser.close();
   app.server.close();
