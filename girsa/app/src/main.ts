@@ -1421,8 +1421,9 @@ async function draw(): Promise<void> {
     // this loop, after the chrome had been placed and before any pane was
     // built. The reader got a toolbar over an unlabelled black rectangle, and
     // every pane after the failing one was never drawn either.
-    // No read was started where an older draw's scan was still opening; if that
-    // failed while this draw waited on an earlier pane, ask now.
+    // A pane can lose its view after this draw chose what to read: no read was
+    // started where an older draw's scan was still opening, and that can fail
+    // while this draw waits on an earlier pane.
     const read = await (reads.get(pane.id) ?? readPane(pane.slug));
     // A newer draw has replaced these slots and will fill them itself.
     if (!ticket.current()) return;
@@ -1466,9 +1467,15 @@ async function draw(): Promise<void> {
         const opened = await api.scan(pane.slug);
         await scan.show(opened, opened.at);
       } catch (e) {
-        // A newer draw may have put another scan in this pane (#205), or moved
-        // this one into its own slot: say so where it is now, or not at all.
+        // A newer draw may have put another scan in this pane (#205): then
+        // this failure is nobody's business.
         if (dropIfStill(scans, pane.id, scan)) {
+          // Or it kept this view, and must draw again so the pane on screen is
+          // not left pointing at one nothing tracks (#204).
+          if (!ticket.current()) {
+            void draw();
+            return;
+          }
           const where = scan.element.parentElement ?? slot;
           sayTrouble(where, e, "read_page");
           where.classList.add("pane-broken");
