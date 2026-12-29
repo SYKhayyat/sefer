@@ -1055,8 +1055,9 @@ export class TableWidget extends WidgetType {
     // that cell's words.
     d.querySelectorAll<HTMLElement>("th, td").forEach((cell, i) => {
       cell.addEventListener("mousedown", (e) => {
-        // A cell already being edited handles its own clicks.
-        if (cell.querySelector(".pm-cell-editor")) return;
+        // Inside the cell editor the click is that editor's; the cell's own
+        // padding around it is still this cell.
+        if ((e.target as HTMLElement).closest(".pm-cell-editor")) return;
         const at = WIDGET_OF.get(d)?.cells[i];
         if (!at) return;
         e.preventDefault();
