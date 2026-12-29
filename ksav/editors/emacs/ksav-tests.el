@@ -90,7 +90,11 @@ this one is made from inside a loaded package, where a name is a name rather
 than a match in a file."
   (let ((asked (ksav-tests--services-asked-for)))
     (dolist (row ksav-services)
-      (should (member (car row) asked)))))
+      ;; `clip' writes a desktop clipboard's two flavours; Emacs has its kill
+      ;; ring, and the `format' door for words.  The same exception, with the
+      ;; same reason, as NO_DOOR_IN_EMACS in `app/test/emacs.test.mjs'.
+      (unless (equal (car row) "clip")
+        (should (member (car row) asked))))))
 
 (defun ksav-tests--services-asked-for ()
   "Every service name this package passes to `ksav-call' or `ksav-ask'.
