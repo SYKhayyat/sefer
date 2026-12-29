@@ -29,6 +29,7 @@ import { scheduleCompile } from "./compile";
 import * as runtime from "./runtime";
 import { setStatus, editDoc } from "./runtime";
 import { docTextOf } from "./spans";
+import { cellEditing, cellHolding, drawnTableAt } from "./ksav-lang";
 import { t, tf } from "./i18n";
 import { updateContextBar } from "./contextbar";
 import * as structure from "./structure";
@@ -308,6 +309,20 @@ export function selectTagAtCaret(view: EditorView, mode: "whole" | "body"): bool
 }
 
 /**
+ * Where tables are edited in their cells, Tab selects the whole of the cell it
+ * arrives in (`tablecell.ts`), so that typing replaces it. The next and previous
+ * cell commands, from a menu or the command list, do the same.
+ */
+function selectSteppedCell(view: EditorView, action: structure.StructureAction): void {
+  if (action.id !== "table.nextCell" && action.id !== "table.prevCell") return;
+  if (!view.state.facet(cellEditing)) return;
+  const at = view.state.selection.main.head;
+  const table = drawnTableAt(view.state, at);
+  const cell = table?.cells[cellHolding(table, at, at)];
+  if (cell) view.dispatch({ selection: { anchor: cell.from, head: cell.to } });
+}
+
+/**
  * Run one registry operation at the caret (`sticky`: at the position a sticky
  * ribbon is acting on).
  *
@@ -332,6 +347,7 @@ export function runStructureAction(action: structure.StructureAction, sticky = f
   // recompile for nothing, so only the caret moves.
   const changed = edit.text !== doc;
   editDoc(edit.text, edit.caret, { scrollIntoView: true });
+  selectSteppedCell(runtime.view, action);
   // A context-bar button is a DOM button: clicking it takes focus off the
   // editor, and a structural edit from there must give it back, or the next
   // keystroke goes to the button instead of the text.
@@ -477,6 +493,7 @@ function pumpStructure(): Promise<void> {
         }
         const changed = edit.text !== askedDoc;
         editDoc(edit.text, edit.caret, { scrollIntoView: true });
+        selectSteppedCell(v, action);
         v.focus();
         if (changed) scheduleCompile();
         requestAnimationFrame(updateContextBar);
