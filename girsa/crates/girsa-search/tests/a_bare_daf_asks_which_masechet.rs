@@ -154,6 +154,11 @@ fn only_an_address_and_nothing_else_is_a_bare_daf() {
     let root = shelf("girsa-bare-daf-shape");
     let bar = Citations::open(&root, None).expect("a lexicon");
     assert_eq!(bar.bare_daf("ב.").len(), 2, "a Hebrew daf too");
+    assert_eq!(
+        bar.bare_daf("\u{200F}ב.\u{200F}").len(),
+        2,
+        "and one pasted with direction marks round it"
+    );
     // A line that names a sefer is resolved, not answered with a choice.
     assert!(bar.bare_daf("ברכות ב א").is_empty());
     // A word is a word: `Address::parse` reads it as a named level, and a named

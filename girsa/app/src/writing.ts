@@ -29,6 +29,10 @@ export class WritingView {
   private readonly ksavButton: HTMLButtonElement;
   private name = "";
   private saving: number | null = null;
+  /** The box holds words the disk has not taken yet. */
+  private unsaved = false;
+  /** A close has already been held once for words that would not save. */
+  private heldOpen = false;
   /** Saves run one after another, in the order they were asked for. Two
    * overlapping `buffer_save` calls race on the file, and the older text can
    * land last — losing what the reader typed after the newer save. */
@@ -124,6 +128,16 @@ export class WritingView {
       });
       this.name = existing[0] ?? today();
     }
+    // A save that failed leaves the only copy of those words in the box.
+    // Reading the file back over them would throw them away.
+    if (this.unsaved) {
+      await this.save();
+      if (this.unsaved) {
+        this.element.classList.add("is-open");
+        this.box.focus();
+        return;
+      }
+    }
     try {
       await this.load(this.name);
       // A drawer that would not list is not a drawer with nothing in it: the
@@ -133,8 +147,10 @@ export class WritingView {
     } catch (e) {
       // The one drawer whose job is *don't lose my words*, failing silently:
       // the read rejected, nothing opened, and the reader was left to conclude
-      // the button was broken. Said, and the drawer still opens — empty is
-      // better than absent when the alternative is typing somewhere invisible.
+      // the button was broken. Said, and the drawer still opens — read-only,
+      // because anything typed into it would be saved over the file that
+      // would not read.
+      this.box.readOnly = true;
       sayTrouble(this.note, e, "general");
     }
     this.element.classList.add("is-open");
@@ -158,6 +174,18 @@ export class WritingView {
     await this.save();
   }
 
+  /** The window is about to close: write what is pending, and say whether it
+   * may go. Words the disk refused hold the close once, with the drawer open on
+   * them and the reason said; a second close goes ahead, so a full disk cannot
+   * trap the reader in the window. */
+  async beforeClose(): Promise<boolean> {
+    await this.flush();
+    if (!this.unsaved || this.heldOpen) return true;
+    this.heldOpen = true;
+    this.element.classList.add("is-open");
+    return false;
+  }
+
   /** Whether the "open in Ksav" button is offered — presence, again: never
    * offer what would fail (spec.md §10.6). */
   setKsav(presence: Presence): void {
@@ -170,6 +198,8 @@ export class WritingView {
     this.name = writing.name;
     this.title.value = writing.name;
     this.box.value = writing.text;
+    this.box.readOnly = false;
+    this.unsaved = false;
     // Where the file is, on the hover. It used to be the drawer's only status
     // line — a grey absolute path, in a panel whose problem was that it told
     // the reader nothing they wanted to know.
@@ -180,6 +210,17 @@ export class WritingView {
   private async rename(): Promise<void> {
     const wanted = this.title.value.trim();
     if (!wanted || wanted === this.name) return;
+    // A document that would not read has nothing to carry to the new name, so
+    // the name box only goes to the other document.
+    if (this.box.readOnly) {
+      this.name = wanted;
+      try {
+        await this.load(wanted);
+      } catch (e) {
+        sayTrouble(this.note, e, "general");
+      }
+      return;
+    }
     // Saved under the new name, and the old file stays where it is: a rename
     // that quietly deleted the thing you had been writing is not a rename.
     //
@@ -224,12 +265,14 @@ export class WritingView {
   }
 
   private scheduleSave(): void {
+    if (this.box.readOnly) return;
+    this.unsaved = true;
     if (this.saving !== null) window.clearTimeout(this.saving);
     this.saving = window.setTimeout(() => void this.save(), SAVE_AFTER_MS);
   }
 
   private save(): Promise<void> {
-    if (!this.name || !isShell()) return Promise.resolve();
+    if (!this.name || !isShell() || this.box.readOnly) return Promise.resolve();
     const name = this.name;
     const text = this.box.value;
     const run = async (): Promise<void> => {
@@ -237,6 +280,8 @@ export class WritingView {
         const path = await api.bufferSave(name, text);
         // A stale save's answer belongs to a document the drawer has left.
         if (this.name !== name) return;
+        if (this.box.value === text) this.unsaved = false;
+        this.heldOpen = false;
         this.note.title = path;
         this.note.textContent = say("writingSaved");
         clearTrouble(this.note);
@@ -256,6 +301,7 @@ export class WritingView {
 
   /** Put the markup around the selection, or at the caret. */
   private wrap(before: string, after: string): void {
+    if (this.box.readOnly) return;
     const { selectionStart: from, selectionEnd: to, value } = this.box;
     const inside = value.slice(from, to);
     this.box.value = value.slice(0, from) + before + inside + after + value.slice(to);
@@ -267,7 +313,7 @@ export class WritingView {
 
   /** The passage you have highlighted in the sefer, as real Ksav markup. */
   private async insertSource(): Promise<void> {
-    if (!this.askForSource) return;
+    if (!this.askForSource || this.box.readOnly) return;
     const markup = await this.askForSource();
     if (!markup) {
       this.note.textContent = say("nothingChosen");
@@ -283,6 +329,7 @@ export class WritingView {
 
   /** Write a copy of the document into a folder the reader chooses. */
   private async saveACopy(): Promise<void> {
+    if (this.box.readOnly) return;
     await this.save();
     const into = await pickFolder(say("chooseFolder"));
     if (into === null) return;
@@ -297,6 +344,7 @@ export class WritingView {
 
   /** Hand the document to the real Ksav. */
   private async handOver(): Promise<void> {
+    if (this.box.readOnly) return;
     await this.save();
     try {
       await api.bufferToKsav(this.name, this.box.value);

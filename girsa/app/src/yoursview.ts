@@ -307,9 +307,19 @@ export class YoursView {
 
       const words = area(say("yoursParagraph"), { className: "yours-words", value: para.text });
       words.rows = Math.max(2, Math.ceil(para.text.length / 60));
+      // What was last sent, not what the editor opened with: putting a
+      // paragraph back the way it was is an edit too.
+      let sent = para.text;
       words.addEventListener("blur", () => {
-        if (words.value === para.text) return;
-        void api.noteEdit(note.name, "set", para.id, words.value);
+        const text = words.value;
+        if (text === sent) return;
+        const before = sent;
+        sent = text;
+        void api.noteEdit(note.name, "set", para.id, text).catch((e: unknown) => {
+          // Forgotten, so that leaving the box again tries again.
+          if (sent === text) sent = before;
+          sayTrouble(this.note, e, "write_note");
+        });
       });
 
       const after = glyph("+", say("yoursNewParagraph"), () => {

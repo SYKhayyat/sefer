@@ -418,6 +418,15 @@ impl Bar {
         if text.trim().is_empty() {
             return Answer::Refused(Refusal::new(Why::NothingAsked, "nothing to search for"));
         }
+        // Two gereshes are how a gershayim is typed on many keyboards, and no
+        // word is spelled with two. A pattern is left exactly as written.
+        let joined;
+        let text = if chips.mode == Mode::Regex {
+            text
+        } else {
+            joined = gershayim_typed_twice(text);
+            joined.as_str()
+        };
         let result = match chips.mode {
             Mode::ToratEmet => self.literally(text, chips, paging),
             Mode::Smart => self.smartly(text, chips, paging),
@@ -859,6 +868,22 @@ impl Bar {
 /// forbids: a control with no visible state.
 /// Refuse a word-mode query that asks for no word at all.
 ///
+/// Each pair of adjacent gereshes, as the one gershayim it was typed for.
+fn gershayim_typed_twice(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if girsa_hebrew::is_geresh(c)
+            && out.chars().next_back().is_some_and(girsa_hebrew::is_geresh)
+        {
+            out.pop();
+            out.push('\u{05F4}');
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// `text.trim().is_empty()` catches an empty box and nothing else that is
 /// empty. A query can be all whitespace only after normalization too: a lone
 /// sof pasuq `׃`, a maqaf, a single nikud point, a pasted control character,
