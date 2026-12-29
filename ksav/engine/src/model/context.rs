@@ -730,10 +730,17 @@ impl Writer<'_> {
             BlockKind::Contents(_) => self.put(&tex!["\\completecontent"]),
             BlockKind::Index(index) => self.index(index),
             BlockKind::List(list) => {
-                let kind = match list.kind {
-                    ListKind::Bullet => "",
-                    ListKind::Numbered => "[n]",
-                    ListKind::HebrewNumbered => "[hebrewnumerals]",
+                // In a note, the space between items leaves the note splitter
+                // nowhere to break nested lists: the note cannot continue
+                // across the page, and it and every later note drift pages
+                // past their markers (#214). Set such lists solid.
+                let kind = match (list.kind, self.depth > 0) {
+                    (ListKind::Bullet, false) => "",
+                    (ListKind::Bullet, true) => "[packed,nowhite]",
+                    (ListKind::Numbered, false) => "[n]",
+                    (ListKind::Numbered, true) => "[n,packed,nowhite]",
+                    (ListKind::HebrewNumbered, false) => "[hebrewnumerals]",
+                    (ListKind::HebrewNumbered, true) => "[hebrewnumerals,packed,nowhite]",
                 };
                 self.put(&tex!["\\startitemize", kind, "\n"]);
                 for entry in &list.items {

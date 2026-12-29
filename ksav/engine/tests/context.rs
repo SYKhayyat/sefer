@@ -84,6 +84,20 @@ fn context_notes_split_and_headings_are_styled() {
     }
 }
 
+/// A list inside a note is set solid, so that the note can split across pages;
+/// a list in the body keeps its spacing (#214).
+#[test]
+fn a_list_inside_a_note_leaves_the_note_free_to_split() {
+    let doc = read(
+        "#רשימה(פריט[גוף])\n\nמלה#הערה[#רשימה(פריט[חוץ #ממוספרת(פריט[פנים])])].\n",
+        Unprintable::Stop,
+    );
+    let tex = context::emit(&doc);
+    assert!(tex.contains("\\startitemize\n\\item גוף"), "{tex}");
+    assert!(tex.contains("\\startitemize[packed,nowhite]\n"), "{tex}");
+    assert!(tex.contains("\\startitemize[n,packed,nowhite]\n"), "{tex}");
+}
+
 /// A heading level's settings and one heading's own arguments reach the
 /// environment's headings, as LaTeX's do (#468).
 #[test]

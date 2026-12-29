@@ -77,12 +77,12 @@ export const EXPECTED = [
     issue,
     why,
   })),
-  // Nested lists kept as nested on Org import (they were flattened) move notes
-  // late in ConTeXt only; Typst and LaTeX place them.
+  // With lists in notes set solid, the notes split and sit with their markers,
+  // and ConTeXt comes out shorter than the page-count rule allows.
   {
-    id: "engines · siach-shai-shabbos-perek-1 · context · every note starts on its anchor's page or the next",
+    id: "engines · siach-shai-shabbos-perek-1 · context · page count is within reach of Typst's",
     issue: 214,
-    why: "10 of 18 placed notes print two pages after their markers",
+    why: "7 pages against Typst's 10; every note is printed, on its marker's page or the next",
   },
   // #386's heading-run fix took Typst from 70 pages to the TeX writers' own
   // length, so the page-count entries for sikkum-basar-chalav's latex and
