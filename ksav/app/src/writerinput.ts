@@ -535,7 +535,7 @@ export function composingOver(state: EditorState): TransactionSpec | null {
   if (main.empty || state.readOnly || !state.field(proseMode, false)) return null;
   const o = cutRange(scan(docTextOf(state.doc)), main.from, main.to);
   if (!o.insert && o.from === main.from && o.to === main.to) return null;
-  return spec(o, "input.type");
+  return spec(state, o, "input.type");
 }
 
 /** Long enough for the browser to hand over the composition's last change. */
