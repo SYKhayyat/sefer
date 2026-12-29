@@ -7,7 +7,8 @@
 //
 //  - typed and pasted characters are literal text (#162);
 //  - Enter starts a paragraph, Shift+Enter a line break the page also has (#161);
-//  - bold, italic and underline are switches (#163).
+//  - bold, italic and underline are switches (#163);
+//  - Backspace and Delete remove characters, not formatting (#164).
 //
 // It reads what is hidden from the writer's own drawing (`proseMode`), so there
 // is no second opinion about what is on the screen.
@@ -21,7 +22,7 @@
 // The functions above `the view` are pure over an `EditorState` that holds
 // `proseMode`; they return what to dispatch.
 
-import { ChangeSet, EditorState, Facet, Prec, Transaction } from "@codemirror/state";
+import { ChangeSet, EditorState, Facet, findClusterBreak, Prec, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { isStyleCall, proseMode } from "./ksav-lang";
@@ -38,6 +39,8 @@ export type Intent =
   | { type: "type"; text: string; from?: number; to?: number }
   | { type: "enter" }
   | { type: "lineBreak" }
+  | { type: "backspace" }
+  | { type: "delete" }
   /** `name` is the command to write: bold, italic or underline, either spelling. */
   | { type: "toggle"; name: string };
 
@@ -251,6 +254,23 @@ const spec = (o: One, userEvent: string): TransactionSpec => ({
 function typed(state: EditorState, from: number, to: number, text: string): One {
   const s = scan(docTextOf(state.doc));
   const doc = s.text;
+  if (from !== to) {
+    const taken = cutRange(s, from, to);
+    const cut = state.changes({ from: taken.from, to: taken.to, insert: taken.insert });
+    const after = state.update({ changes: cut, selection: { anchor: taken.caret } }).state;
+    const o = typed(after, taken.caret, taken.caret, text);
+    const next = after.changes({ from: o.from, to: o.to, insert: o.insert });
+    const all = cut.compose(next);
+    let lo = from;
+    let hi = to;
+    let delta = 0;
+    all.iterChangedRanges((a, b) => {
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, b);
+    });
+    delta = all.newLength - all.length;
+    return { from: lo, to: hi, insert: all.apply(state.doc).sliceString(lo, hi + delta), caret: o.caret };
+  }
   if (from === to) {
     const above = aboveTheCall(doc, from);
     if (above !== null) {
@@ -358,21 +378,182 @@ function broken(state: EditorState, pos: number): One {
   return { from: pos, to: pos, insert: "\\\n", caret: pos + 2 };
 }
 
+// ---------------------------------------------------------------- deleting (#164)
+
+/** Whether `pos` to `pos + 1` is filler between a list's items. */
+function listFiller(s: Scan, pos: number): boolean {
+  if (!/[ \t\n,]/u.test(s.text[pos] ?? "")) return false;
+  const f = frameAt(s, pos + 1);
+  return !!f && s.text[f.open] === "(" && s.nodes.some((n) => n.role === "list" && n.args?.from === f.open + 1);
+}
+
+/** Formatting left with nothing in it goes with its last letter. */
+function tidy(o: One, doc: string): One {
+  let next = doc.slice(0, o.from) + o.insert + doc.slice(o.to);
+  let { from, to, caret } = o;
+  for (;;) {
+    const empty = scan(next).nodes.find(
+      (n) => n.bodies.length === 1 && n.bodies[0].from === n.bodies[0].to && isStyleCall(n) && n.from <= caret && caret <= n.to,
+    );
+    if (!empty) break;
+    next = next.slice(0, empty.from) + next.slice(empty.to);
+    const delta = next.length - doc.length;
+    from = Math.min(from, empty.from);
+    to = Math.max(to, empty.to - (delta + empty.to - empty.from));
+    caret = empty.from;
+  }
+  return { from, to, insert: next.slice(from, next.length - (doc.length - to)), caret };
+}
+
+const gone = (from: number, to: number, caret = from): One => ({ from, to, insert: "", caret });
+
+/**
+ * A selection taken out: its words go, and the half of a call that reaches
+ * outside it stays, so no formatting is left open.
+ */
+function cutRange(s: Scan, from: number, to: number): One {
+  const doc = s.text;
+  if (escapedAt(doc, from)) from--;
+  if (escapedAt(doc, to)) to++;
+  const kept: { n: Node; open: boolean; from: number; to: number }[] = [];
+  for (const n of s.nodes) {
+    const list = n.role === "list" && n.args;
+    if (!list && !n.bodies.length) continue;
+    const open = { from: n.from, to: list ? n.args!.from : n.bodies[0].from };
+    const close = { from: list ? n.args!.to : n.bodies[n.bodies.length - 1].to, to: n.to };
+    if (open.from >= from && open.to <= to && close.from >= to) kept.push({ n, open: true, ...open });
+    if (close.from >= from && close.to <= to && open.to <= from) kept.push({ n, open: false, ...close });
+  }
+  kept.sort((a, b) => a.from - b.from);
+  // An item closed and another of the same list opened: the two become one.
+  for (let i = 0; i < kept.length; i++) {
+    const a = kept[i];
+    if (a.open || a.n.role !== "item") continue;
+    const j = kept.findIndex((b) => b.open && b.n.role === "item" && b.n.parent === a.n.parent && b.from >= a.to);
+    if (j < 0) continue;
+    kept.splice(j, 1);
+    kept.splice(i--, 1);
+  }
+  let lead = 0;
+  while (lead < kept.length && kept[lead].open) lead += 1;
+  const text = (some: typeof kept) => some.map((k) => doc.slice(k.from, k.to)).join("");
+  return { from, to, insert: text(kept), caret: from + text(kept.slice(0, lead)).length };
+}
+
+/** The bullet at the start of an item, Backspaced: the item joins what is above. */
+function unbullet(s: Scan, item: Node): One | null {
+  const doc = s.text;
+  const list = item.parent;
+  if (!list || list.role !== "list") return null;
+  const items = list.children.filter((c) => c.role === "item" && c.bodies[0]);
+  const i = items.indexOf(item);
+  if (i > 0) return gone(items[i - 1].bodies[0].to, item.bodies[0].from);
+  const words = doc.slice(item.bodies[0].from, item.bodies[0].to);
+  const rest = items.slice(1);
+  const tail = rest.length ? doc.slice(list.from, item.from) + doc.slice(rest[0].from, list.to) : "";
+  const above = list.from > 0 && isProse(doc.slice(lineStart(doc, list.from - 1), list.from - 1)) ? "\n" : "";
+  const insert = above + words + (tail ? "\n\n" + tail : "");
+  return { from: list.from, to: list.to, insert, caret: list.from + above.length };
+}
+
+/** Backspace at `pos`. Null leaves the key to the note and table handlers. */
+function backspaced(state: EditorState, s: Scan, pos: number): One | null | "nothing" {
+  const doc = s.text;
+  let p = pos;
+  for (;;) {
+    const h = hiddenAt(state, p).find((x) => x.from < p && p <= x.to && !x.chip);
+    if (h) {
+      const item = s.nodes.find((n) => n.role === "item" && n.from === h.from && n.bodies[0]?.from === h.to);
+      if (item) return unbullet(s, item);
+      p = h.from;
+    } else if (p > 0 && listFiller(s, p - 1)) p--;
+    else break;
+  }
+  if (p === 0) return "nothing";
+  if (hiddenAt(state, p).some((h) => h.chip && h.to === p)) return null;
+  if (doc[p - 1] !== "\n") {
+    let q = findClusterBreak(doc, p, false);
+    if (escapedAt(doc, q)) q--;
+    return tidy(gone(q, p), doc);
+  }
+  if (escapedAt(doc, p - 1)) return gone(p - 2, p);
+  let q = p;
+  while (q > 0 && /\s/u.test(doc[q - 1])) q--;
+  const breaks = doc.slice(q, p).split("\n").length - 1;
+  // An empty paragraph between two others goes alone.
+  if (breaks >= 4) return gone(p - 2, p);
+  const end = lineEnd(doc, p);
+  const rest = doc.slice(p, end);
+  const prev = doc.slice(lineStart(doc, q), q);
+  if (!rest.trim() || isProse(prev) || !prev.trim()) return gone(q, p);
+  // Under a heading the words join it; under a list or a table they stay a
+  // paragraph, and only the extra space goes.
+  if (/^#(כותרת|h[1-6])/u.test(prev.trim()) && prev.trim().endsWith("]")) {
+    return { from: q - 1, to: end, insert: rest + "]", caret: q - 1 };
+  }
+  return breaks > 1 ? gone(p - 1, p) : gone(p, p, place(state, q, false));
+}
+
+/** Delete at `pos`, Backspace's mirror. */
+function deleted(state: EditorState, s: Scan, pos: number): One | null | "nothing" {
+  const doc = s.text;
+  let p = pos;
+  for (;;) {
+    const h = hiddenAt(state, p).find((x) => x.from <= p && p < x.to && !x.chip);
+    if (h) {
+      const item = s.nodes.find((n) => n.role === "item" && n.bodies[0]?.to === h.from);
+      if (item) {
+        const items = item.parent?.children.filter((c) => c.role === "item" && c.bodies[0]) ?? [];
+        const next = items[items.indexOf(item) + 1];
+        return next ? gone(h.from, next.bodies[0].from, pos) : "nothing";
+      }
+      p = h.to;
+    } else if (listFiller(s, p)) p++;
+    else break;
+  }
+  if (p >= doc.length) return "nothing";
+  if (hiddenAt(state, p).some((h) => h.chip && h.from === p)) return null;
+  if (doc[p] !== "\n") {
+    const from = escapedAt(doc, p) ? p - 1 : p;
+    return tidy(gone(from, findClusterBreak(doc, p, true)), doc);
+  }
+  if (escapedAt(doc, p)) return gone(p - 1, p + 1);
+  let e = p;
+  while (e < doc.length && /\s/u.test(doc[e])) e++;
+  const breaks = doc.slice(p, e).split("\n").length - 1;
+  if (breaks >= 4) return gone(p, p + 2);
+  const here = doc.slice(lineStart(doc, p), p).trim();
+  const next = doc.slice(e, lineEnd(doc, e)).trim();
+  // A list, a table or a heading is not pulled up into a paragraph.
+  if (here && next && !isProse(next)) return breaks > 1 ? gone(p, p + 1) : "nothing";
+  return gone(p, e);
+}
+
 /**
  * What the key `intent` does to the document: `{}` when the key is the writer's
- * and changes nothing.
+ * and changes nothing, null when it belongs to whatever handles the key next.
  */
-export function writerEdit(state: EditorState, intent: Intent): TransactionSpec {
+export function writerEdit(state: EditorState, intent: Intent): TransactionSpec | null {
   const main = state.selection.main;
+  if (intent.type === "backspace" || intent.type === "delete") {
+    const s = scan(docTextOf(state.doc));
+    const o = !main.empty
+      ? tidy(cutRange(s, main.from, main.to), s.text)
+      : (intent.type === "backspace" ? backspaced : deleted)(state, s, main.head);
+    if (o === null) return null;
+    if (o === "nothing") return {};
+    return spec(o, intent.type === "backspace" ? "delete.backward" : "delete.forward");
+  }
   if (intent.type === "type") {
     return spec(typed(state, intent.from ?? main.from, intent.to ?? main.to, intent.text), "input.type");
   }
   if (intent.type === "toggle") return toggled(state, intent.name);
   // A selection is deleted first, and the key then acts on what is left.
-  const cut: ChangeSet = state.changes(main.empty ? [] : { from: main.from, to: main.to });
+  const taken = main.empty ? null : cutRange(scan(docTextOf(state.doc)), main.from, main.to);
+  const cut: ChangeSet = state.changes(taken ? { from: taken.from, to: taken.to, insert: taken.insert } : []);
   const after = main.empty
     ? state
-    : state.update({ changes: cut, selection: { anchor: main.from } }).state;
+    : state.update({ changes: cut, selection: { anchor: taken!.caret } }).state;
   const pos = after.selection.main.head;
   const o = intent.type === "enter" ? entered(after, pos) : broken(after, pos);
   if (!o) return main.empty ? {} : { changes: cut, selection: { anchor: pos }, userEvent: "delete.selection" };
@@ -575,6 +756,7 @@ export const writerFilter = EditorState.transactionFilter.of((tr) => {
 function press(view: EditorView, intent: Intent): boolean {
   if (!view.state.field(proseMode, false) || view.state.readOnly) return false;
   const s = writerEdit(view.state, intent);
+  if (!s) return false;
   if (s.changes || s.selection) view.dispatch(s);
   return true;
 }
@@ -595,6 +777,8 @@ export const writerInput: Extension = [
   Prec.highest(
     keymap.of([
       { key: "Enter", run: (v) => press(v, { type: "enter" }), shift: (v) => press(v, { type: "lineBreak" }) },
+      { key: "Backspace", run: (v) => press(v, { type: "backspace" }), shift: (v) => press(v, { type: "backspace" }) },
+      { key: "Delete", run: (v) => press(v, { type: "delete" }) },
     ]),
   ),
   EditorView.clipboardInputFilter.of((text, state) => pasted(state, text)),

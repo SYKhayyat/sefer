@@ -17,7 +17,7 @@ const show = (state) => {
 };
 const after = (marked, intent) => {
   const state = make(marked);
-  return show(state.update(writerEdit(state, intent)).state);
+  return show(state.update(writerEdit(state, intent) ?? {}).state);
 };
 const moved = (marked) => {
   const state = make(marked);
@@ -67,11 +67,21 @@ export async function run() {
   check("the second press leaves the bold", after("#הדגשה[אלף|]", bold), "#הדגשה[אלף]|");
   check("and a third goes back in", after("#הדגשה[אלף]|", bold), "#הדגשה[אלף|]");
   check("in the middle it splits", after("#הדגשה[אל|ף]", bold), "#הדגשה[אל]|#הדגשה[ף]");
-  const selected = (doc, from, to) => {
+  const selected = (doc, from, to, intent = bold) => {
     const state = EditorState.create({ doc, selection: { anchor: from, head: to }, extensions: [proseMode] });
-    return state.update(writerEdit(state, bold)).state.doc.toString();
+    return state.update(writerEdit(state, intent)).state.doc.toString();
   };
   check("a selection is made bold", selected("אלף בית", 0, 3), "#הדגשה[אלף] בית");
   check("and bold again is made plain", selected("#הדגשה[אלף] בית", 7, 10), "אלף בית");
   check("part of a bold run is made plain", selected("#הדגשה[אבג]", 8, 9), "#הדגשה[א]ב#הדגשה[ג]");
+
+  const back = { type: "backspace" };
+  const del = { type: "delete" };
+  check("Backspace after bold takes a letter, not the bold", after("#הדגשה[אלף]|", back), "#הדגשה[אל|]");
+  check("Delete before bold takes its first letter", after("א|#הדגשה[בג]", del), "א#הדגשה[|ג]");
+  check("the last letter takes the empty formatting with it", after("א #הדגשה[ב|]", back), "א |");
+  check("an escaped character goes whole", after("א\\]|", back), "א|");
+  check("Backspace joins two paragraphs", after("אלף\n\n|בית", back), "אלף|בית");
+  check("at an item's start it joins the one above", after("#רשימה(\n  פריט[א],\n  פריט[|ב],\n)", back), "#רשימה(\n  פריט[א|ב],\n)");
+  check("a selection across bold keeps it whole", selected("אב #הדגשה[גד] הו", 1, 11, back), "א#הדגשה[ד] הו");
 }
