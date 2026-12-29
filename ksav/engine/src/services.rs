@@ -655,13 +655,15 @@ mod girsa {
                 "הבקשה אינה מכילה ביטוי לחיפוש · the request carries no phrase to look for",
             );
         };
+        // Girsa is told the words, not Ksav's markup.
+        let phrase = crate::clip::words(&asked.phrase);
         if asked.search {
-            return match crate::post::search_in_girsa(&asked.phrase) {
+            return match crate::post::search_in_girsa(&phrase) {
                 Ok(()) => super::Reply::ok(serde_json::json!({ "opened": true })),
                 Err(why) => super::Reply::fail(&why),
             };
         }
-        match crate::post::where_from(&asked.phrase, asked.except.as_deref()) {
+        match crate::post::where_from(&phrase, asked.except.as_deref()) {
             Ok(answer) => super::Reply::relayed(answer),
             Err(why) => super::Reply::fail(&why),
         }

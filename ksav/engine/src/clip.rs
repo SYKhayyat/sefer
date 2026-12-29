@@ -290,6 +290,107 @@ fn readable(source: &str, pictures: &[&str]) -> String {
     Reading { pictures }.node(&typst::syntax::parse(source))
 }
 
+/// The runs of `source` that print as written: no markup, no call's arguments.
+fn prose_runs(node: &SyntaxNode, at: usize, runs: &mut Vec<(usize, usize)>) {
+    let end = at + node.len();
+    if matches!(
+        node.kind(),
+        SyntaxKind::Text | SyntaxKind::Space | SyntaxKind::SmartQuote
+    ) {
+        match runs.last_mut() {
+            Some(last) if last.1 == at => last.1 = end,
+            _ => runs.push((at, end)),
+        }
+        return;
+    }
+    let mut from = at;
+    for child in node.children() {
+        // Code has spaces and no words of its own; only markup is read.
+        if node.kind() == SyntaxKind::Markup || !child.kind().is_trivia() {
+            prose_runs(child, from, runs);
+        }
+        from += child.len();
+    }
+}
+
+/// Where `words` stands in `text`, any stretch of white space matching any other.
+fn occurrences(text: &str, words: &str) -> Vec<(usize, usize)> {
+    let wanted: Vec<&str> = words.split_whitespace().collect();
+    let Some((first, rest)) = wanted.split_first() else {
+        return Vec::new();
+    };
+    text.match_indices(first)
+        .filter_map(|(at, _)| {
+            let mut end = at + first.len();
+            for word in rest {
+                let tail = &text[end..];
+                let after = tail.trim_start();
+                if after.len() == tail.len() || !after.starts_with(word) {
+                    return None;
+                }
+                end += tail.len() - after.len() + word.len();
+            }
+            Some((at, end))
+        })
+        .collect()
+}
+
+/// A replacement found in the words of a selection, to be made in its source.
+pub(crate) struct Found {
+    /// Where the words start, in characters of the words.
+    pub from: usize,
+    pub words: String,
+    pub markup: String,
+}
+
+/// Make each replacement in `source` where the same words stand in `shown`, its
+/// plain text. One that markup splits is left alone: the source is not lost to
+/// a link.
+pub(crate) fn place(source: &str, shown: &str, found: &[Found]) -> String {
+    let mut runs = Vec::new();
+    prose_runs(&typst::syntax::parse(source), 0, &mut runs);
+    let mut edits: Vec<(usize, usize, &str)> = Vec::new();
+    for f in found {
+        let at = shown
+            .char_indices()
+            .nth(f.from)
+            .map_or(shown.len(), |(i, _)| i);
+        let nth = occurrences(shown, &f.words)
+            .iter()
+            .filter(|&&(from, _)| from < at)
+            .count();
+        let here = runs
+            .iter()
+            .flat_map(|&(a, b)| {
+                occurrences(&source[a..b], &f.words)
+                    .into_iter()
+                    .map(move |(x, y)| (a + x, a + y))
+            })
+            .nth(nth);
+        if let Some((from, to)) = here {
+            edits.push((from, to, f.markup.as_str()));
+        }
+    }
+    edits.sort_by_key(|e| std::cmp::Reverse(e.0));
+    let mut out = source.to_string();
+    let mut limit = source.len();
+    for (from, to, markup) in edits {
+        if to <= limit {
+            out.replace_range(from..to, markup);
+            limit = from;
+        }
+    }
+    out
+}
+
+/// The words of a selection, as another application is told them.
+pub(crate) fn words(source: &str) -> String {
+    let (resolved, _) = crate::docformat::resolve_deferred(source);
+    crate::docformat::plain(&readable(&resolved, &[]))
+        .trim()
+        .to_string()
+}
+
 /// `POST /clip` → `{ok, text, html}`.
 pub fn clip_request(input: &str) -> Reply {
     let mut v: Value = match serde_json::from_str(input) {
@@ -395,6 +496,23 @@ mod tests {
         assert!(
             text.contains("הסבר") && html.contains("הסבר"),
             "{text} {html}"
+        );
+    }
+
+    #[test]
+    fn a_link_lands_in_the_source_and_keeps_its_formatting() {
+        let source = "עיין #הדגשה[היטב] ברכות\nב ועוד #ציון(\"ברכות ב\")";
+        let shown = words(source);
+        assert!(!shown.contains('#'), "{shown}");
+        let from = shown[..shown.find("ברכות").unwrap()].chars().count();
+        let found = Found {
+            from,
+            words: "ברכות ב".to_string(),
+            markup: "LINK".to_string(),
+        };
+        assert_eq!(
+            place(source, &shown, &[found]),
+            "עיין #הדגשה[היטב] LINK ועוד #ציון(\"ברכות ב\")"
         );
     }
 
