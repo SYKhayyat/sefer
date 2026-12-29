@@ -9,7 +9,7 @@
 // service reaches all four builds by being added once, in Rust.
 
 /** Every service the engine can be asked for. A typo here is a `tsc` error. */
-export type ServiceName = "compile" | "assemble" | "settings" | "build" | "build-tex" | "report" | "docx" | "odt" | "epub" | "jump" | "reveal" | "places" | "spell" | "suggest" | "scan" | "docfile" | "words" | "direction" | "outline" | "marks" | "numbering" | "deferred" | "tags" | "validity" | "brackets" | "headingedit" | "narrowing" | "styles" | "format" | "listedit" | "tableedit" | "structure" | "commandedit" | "noteflow" | "insertedit" | "linked" | "notes" | "commands" | "templates" | "sefarim" | "inbox" | "mekoros" | "linkify" | "refresh" | "quote" | "clipboard-source" | "saved-here" | "git" | "tex";
+export type ServiceName = "compile" | "assemble" | "settings" | "build" | "build-tex" | "report" | "docx" | "odt" | "epub" | "jump" | "reveal" | "places" | "spell" | "suggest" | "scan" | "docfile" | "words" | "direction" | "outline" | "marks" | "numbering" | "deferred" | "tags" | "validity" | "brackets" | "headingedit" | "narrowing" | "styles" | "format" | "clip" | "listedit" | "tableedit" | "structure" | "commandedit" | "noteflow" | "insertedit" | "linked" | "notes" | "commands" | "templates" | "sefarim" | "inbox" | "mekoros" | "linkify" | "refresh" | "quote" | "clipboard-source" | "saved-here" | "git" | "tex";
 
 export interface ServiceDef {
   readonly name: ServiceName;
@@ -53,6 +53,7 @@ export const SERVICES: readonly ServiceDef[] = [
   { name: "narrowing", method: "POST", path: "/narrowing", cost: "work", nativeOnly: false },
   { name: "styles", method: "POST", path: "/styles", cost: "work", nativeOnly: false },
   { name: "format", method: "POST", path: "/format", cost: "work", nativeOnly: false },
+  { name: "clip", method: "POST", path: "/clip", cost: "work", nativeOnly: false },
   { name: "listedit", method: "POST", path: "/listedit", cost: "work", nativeOnly: false },
   { name: "tableedit", method: "POST", path: "/tableedit", cost: "work", nativeOnly: false },
   { name: "structure", method: "POST", path: "/structure", cost: "work", nativeOnly: false },

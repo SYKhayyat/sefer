@@ -547,7 +547,7 @@ fn outermost_defs<'a>(ns: &'a [Node], rules: &Rules) -> Vec<&'a Node> {
     out
 }
 
-fn resolve_deferred(text: &str) -> (String, Vec<Warning>) {
+pub(crate) fn resolve_deferred(text: &str) -> (String, Vec<Warning>) {
     let facts = scan_bytes(text, false);
     let ns = nodes(text, &facts);
     let rules = Rules::app();
@@ -1975,6 +1975,11 @@ fn render(source: &str, dialect: Dialect) -> (String, Vec<Warning>) {
         tidy
     };
     (out, walk.warnings)
+}
+
+/// A source as words alone, its include directives already expanded.
+pub(crate) fn plain(source: &str) -> String {
+    render(source, Dialect::Plain).0
 }
 
 // ---------------------------------------------------------------- Org in

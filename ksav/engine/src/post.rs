@@ -672,27 +672,29 @@ pub fn linkify(prose: &str) -> Result<String, String> {
         reference: String,
     }
 
-    let errand = serde_json::json!({ "text": prose }).to_string();
+    // Girsa reads words, not Ksav's markup.
+    let shown = crate::clip::words(prose);
+    let errand = serde_json::json!({ "text": shown }).to_string();
     let answer =
         girsa_post::send(App::Girsa, "/linkify", Some(&errand)).map_err(|e| e.to_string())?;
     let found: Found = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
 
-    // Back to front, so an earlier replacement cannot move a later one's
-    // offsets. The offsets are in characters, which is what they were counted
-    // in — Hebrew is two bytes a letter and a byte offset lands mid-character
-    // about half the time.
-    let mut chars: Vec<char> = prose.chars().collect();
-    for link in found.found.iter().rev() {
-        if link.to > chars.len() || link.from >= link.to {
-            continue;
-        }
-        let markup: Vec<char> =
-            crate::escape::backticks(&girsa_ksav::live_citation(&link.text, &link.reference))
-                .chars()
-                .collect();
-        chars.splice(link.from..link.to, markup);
-    }
-    Ok(chars.into_iter().collect())
+    // The offsets are in characters of the words Girsa was sent.
+    let chars: Vec<char> = shown.chars().collect();
+    let links: Vec<crate::clip::Found> = found
+        .found
+        .iter()
+        .filter(|link| link.to <= chars.len() && link.from < link.to)
+        .map(|link| crate::clip::Found {
+            from: link.from,
+            words: chars[link.from..link.to].iter().collect(),
+            markup: crate::escape::backticks(&girsa_ksav::live_citation(
+                &link.text,
+                &link.reference,
+            )),
+        })
+        .collect();
+    Ok(crate::clip::place(prose, &shown, &links))
 }
 
 /// The errand body for [`refresh`], on its own so it can be asserted on.

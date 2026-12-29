@@ -122,6 +122,11 @@ const INVENTORY = {
   // without waiting is safe.
   "src/actionsurface.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
   "src/assets.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
+  // A clipboard event cannot wait for the engine. The source is already on the
+  // clipboard when these start, and neither promise rejects.
+  "src/writerinput.ts:handOver": "guarded; answers whether the write landed and never rejects",
+  "src/noteslistview.ts:handOver": "guarded; answers whether the write landed and never rejects",
+  "src/outward.ts:engineForms": "guarded; answers null when the engine cannot, and never rejects",
   "src/compartments.ts:insertSnippet": "guarded; a completed note is handed to the one insertion path, which cannot reject",
   "src/destinations.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",
   "src/formulas.ts:insertSnippet": "guarded; insertSnippet never rejects — a refusal answers false",

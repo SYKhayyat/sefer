@@ -178,7 +178,10 @@ function silentCatches() {
 // its `silent:` marker.
 // 78: the held crash-recovery offer's two storage writes and the history
 // snapshot taken when a tab adopts newer stored text.
-const TOTAL = 78;
+// 80: a copy the engine cannot convert or the browser cannot write later
+// (`outward.ts`, the source is already on the clipboard) and a title the engine
+// cannot be asked for (`save.ts`); `cliptext.ts`'s one moved to `carried.ts`.
+const TOTAL = 80;
 
 export async function run() {
   const silent = silentCatches();

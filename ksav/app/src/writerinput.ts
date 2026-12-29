@@ -27,16 +27,16 @@
 
 import { Annotation, ChangeSet, EditorSelection, EditorState, Facet, findClusterBreak, Prec, StateEffect, StateField, Transaction } from "@codemirror/state";
 import type { Extension, TransactionSpec } from "@codemirror/state";
-import { Decoration, Direction, EditorView, keymap, WidgetType } from "@codemirror/view";
-import type { DecorationSet } from "@codemirror/view";
+import { Decoration, Direction, EditorView, keymap, ViewPlugin, WidgetType } from "@codemirror/view";
+import type { DecorationSet, ViewUpdate } from "@codemirror/view";
 import { cellEditing, cellHolding, drawnTableAt, forwardedEdit, isInlineCall, isStyleCall, mend, proseMode, TableWidget } from "./ksav-lang";
 import { isolateHistory, undo } from "@codemirror/commands";
 import { MARKUP_ESCAPES } from "./engine.gen";
 import { docTextOf, inComment, scan } from "./spans";
 import type { Node, Scan } from "./spans";
 import { writerRules } from "./writerrules";
-import { carried, carry, fragment, rendered } from "./cliptext";
-import * as runtime from "./runtime";
+import { carried, carryAttribute } from "./carried";
+import { handOver, prepare, prepared, unprepare } from "./outward";
 
 export { proseMode, writerRules };
 
@@ -1201,6 +1201,8 @@ function whole(text: string): boolean {
  */
 export function pasted(state: EditorState, text: string): string {
   const plain = text.replace(/\r\n?/gu, "\n");
+  // A drag within the writer moves the source, not the words handed out.
+  if (dragged.text && plain === dragged.text.replace(/\r\n?/gu, "\n")) return dragged.source;
   if (plain === copied && whole(plain)) return plain;
   const at = state.selection.main.from;
   const doc = docTextOf(state.doc);
@@ -1220,6 +1222,24 @@ export function selected(state: EditorState): { source: string; line: boolean } 
   return { source: ranges.map((r) => balanced(s, r.from, r.to)).join(state.lineBreak), line };
 }
 
+/** Delete what was cut: the selection, or with nothing selected the caret's line. */
+function cutSelection(view: EditorView, line: boolean): void {
+  if (view.state.readOnly) return;
+  const { state } = view;
+  const changes = line
+    ? [...new Set(state.selection.ranges.map((r) => state.doc.lineAt(r.head)))].map((l) => ({
+        from: l.from,
+        to: Math.min(state.doc.length, l.to + 1),
+      }))
+    : state.selection.ranges.filter((r) => !r.empty).map((r) => ({ from: r.from, to: r.to }));
+  view.dispatch({ changes, userEvent: "delete.cut", scrollIntoView: true });
+}
+
+const shapeOf = (view: EditorView, line: boolean) => ({
+  dir: view.textDirection === Direction.RTL ? ("rtl" as const) : ("ltr" as const),
+  line,
+});
+
 /**
  * Copy and cut from the writer: formatted and clean text for every other
  * application, and the source beside them for Ksav. CodeMirror's own handler
@@ -1229,27 +1249,101 @@ function toClipboard(e: ClipboardEvent, view: EditorView, cut: boolean): boolean
   if (!e.clipboardData) return false;
   const { source, line } = selected(view.state);
   if (!source) return false;
-  // A table cell and a note hold their own words; a deferred body is in the document.
-  const doc = docTextOf((runtime.view ?? view).state.doc);
-  const dir = view.textDirection === Direction.RTL ? "rtl" : "ltr";
-  const made = carry(source, rendered(fragment(doc, source)), dir, line);
   e.preventDefault();
-  e.clipboardData.clearData();
-  e.clipboardData.setData("text/plain", made.plain);
-  e.clipboardData.setData("text/html", made.html);
-  e.clipboardData.setData(made.type, made.data);
-  if (cut && !view.state.readOnly) {
-    const { state } = view;
-    const changes = line
-      ? [...new Set(state.selection.ranges.map((r) => state.doc.lineAt(r.head)))].map((l) => ({
-          from: l.from,
-          to: Math.min(state.doc.length, l.to + 1),
-        }))
-      : state.selection.ranges.filter((r) => !r.empty).map((r) => ({ from: r.from, to: r.to }));
-    view.dispatch({ changes, userEvent: "delete.cut", scrollIntoView: true });
-  }
+  void handOver(source, shapeOf(view, line), e.clipboardData);
+  if (cut) cutSelection(view, line);
   return true;
 }
+
+/** Set on the editors that show words and not their markup. */
+const writes = Facet.define<boolean, boolean>({ combine: (v) => v.some(Boolean) });
+
+/**
+ * Cut or Copy from a button where the browser raises no clipboard event. False
+ * when this editor shows its source, or nothing could be handed over. A cut
+ * deletes only once the clipboard write is under way.
+ */
+export function buttonClipboard(view: EditorView, cut: boolean): boolean {
+  if (!view.state.facet(writes)) return false;
+  const { source, line } = selected(view.state);
+  if (!source || line) return false;
+  const wrote = handOver(source, shapeOf(view, line), null);
+  if (!wrote) return false;
+  const before = view.state.doc;
+  if (cut) cutSelection(view, line);
+  const after = view.state.doc;
+  void wrote.then(async (ok) => {
+    if (ok) return;
+    try {
+      await navigator.clipboard.writeText(source);
+    } catch {
+      // Nothing reached the clipboard, so nothing may be lost.
+      if (cut && view.state.doc === after && after !== before) undo(view);
+    }
+  });
+  return true;
+}
+
+// ---------------------------------------------------------------- dragging out
+
+/** The text of the drag in progress, and the source it stands for. */
+let dragged = { text: "", source: "" };
+
+/**
+ * The words a drag hands another application. The engine's, if it has answered;
+ * else the words as drawn; else, when part of the selection is not drawn, the
+ * source, so that nothing is left out.
+ */
+function dragText(view: EditorView, source: string): string {
+  const ready = prepared(source);
+  if (ready) return ready.plain;
+  const { from, to } = view.state.selection.main;
+  const drawn = window.getSelection()?.toString() ?? "";
+  return drawn && view.viewport.from <= from && to <= view.viewport.to ? drawn : source;
+}
+
+const dragOut: Extension = [
+  EditorView.domEventHandlers({
+    mousedown(_e, view) {
+      if (view.state.selection.ranges.some((r) => !r.empty)) prepare(selected(view.state).source);
+      return false;
+    },
+    // CodeMirror sets the plain text after this, through the filter below.
+    dragstart(e, view) {
+      if (!e.dataTransfer || view.state.selection.main.empty) return false;
+      const { source } = selected(view.state);
+      dragged = { text: dragText(view, source), source };
+      const ready = prepared(source);
+      const html = ready ? ready.html : "";
+      e.dataTransfer.setData("text/html", `<div ${carryAttribute(source)}>${html || escapeText(dragged.text)}</div>`);
+      return false;
+    },
+    dragend() {
+      dragged = { text: "", source: "" };
+      return false;
+    },
+  }),
+  ViewPlugin.fromClass(
+    class {
+      private timer: ReturnType<typeof setTimeout> | undefined;
+      update(u: ViewUpdate) {
+        if (u.docChanged) unprepare();
+        if (!u.selectionSet && !u.docChanged) return;
+        clearTimeout(this.timer);
+        const length = u.state.selection.ranges.reduce((n, r) => n + r.to - r.from, 0);
+        // A very large one is asked for only as the button goes down on it:
+        // the engine would be busy with it at every Ctrl+A.
+        if (!length || length > 20_000) return;
+        this.timer = setTimeout(() => prepare(selected(u.view.state).source), 300);
+      }
+      destroy() {
+        clearTimeout(this.timer);
+      }
+    },
+  ),
+];
+
+const escapeText = (s: string) => s.replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
 
 /** A paste of what Ksav copied writes the source that was copied, in either view. */
 export const pasteSource: Extension = Prec.highest(
@@ -1458,5 +1552,8 @@ export const writerInput: Extension = [
     ]),
   ),
   EditorView.clipboardInputFilter.of((text, state) => pasted(state, text)),
-  EditorView.clipboardOutputFilter.of((text, state) => (copied = copyText(state, text))),
+  // Only a drag reaches this: copy and cut are handled above.
+  EditorView.clipboardOutputFilter.of((text, state) => (copied = dragged.text || copyText(state, text))),
+  writes.of(true),
+  dragOut,
 ];

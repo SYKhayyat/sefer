@@ -172,6 +172,7 @@ const CALLS = [
   ],
   // #482: a real Word package from the model, and the list of what Word has
   // no equivalent for.
+  ["clip", (b) => b.clip("שלום", undefined, {}), { ok: true, text: "שלום", html: "<p>שלום</p>" }],
   [
     "docx",
     (b) => b.docx("שלום", {}),

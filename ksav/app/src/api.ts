@@ -1108,6 +1108,14 @@ export interface DocxAnswer {
   error?: string;
 }
 
+/** `/clip`'s answer: what another application is handed. */
+export interface ClipAnswer {
+  ok: boolean;
+  text: string;
+  html: string;
+  error?: string;
+}
+
 /** `/odt`'s answer: an OpenDocument package (base64) and its warnings. */
 export interface OdtAnswer {
   ok: boolean;
@@ -1673,6 +1681,11 @@ export interface Backend {
    * `warnings` names what Word has no equivalent for; its text is kept.
    */
   docx(body: string, cfg: DocConfig, assets?: RequestAssets): Promise<DocxAnswer>;
+  /**
+   * Plain words and HTML with no markup, for another application: `part` of
+   * `body` standing by itself, or all of `body`.
+   */
+  clip(body: string, part: string | undefined, cfg: DocConfig, assets?: RequestAssets): Promise<ClipAnswer>;
   /** The document as an OpenDocument text (`.odt`), written from the model. */
   odt(body: string, cfg: DocConfig, assets?: RequestAssets): Promise<OdtAnswer>;
   /** The document as an EPUB book (`.epub`), written from the model. */

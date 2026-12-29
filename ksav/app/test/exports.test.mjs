@@ -195,6 +195,9 @@ function backendThat({
     async format(text) {
       return { ok: true, text };
     },
+    async clip() {
+      return isOk ? { ok: true, text: "שלום", html: "<p>שלום</p>" } : { ok: false, error: why || "refused" };
+    },
     async compile(_body, _config, opts) {
       if (opts?.format === "html") {
         return isOk
@@ -478,13 +481,10 @@ export async function run() {
       backendThat({ ok: false, why: "no" });
       captured.clipboard = null;
       await exports_.copyForWord();
-      check("nothing reaches the clipboard when the HTML compile refuses", captured.clipboard, null);
-      check("and that is reported as a failure", statusClass(), "err");
-      ok(
-        "naming the HTML paste that produced nothing",
-        statusText().includes(DICTS.he.copyNeedsHtml.slice(0, 16)),
-        statusText(),
-      );
+      const sent = await (await captured.clipboard[0].parts["text/plain"]).text();
+      check("an engine that cannot convert still puts the source there", sent, BALANCED);
+      check("and that is reported as a warning", statusClass(), "warn");
+      ok("naming what was copied", statusText().includes(DICTS.he.copiedSource.slice(0, 16)), statusText());
     }
 
     {
@@ -509,7 +509,7 @@ export async function run() {
       backendThat({ ok: true });
       captured.clipboard = null;
       await exports_.copyForWord();
-      const pasted = await captured.clipboard[0].parts["text/html"].text();
+      const pasted = await (await captured.clipboard[0].parts["text/html"]).text();
       const decl = /body \{ font-family: ([^;]+);/.exec(pasted)?.[1];
       check(
         "a font name with quotes, a newline and markup stays one CSS string",
@@ -649,7 +649,7 @@ export async function run() {
         backendThat({ ok: true });
         captured.clipboard = null;
         await exports_.copyForWord();
-        const pasted = await captured.clipboard[0].parts["text/html"].text();
+        const pasted = await (await captured.clipboard[0].parts["text/html"]).text();
         check(`the Word clipboard envelope says dir="${dir}" on its root`, pasted.match(/<html[^>]*\bdir="([^"]+)"/)?.[1], dir);
         ok("…and on the body Word actually reads", pasted.includes(`<body dir="${dir}"`));
 

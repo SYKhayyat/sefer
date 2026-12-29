@@ -12,7 +12,7 @@
 # corpus layers already hold are repeated here on purpose — a product word must
 # not depend on a setting somebody else chose.
 #
-# 2983 entries, no bands (nothing here is a corpus frequency).
+# 2985 entries, no bands (nothing here is a corpus frequency).
 אבל
 אבן
 אברהם
@@ -891,6 +891,7 @@
 הצירוף
 הצלחה
 הצלחתי
+הצליח
 הצליחה
 הצמדה
 הצעות
@@ -1450,6 +1451,7 @@
 כמחיקה
 כמניין
 כמסמך
+כמקור
 כן
 כנגד
 כנסת
@@ -1567,6 +1569,7 @@
 להכניס
 להכרעה
 להם
+להמיר
 להסתדר
 להסתופף
 להסתמך
@@ -1810,7 +1813,6 @@
 מגיעים
 מגירות
 מגירת
-מדביקה
 מדברי
 מדובר
 מדווחת

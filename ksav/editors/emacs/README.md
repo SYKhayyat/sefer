@@ -143,6 +143,7 @@ second, every time.
 | `build` | `C-c C-b` (Typst, and the source of any engine) |
 | `build-tex` | `C-c C-b` for a LuaLaTeX or ConTeXt PDF |
 | `report` | the compatibility report: what each engine prints of the document as written (a library call, no key yet) |
+| `clip` | no door: it fills a desktop clipboard with plain words and HTML; Emacs has the kill ring and `format` |
 | `docx` | `ksav-docx` — the document as a real Word package (a library call, no key yet) |
 | `odt` | `ksav-odt` — the document as an OpenDocument text package (a library call, no key yet) |
 | `epub` | `ksav-epub` — the document as an EPUB 3 book (a library call, no key yet) |

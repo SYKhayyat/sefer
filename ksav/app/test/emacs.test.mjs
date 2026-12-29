@@ -98,7 +98,9 @@ export async function run() {
     // services it was meant to cover. Every entry is checked in both
     // directions — the name has to be a real service, and the reason has to be
     // a sentence somebody wrote rather than a blank string.
-    const NO_DOOR_IN_EMACS = new Map();
+    const NO_DOOR_IN_EMACS = new Map([
+      ["clip", "writes a desktop clipboard's two flavours; Emacs has its kill ring and the `format` door for words"],
+    ]);
     check(
       "every service the engine answers has a door in Emacs, or an opt-out with a reason",
       SERVICES.filter((s) => !names.includes(s.name)).map((s) => s.name),

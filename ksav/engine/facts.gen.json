@@ -3100,6 +3100,13 @@
       "reach": "all"
     },
     {
+      "name": "clip",
+      "method": "post",
+      "path": "/clip",
+      "cost": "work",
+      "reach": "all"
+    },
+    {
       "name": "listedit",
       "method": "post",
       "path": "/listedit",

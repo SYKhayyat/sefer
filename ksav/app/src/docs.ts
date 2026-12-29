@@ -1188,21 +1188,18 @@ export async function init(starter: string, untitled: string): Promise<KsavDoc> 
 
 /**
  * A title guessed from the document's own first heading, so a writer who never
- * opens the rename box still gets a library they can read.
+ * opens the rename box still gets a library they can read. The words are the
+ * engine's: a title shows no markup.
  */
-export function guessTitle(body: string, fallback: string): string {
-  const patterns = [
-    /^\s*=+\s*(.+)$/m, // Typst heading:  = פרק א
-    /#(?:שער|title)\[([^\]]+)\]/, // #שער[...]
-    /#(?:כותרת1|h1)\[([^\]]+)\]/, // #כותרת1[...]
-    /#(?:סימן|siman)\[([^\]]+)\]/, // #סימן[...]
-  ];
-  for (const re of patterns) {
-    const m = body.match(re);
-    if (m?.[1]?.trim()) return m[1].trim().slice(0, 60);
-  }
-  const firstLine = body.split("\n").find((l) => l.trim() && !l.trim().startsWith("//"));
-  return firstLine ? firstLine.trim().slice(0, 60) : fallback;
+export async function guessTitle(
+  body: string,
+  fallback: string,
+  engine: { outline(text: string): Promise<{ level: number; title: string }[]>; words(body: string): Promise<string> },
+): Promise<string> {
+  const rows = (await engine.outline(body)).filter((r) => r.title.trim());
+  const heading = rows.find((r) => r.level === 0) ?? rows.find((r) => r.level === 1);
+  const title = heading?.title ?? (await engine.words(body)).split("\n").find((l) => l.trim()) ?? "";
+  return title.trim().slice(0, 60) || fallback;
 }
 
 // ---------------------------------------------------------------- .ksav files

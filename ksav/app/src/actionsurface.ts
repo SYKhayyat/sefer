@@ -33,6 +33,7 @@ import { compileNow } from "./compile";
 import { cyclePaneZoom } from "./panehost";
 import { docTextNow, editStyleHere } from "./ribbon";
 import { docTextOf } from "./spans";
+import { buttonClipboard } from "./writerinput";
 import { foldAll, unfoldAll } from "@codemirror/language";
 import { healAll } from "./bracket-lint";
 import { insertFold, hideBlockHere, hideLineHere, hiddenBreak, makeListHere, addContentsHere, foldToLevel, foldListsToDepth, runStructureAction, runStructureActionWhenReady, entityAct, selectTagAtCaret } from "./editoracts";
@@ -628,10 +629,17 @@ function clipboardOut(view: EditorView, how: "cut" | "copy"): boolean {
   if (document.execCommand(how)) return true;
   const sel = view.state.selection.main;
   if (sel.empty) return false;
-  void navigator.clipboard?.writeText(view.state.sliceDoc(sel.from, sel.to));
-  if (how === "cut") {
-    view.dispatch({ ...view.state.replaceSelection(""), annotations: isolateHistory.of("full") });
-  }
+  if (buttonClipboard(view, how === "cut")) return true;
+  // The code view hands over its source. A cut deletes only what was written.
+  const before = view.state.doc;
+  void navigator.clipboard?.writeText(view.state.sliceDoc(sel.from, sel.to)).then(
+    () => {
+      if (how === "cut" && view.state.doc === before) {
+        view.dispatch({ ...view.state.replaceSelection(""), annotations: isolateHistory.of("full") });
+      }
+    },
+    () => setStatus(t("copyFailed"), "warn"),
+  );
   return true;
 }
 
