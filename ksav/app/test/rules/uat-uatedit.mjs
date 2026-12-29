@@ -9,7 +9,7 @@
 // control is pressed, before an engine round trip has settled.
 //
 //   - a table inserted with Ctrl+Shift+T can be typed into, and clicking a
-//     rendered table puts the caret inside it rather than on top of the widget;
+//     drawn table edits the cell without swapping the table for its source;
 //   - a list typed in immediately after Ctrl+Shift+8 keeps Enter meaning "next
 //     item" instead of falling through to a raw line break inside the item;
 //   - a folded heading does not say its own title twice on the folded line.
@@ -102,8 +102,8 @@ try {
       await page.waitForTimeout(400);
       const after = await stateOf(page);
       record(
-        "a table inserted by Ctrl+Shift+T is revealed so the caret's cell can be typed into",
-        before.tables === 0 && after.doc.includes("תא ראשון"),
+        "a table inserted by Ctrl+Shift+T stays drawn and the caret's cell takes typing",
+        before.tables > 0 && after.doc.includes("תא ראשון"),
         `tables=${before.tables} doc=${after.doc.replace(/\n/g, "\\n").slice(0, 120)}`,
       );
 
@@ -133,15 +133,19 @@ try {
       await page.waitForTimeout(400);
       const clicked = await stateOf(page);
       record(
-        "clicking a rendered table opens it for editing (no widget hides the cell)",
-        drawn.tables > 0 && clicked.tables === 0 && clicked.head > 0,
+        "clicking a drawn table edits the cell where it is (#209)",
+        drawn.tables > 0 && clicked.tables > 0 && clicked.head > 0,
         `drawn=${drawn.tables} clicked=${clicked.tables} head=${clicked.head}`,
       );
       // The opened table accepts the next word.
       await page.keyboard.insertText("נוסף בטבלה");
       await page.waitForTimeout(400);
       const typed = await stateOf(page);
-      record("the opened table takes the typed word", typed.doc.includes("נוסף בטבלה"), typed.doc.slice(0, 140));
+      record(
+        "the clicked cell takes the typed word and the table stays drawn",
+        typed.doc.includes("נוסף בטבלה") && typed.tables > 0,
+        typed.doc.slice(0, 140),
+      );
       record("table checks: nothing threw", errors.length === 0, errors.slice(0, 3).join(" | "));
     } finally {
       await close();
@@ -278,7 +282,11 @@ try {
     const { page, errors, close } = await freshWindow(app);
     try {
       await page.click(".cm-content");
-      await page.keyboard.insertText("#כותרת1[פרק א]\nשורה ראשונה\nשורה שנייה\n#כותרת1[פרק ב]\nעוד שורה");
+      // Put in as source: typed into the writer view, markup stays text.
+      await page.evaluate((text) => {
+        const v = document.querySelector("[data-pane] .cm-content").cmView.rootView.view;
+        v.dispatch(v.state.replaceSelection(text));
+      }, "#כותרת1[פרק א]\nשורה ראשונה\nשורה שנייה\n#כותרת1[פרק ב]\nעוד שורה");
       await page.waitForTimeout(900);
       await page.evaluate(() => {
         const v = document.querySelector("[data-pane] .cm-content").cmView.rootView.view;

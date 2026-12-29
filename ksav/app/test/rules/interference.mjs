@@ -244,7 +244,9 @@ const LONG = Array.from({ length: 24 }, (_, i) => `פסקה ${i + 1}: ${"מיל�
   // ("החלון הראשון", with a ה where the document has the ב of "בחלון") and printed
   // only `slice(0, 40)`, so a whole insert (30 of 30 characters, 55 with the setup)
   // read as "15 of 33" — a truncation of the evidence, not of the insert.
-  const expected = SETUP + ADDED;
+  // Typed on the empty last line, which the writer view makes a paragraph of its
+  // own rather than a second line of the one above.
+  const expected = SETUP + "\n" + ADDED;
   await page.keyboard.insertText(ADDED);
   const first = await until(() => textOf(page), (t) => String(t) === expected);
   const landed = String(first) === expected;

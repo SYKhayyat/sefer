@@ -85,14 +85,27 @@ class CellEditor {
 
   constructor(readonly outer: EditorView) {
     outer.dom.addEventListener("pm-cell-click", this.click);
+    outer.contentDOM.addEventListener("focus", this.focused);
     outer.requestMeasure({ read: () => null, write: () => queueMicrotask(() => this.sync()) });
   }
 
   destroy() {
     this.outer.dom.removeEventListener("pm-cell-click", this.click);
+    this.outer.contentDOM.removeEventListener("focus", this.focused);
     this.on?.view.destroy();
     this.on = null;
   }
+
+  /**
+   * The document took the focus while its caret is in a cell: a command (insert
+   * table, a ribbon button) ends by focusing it. The browser's own event, since
+   * the editor's `focusChanged` says nothing when focus leaves and returns at once.
+   */
+  private focused = () => {
+    queueMicrotask(() => {
+      if (document.activeElement === this.outer.contentDOM && this.where()) this.refocus();
+    });
+  };
 
   private click = (e: Event) => {
     const inner = this.on?.view;
@@ -319,6 +332,5 @@ export const tableCells: Extension = [
     const cells = u.view.plugin(plugin);
     if (!cells) return;
     cells.sync();
-    if (u.focusChanged && u.view.hasFocus) cells.refocus();
   }),
 ];

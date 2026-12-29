@@ -171,7 +171,9 @@ const codeLines = (body) =>
 // question about the writer's gesture that no engine service answers.
 // 82 → 84: `allnotes.ts` asks the grammar which bracket closes a wrapper instead
 // of counting them itself, and `docswitch.ts` flattens through `docTextOf`.
-const READERS = 84;
+// 84 → 85: `tablecell.ts`, the editor inside a drawn cell (#209), which asks the
+// grammar how a new row is written.
+const READERS = 85;
 
 /** The debt may shrink; a new entry needs an issue and a service that answers it. */
 const DEBT = MODEL.length;
